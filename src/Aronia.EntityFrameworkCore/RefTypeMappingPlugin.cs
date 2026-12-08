@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -20,7 +21,12 @@ internal sealed class RefTypeMappingPlugin : IRelationalTypeMappingSourcePlugin
         return For(clr);
     }
 
-    public static RelationalTypeMapping For(Type refType)
+    private static readonly ConcurrentDictionary<Type, RelationalTypeMapping> Cache = new();
+
+    /// <summary>The mapping for a <see cref="Ref{T}"/> type (one per type). Npgsql maps <c>Guid</c> with the same <see cref="GuidTypeMapping"/>.</summary>
+    public static RelationalTypeMapping For(Type refType) => Cache.GetOrAdd(refType, Create);
+
+    private static RelationalTypeMapping Create(Type refType)
     {
         var converter = (ValueConverter)Activator.CreateInstance(typeof(RefConverter<>).MakeGenericType(refType.GetGenericArguments()))!;
         return (RelationalTypeMapping)new GuidTypeMapping("uuid", DbType.Guid).WithComposedConverter(converter);

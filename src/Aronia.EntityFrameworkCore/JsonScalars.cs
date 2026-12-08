@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Text.Json.Nodes;
@@ -12,7 +13,12 @@ namespace Aronia.EntityFrameworkCore;
 /// </summary>
 internal static class JsonScalars
 {
-    public static ValueConverter? For(Type clr) => clr switch
+    private static readonly ConcurrentDictionary<Type, ValueConverter?> Cache = new();
+
+    /// <summary>The converter for a scalar CLR type (one per type), or null for a type Field() doesn't read.</summary>
+    public static ValueConverter? For(Type clr) => Cache.GetOrAdd(clr, Create);
+
+    private static ValueConverter? Create(Type clr) => clr switch
     {
         _ when clr == typeof(string) => Make<string>(v => Text(FieldJson.FromString(v)), s => FieldJson.ItemString(Parse(s))),
         _ when clr == typeof(Slug) => Make<Slug>(v => Text(FieldJson.FromSlug(v)), s => new Slug(FieldJson.ItemString(Parse(s)))),

@@ -1,12 +1,18 @@
 using System.Data.Common;
+using System.Net;
+using System.Text.Json.Nodes;
 using Aronia.EntityFrameworkCore;
 using Aronia.IntegrationTests.GraphQL;
 using Aronia.Query;
 using Aronia.Testing;
 using Example.Model;
 using Microsoft.EntityFrameworkCore;
+using Model = Aronia.TestModel;
 
 namespace Aronia.IntegrationTests.EntityFramework;
+
+/// <summary>A context with no tables of its own, for reading published documents only.</summary>
+public sealed class ReadOnlyDb(DbContextOptions<ReadOnlyDb> options) : DbContext(options);
 
 /// <summary>A host app's own table beside Aronia's, with references to entries.</summary>
 public sealed class Review
@@ -169,6 +175,153 @@ public sealed class EntityFrameworkBridgeTests
             join d in db.Published<Article>("main", "en") on r.Article equals d.Id
             select new { r.Rating, Heading = d.Field(a => a.Heading) });
         Assert.Contains("published_documents_key", joined, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Null_tests_on_optional_fields_see_stored_json_nulls()
+    {
+        await using var host = await SampleContent.StartAsync();
+        await using var db = await ShopAsync(host);
+        // Optional fields are stored as JSON null ("summary": null), which isn't SQL NULL; one document lacks the key
+        // altogether, as one written by an older manifest would.
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            $"SELECT count(*) FROM aronia.published_documents WHERE entry_id = '{Plans}' AND doc -> 'fields' -> 'summary' = 'null'::jsonb"));
+        await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET doc = doc #- '{{fields,summary}}' WHERE entry_id = '{Older}'");
+
+        var articles = db.Published<Article>("main", "en");
+        Assert.Equal(Sorted(Older, Plans), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) == null).Select(d => d.Id).ToListAsync(Ct)]));
+        Assert.Equal(Sorted(Hello), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) != null).Select(d => d.Id).ToListAsync(Ct)]));
+        Assert.Equal(Sorted(Older, Plans), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) != "A first article.").Select(d => d.Id).ToListAsync(Ct)]));
+        Assert.Equal(2, await articles.CountAsync(d => d.Field(a => a.Author) != null, Ct));
+    }
+
+    private static Guid[] Sorted(params Guid[] ids) => [.. ids.Order()];
+
+    private static Guid[] Sorted(List<Ref<Article>> refs) => [.. refs.Select(r => r.Id).Order()];
+
+    [Fact]
+    public async Task Collections_and_joins_between_published_documents_translate()
+    {
+        await using var host = await SampleContent.StartAsync();
+        await using var db = await ShopAsync(host);
+        var articles = db.Published<Article>("main", "en");
+
+        var headings = new[] { "Hello world", "An older one" };
+        Assert.Equal(2, await articles.CountAsync(d => headings.Contains(d.Field(a => a.Heading)), Ct));
+        var ids = new[] { new Ref<Article>(Hello), new Ref<Article>(Plans) };
+        Assert.Equal(2, await articles.CountAsync(d => ids.Contains(d.Id), Ct));
+        var authors = new[] { new Ref<Author>(Kari) };
+        Assert.Equal(2, await articles.CountAsync(d => authors.Contains(d.Field(a => a.Author)!), Ct));
+        // Lifting a field to nullable is the one conversion Field() takes.
+        Assert.Equal(3, await articles.CountAsync(d => d.Field(a => (DateOnly?)a.PublishedOn) != null, Ct));
+
+        var bylines = await (
+            from a in db.Published<Article>("main", "en")
+            join au in db.Published<Author>("main", "en") on a.Field(x => x.Author) equals au.Id
+            orderby a.Field(x => x.PublishedOn)
+            select new { Heading = a.Field(x => x.Heading), Name = au.Field(x => x.Name) }).ToListAsync(Ct);
+        Assert.Equal(["A guide to plans", "Hello world"], bylines.Select(b => b.Heading));
+        Assert.All(bylines, b => Assert.Equal("Kari Nordmann", b.Name));
+    }
+
+    [Fact]
+    public async Task Field_refuses_what_the_read_model_cant_answer()
+    {
+        await using var host = await SampleContent.StartAsync();
+        await using var db = await ShopAsync(host);
+        var articles = db.Published<Article>("main", "en");
+
+        // The stored value is JSON, not text: string functions would fail in Postgres (jsonb ~~ unknown).
+        Assert.Throws<NotSupportedException>(() => articles.Where(d => d.Field(a => a.Heading).StartsWith("Hello")).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => articles.Where(d => d.Field(a => a.Heading).Contains("world")).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => articles.Where(d => EF.Functions.ILike(d.Field(a => a.Heading), "%world%")).ToQueryString());
+        // The lambda reads a property as its own type: no cast to something else.
+        Assert.Throws<NotSupportedException>(() => articles.Select(d => d.Field(a => (object?)a.Author)).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => articles.Select(d => d.Field(a => (object)a.PublishedOn)).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => articles.Select(d => d.Field(a => a.Hero)).ToQueryString());
+    }
+
+    [Fact]
+    public async Task Documents_outlive_their_context()
+    {
+        await using var host = await SampleContent.StartAsync();
+        PublishedDocument<Article> document;
+        await using (var db = await ShopAsync(host))
+        {
+            var hello = new Ref<Article>(Hello);
+            document = await db.Published<Article>("main", "en").SingleAsync(d => d.Id == hello, Ct);
+        }
+        Assert.Equal("Hello world", document.Entry.Heading);
+    }
+
+    private static ReadOnlyDb TestModelDb(AroniaTestHost host) =>
+        new(new DbContextOptionsBuilder<ReadOnlyDb>().UseNpgsql(host.ConnectionString).UseAronia(host.Services).Options);
+
+    private static JsonObject LandingPage(string slug, string heading, string price) => new()
+    {
+        ["type"] = "landingPage", ["site"] = "main",
+        ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = heading, ["publishedOn"] = "2027-03-01", ["price"] = price },
+    };
+
+    [Fact]
+    public async Task Decimals_compare_for_equality_only_and_types_stay_in_their_sites()
+    {
+        await using var host = await Hosts.StartAsync();
+        await Entries.CreateAndPublishAsync(host, LandingPage("home", "Home", "19.900"));
+        await using var db = TestModelDb(host);
+        var pages = db.Published<Model.LandingPage>("main", "en");
+
+        // Decimals are stored as JSON strings ("19.9"): equality holds, order doesn't (as in the Query API).
+        Assert.Equal(1, await pages.CountAsync(d => d.Field(p => p.Price) == 19.9m, Ct));
+        Assert.Equal(0, await pages.CountAsync(d => d.Field(p => p.Price) != 19.9m, Ct));
+        Assert.Throws<NotSupportedException>(() => pages.Where(d => d.Field(p => p.Price) >= 10m).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.Where(d => 10m < d.Field(p => p.Price)).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.OrderBy(d => d.Field(p => p.Price)).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.OrderBy(d => d.Id).ThenByDescending(d => d.Field(p => p.Price)).ToQueryString());
+        // Other scalars still sort.
+        Assert.Single(await pages.OrderBy(d => d.Field(p => p.ReadingMinutes)).ToListAsync(Ct));
+
+        // Legal pages are allowed in the main site only, as the Query API's types are.
+        Assert.Equal(0, await db.Published<Model.LegalPage>("main", "en").CountAsync(Ct));
+        Assert.Throws<ArgumentException>(() => db.Published<Model.LegalPage>("docs", "en"));
+    }
+
+    [Fact]
+    public async Task Documents_materialize_in_the_codes_shape_while_a_plan_is_pending()
+    {
+        var host = await Hosts.StartAsync();
+        try
+        {
+            var page = await Entries.CreateAndPublishAsync(host, LandingPage("home", "Welcome", "1"));
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+            // The database applied a manifest where the heading was stored as "title" (the code reads it through
+            // [RenamedFrom]) and authors had a field (with a stored value) the code prunes, so the restarted host waits with the plan pending.
+            var manifest = JsonNode.Parse(Model.TestModel.ManifestJson)!.AsObject();
+            var types = manifest["types"]!.AsArray();
+            var landing = (JsonObject)types.Single(t => (string?)t!["key"] == "landingPage")!;
+            var heading = (JsonObject)landing["fields"]!.AsArray().Single(f => (string?)f!["key"] == "heading")!;
+            heading["key"] = "title";
+            heading.Remove("renamedFrom");
+            landing["titleField"] = "title";
+            ((JsonObject)types.Single(t => (string?)t!["key"] == "author")!)["fields"]!.AsArray().Add(JsonNode.Parse(
+                """{ "key": "nickname2", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }"""));
+            manifest["hash"] = "sha256:older";
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", manifest.ToJsonString());
+            await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = data || '{\"nickname2\": \"KK\"}'::jsonb WHERE entry_id = $1::uuid", author);
+            await Database.ExecuteAsync(host,
+                "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields}', ((doc -> 'fields') - 'heading') || jsonb_build_object('title', doc -> 'fields' -> 'heading')) WHERE entry_id = $1::uuid",
+                page);
+            host = await host.RestartAsync();
+            Assert.True((bool)(await host.Authoring.GetJson("meta")).Expect(HttpStatusCode.OK).Json["schemaPending"]!);
+
+            await using var db = TestModelDb(host);
+            var document = await db.Published<Model.LandingPage>("main", "en").SingleAsync(Ct);
+            Assert.Equal("Welcome", document.Entry.Heading);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
     }
 
     private static async Task<string> ExplainAsync<T>(DbContext db, IQueryable<T> query)

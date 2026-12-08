@@ -14,11 +14,14 @@ namespace Aronia.EntityFrameworkCore;
 /// </summary>
 public sealed class PublishedDocument<T> where T : class, IEntry
 {
-    private readonly DbContext? _context;
+    private readonly ContentTypes _types;
     private T? _entry;
 
-    // EF Core binds the context (the bridge's schema is on its options) and sets the columns.
-    private PublishedDocument(DbContext context) => _context = context;
+    // EF Core binds the context and sets the columns. Only the bridge's content types are kept, never the context: a
+    // document outlives its DbContext (returned from a scope, cached) and must not keep it alive.
+    private PublishedDocument(DbContext context) =>
+        _types = context.GetService<IDbContextOptions>().FindExtension<AroniaOptionsExtension>()?.Types
+            ?? throw new InvalidOperationException("The DbContext isn't configured with UseAronia().");
 
     /// <summary>The entry, as a reference: join on it from a <see cref="Ref{T}"/> column of your own entities.</summary>
     [Column("entry_id")]
@@ -56,19 +59,21 @@ public sealed class PublishedDocument<T> where T : class, IEntry
     /// A field of the entry in a query, translated to the read model's own expression
     /// (<c>NULLIF(doc -&gt; 'fields' -&gt; 'key', 'null'::jsonb)</c>), so filters and sorts on <c>[Filterable]</c> and
     /// <c>[Sortable]</c> fields use the indexes the schema plan made. Takes a property of <typeparamref name="T"/>:
-    /// <c>d.Field(a =&gt; a.PublishedOn)</c>. Scalars (text, slug, number, decimal, boolean, date, time, instant) compare
-    /// and sort as the Query API's <c>where</c> and <c>sort</c> do; a <see cref="Ref{T}"/> field reads as the target's id
-    /// (for joins; not indexed). Only inside a query.
+    /// <c>d.Field(a =&gt; a.PublishedOn)</c>. Scalars (text, slug, number, boolean, date, time, instant) compare
+    /// and sort as the Query API's <c>where</c> and <c>sort</c> do, and a decimal compares for equality only (it is stored
+    /// as a JSON string; range comparisons and sorts on it are refused). The value is the stored JSON, not text: compare
+    /// it, test it for null or with <c>Contains</c> on a collection, but string functions (<c>StartsWith</c>, <c>Like</c>)
+    /// are refused. A <see cref="Ref{T}"/> field reads as the target's id (for joins; not indexed). Enums, lists,
+    /// components, assets and rich text aren't read: select <see cref="Entry"/>. Only inside a query.
     /// </summary>
     public TValue Field<TValue>(Expression<Func<T, TValue>> field) =>
         throw new InvalidOperationException("PublishedDocument.Field can only be used inside an EF Core query.");
 
     private T Materialize()
     {
-        var bridge = (_context ?? throw new InvalidOperationException("This document wasn't read through EF Core."))
-            .GetService<IDbContextOptions>().FindExtension<AroniaOptionsExtension>()
-            ?? throw new InvalidOperationException("The DbContext isn't configured with UseAronia().");
-        var (info, schema) = bridge.Types.Find(typeof(T));
+        // The generated reader reads the code's shape: upgrade to the code's schema, even while a plan is pending and
+        // queries read with the applied one.
+        var (info, schema) = _types.Current(typeof(T));
         var stored = JsonNode.Parse(Document)?["fields"] as JsonObject;
         return (T)info.FromFields(schema.Upgrade(stored));
     }

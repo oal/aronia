@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Query;
 
 namespace Aronia.EntityFrameworkCore;
 
@@ -33,6 +34,12 @@ internal sealed class AroniaOptionsExtension(SchemaRegistry registry, string sch
 
     public void Validate(IDbContextOptions options)
     {
+        // The field expressions are Npgsql's (jsonb traversal): another provider would fail late and obscurely.
+        if (options.Extensions.OfType<RelationalOptionsExtension>().FirstOrDefault() is not { } provider
+            || provider.GetType().Assembly != typeof(NpgsqlSqlExpressionFactory).Assembly)
+        {
+            throw new InvalidOperationException("UseAronia() needs Npgsql: call UseNpgsql on the same DbContext options.");
+        }
     }
 
     private sealed class ExtensionInfo(AroniaOptionsExtension extension) : DbContextOptionsExtensionInfo(extension)
@@ -71,5 +78,12 @@ internal sealed class ContentTypes(SchemaRegistry registry)
         var schema = registry.ReadSchema.FindType(info.Key)
             ?? throw new InvalidOperationException($"The content type '{info.Key}' isn't in the applied schema.");
         return (info, schema);
+    }
+
+    /// <summary>The generated reader and the code's own schema for it: the shape the reader reads, pending plan or not.</summary>
+    public (IContentTypeInfo Info, ContentTypeSchema Schema) Current(Type clr)
+    {
+        var (info, _) = Find(clr);
+        return (info, registry.Schema.FindType(info.Key)!);
     }
 }

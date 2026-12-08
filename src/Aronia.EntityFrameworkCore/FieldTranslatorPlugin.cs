@@ -11,7 +11,8 @@ namespace Aronia.EntityFrameworkCore;
 /// <summary>Translates <see cref="AroniaFunctions"/> to the read model's field expressions (<c>Aronia.Postgres.DocumentSql</c>).</summary>
 internal sealed class FieldTranslatorPlugin(ISqlExpressionFactory sql, IRelationalTypeMappingSource mappings) : IMethodCallTranslatorPlugin
 {
-    public IEnumerable<IMethodCallTranslator> Translators { get; } = [new Translator((NpgsqlSqlExpressionFactory)sql, mappings)];
+    public IEnumerable<IMethodCallTranslator> Translators { get; } = [new Translator(sql as NpgsqlSqlExpressionFactory
+        ?? throw new InvalidOperationException("UseAronia() needs Npgsql: call UseNpgsql on the same DbContext options."), mappings)];
 
     private sealed class Translator(NpgsqlSqlExpressionFactory sql, IRelationalTypeMappingSource mappings) : IMethodCallTranslator
     {
@@ -34,8 +35,10 @@ internal sealed class FieldTranslatorPlugin(ISqlExpressionFactory sql, IRelation
                 return sql.Convert(id, type, RefTypeMappingPlugin.For(underlying));
             }
             var mapping = (RelationalTypeMapping)jsonb.WithComposedConverter(JsonScalars.For(underlying));
+            // NULLIF is null for a JSON null too, not only when its argument is: no argument propagates nullability, or EF Core
+            // would rewrite IS NULL and <> on it to the bare traversal, which a stored JSON null isn't.
             return sql.Function("NULLIF", [value, new SqlFragmentExpression("'null'::jsonb", typeof(string), jsonb)], nullable: true,
-                argumentsPropagateNullability: [true, false], type, mapping);
+                argumentsPropagateNullability: [false, false], type, mapping);
         }
     }
 }

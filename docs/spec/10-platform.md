@@ -533,19 +533,28 @@ var rows = await (
   tracked (`PublishedDocument<T>`: `Id` as `Ref<T>`, `SiteId`, `Locale`, `Visibility`, `PublishedAt`, `Document`). It
   reads what the Query API's listings read: the site's documents, or the shared ones for a shared type; with a
   fallback chain, each entry in the first locale of the chain it is live in (`DISTINCT ON`, as `QuerySql.From`); and
-  only the visibilities the reader sees (`Reader.Anonymous` by default: public). The type key is inlined, so the
-  planner matches the fields' partial indexes; site and locales are parameters.
+  only the visibilities the reader sees (`Reader.Anonymous` by default: public). A site the host doesn't serve, a
+  locale the site lacks, or a type not allowed in the site (`[AllowedIn]`) is an `ArgumentException`. The type key is
+  inlined, so the planner matches the fields' partial indexes; site and locales are parameters. The context must use
+  Npgsql (`UseAronia` refuses another provider).
 - **`d.Field(x => x.Property)`** reads a field in a query as the read model's own expression,
   `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (`Aronia.Postgres.DocumentSql`, the one definition the schema
   plan's indexes, the Query API's listings and the bridge share), with parameters written as the stored JSON, so
-  filters and sorts compare as the Query API's `where` and `sort` and use the `aronia_f_{type}_{field}` indexes. It
-  takes scalar fields (text, slug, number, decimal, boolean, date, time, instant; an enum, a list or a component is
-  refused when the query compiles) and reference fields, which read as the target's `Ref<T>` (for joins; not
-  indexed). The property names its field by the generator's rule (camel case), checked against the schema. Like the
-  Query API's filters, it reads the current key: a renamed field's documents not yet rebuilt hold the earlier one.
-- **`d.Entry`** is the entry as its C# type: the stored fields brought to the current manifest's shape (renamed keys,
-  defaults: `ContentTypeSchema.Upgrade`), then the generated reader (`FromFields`). It is read in memory, so a list
-  that needs a few fields selects them with `Field`.
+  filters and sorts compare as the Query API's `where` and `sort` and use the `aronia_f_{type}_{field}` indexes. A
+  stored JSON null and a missing key both read as null (`== null`, `!= value`). It takes scalar fields (text, slug,
+  number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
+  `<`, `>`, sorts, `Min` and `Max` on it are refused, as the Query API refuses them) and reference fields, which read
+  as the target's `Ref<T>` (for joins; not indexed). The value is the stored JSON, not text: string functions
+  (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) are refused, while `Contains` on a collection works.
+  Enums, lists, components, assets and rich text are refused when the query compiles (select `Entry`), and so is a
+  lambda that casts the property to anything but its nullable form. The property names its field by the generator's
+  rule (camel case), checked against the schema. Like the Query API's filters, it reads the current key: a renamed
+  field's documents not yet rebuilt hold the earlier one.
+- **`d.Entry`** is the entry as its C# type: the stored fields brought to the code's manifest's shape (renamed keys,
+  defaults: `ContentTypeSchema.Upgrade`), then the generated reader (`FromFields`). The code's shape even while a plan
+  is pending, when queries read with the applied manifest: the generated reader reads the code's. It is read in
+  memory, so a list that needs a few fields selects them with `Field`. A document keeps no reference to its DbContext
+  and reads `Entry` after the context is disposed.
 - **Not in the bridge:** previews, routes and URLs, reference expansion, field fallback and cache tags are the Query
   API's (`QueryEngine` in process, or HTTP). A page rendered from a bridge query has no cache tags to revalidate by,
   so the bridge suits the app's own screens, reports and APIs, and the Query API what the front end renders.
@@ -553,7 +562,8 @@ var rows = await (
   ([modules](#modules)).
 - The tests (`EntityFrameworkBridgeTests`) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
   documents, that a field's filter and sort use its index and a join from the app's rows uses
-  `published_documents_key`.
+  `published_documents_key`; and null tests on JSON nulls, collections and joins between two `Published<T>`, the
+  refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending.
 
 ## Observability
 

@@ -28,6 +28,10 @@ public static class AroniaQueryableExtensions
         {
             throw new ArgumentException($"'{locale}' isn't a locale of the site '{site}'.", nameof(locale));
         }
+        if (type.AllowedSites is { } sites && !sites.Contains(site))
+        {
+            throw new ArgumentException($"'{type.Key}' isn't allowed in the site '{site}'.", nameof(site));
+        }
         var chain = definition.FallbackChain(locale);
         var table = $"\"{bridge.Schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\".published_documents";
         const string columns = "pd.entry_id, pd.site_id, pd.locale, pd.visibility, pd.published_at, pd.doc";
