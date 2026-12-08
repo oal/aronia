@@ -36,6 +36,7 @@ A host references `Aronia` and the optional packages it uses; a content-model pr
 | `Aronia.Media.NetVips` | Image probing and transforms |
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores |
 | `Aronia.Search.Vector` | Vector and hybrid search on pgvector |
+| `Aronia.EntityFrameworkCore` | Your own EF Core tables beside Aronia: `Ref<T>` columns and published content in the same queries |
 | `Aronia.Aspire.Hosting` | Aspire resources |
 | `Aronia.Testing` | Integration test support |
 | `Aronia.Cli` | The `aronia` CLI |

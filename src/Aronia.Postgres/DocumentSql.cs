@@ -1,0 +1,22 @@
+namespace Aronia.Postgres;
+
+/// <summary>
+/// The read model's field expressions: how a content field of a projected document (<c>published_documents.doc</c>,
+/// <c>draft_documents.doc</c>) is read in SQL. Schema plans build the per-field indexes on exactly these expressions
+/// (btree for scalars, GIN for references and lists, partial on the type), and every query that wants those indexes
+/// must use them verbatim: the Query API's listings do, and so does <c>Aronia.EntityFrameworkCore</c>.
+/// </summary>
+public static class DocumentSql
+{
+    /// <summary>A manifest identifier as a SQL literal (identifiers never contain quotes; doubled anyway).</summary>
+    public static string Literal(string identifier) => "'" + identifier.Replace("'", "''", StringComparison.Ordinal) + "'";
+
+    /// <summary>A content field's value as stored (references, assets and lists: what their GIN indexes cover).</summary>
+    public static string Field(string key, string document = "d.doc") => $"({document} -> 'fields' -> {Literal(key)})";
+
+    /// <summary>
+    /// A scalar content field's value with JSON null as SQL NULL, the expression schema plans index (btree): a field
+    /// that is null and one that is missing are the same, and both sort last ascending and first descending.
+    /// </summary>
+    public static string Scalar(string key, string document = "d.doc") => $"NULLIF({document} -> 'fields' -> {Literal(key)}, 'null'::jsonb)";
+}

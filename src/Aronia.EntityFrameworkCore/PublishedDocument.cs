@@ -1,0 +1,75 @@
+using System.ComponentModel.DataAnnotations.Schema;
+using System.Linq.Expressions;
+using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+
+namespace Aronia.EntityFrameworkCore;
+
+/// <summary>
+/// One published document of a <typeparamref name="T"/> entry, read through EF Core: the entry merged for one site and
+/// locale, as the Query API reads it from <c>published_documents</c>. Read-only and never tracked. Get them from
+/// <see cref="AroniaQueryableExtensions.Published{T}"/>, which applies the site, the locale's fallback chain and the
+/// reader's visibility; filter and sort on fields with <see cref="Field{TValue}"/>.
+/// </summary>
+public sealed class PublishedDocument<T> where T : class, IEntry
+{
+    private readonly DbContext? _context;
+    private T? _entry;
+
+    // EF Core binds the context (the bridge's schema is on its options) and sets the columns.
+    private PublishedDocument(DbContext context) => _context = context;
+
+    /// <summary>The entry, as a reference: join on it from a <see cref="Ref{T}"/> column of your own entities.</summary>
+    [Column("entry_id")]
+    public Ref<T> Id { get; private set; } = null!;
+
+    /// <summary>The site, or null for a shared entry (one document per locale serves every site).</summary>
+    [Column("site_id")]
+    public string? SiteId { get; private set; }
+
+    /// <summary>The document's locale: the requested one, or the first of its fallback chain the entry is live in.</summary>
+    [Column("locale")]
+    public string Locale { get; private set; } = "";
+
+    /// <summary>Who may see it (<c>public</c>, <c>signedIn</c> or a group).</summary>
+    [Column("visibility")]
+    public string Visibility { get; private set; } = "";
+
+    /// <summary>When it was published (<c>sys.publishedAt</c>).</summary>
+    [Column("published_at")]
+    public DateTimeOffset PublishedAt { get; private set; }
+
+    /// <summary>The document as stored (JSON: <c>sys</c> and <c>fields</c>). Prefer <see cref="Entry"/> or <see cref="Field{TValue}"/>.</summary>
+    [Column("doc", TypeName = "jsonb")]
+    public string Document { get; private set; } = "";
+
+    /// <summary>
+    /// The entry as its C# type, read from <see cref="Document"/> with the model's generated reader after bringing the
+    /// stored fields to the current manifest's shape (renamed fields, defaults), as the Query API does. Materialized in
+    /// memory: selecting it reads the whole document, so select <see cref="Field{TValue}"/>s for lists that need a few.
+    /// </summary>
+    [NotMapped]
+    public T Entry => _entry ??= Materialize();
+
+    /// <summary>
+    /// A field of the entry in a query, translated to the read model's own expression
+    /// (<c>NULLIF(doc -&gt; 'fields' -&gt; 'key', 'null'::jsonb)</c>), so filters and sorts on <c>[Filterable]</c> and
+    /// <c>[Sortable]</c> fields use the indexes the schema plan made. Takes a property of <typeparamref name="T"/>:
+    /// <c>d.Field(a =&gt; a.PublishedOn)</c>. Scalars (text, slug, number, decimal, boolean, date, time, instant) compare
+    /// and sort as the Query API's <c>where</c> and <c>sort</c> do; a <see cref="Ref{T}"/> field reads as the target's id
+    /// (for joins; not indexed). Only inside a query.
+    /// </summary>
+    public TValue Field<TValue>(Expression<Func<T, TValue>> field) =>
+        throw new InvalidOperationException("PublishedDocument.Field can only be used inside an EF Core query.");
+
+    private T Materialize()
+    {
+        var bridge = (_context ?? throw new InvalidOperationException("This document wasn't read through EF Core."))
+            .GetService<IDbContextOptions>().FindExtension<AroniaOptionsExtension>()
+            ?? throw new InvalidOperationException("The DbContext isn't configured with UseAronia().");
+        var (info, schema) = bridge.Types.Find(typeof(T));
+        var stored = JsonNode.Parse(Document)?["fields"] as JsonObject;
+        return (T)info.FromFields(schema.Upgrade(stored));
+    }
+}

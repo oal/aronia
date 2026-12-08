@@ -49,6 +49,7 @@ site yet, and APIs may change without notice before a first release. The package
 - **Identity.** Built-in users with passkeys and email invitations, OIDC providers with role mapping, tokens per actor.
 - **Platform.** A transactional event log feeding webhooks, cache invalidation and search; Postgres-backed jobs;
   file system, S3 and Azure blob stores; rate limits; OpenTelemetry. Postgres and a blob store are all it needs.
+  Your own EF Core tables can refer to entries and join published content in one query (`Aronia.EntityFrameworkCore`).
 
 ## Getting started
 

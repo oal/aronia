@@ -1,0 +1,41 @@
+using System.Reflection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Query;
+
+namespace Aronia.EntityFrameworkCore;
+
+/// <summary>Translates <see cref="AroniaFunctions"/> to the read model's field expressions (<c>Aronia.Postgres.DocumentSql</c>).</summary>
+internal sealed class FieldTranslatorPlugin(ISqlExpressionFactory sql, IRelationalTypeMappingSource mappings) : IMethodCallTranslatorPlugin
+{
+    public IEnumerable<IMethodCallTranslator> Translators { get; } = [new Translator((NpgsqlSqlExpressionFactory)sql, mappings)];
+
+    private sealed class Translator(NpgsqlSqlExpressionFactory sql, IRelationalTypeMappingSource mappings) : IMethodCallTranslator
+    {
+        public SqlExpression? Translate(SqlExpression? instance, MethodInfo method, IReadOnlyList<SqlExpression> arguments, IDiagnosticsLogger<DbLoggerCategory.Query> logger)
+        {
+            if (method.DeclaringType != typeof(AroniaFunctions) || arguments is not [var document, SqlConstantExpression { Value: string key }])
+            {
+                return null;
+            }
+            var jsonb = mappings.FindMapping(typeof(string), "jsonb")!;
+            var text = mappings.FindMapping(typeof(string), "text")!;
+            // doc -> 'fields' -> 'key', one operator at a time: the indexes are on exactly that expression.
+            SqlExpression fields = sql.JsonTraversal(document, [sql.Constant("fields", text)], returnsText: false, typeof(string), jsonb);
+            SqlExpression value = sql.JsonTraversal(fields, [sql.Constant(key, text)], returnsText: false, typeof(string), jsonb);
+            var type = method.ReturnType;
+            var underlying = Nullable.GetUnderlyingType(type) ?? type;
+            if (method.Name == nameof(AroniaFunctions.Reference))
+            {
+                SqlExpression id = sql.JsonTraversal(value, [sql.Constant("id", text)], returnsText: true, typeof(string), text);
+                return sql.Convert(id, type, RefTypeMappingPlugin.For(underlying));
+            }
+            var mapping = (RelationalTypeMapping)jsonb.WithComposedConverter(JsonScalars.For(underlying));
+            return sql.Function("NULLIF", [value, new SqlFragmentExpression("'null'::jsonb", typeof(string), jsonb)], nullable: true,
+                argumentsPropagateNullability: [true, false], type, mapping);
+        }
+    }
+}

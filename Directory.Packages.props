@@ -21,6 +21,8 @@
     <PackageVersion Include="HotChocolate.Validation" Version="16.7.8" />
     <PackageVersion Include="HotChocolate.Types.Mutable" Version="16.7.8" />
     <PackageVersion Include="Npgsql" Version="10.0.4" />
+    <!-- EF Core beside Aronia (Aronia.EntityFrameworkCore): the host's own DbContext; the core stays ORM-free (ADR 0009) -->
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <!-- Images (Aronia.Media.NetVips): NetVips is MIT; libvips (LGPL-2.1) is loaded dynamically from NetVips.Native -->
     <PackageVersion Include="NetVips" Version="3.1.0" />
     <PackageVersion Include="NetVips.Native" Version="8.17.1" />

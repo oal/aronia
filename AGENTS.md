@@ -268,6 +268,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (frames, decoded bytes); keep new decoding paths behind it. AVIF encodes take an `AvifBudget` slot (non-blocking for
   requests, which fall back to WebP with `no-store`; blocking for the `transforms.avif` job). Tests: `MediaAvifTests`
   (hold the budget with `AvifBudget.TryEnter()` to force the fallback; run the job with `JobScheduler.RunPendingAsync`).
+- The EF Core bridge (`src/Aronia.EntityFrameworkCore`, [10](docs/spec/10-platform.md#ef-core-beside-aronia)) reads the
+  read model and never writes Aronia's tables. Field expressions come from `Aronia.Postgres.DocumentSql` only (the
+  schema plan's indexes and `QuerySql` use it too): change one there, never in the bridge. `Published<T>` mirrors
+  `QuerySql.From` (site or shared, the fallback chain's `DISTINCT ON`, visibility after it); a change to how listings
+  read documents changes both. `EntityFrameworkBridgeTests` check the SQL shape and, with `EXPLAIN`, the indexes;
+  `d.Field(...)` is rewritten before compilation (`FieldRewriter`) and translated by `FieldTranslatorPlugin`, whose
+  nested `JsonTraversal` calls must keep rendering as chained `->` (the test fails otherwise).
 - Vector search (M10-A, `src/Aronia.Search.Vector`): the package makes its own tables at startup (`VectorStartup`, an
   `IAroniaStartupTask`), never in the system migrations; the SQL that ranks lives in `Aronia.Postgres`' `SearchSql`
   (`Nearest`, and the fusion in `Compile`) beside full text, so read sources and visibility stay in one place. Its
