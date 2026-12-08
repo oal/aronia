@@ -196,7 +196,7 @@ cat >"$PROJECT/nuget.config" <<XML
     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
   <packageSourceMapping>
-    <packageSource key="aronia-local"><package pattern="Aronia.*" /></packageSource>
+    <packageSource key="aronia-local"><package pattern="Aronia" /><package pattern="Aronia.*" /></packageSource>
     <packageSource key="nuget.org"><package pattern="*" /></packageSource>
   </packageSourceMapping>
   <fallbackPackageFolders>
