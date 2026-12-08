@@ -20,7 +20,8 @@ changesets that are reviewed, approved and published atomically.
 Aronia is **pre-release** (version 0.1.0). The three planned cuts are code-complete: v0 (the content model), v1 (the
 production surfaces: identity, approvals, GraphQL, sync, hardening) and v2 (the admin), each proven by unit,
 property-based, integration and end-to-end tests ([12 Roadmap](docs/spec/12-roadmap.md)). It has not run a production
-site yet, nothing is published to NuGet or npm, and APIs may change without notice before a first release.
+site yet, and APIs may change without notice before a first release. The NuGet packages are published as previews
+([`Aronia`](https://www.nuget.org/packages/Aronia) and the rest of `Aronia.*`); the npm packages aren't published yet.
 
 ## Features
 
@@ -96,16 +97,17 @@ they stay true ([11](docs/spec/11-dx-testing.md#docs-as-tested-artifacts)).
 
 ### A new project
 
-Once the packages are published, a project starts from the template:
+A project starts from the template (a preview, so name the version):
 
 ```sh
-dotnet new install Aronia.Templates
+dotnet new install Aronia.Templates::0.1.0-preview.1
 dotnet new aronia -n Example --frontend tanstack    # or astro, or none; --skill adds a skill for coding agents
 cd Example && aspire run                            # or: aronia dev
 ```
 
 That starts Postgres, the host with its seed applied, `aronia codegen --watch` and the front end, with preview and
-revalidation wired up. Until then, `scripts/e2e-template.sh` shows the same from locally packed packages.
+revalidation wired up. The front ends need the `@aronia-cms` npm packages, which aren't published yet: until they are,
+use `--frontend none`, or `scripts/e2e-template.sh`, which shows the whole thing from locally packed packages.
 
 ## A taste
 
