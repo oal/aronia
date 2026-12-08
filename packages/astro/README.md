@@ -1,0 +1,25 @@
+# @aronia-cms/astro
+
+The [Astro](https://astro.build) adapter for [Aronia](https://github.com/oal/aronia), a headless CMS on .NET and
+PostgreSQL: middleware with the preview routes, the revalidate endpoint and a page cache that a publish purges by tag
+(with `Cache-Tag` and `Cache-Control` from what a page read), page resolution for one catch-all route, the template
+registry, the `RichText`, `Image`, `SeoHead` and `AroniaPreview` components, editable attributes, and a content layer
+loader over routes and the change feed.
+
+```sh
+npm install @aronia-cms/astro @aronia-cms/client
+```
+
+```ts
+// src/middleware.ts
+import { aroniaMiddleware } from "@aronia-cms/astro";
+import { cms } from "./cms"; // createClient<Schema>(…) from @aronia-cms/client
+
+export const onRequest = aroniaMiddleware(cms);
+```
+
+The quickest start is the project template, which sets up the catch-all page, templates and preview:
+`dotnet new install Aronia.Templates` and `dotnet new aronia --frontend astro`.
+
+Aronia is pre-release: APIs may change without notice before 1.0. Documentation, the specification and the source
+are at [github.com/oal/aronia](https://github.com/oal/aronia). Licensed under MPL-2.0.

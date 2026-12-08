@@ -1,0 +1,25 @@
+# @aronia-cms/client
+
+The client for [Aronia](https://github.com/oal/aronia), a headless CMS on .NET and PostgreSQL. It reads the Query API
+(zero dependencies, `fetch`-based) typed by the module `aronia codegen` writes, and calls the Authoring API from
+`@aronia-cms/client/authoring`, typed from the operation catalog's OpenAPI document. It also has image URLs and
+`srcset`s, SEO helpers, the navigation tree, typed problems, revalidation webhooks and a tag-indexed page cache.
+
+```sh
+npm install @aronia-cms/client
+```
+
+```ts
+import { createClient } from "@aronia-cms/client";
+import { schema, type Schema } from "./aronia.gen"; // written by `aronia codegen`
+
+const cms = createClient<Schema>({ baseUrl: "http://localhost:5180", schema });
+
+const page = await cms.resolve("/about");
+const articles = await cms.entries("article", { limit: 10 });
+```
+
+Every response carries cache tags, so a publish can purge exactly the pages that read what changed.
+
+Aronia is pre-release: APIs may change without notice before 1.0. Documentation, the specification and the source
+are at [github.com/oal/aronia](https://github.com/oal/aronia). Licensed under MPL-2.0.
