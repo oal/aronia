@@ -19,6 +19,8 @@ public static class AroniaDbContextOptionsExtensions
     /// <example><code>builder.Services.AddDbContext&lt;ShopDb&gt;((sp, o) =&gt; o.UseNpgsql(connectionString).UseAronia(sp));</code></example>
     public static DbContextOptionsBuilder UseAronia(this DbContextOptionsBuilder builder, IServiceProvider services)
     {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(services);
         var registry = services.GetRequiredService<SchemaRegistry>();
         var schema = services.GetService<PostgresStorageOptions>()?.Schema ?? "aronia";
         ((IDbContextOptionsBuilderInfrastructure)builder).AddOrUpdateExtension(new AroniaOptionsExtension(registry, schema));

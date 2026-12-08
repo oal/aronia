@@ -8,7 +8,11 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Query;
 
 namespace Aronia.EntityFrameworkCore;
 
-/// <summary>Translates <see cref="AroniaFunctions"/> to the read model's field expressions (<c>Aronia.Postgres.DocumentSql</c>).</summary>
+/// <summary>
+/// Translates <see cref="AroniaFunctions"/> to the read model's field expressions. EF Core needs them as SQL expression
+/// trees, so this builds the same SQL as <c>Aronia.Postgres.DocumentSql.Scalar</c> (a reference reads its <c>id</c> from there) rather
+/// than calling it: a change to one is a change to both (the bridge's tests check the SQL and, with EXPLAIN, the indexes).
+/// </summary>
 internal sealed class FieldTranslatorPlugin(ISqlExpressionFactory sql, IRelationalTypeMappingSource mappings) : IMethodCallTranslatorPlugin
 {
     public IEnumerable<IMethodCallTranslator> Translators { get; } = [new Translator(sql as NpgsqlSqlExpressionFactory

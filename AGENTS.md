@@ -269,8 +269,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   requests, which fall back to WebP with `no-store`; blocking for the `transforms.avif` job). Tests: `MediaAvifTests`
   (hold the budget with `AvifBudget.TryEnter()` to force the fallback; run the job with `JobScheduler.RunPendingAsync`).
 - The EF Core bridge (`src/Aronia.EntityFrameworkCore`, [10](docs/spec/10-platform.md#ef-core-beside-aronia)) reads the
-  read model and never writes Aronia's tables. Field expressions come from `Aronia.Postgres.DocumentSql` only (the
-  schema plan's indexes and `QuerySql` use it too): change one there, never in the bridge. `Published<T>` mirrors
+  read model and never writes Aronia's tables. Field expressions are defined by `Aronia.Postgres.DocumentSql` (the
+  schema plan's indexes and `QuerySql` use it); `FieldTranslatorPlugin` builds the same SQL as an EF Core expression tree
+  (it can't call `DocumentSql`), so a change to `DocumentSql.Scalar` is a change to the plugin too. Decimal fields are
+  refused in ordering comparisons, sorts and `MIN`/`MAX` on the translated SQL (`DecimalGuardFactory`, which wraps
+  Npgsql's postprocessor), not on LINQ shapes. `Published<T>` mirrors
   `QuerySql.From` (site or shared, the fallback chain's `DISTINCT ON`, visibility after it); a change to how listings
   read documents changes both. `EntityFrameworkBridgeTests` check the SQL shape and, with `EXPLAIN`, the indexes;
   `d.Field(...)` is rewritten before compilation (`FieldRewriter`) and translated by `FieldTranslatorPlugin`, whose
@@ -389,9 +392,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   into `artifacts/stress/<mode>-<time>/summary.md`. Defaults: load 10 min at 200 reads/s on 100 000 pages, soak 30 min
   at 50 reads/s on 10 000; `STRESS_DURATION` and the rest are in the script's header. Ports 55450, 5200 and 5201
   (`STRESS_*_PORT`).
-- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `b1cdf25`, the last
-  v0 commit; `65ded68` is the end of M8; since the migrations were squashed into one baseline before the first public release, no earlier
-  commit works as a starting point until the default moves to a later one) into a git worktree under `artifacts/upgrade/`, fills a database with the old
+- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
+  with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
+  compatibility before that, so no earlier commit works as a starting point) into a git worktree under `artifacts/upgrade/`, fills a database with the old
   host and CLI (the seed plus shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
   nobody titled, a moved page's redirect, tokens, an invitation where the version has them), then starts HEAD over it
   in Development and in Production and compares reads, drafts, tokens, redirects, the asset, the untitled uploads'

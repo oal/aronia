@@ -659,7 +659,8 @@ function expandAllowance(v) {
     // read in nb answers in nb instead of falling back to en).
     if (v === 4 && /type=author|\/entries\/[0-9a-f-]{36}\?locale/.test(url) && /\/sys\/version$|\/locale$/.test(d.path) && JSON.stringify(after4(url)).includes('"type":"author"')) return 'author is no longer localized after the prune (one invariant part)';
     // A schema action that projects documents again (rebuildDocuments, pruneField) writes them now: their JSON changed.
-    if (v >= 3 && /\/sys\/updatedAt$|\/lastModified$/.test(d.path)) return 'documents projected again by the schema action (sys.updatedAt, routes lastModified)';
+    // v2's rename projects LandingPage's documents again under the new key.
+    if (v >= 2 && /\/sys\/updatedAt$|\/lastModified$/.test(d.path)) return 'documents projected again by the schema action (sys.updatedAt, routes lastModified)';
     return null;
   };
 }

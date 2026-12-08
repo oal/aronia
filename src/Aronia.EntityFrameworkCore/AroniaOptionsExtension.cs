@@ -25,7 +25,11 @@ internal sealed class AroniaOptionsExtension(SchemaRegistry registry, string sch
 
     public void ApplyServices(IServiceCollection services)
     {
+        // The decimal guard wraps Npgsql's postprocessor, whichever extension applied its services first (Npgsql's are
+        // TryAdd, so a registration already there is Npgsql's own and goes).
+        services.RemoveAll<IQueryTranslationPostprocessorFactory>();
         new EntityFrameworkRelationalServicesBuilder(services)
+            .TryAdd<IQueryTranslationPostprocessorFactory, DecimalGuardFactory>()
             .TryAdd<IRelationalTypeMappingSourcePlugin, RefTypeMappingPlugin>()
             .TryAdd<IMethodCallTranslatorPlugin, FieldTranslatorPlugin>()
             .TryAdd<IConventionSetPlugin, PublishedDocumentConventions>();

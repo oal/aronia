@@ -278,6 +278,19 @@ public sealed class EntityFrameworkBridgeTests
         Assert.Throws<NotSupportedException>(() => pages.Where(d => 10m < d.Field(p => p.Price)).ToQueryString());
         Assert.Throws<NotSupportedException>(() => pages.OrderBy(d => d.Field(p => p.Price)).ToQueryString());
         Assert.Throws<NotSupportedException>(() => pages.OrderBy(d => d.Id).ThenByDescending(d => d.Field(p => p.Price)).ToQueryString());
+        // The check is on the translated SQL, so every LINQ shape that reaches a comparison, a sort or MIN/MAX is refused.
+        Assert.Throws<NotSupportedException>(() => pages.Select(d => d.Field(p => p.Price)).Order().ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.Select(d => d.Field(p => p.Price)).OrderDescending().ToQueryString());
+        await Assert.ThrowsAsync<NotSupportedException>(() => pages.Select(d => d.Field(p => p.Price)).MaxAsync(Ct));
+        await Assert.ThrowsAsync<NotSupportedException>(() => pages.MinAsync(d => d.Field(p => p.Price), Ct));
+        Assert.Throws<NotSupportedException>(() => (from d in pages let price = d.Field(p => p.Price) where price >= 10m select d).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => (from d in pages let price = d.Field(p => p.Price) orderby price select d).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.Where(d => d.Field(p => p.Price).CompareTo(10m) >= 0).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => pages.Where(d => (d.Field(p => (decimal?)p.Price) ?? 0m) >= 10m).ToQueryString());
+        // Equality through the same shapes still holds.
+        Assert.Equal(1, await (from d in pages let price = d.Field(p => p.Price) where price == 19.9m select d).CountAsync(Ct));
+        Assert.Equal(1, await pages.CountAsync(d => (d.Field(p => (decimal?)p.Price) ?? 0m) == 19.9m, Ct));
+        Assert.Equal(19.9m, await pages.Select(d => d.Field(p => p.Price)).SingleAsync(Ct));
         // Other scalars still sort.
         Assert.Single(await pages.OrderBy(d => d.Field(p => p.ReadingMinutes)).ToListAsync(Ct));
 

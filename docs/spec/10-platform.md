@@ -538,12 +538,13 @@ var rows = await (
   inlined, so the planner matches the fields' partial indexes; site and locales are parameters. The context must use
   Npgsql (`UseAronia` refuses another provider).
 - **`d.Field(x => x.Property)`** reads a field in a query as the read model's own expression,
-  `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (`Aronia.Postgres.DocumentSql`, the one definition the schema
-  plan's indexes, the Query API's listings and the bridge share), with parameters written as the stored JSON, so
+  `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (defined by `Aronia.Postgres.DocumentSql`, which the schema plan's
+  indexes and the Query API's listings use; the bridge builds the same expression as an EF Core SQL tree), with parameters written as the stored JSON, so
   filters and sorts compare as the Query API's `where` and `sort` and use the `aronia_f_{type}_{field}` indexes. A
   stored JSON null and a missing key both read as null (`== null`, `!= value`). It takes scalar fields (text, slug,
   number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
-  `<`, `>`, sorts, `Min` and `Max` on it are refused, as the Query API refuses them) and reference fields, which read
+  `<`, `>`, sorts, `Min` and `Max` on it are refused, as the Query API refuses them; the check runs on the translated
+  SQL, so a `let`, `??`, `CompareTo` or `Order()` that reaches one is refused too) and reference fields, which read
   as the target's `Ref<T>` (for joins; not indexed). The value is the stored JSON, not text: string functions
   (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) are refused, while `Contains` on a collection works.
   Enums, lists, components, assets and rich text are refused when the query compiles (select `Entry`), and so is a

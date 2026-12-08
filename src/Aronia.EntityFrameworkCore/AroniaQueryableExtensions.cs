@@ -19,6 +19,9 @@ public static class AroniaQueryableExtensions
     public static IQueryable<PublishedDocument<T>> Published<T>(this DbContext db, string site, string locale, Reader? reader = null)
         where T : class, IEntry
     {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentException.ThrowIfNullOrEmpty(site);
+        ArgumentException.ThrowIfNullOrEmpty(locale);
         var bridge = db.GetService<IDbContextOptions>().FindExtension<AroniaOptionsExtension>()
             ?? throw new InvalidOperationException("The DbContext isn't configured with UseAronia().");
         var (_, type) = bridge.Types.Find(typeof(T));

@@ -16,7 +16,8 @@ public static class DocumentSql
 
     /// <summary>
     /// A scalar content field's value with JSON null as SQL NULL, the expression schema plans index (btree): a field
-    /// that is null and one that is missing are the same, and both sort last ascending and first descending.
+    /// that is null and one that is missing are the same, and both sort last ascending and first descending. The EF Core
+    /// bridge builds the same expression as an EF Core SQL tree (<c>FieldTranslatorPlugin</c>): change both together.
     /// </summary>
     public static string Scalar(string key, string document = "d.doc") => $"NULLIF({document} -> 'fields' -> {Literal(key)}, 'null'::jsonb)";
 }
