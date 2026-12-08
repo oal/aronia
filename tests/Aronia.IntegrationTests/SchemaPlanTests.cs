@@ -81,11 +81,18 @@ public sealed class SchemaPlanTests
         Assert.Equal("title", (string?)step["from"]);
         Assert.True((bool)step["consumerSafe"]!);
         Assert.True((bool)step["expandCompatible"]!);
+        Assert.Contains(step["actions"]!.AsArray(), a => (string?)a!["kind"] == "rebuildDocuments" && (string?)a["type"] == "landingPage");
         await ApplyAsync(host);
 
         var fields = (await Routes.ResolveAsync(host, "/")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!;
         Assert.Equal("Heading home", (string?)fields["heading"]);
         Assert.Equal("Heading home", (string?)fields["title"]);
+        // The documents are projected again under the current key, which filters, sorts and the field's index read
+        // (DocumentSql): a document published before the rename isn't missed.
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1::uuid AND doc -> 'fields' ->> 'heading' = 'Heading home' AND NOT doc -> 'fields' ? 'title'", home));
+        Assert.Equal(0, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.draft_documents WHERE entry_id = $1::uuid AND doc -> 'fields' ? 'title'", home));
 
         // Input may still name the earlier key; the value is written under the current one.
         (await host.Authoring.PatchJson($"entries/{home}", new JsonObject { ["set"] = new JsonObject { ["title"] = "Welcome home" } })).Expect(HttpStatusCode.OK);

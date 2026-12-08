@@ -468,17 +468,27 @@ public static class SchemaPlanner
 
         // Fields: matched by key, or by an earlier key the code names with [RenamedFrom].
         var matched = new HashSet<string>(StringComparer.Ordinal);
+        var rebuildForRename = type.CanBeEntry;
         foreach (var field in type.Fields)
         {
             var old = previous.FindField(field.Key);
             if (old is null && field.RenamedFrom.Where(k => type.FindField(k) is null).Select(previous.FindField).OfType<FieldSchema>().FirstOrDefault() is { } renamed)
             {
                 old = renamed;
+                // Documents are projected again (once per type), so they hold the value under the current key: filters,
+                // sorts and the field's index read that key (DocumentSql), and would miss documents published before.
+                List<SchemaAction> actions = Indexed(renamed) ? [DropIndex(key, renamed.Key)] : [];
+                if (rebuildForRename)
+                {
+                    actions.Add(new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = key });
+                    rebuildForRename = false;
+                }
                 steps.Add(new SchemaStep
                 {
                     Kind = SchemaStepKind.Rename, Type = key, Field = field.Key, From = renamed.Key, ConsumerSafe = true, ExpandCompatible = true,
-                    Description = $"Rename '{key}.{renamed.Key}' to '{field.Key}' (stored values are read through the rename; '{renamed.Key}' is served as a deprecated alias while [RenamedFrom] stays)",
-                    Actions = Indexed(renamed) ? [DropIndex(key, renamed.Key)] : [],
+                    Description = $"Rename '{key}.{renamed.Key}' to '{field.Key}' (stored values are read through the rename, and documents are projected again under " +
+                        $"the new key; '{renamed.Key}' is served as a deprecated alias while [RenamedFrom] stays)",
+                    Actions = actions,
                 });
                 if (Indexed(renamed) && Indexed(field))
                 {
