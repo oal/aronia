@@ -20,8 +20,9 @@ changesets that are reviewed, approved and published atomically.
 Aronia is **pre-release** (version 0.1.0). The three planned cuts are code-complete: v0 (the content model), v1 (the
 production surfaces: identity, approvals, GraphQL, sync, hardening) and v2 (the admin), each proven by unit,
 property-based, integration and end-to-end tests ([12 Roadmap](docs/spec/12-roadmap.md)). It has not run a production
-site yet, and APIs may change without notice before a first release. The NuGet packages are published as previews
-([`Aronia`](https://www.nuget.org/packages/Aronia) and the rest of `Aronia.*`); the npm packages aren't published yet.
+site yet, and APIs may change without notice before a first release. The packages are published as previews: on NuGet
+([`Aronia`](https://www.nuget.org/packages/Aronia) and the rest of `Aronia.*`) and on npm
+([`@aronia-cms`](https://www.npmjs.com/org/aronia-cms)).
 
 ## Features
 
@@ -106,8 +107,7 @@ cd Example && aspire run                            # or: aronia dev
 ```
 
 That starts Postgres, the host with its seed applied, `aronia codegen --watch` and the front end, with preview and
-revalidation wired up. The front ends need the `@aronia-cms` npm packages, which aren't published yet: until they are,
-use `--frontend none`, or `scripts/e2e-template.sh`, which shows the whole thing from locally packed packages.
+revalidation wired up.
 
 ## A taste
 
