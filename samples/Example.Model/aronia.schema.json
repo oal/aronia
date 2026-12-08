@@ -1,0 +1,1048 @@
+{
+  "formatVersion": 1,
+  "hash": "sha256:33518cdeffe02ba79204485f5155b78e9251674e8aa79c742e8cf197c2eb6cb9",
+  "sites": [
+    {
+      "id": "main",
+      "locales": ["en", "nb"],
+      "defaultLocale": "en",
+      "urlStrategy": "localePrefixExceptDefault"
+    }
+  ],
+  "types": [
+    {
+      "key": "article",
+      "name": "Article",
+      "kind": "page",
+      "localized": true,
+      "titleField": "heading",
+      "route": {
+        "tokens": ["mount:siteSettings:newsPage", "field:publishedOn:yyyy", "slug"],
+        "tree": false
+      },
+      "label": "Article",
+      "description": "A news story, listed under the news page by year.",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false,
+          "label": "Heading",
+          "description": "Shown at the top of the article and in listings."
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false,
+          "label": "Summary",
+          "description": "A sentence or two for listings and link previews.",
+          "multiLine": true
+        },
+        {
+          "key": "body",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "components": ["quote"],
+          "label": "Text"
+        },
+        {
+          "key": "publishedOn",
+          "kind": "date",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "filterable": true,
+          "sortable": true,
+          "label": "Published on",
+          "group": "Details"
+        },
+        {
+          "key": "kind",
+          "kind": "enum",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": "story",
+          "constraints": {},
+          "builtIn": false,
+          "enum": "ArticleKind",
+          "label": "Kind",
+          "group": "Details"
+        },
+        {
+          "key": "author",
+          "kind": "ref",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["author"],
+          "label": "Author",
+          "group": "Details"
+        },
+        {
+          "key": "hero",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["image"],
+          "label": "Lead image"
+        },
+        {
+          "key": "tags",
+          "kind": "refs",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {
+            "maxItems": 5
+          },
+          "builtIn": false,
+          "targets": ["tag"],
+          "filterable": true,
+          "label": "Tags",
+          "group": "Details"
+        },
+        {
+          "key": "sections",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["hero", "quote"],
+          "interface": "ISection",
+          "label": "Sections",
+          "description": "Banners and quotes after the text."
+        },
+        {
+          "key": "factBox",
+          "kind": "component",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "components": ["factBox"],
+          "label": "Fact box",
+          "description": "Key facts, shown beside the text."
+        },
+        {
+          "key": "seo",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "title": null,
+            "description": null,
+            "noIndex": false
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "SeoMeta",
+          "label": "Search engines",
+          "group": "SEO"
+        }
+      ]
+    },
+    {
+      "key": "author",
+      "name": "Author",
+      "kind": "entry",
+      "localized": false,
+      "titleField": "name",
+      "route": null,
+      "label": "Author",
+      "fields": [
+        {
+          "key": "name",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Name"
+        },
+        {
+          "key": "bio",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 500
+          },
+          "builtIn": false
+        },
+        {
+          "key": "email",
+          "kind": "text",
+          "format": "email",
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 200
+          },
+          "builtIn": false,
+          "personalData": true,
+          "label": "Email",
+          "description": "Not shown on the site."
+        }
+      ]
+    },
+    {
+      "key": "factBox",
+      "name": "FactBox",
+      "kind": "component",
+      "localized": false,
+      "titleField": "title",
+      "route": null,
+      "standalone": false,
+      "label": "Fact box",
+      "fields": [
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 80
+          },
+          "builtIn": false,
+          "label": "Title"
+        },
+        {
+          "key": "facts",
+          "kind": "objects",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {
+            "maxItems": 10
+          },
+          "builtIn": false,
+          "object": "Fact",
+          "label": "Facts"
+        },
+        {
+          "key": "source",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "name": null,
+            "link": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "FactSource",
+          "label": "Source"
+        },
+        {
+          "key": "note",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "allow": {
+            "nodes": ["paragraph"],
+            "marks": ["bold", "italic", "link"]
+          },
+          "label": "Note",
+          "description": "A line under the facts."
+        }
+      ]
+    },
+    {
+      "key": "hero",
+      "name": "Hero",
+      "kind": "component",
+      "localized": false,
+      "titleField": "headline",
+      "route": null,
+      "standalone": true,
+      "label": "Banner",
+      "fields": [
+        {
+          "key": "headline",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Headline"
+        },
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Text",
+          "multiLine": true
+        },
+        {
+          "key": "callToAction",
+          "kind": "link",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Call to action"
+        }
+      ]
+    },
+    {
+      "key": "image",
+      "name": "Image",
+      "kind": "asset",
+      "localized": true,
+      "titleField": "alt",
+      "route": null,
+      "assetKind": "image",
+      "fields": [
+        {
+          "key": "blob",
+          "kind": "blob",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "alt",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Alt text"
+        },
+        {
+          "key": "caption",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "landingPage",
+      "name": "LandingPage",
+      "kind": "page",
+      "localized": true,
+      "titleField": "heading",
+      "route": {
+        "tokens": ["parent", "slug"],
+        "tree": true
+      },
+      "label": "Landing page",
+      "description": "A page in the site's tree, such as the front page.",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false,
+          "label": "Heading"
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false
+        },
+        {
+          "key": "body",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false,
+          "label": "Text"
+        }
+      ]
+    },
+    {
+      "key": "menu",
+      "name": "Menu",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "key",
+      "route": null,
+      "singleton": true,
+      "singletonKey": "key",
+      "fields": [
+        {
+          "key": "key",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "builtIn": false
+        },
+        {
+          "key": "items",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["menuItem"]
+        }
+      ]
+    },
+    {
+      "key": "menuItem",
+      "name": "MenuItem",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "label",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "link",
+          "kind": "link",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "items",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["menuItem"]
+        }
+      ]
+    },
+    {
+      "key": "newsPage",
+      "name": "NewsPage",
+      "kind": "page",
+      "localized": true,
+      "titleField": "heading",
+      "route": {
+        "tokens": ["parent", "slug"],
+        "tree": true
+      },
+      "childTypes": ["landingPage"],
+      "label": "News page",
+      "description": "Where articles are listed, by year.",
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false,
+          "label": "Heading"
+        },
+        {
+          "key": "intro",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false,
+          "label": "Introduction",
+          "multiLine": true
+        }
+      ]
+    },
+    {
+      "key": "quote",
+      "name": "Quote",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "label": "Quote",
+      "fields": [
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Quotation",
+          "multiLine": true
+        },
+        {
+          "key": "attribution",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Attribution",
+          "description": "Who said it."
+        }
+      ]
+    },
+    {
+      "key": "redirect",
+      "name": "Redirect",
+      "kind": "entry",
+      "localized": false,
+      "titleField": "from",
+      "route": null,
+      "redirects": true,
+      "fields": [
+        {
+          "key": "from",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 2048
+          },
+          "builtIn": false
+        },
+        {
+          "key": "to",
+          "kind": "link",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "status",
+          "kind": "number",
+          "format": "int32",
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "min": 301,
+            "max": 308
+          },
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "siteSettings",
+      "name": "SiteSettings",
+      "kind": "entry",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "singleton": true,
+      "label": "Site settings",
+      "fields": [
+        {
+          "key": "newsPage",
+          "kind": "ref",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["newsPage"],
+          "label": "News page",
+          "description": "Articles are listed under this page."
+        },
+        {
+          "key": "menu",
+          "kind": "objects",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {
+            "maxItems": 8
+          },
+          "builtIn": false,
+          "object": "MenuLink",
+          "label": "Menu"
+        }
+      ]
+    },
+    {
+      "key": "tag",
+      "name": "Tag",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "label",
+      "route": null,
+      "label": "Tag",
+      "fields": [
+        {
+          "key": "label",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Label"
+        }
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "name": "Fact",
+      "fields": [
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 200
+          },
+          "builtIn": false,
+          "label": "Fact"
+        }
+      ]
+    },
+    {
+      "name": "FactSource",
+      "fields": [
+        {
+          "key": "name",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false,
+          "label": "Name"
+        },
+        {
+          "key": "link",
+          "kind": "link",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Link"
+        }
+      ]
+    },
+    {
+      "name": "MenuLink",
+      "fields": [
+        {
+          "key": "label",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 40
+          },
+          "builtIn": false,
+          "label": "Label"
+        },
+        {
+          "key": "target",
+          "kind": "link",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Link to"
+        }
+      ]
+    },
+    {
+      "name": "SeoMeta",
+      "fields": [
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 60
+          },
+          "builtIn": false,
+          "label": "Title",
+          "description": "Instead of the heading, in search results."
+        },
+        {
+          "key": "description",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 160
+          },
+          "builtIn": false,
+          "label": "Description",
+          "multiLine": true
+        },
+        {
+          "key": "noIndex",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": false,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Hide from search engines"
+        }
+      ]
+    }
+  ],
+  "enums": [
+    {
+      "name": "ArticleKind",
+      "values": ["story", "guide", "opinion"],
+      "labels": {
+        "story": "Story",
+        "guide": "Guide",
+        "opinion": "Opinion"
+      }
+    }
+  ],
+  "presets": [
+    {
+      "name": "card",
+      "width": 640,
+      "height": 360,
+      "fit": "cover",
+      "formats": ["webp", "jpeg"]
+    },
+    {
+      "name": "thumb",
+      "width": 160,
+      "height": 160,
+      "fit": "cover",
+      "formats": ["webp"]
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "ISection",
+      "kind": "component",
+      "types": ["hero", "quote"],
+      "fields": ["text"]
+    }
+  ],
+  "labels": {
+    "nb": {
+      "ArticleKind.guide": "Veiledning",
+      "ArticleKind.opinion": "Mening",
+      "ArticleKind.story": "Sak",
+      "Fact.text": "Faktum",
+      "FactSource.link": "Lenke",
+      "FactSource.name": "Navn",
+      "MenuLink.label": "Tekst",
+      "MenuLink.target": "Lenker til",
+      "SeoMeta.description": "Beskrivelse",
+      "SeoMeta.noIndex": "Skjul for s\u00f8kemotorer",
+      "SeoMeta.title": "Tittel",
+      "SeoMeta.title:description": "I stedet for overskriften, i s\u00f8keresultater.",
+      "article": "Artikkel",
+      "article.author": "Forfatter",
+      "article.body": "Tekst",
+      "article.factBox": "Faktaboks",
+      "article.factBox:description": "N\u00f8kkelfakta, vist ved siden av teksten.",
+      "article.heading": "Overskrift",
+      "article.heading:description": "Vises \u00f8verst i artikkelen og i lister.",
+      "article.hero": "Toppbilde",
+      "article.kind": "Type",
+      "article.publishedOn": "Publisert",
+      "article.sections": "Seksjoner",
+      "article.sections:description": "Bannere og sitater etter teksten.",
+      "article.seo": "S\u00f8kemotorer",
+      "article.slug": "Adresse",
+      "article.summary": "Sammendrag",
+      "article.summary:description": "En setning eller to til lister og lenkeforh\u00e5ndsvisninger.",
+      "article.tags": "Emneord",
+      "article:description": "En nyhetssak, listet under nyhetssiden etter \u00e5r.",
+      "author": "Forfatter",
+      "author.bio": "Om forfatteren",
+      "author.email": "E-post",
+      "author.email:description": "Vises ikke p\u00e5 nettstedet.",
+      "author.name": "Navn",
+      "factBox": "Faktaboks",
+      "factBox.facts": "Fakta",
+      "factBox.note": "Merknad",
+      "factBox.note:description": "En linje under faktaene.",
+      "factBox.source": "Kilde",
+      "factBox.title": "Tittel",
+      "group:Details": "Detaljer",
+      "group:SEO": "S\u00f8k",
+      "hero": "Banner",
+      "hero.callToAction": "Handlingsknapp",
+      "hero.headline": "Overskrift",
+      "hero.text": "Tekst",
+      "image": "Bilde",
+      "image.alt": "Alternativ tekst",
+      "image.blob": "Fil",
+      "image.caption": "Bildetekst",
+      "landingPage": "Landingsside",
+      "landingPage.body": "Tekst",
+      "landingPage.heading": "Overskrift",
+      "landingPage.slug": "Adresse",
+      "landingPage.summary": "Sammendrag",
+      "landingPage:description": "En side i nettstedets tre, for eksempel forsiden.",
+      "menu": "Meny",
+      "menu.items": "Lenker",
+      "menu.key": "N\u00f8kkel",
+      "menuItem": "Menypunkt",
+      "menuItem.items": "Undermeny",
+      "menuItem.label": "Tekst",
+      "menuItem.link": "Lenker til",
+      "newsPage": "Nyhetsside",
+      "newsPage.heading": "Overskrift",
+      "newsPage.intro": "Innledning",
+      "newsPage.slug": "Adresse",
+      "newsPage:description": "Der artiklene listes, etter \u00e5r.",
+      "quote": "Sitat",
+      "quote.attribution": "Kilde",
+      "quote.attribution:description": "Hvem som sa det.",
+      "quote.text": "Sitat",
+      "redirect": "Omdirigering",
+      "redirect.from": "Fra adresse",
+      "redirect.status": "Statuskode",
+      "redirect.to": "Til",
+      "siteSettings": "Innstillinger for nettstedet",
+      "siteSettings.menu": "Meny",
+      "siteSettings.newsPage": "Nyhetsside",
+      "siteSettings.newsPage:description": "Artiklene listes under denne siden.",
+      "tag": "Emneord",
+      "tag.label": "Navn"
+    }
+  }
+}

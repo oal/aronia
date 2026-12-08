@@ -1,0 +1,178 @@
+/* Layout for the stories themselves (never in the admin's bundle): stacks, a form's column, the icon gallery. */
+body {
+  font-family: var(--font);
+  color: var(--text);
+}
+.story-stack {
+  display: grid;
+  gap: var(--space-4);
+}
+.story-stack > .notice {
+  margin: 0;
+}
+.story-form {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 520px;
+}
+.story-pad {
+  padding: var(--space-6);
+}
+.story-labels {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+.story-labels dt {
+  font-weight: var(--weight-semibold);
+}
+.story-labels dd {
+  margin: 0;
+  color: var(--text-2);
+}
+.story-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.story-icons li {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.story-icons code {
+  border: 0;
+  background: none;
+  color: var(--text-2);
+}
+.story-sizes {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-6);
+  color: var(--agent-ink);
+  font-weight: var(--weight-semibold);
+}
+.story-sizes span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.story-sizes .icon {
+  color: var(--agent);
+}
+.story-large {
+  font-size: var(--text-2xl);
+}
+.story-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
+  background: var(--rail);
+  color: var(--rail-ink);
+  font-size: var(--text-xl);
+  font-weight: 800;
+}
+/* A piece of the sidebar on its own (the site switcher, the person's menu): on the sidebar's teal, at its width. */
+.story-rail {
+  display: grid;
+  width: var(--nav-width);
+  padding: var(--space-4) 14px;
+  border-radius: var(--radius-lg);
+  background: var(--rail);
+  color: var(--rail-ink);
+}
+.story-rail :focus-visible,
+.story-rail [data-focus-visible] {
+  outline-color: var(--rail-focus);
+}
+/* A piece of the top line on its own (the working-in switch). */
+.story-topline {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+.story-topline[data-layer="changeset"] {
+  background: color-mix(in srgb, var(--cs-soft) 70%, var(--bg));
+  box-shadow: inset 0 3px 0 var(--cs);
+}
+.story-rail-tall {
+  min-height: 320px;
+  display: flex;
+  align-items: flex-end;
+}
+.story-index {
+  max-width: 260px;
+}
+/* The entry editor's pieces on their own: the inspector's column (a container, as in the editor), a wide form. */
+.story-inspector {
+  width: 460px;
+  max-width: 100%;
+  container-type: inline-size;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.story-wide {
+  max-width: 760px;
+  container-type: inline-size;
+}
+.story-wide .story-form,
+.story-inspector .story-form {
+  max-width: none;
+}
+.story-editor-header {
+  min-height: 0;
+}
+.story-dialog {
+  max-width: 640px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  padding: var(--space-6);
+}
+/* The preview pane on its own, at a canvas's size. */
+.story-canvas {
+  height: 620px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+/* M16-D: a panel at the width it has beside a changeset's changes; the field diff at a page's width; a thumbnail at a
+   card's; a line of pieces. */
+.story-narrow {
+  max-width: 400px;
+}
+.story-diff {
+  max-width: 760px;
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.story-thumbs {
+  width: 240px;
+}
+.story-thumbs .asset-thumb {
+  aspect-ratio: 4 / 3;
+}
+.story-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}

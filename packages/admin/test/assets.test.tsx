@@ -1,0 +1,548 @@
+// M14-B, assets against the fake host: the media library (entries.find over the asset types in the tab's layer, its
+// filters and search in the address, grid and list, cursor paging), uploads by button and by drag (each file's progress,
+// the core's refusal on the file it refused), the focal point picker by keyboard (written through the form's patch),
+// where used (entries.whereUsed in the form's layer, paged), and the asset picker's thumbnails and upload. The admin
+// holds no rules: these check what it sends and how it shows what the host answers.
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+const BASE = "/api/authoring/v1";
+const CS = "0195f3b0-0000-7000-8000-00000000c502";
+const IMG = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e10";
+const ARTICLE = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e11";
+const [A1, A2, A3, A4, A9] = ["a1", "a2", "a3", "a4", "a9"].map((n) => `0195f3b0-0000-7000-8000-0000000000${n}`) as [string, string, string, string, string];
+const made = (n: number) => `0195f3b0-0000-7000-8000-00000000f${String(n).padStart(3, "0")}`;
+const url = (call: Call) => new URL(call.path, "https://cms.example.com");
+const pathOf = (call: Call) => url(call).pathname;
+
+const manifest: Json = {
+  types: [
+    {
+      key: "article",
+      kind: "entry",
+      name: "Article",
+      label: "Article",
+      titleField: "heading",
+      fields: [
+        { key: "heading", kind: "text", label: "Heading", required: true },
+        { key: "hero", kind: "asset", label: "Hero image", targets: ["image"], nullable: true },
+        { key: "gallery", kind: "refs", label: "Gallery", targets: ["image"], default: [] },
+      ],
+    },
+    {
+      key: "image",
+      kind: "asset",
+      name: "Image",
+      label: "Image",
+      assetKind: "image",
+      titleField: "alt",
+      fields: [
+        { key: "alt", kind: "text", label: "Alt text", nullable: true },
+        // As the built-in Image's manifest has it: no label (the form names a file field itself).
+        { key: "blob", kind: "blob", required: true },
+      ],
+    },
+    {
+      key: "document",
+      kind: "asset",
+      name: "Document",
+      label: "Document",
+      assetKind: "file",
+      titleField: "title",
+      fields: [
+        { key: "title", kind: "text", label: "Title", nullable: true },
+        { key: "blob", kind: "blob", label: "File", required: true },
+      ],
+    },
+  ],
+  objects: [],
+  enums: [],
+  labels: { nb: { image: "Bilde", document: "Dokument", article: "Artikkel" } },
+};
+
+const operations = [
+  "access.mine",
+  "schema.get",
+  "sites.list",
+  "entries.find",
+  "entries.search",
+  "entries.get",
+  "entries.create",
+  "entries.update",
+  "entries.restore",
+  "entries.whereUsed",
+  "drafts.lease",
+  "drafts.checkpoint",
+  "uploads.create",
+  "uploads.file",
+];
+
+const file = (sha: string, name: string, mediaType: string, extra: { [key: string]: Json } = {}): Json => ({ sha256: sha, name, mediaType, size: 245_760, width: 1600, height: 1067, focalPoint: null, ...extra });
+
+const row = (id: string, title: string | null, type: string, asset: Json, extra: { [key: string]: Json } = {}): Json => ({
+  id,
+  type,
+  locale: null,
+  title,
+  status: "published",
+  site: null,
+  url: null,
+  locales: [],
+  parent: null,
+  updatedAt: "2026-11-29T09:00:00Z",
+  lastEdit: { by: { kind: "user", id: "kari@example.com", client: null, name: "Kari Nordmann" }, at: "2026-11-29T09:00:00Z" },
+  asset,
+  ...extra,
+});
+
+const libraryRows = (): Json[] => [
+  row(A1, "A lake at dawn", "image", file("aa".repeat(32), "lake.jpg", "image/jpeg", { focalPoint: { x: 0.3, y: 0.6 } })),
+  row(A2, null, "image", file("bb".repeat(32), "draft-photo.png", "image/png"), { status: "unpublished" }),
+  row(A3, "Annual report", "document", file("cc".repeat(32), "report.pdf", "application/pdf", { width: null, height: null })),
+];
+
+const created = (id: string, type: string, title: string | null): Json => ({
+  entry: { id, type, locale: null, sys: { site: null, version: null, revision: 1, status: "unpublished", title, url: null, createdAt: "2026-11-29T10:00:00Z", updatedAt: "2026-11-29T10:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null }, fields: {} },
+  target: { kind: "shared" },
+  draft: null,
+  changes: [],
+  sideEffects: [],
+  warnings: [],
+  links: { preview: null, admin: null, live: null },
+  undo: null,
+  unchanged: false,
+  dryRun: false,
+});
+
+const stored = (name: string, mediaType: string, sha: string): Json => ({ blob: { sha256: sha, size: 2048, mediaType, width: 800, height: 600, duration: null, name, createdAt: "2026-11-29T10:00:00Z" }, created: true });
+
+function host(extra: Handler = () => undefined) {
+  let count = 0;
+  return fakeHost(async (call) => {
+    const answer = await extra(call);
+    if (answer) return answer;
+    const path = pathOf(call);
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/entries` && call.method === "GET") return { status: 200, body: { items: libraryRows(), next: null } };
+    if (path === `${BASE}/entries` && call.method === "POST") {
+      const body = call.body as { type: string; fields: { blob: { name: string } } };
+      return { status: 201, body: created(made(++count), body.type, null) };
+    }
+    if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/file")) return { status: 200, body: "image" };
+    return undefined;
+  });
+}
+
+const finds = (h: ReturnType<typeof fakeHost>) => h.calls.filter((c) => pathOf(c) === `${BASE}/entries` && c.method === "GET");
+
+async function openLibrary(h: ReturnType<typeof fakeHost>, path = "/admin/assets", languages?: string[]) {
+  renderAt(path, h, languages ? { browserLanguages: languages } : {});
+  return await screen.findByTestId("asset-grid");
+}
+
+describe("the media library", () => {
+  it("is a section of its own, a grid of the asset types' entries in the tab's layer with thumbnails, status and facts", async () => {
+    const h = host();
+    const grid = await openLibrary(h);
+    const nav = screen.getByRole("navigation", { name: "Sections" });
+    expect(within(nav).getByRole("link", { name: "Assets" }).getAttribute("aria-current")).toBe("page");
+    const find = url(finds(h)[0]!).searchParams;
+    expect(find.getAll("type")).toEqual(["image", "document"]);
+    expect(find.get("sort")).toBe("-updatedAt");
+    expect(find.get("limit")).toBe("48");
+    const cards = within(grid).getAllByTestId("asset-card");
+    expect(cards.map((c) => c.querySelector(".asset-card-title")?.textContent)).toEqual(["A lake at dawn", "draft-photo.png", "Annual report"]);
+    // An unpublished asset says so; a file that isn't an image shows its kind and extension.
+    expect(within(cards[1]!).getByText("Draft")).toBeTruthy();
+    expect(within(cards[2]!).getByText("PDF")).toBeTruthy();
+    expect(within(cards[0]!).getByText(/1,600 × 1,067/)).toBeTruthy();
+    expect(cards[0]!.getAttribute("href")).toBe(`/admin/entries/${A1}`);
+    // Thumbnails come through the Authoring API (drafts' files too), cropped at the focal point.
+    await waitFor(() => expect(h.calls.filter((c) => pathOf(c).endsWith("/file")).map((c) => url(c).searchParams.get("w"))).toEqual(["384", "384"]));
+    await waitFor(() => expect(cards[0]!.querySelector("img")).toBeTruthy());
+    const thumb = cards[0]!.querySelector<HTMLElement>(".asset-thumb")!;
+    expect(thumb.style.getPropertyValue("--fx")).toBe("30%");
+    expect(thumb.style.getPropertyValue("--fy")).toBe("60%");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("filters and searches through the address, and lists in a table", async () => {
+    const h = host();
+    await openLibrary(h, "/admin/assets?media=image&status=draft&mine=1");
+    const find = url(finds(h)[0]!).searchParams;
+    expect(find.get("mediaType")).toBe("image/*");
+    expect(find.get("status")).toBe("draft");
+    expect(find.get("editedBy")).toBe("me");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search assets" }), { target: { value: " lake " } });
+    await waitFor(() => expect(finds(h).some((c) => url(c).searchParams.get("q") === "lake")).toBe(true), { timeout: 2000 });
+    fireEvent.click(screen.getByRole("radio", { name: "List" }));
+    const table = await screen.findByTestId("asset-table");
+    expect(within(table).getByRole("columnheader", { name: "Dimensions" })).toBeTruthy();
+    expect(within(table).getByText("report.pdf")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("asks for deleted assets with the deleted filter and offers Restore", async () => {
+    const h = host((call) =>
+      pathOf(call) === `${BASE}/entries` && url(call).searchParams.get("deleted") === "true"
+        ? { status: 200, body: { items: [row(A9, "Old banner", "image", file("dd".repeat(32), "banner.jpg", "image/jpeg"), { deleted: true, status: "unpublished" })], next: null } }
+        : undefined,
+    );
+    await openLibrary(h, "/admin/assets?deleted=1");
+    const card = await screen.findByText("Old banner");
+    const cell = card.closest<HTMLElement>("[data-testid=asset-card]")!;
+    expect(cell.tagName).toBe("DIV");
+    expect(within(cell).getByRole("button", { name: "Restore" })).toBeTruthy();
+  });
+
+  it("pages with the cursor", async () => {
+    const h = host((call) => {
+      if (pathOf(call) !== `${BASE}/entries`) return undefined;
+      const cursor = url(call).searchParams.get("cursor");
+      if (cursor === "next-1") return { status: 200, body: { items: [row(A4, "A fourth", "image", file("ee".repeat(32), "four.jpg", "image/jpeg"))], next: null } };
+      return { status: 200, body: { items: libraryRows(), next: "next-1" } };
+    });
+    const grid = await openLibrary(h);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(within(grid).getAllByTestId("asset-card")).toHaveLength(4));
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("works in the changeset the tab works in", async () => {
+    sessionStorage.setItem("aronia:working-in", CS);
+    const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
+    await openLibrary(h);
+    expect(url(finds(h)[0]!).searchParams.get("changeset")).toBe(CS);
+    expect(screen.getByText(/as the changeset you work in has them/)).toBeTruthy();
+  });
+
+  it("speaks Norwegian", async () => {
+    const h = host();
+    await openLibrary(h, "/admin/assets", ["nb-NO"]);
+    expect(screen.getByRole("heading", { level: 1, name: "Filer" })).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: "Seksjoner" })).getByRole("link", { name: "Filer" })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("uploads", () => {
+  /** A host whose uploads of `refuse` are refused as too large, and the rest stored. */
+  function uploadHost(refuse: string, hold?: Promise<void>) {
+    return host(async (call) => {
+      if (pathOf(call) !== `${BASE}/uploads` || call.method !== "POST") return undefined;
+      if (hold) await hold;
+      if (call.file === refuse) return problem(413, "payload_too_large", "uploadTooLarge", "The file is larger than the host takes (25 MB).", "Make it smaller and upload it again.");
+      return { status: 201, body: stored(call.file!, call.file!.endsWith(".pdf") ? "application/pdf" : "image/jpeg", "ff".repeat(32)) };
+    });
+  }
+
+  it("uploads several files from the button, each into an asset of the type that fits, and shows a refusal on its file", async () => {
+    let release = () => {};
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    const h = uploadHost("huge.jpg", hold);
+    await openLibrary(h);
+    const files = [new File(["x"], "beach.jpg", { type: "image/jpeg" }), new File(["y"], "huge.jpg", { type: "image/jpeg" }), new File(["z"], "terms.pdf", { type: "application/pdf" })];
+    fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files } });
+    const list = await screen.findByTestId("upload-list");
+    // While they upload, each shows its progress.
+    expect(within(list).getAllByRole("progressbar")).toHaveLength(3);
+    expect(screen.getByTestId("upload-announcer").textContent).toBe("Uploading 3 files.");
+    expect(await axeViolations()).toEqual([]);
+    await act(async () => release());
+    await waitFor(() => expect(within(list).getByText("2 of 3 files uploaded, 1 refused")).toBeTruthy());
+    const items = within(list).getAllByTestId("upload-item");
+    const refused = items.find((i) => i.dataset["state"] === "refused")!;
+    expect(refused.textContent).toContain("huge.jpg");
+    expect(refused.textContent).toContain("The file is larger than the host takes (25 MB).");
+    expect(refused.textContent).toContain("Make it smaller and upload it again.");
+    const creates = h.calls.filter((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST").map((c) => c.body as { type: string; target: string; fields: Json });
+    expect(creates.map((c) => c.type).sort()).toEqual(["document", "image"]);
+    expect(creates.find((c) => c.type === "image")).toEqual({ type: "image", locale: null, target: "shared", fields: { blob: { sha256: "ff".repeat(32), name: "beach.jpg" } } });
+    expect(within(list).getAllByRole("link", { name: "Open" })).toHaveLength(2);
+    // The library reads again with the new assets.
+    await waitFor(() => expect(finds(h).length).toBeGreaterThan(1));
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("uploads files dropped on the page", async () => {
+    const h = uploadHost("none");
+    await openLibrary(h);
+    const library = screen.getByTestId("asset-library");
+    const dropped = [new File(["x"], "dropped.jpg", { type: "image/jpeg" })];
+    const dataTransfer = { types: ["Files"], files: dropped, dropEffect: "none" };
+    fireEvent.dragEnter(library, { dataTransfer });
+    expect(await screen.findByText("Drop the files to upload them")).toBeTruthy();
+    fireEvent.drop(library, { dataTransfer });
+    expect(screen.queryByText("Drop the files to upload them")).toBeNull();
+    await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/uploads`)?.file).toBe("dropped.jpg"));
+    await waitFor(() => expect(screen.getByTestId("upload-announcer").textContent).toBe("dropped.jpg is uploaded."));
+  });
+
+  it("cancels a file, or all of them, and makes no asset for a cancelled file even when its upload answers after", async () => {
+    let release = () => {};
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    const h = uploadHost("none", hold);
+    await openLibrary(h);
+    const names = ["one.jpg", "two.jpg", "three.jpg", "four.jpg"];
+    fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: names.map((n) => new File(["x"], n, { type: "image/jpeg" })) } });
+    const list = await screen.findByTestId("upload-list");
+    // Three upload at once; the fourth waits. Each has its Cancel.
+    await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/uploads`)).toHaveLength(3));
+    expect(within(list).getAllByTestId("upload-cancel")).toHaveLength(4);
+    fireEvent.click(within(list).getByRole("button", { name: "Cancel uploading one.jpg" }));
+    const stateOf = (name: string) => within(list).getAllByTestId("upload-item").find((i) => i.textContent?.includes(name))!.dataset["state"];
+    expect(stateOf("one.jpg")).toBe("cancelled");
+    expect(screen.getByTestId("upload-announcer").textContent).toBe("1 upload cancelled.");
+    fireEvent.click(within(list).getByTestId("upload-cancel-all"));
+    expect(names.map(stateOf)).toEqual(["cancelled", "cancelled", "cancelled", "cancelled"]);
+    expect(within(list).queryByTestId("upload-cancel-all")).toBeNull();
+    expect(within(list).getAllByText("Cancelled")).toHaveLength(4);
+    expect(await axeViolations()).toEqual([]);
+    // The host answers the uploads it had (the fake doesn't stop on an abort): still no asset, and the fourth never went.
+    await act(async () => release());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")).toEqual([]);
+    expect(h.calls.filter((c) => pathOf(c) === `${BASE}/uploads`).map((c) => c.file)).not.toContain("four.jpg");
+    fireEvent.click(within(list).getByRole("button", { name: "Clear the list" }));
+    expect(screen.queryByTestId("upload-list")).toBeNull();
+  });
+
+  it("asks before leaving the library while files upload, and leaving cancels them", async () => {
+    let release = () => {};
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    const h = uploadHost("none", hold);
+    await openLibrary(h);
+    fireEvent.change(screen.getByTestId("asset-file-input"), { target: { files: [new File(["x"], "slow.jpg", { type: "image/jpeg" })] } });
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/uploads`)).toBe(true));
+    const nav = screen.getByRole("navigation", { name: "Sections" });
+    fireEvent.click(within(nav).getByRole("link", { name: "Content" }));
+    const dialog = await screen.findByTestId("upload-leave-dialog");
+    expect(within(dialog).getByText("Files are still uploading")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("upload-leave-stay"));
+    await waitFor(() => expect(screen.queryByTestId("upload-leave-dialog")).toBeNull());
+    expect(screen.getByTestId("asset-library")).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("link", { name: "Content" }));
+    fireEvent.click(within(await screen.findByTestId("upload-leave-dialog")).getByTestId("upload-leave-go"));
+    await waitFor(() => expect(screen.queryByTestId("asset-library")).toBeNull());
+    await act(async () => release());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")).toEqual([]);
+  });
+
+  it("ignores a drag that carries no files", async () => {
+    const h = uploadHost("none");
+    await openLibrary(h);
+    fireEvent.dragEnter(screen.getByTestId("asset-library"), { dataTransfer: { types: ["text/plain"], files: [] } });
+    expect(screen.queryByText("Drop the files to upload them")).toBeNull();
+  });
+});
+
+const kari = { kind: "user", id: "kari@example.com", client: null };
+
+function imageEntry(fields: { [key: string]: Json }, revision: number): Json {
+  return {
+    id: IMG,
+    type: "image",
+    locale: null,
+    sys: {
+      site: null,
+      version: 1,
+      revision,
+      status: "published",
+      title: typeof fields["alt"] === "string" ? fields["alt"] : null,
+      url: null,
+      locales: [],
+      createdAt: "2026-11-01T08:00:00Z",
+      updatedAt: "2026-11-29T09:00:00Z",
+      publishedAt: "2026-11-02T08:00:00Z",
+      firstPublishedAt: "2026-11-02T08:00:00Z",
+      parent: null,
+      leases: [],
+    },
+    fields,
+  };
+}
+
+const use = (from: string, title: string, path: string, extra: { [key: string]: Json } = {}): Json => ({
+  from: { id: from, type: "article", sys: { title, url: null } },
+  to: { id: IMG, type: "image", sys: { title: "A lake at dawn", url: null } },
+  locale: null,
+  path,
+  kind: "asset",
+  required: false,
+  published: true,
+  draft: false,
+  changeset: null,
+  summary: row(from, title, "article", null, { status: "changed", url: null }),
+  ...extra,
+});
+
+function editorHost(more: Handler = () => undefined) {
+  let fields: { [key: string]: Json } = { alt: "A lake at dawn", blob: { sha256: "aa".repeat(32), name: "lake.jpg", mediaType: "image/jpeg", size: 245_760, width: 1600, height: 1067, focalPoint: null } };
+  let revision = 2;
+  return host(async (call) => {
+    const answer = await more(call);
+    if (answer) return answer;
+    const path = pathOf(call);
+    if (path === `${BASE}/entries/${IMG}` && call.method === "GET") return { status: 200, body: imageEntry(fields, revision) };
+    if (path === `${BASE}/entries/${IMG}` && call.method === "PATCH") {
+      const body = call.body as { set?: { [key: string]: Json } };
+      fields = { ...fields, ...(body.set ?? {}) };
+      revision++;
+      return { status: 200, body: { entry: imageEntry(fields, revision), warnings: [] } };
+    }
+    if (path === `${BASE}/entries/${IMG}/leases`) return { status: 200, body: { entry: IMG, locale: null, changeset: null, held: true, lease: { locale: null, layer: null, actor: kari, name: "Ola", since: "2026-11-29T09:58:00Z", expiresAt: "2026-11-29T10:03:00Z" }, takenOver: false, renewAfter: 30 } };
+    if (path === `${BASE}/entries/${IMG}/leases/release`) return { status: 200, body: { released: true } };
+    if (path === `${BASE}/entries/${IMG}/events`) return { status: 200, body: { items: [], next: null } };
+    if (path === `${BASE}/entries/${IMG}/references`) {
+      const cursor = url(call).searchParams.get("cursor");
+      if (cursor === "w-2") return { status: 200, body: { items: [use("x3", "Autumn walks", "hero")], next: null } };
+      return { status: 200, body: { items: [use(ARTICLE, "Lakes of the north", "hero"), use(ARTICLE, "Lakes of the north", "gallery[k2]"), use("x2", "Spring hikes", "gallery[k1]")], next: "w-2" } };
+    }
+    return undefined;
+  });
+}
+
+describe("an asset's form", () => {
+  it("shows the image large and moves its focal point with the keyboard, written through the form's patch", async () => {
+    const h = editorHost();
+    renderAt(`/admin/entries/${IMG}`, h);
+    const marker = await screen.findByRole("slider", { name: "Focal point" });
+    expect(marker.getAttribute("aria-valuetext")).toBe("Not set, the centre");
+    expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the centre.");
+    expect(screen.getByTestId("blob-facts").textContent).toBe("image/jpeg · 1,600 × 1,067 · 240 KB");
+    // The file field is labelled File, never by its key.
+    expect(screen.getAllByText("File", { exact: true }).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Blob", { exact: true })).toBeNull();
+    // The large preview is a bigger rendering, through the Authoring API.
+    expect(h.calls.some((c) => pathOf(c).endsWith("/file") && url(c).searchParams.get("w") === "1080")).toBe(true);
+    act(() => marker.focus());
+    fireEvent.keyDown(marker, { key: "ArrowRight", shiftKey: true });
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 60% from the left, 50% from the top."));
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "ArrowUp" });
+    await waitFor(() => expect(screen.getByRole("slider", { name: "Focal point" }).getAttribute("aria-valuetext")).toBe("60% from the left, 49% from the top"));
+    fireEvent.blur(screen.getByRole("slider", { name: "Focal point" }));
+    await waitFor(() => expect(h.calls.some((c) => c.method === "PATCH")).toBe(true));
+    const patches = h.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { set?: { [key: string]: Json } });
+    expect(patches.at(-1)!.set!["blob"]).toEqual({ sha256: "aa".repeat(32), name: "lake.jpg", focalPoint: { x: 0.6, y: 0.49 } });
+    const frame = screen.getByTestId("focal-frame");
+    expect(frame.style.getPropertyValue("--fx")).toBe("60%");
+    // Home puts it back in the centre; Clear removes it.
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Focal point" }), { key: "Home" });
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Focal point: 50% from the left, 50% from the top."));
+    fireEvent.click(screen.getByRole("button", { name: "Clear the focal point" }));
+    await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("No focal point: crops keep the centre."));
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("lists where it is used in the form's layer, each entry once with its fields, and pages with Show more", async () => {
+    const h = editorHost();
+    renderAt(`/admin/entries/${IMG}`, h);
+    // Where used is on the inspector's Details tab.
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+    const panel = await screen.findByTestId("where-used");
+    await within(panel).findByText("Lakes of the north");
+    const call = h.calls.find((c) => pathOf(c) === `${BASE}/entries/${IMG}/references`)!;
+    expect(url(call).searchParams.get("limit")).toBe("20");
+    expect(url(call).searchParams.get("changeset")).toBeNull();
+    const items = within(panel).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]!.textContent).toContain("In Hero image and Gallery");
+    expect(within(items[0]!).getByRole("link", { name: "Lakes of the north" }).getAttribute("href")).toBe(`/admin/entries/${ARTICLE}`);
+    expect(within(items[0]!).getByText("Changed")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Show more" }));
+    await within(panel).findByText("Autumn walks");
+    expect(url(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${IMG}/references`).at(-1)!).searchParams.get("cursor")).toBe("w-2");
+    expect(within(panel).queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("asks for where it is used in the changeset the tab works in", async () => {
+    sessionStorage.setItem("aronia:working-in", CS);
+    const h = editorHost((call) => {
+      if (pathOf(call) === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } };
+      if (pathOf(call) === `${BASE}/entries/${IMG}/references`) return { status: 200, body: { items: [], next: null } };
+      return undefined;
+    });
+    renderAt(`/admin/entries/${IMG}?changeset=${CS}`, h);
+    const panel = await screen.findByTestId("where-used");
+    await within(panel).findByText("Nothing uses it in this changeset or on the site.");
+    expect(url(h.calls.find((c) => pathOf(c) === `${BASE}/entries/${IMG}/references`)!).searchParams.get("changeset")).toBe(CS);
+  });
+});
+
+function articleEntry(fields: { [key: string]: Json } = { heading: "Lakes", hero: null, gallery: [] }, revision = 1): Json {
+  return {
+    id: ARTICLE,
+    type: "article",
+    locale: null,
+    sys: { site: null, version: null, revision, status: "unpublished", title: "Lakes", url: null, locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+    fields,
+  };
+}
+
+function pickerHost(more: Handler = () => undefined) {
+  let fields: { [key: string]: Json } = { heading: "Lakes", hero: null, gallery: [] };
+  let revision = 1;
+  return host(async (call): Promise<Answer> => {
+    const answer = await more(call);
+    if (answer) return answer;
+    const path = pathOf(call);
+    if (path === `${BASE}/entries/${ARTICLE}` && call.method === "GET") return { status: 200, body: articleEntry(fields, revision) };
+    if (path === `${BASE}/entries/${ARTICLE}` && call.method === "PATCH") {
+      fields = { ...fields, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) };
+      return { status: 200, body: { entry: articleEntry(fields, ++revision), warnings: [] } };
+    }
+    if (path === `${BASE}/entries/${ARTICLE}/leases`) return { status: 200, body: { entry: ARTICLE, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+    if (path === `${BASE}/entries/${ARTICLE}/leases/release`) return { status: 200, body: { released: true } };
+    if (path === `${BASE}/entries/${ARTICLE}/events`) return { status: 200, body: { items: [], next: null } };
+    return undefined;
+  });
+}
+
+describe("the asset picker", () => {
+  it("shows the assets as thumbnails and picks one", async () => {
+    const h = pickerHost();
+    renderAt(`/admin/entries/${ARTICLE}`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
+    const picker = await screen.findByTestId("entry-picker");
+    const grid = await within(picker).findByTestId("picker-grid");
+    const find = url(finds(h).at(-1)!).searchParams;
+    expect(find.getAll("type")).toEqual(["image"]);
+    const tiles = within(grid).getAllByRole("button");
+    expect(tiles.map((b) => b.querySelector(".picker-tile-title")?.textContent)).toEqual(["A lake at dawn", "draft-photo.png", "Annual report"]);
+    expect(within(picker).getByTestId("picker-upload")).toBeTruthy();
+    expect(within(picker).queryByTestId("picker-create")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(tiles[0]!);
+    await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
+    await waitFor(() => expect(field.querySelector(".ref-title")?.textContent).toBe("A lake at dawn"));
+  });
+
+  it("uploads from within the picker into a new asset where the form writes, and picks it", async () => {
+    const h = pickerHost((call) => (pathOf(call) === `${BASE}/uploads` && call.method === "POST" ? { status: 201, body: stored(call.file!, "image/jpeg", "11".repeat(32)) } : undefined));
+    renderAt(`/admin/entries/${ARTICLE}`, h);
+    const field = (await screen.findByText("Hero image")).closest<HTMLElement>("[data-path]")!;
+    fireEvent.click(within(field).getByRole("button", { name: "Choose from the library…" }));
+    const picker = await screen.findByTestId("entry-picker");
+    await within(picker).findByTestId("picker-grid");
+    expect(within(picker).getByTestId("picker-file-input").getAttribute("accept")).toBe("image/*");
+    fireEvent.change(within(picker).getByTestId("picker-file-input"), { target: { files: [new File(["x"], "pier.jpg", { type: "image/jpeg" })] } });
+    await waitFor(() => expect(screen.queryByTestId("entry-picker")).toBeNull());
+    const create = h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")!;
+    expect(create.body).toEqual({ type: "image", locale: null, target: "shared", fields: { blob: { sha256: "11".repeat(32), name: "pier.jpg" } } });
+    await waitFor(() => expect(h.calls.some((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ARTICLE}`)).toBe(true));
+    const patch = h.calls.filter((c) => c.method === "PATCH").at(-1)!.body as { set: { [key: string]: Json } };
+    expect(patch.set["hero"]).toEqual({ id: made(1), type: "image" });
+  });
+});

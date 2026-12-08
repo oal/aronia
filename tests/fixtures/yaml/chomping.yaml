@@ -1,0 +1,8 @@
+body: |+
+  keep
+
+
+next: 1
+strip: |-
+  a
+

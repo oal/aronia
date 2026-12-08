@@ -1,0 +1,604 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The host's own text (docs/spec/13-admin.md#the-admins-own-text): its sign-in, consent, device, invitation, recovery and
+  step-up pages, the problems they show and its emails, in English (the default). HostText.nb.resx gives every key in
+  Norwegian Bokmål with the same placeholders (HostTextTests checks). {0}, {1}, … are composite-format placeholders.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Format.DateTime" xml:space="preserve">
+    <value>yyyy-MM-dd HH:mm 'UTC'</value>
+  </data>
+  <data name="List.Or" xml:space="preserve">
+    <value>{0} or {1}</value>
+  </data>
+  <data name="Page.Refused" xml:space="preserve">
+    <value>Refused</value>
+  </data>
+  <data name="Page.BadRequest" xml:space="preserve">
+    <value>Bad request</value>
+  </data>
+  <data name="Page.BadParameters" xml:space="preserve">
+    <value>A parameter holds a NUL character, or the form can't be read.</value>
+  </data>
+  <data name="Page.MisdirectedTitle" xml:space="preserve">
+    <value>Wrong address</value>
+  </data>
+  <data name="Page.Misdirected" xml:space="preserve">
+    <value>Without Aronia:Identity:Issuer the sign-in and OAuth endpoints answer only on a loopback address (localhost, 127.0.0.1, [::1]). Set the issuer to the host's public URL.</value>
+  </data>
+  <data name="Field.Email" xml:space="preserve">
+    <value>Email</value>
+  </data>
+  <data name="Field.Password" xml:space="preserve">
+    <value>Password</value>
+  </data>
+  <data name="Form.FromPage" xml:space="preserve">
+    <value>The form must be sent from this page.</value>
+  </data>
+  <data name="Form.StaleReopen" xml:space="preserve">
+    <value>The form is stale or wasn't sent from this page. Open the page again.</value>
+  </data>
+  <data name="Local.Note" xml:space="preserve">
+    <value>development, on this machine</value>
+  </data>
+  <data name="Passkey.Unsupported" xml:space="preserve">
+    <value>This browser can’t use passkeys here: use a current browser.</value>
+  </data>
+  <data name="Passkey.Waiting" xml:space="preserve">
+    <value>Waiting for your passkey…</value>
+  </data>
+  <data name="Passkey.ServerRefused" xml:space="preserve">
+    <value>The server refused.</value>
+  </data>
+  <data name="Passkey.Refused" xml:space="preserve">
+    <value>The passkey was refused.</value>
+  </data>
+  <data name="Passkey.Cancelled" xml:space="preserve">
+    <value>Cancelled, or no passkey was chosen.</value>
+  </data>
+  <data name="Passkey.NotUsed" xml:space="preserve">
+    <value>Passkeys aren't used here.</value>
+  </data>
+  <data name="SignIn.SessionTitle" xml:space="preserve">
+    <value>Sign in to {0}</value>
+  </data>
+  <data name="SignIn.SessionLede" xml:space="preserve">
+    <value>Sign in to review and approve changes here.</value>
+  </data>
+  <data name="SignIn.ConnectTitle" xml:space="preserve">
+    <value>Sign in to connect {0}</value>
+  </data>
+  <data name="SignIn.ConnectLede" xml:space="preserve">
+    <value>{0} from {1} asks to connect to this Aronia. Sign in first; you choose what it may do next.</value>
+  </data>
+  <data name="SignIn.Local" xml:space="preserve">
+    <value>Continue as the local developer</value>
+  </data>
+  <data name="SignIn.Passkey" xml:space="preserve">
+    <value>Sign in with a passkey</value>
+  </data>
+  <data name="SignIn.OrPassword" xml:space="preserve">
+    <value>Or with your password:</value>
+  </data>
+  <data name="SignIn.Submit" xml:space="preserve">
+    <value>Sign in</value>
+  </data>
+  <data name="SignIn.OrProvider" xml:space="preserve">
+    <value>Or through your organisation:</value>
+  </data>
+  <data name="SignIn.Provider" xml:space="preserve">
+    <value>Sign in with {0}</value>
+  </data>
+  <data name="SignIn.Lost" xml:space="preserve">
+    <value>Lost your passkey? {0}.</value>
+  </data>
+  <data name="SignIn.LostLink" xml:space="preserve">
+    <value>Set up a new one by email</value>
+  </data>
+  <data name="SignIn.NothingTitle" xml:space="preserve">
+    <value>Nothing to sign in to</value>
+  </data>
+  <data name="SignIn.NoRequest" xml:space="preserve">
+    <value>This page needs a sign-in request. Start again from the app.</value>
+  </data>
+  <data name="SignIn.CantGoOnTitle" xml:space="preserve">
+    <value>This sign-in can't go on</value>
+  </data>
+  <data name="SignIn.UnknownProviderTitle" xml:space="preserve">
+    <value>Unknown identity provider</value>
+  </data>
+  <data name="SignIn.UnknownProvider" xml:space="preserve">
+    <value>This Aronia has no such identity provider. Start again from the app.</value>
+  </data>
+  <data name="SignIn.FormFromPage" xml:space="preserve">
+    <value>The sign-in form must be sent from this page.</value>
+  </data>
+  <data name="SignIn.FormStale" xml:space="preserve">
+    <value>The sign-in form is stale or wasn't sent from this page.</value>
+  </data>
+  <data name="SignIn.LocalOnly" xml:space="preserve">
+    <value>The local developer identity signs in only in development, over loopback, on a host without an identity provider.</value>
+  </data>
+  <data name="SignIn.FromPage" xml:space="preserve">
+    <value>This must be sent from the sign-in page.</value>
+  </data>
+  <data name="SignIn.SendJson" xml:space="preserve">
+    <value>Send the request and its CSRF value as JSON.</value>
+  </data>
+  <data name="SignIn.PageStale" xml:space="preserve">
+    <value>The sign-in page is stale. Start again from the app.</value>
+  </data>
+  <data name="SignIn.NotConfiguredTitle" xml:space="preserve">
+    <value>Sign-in isn't configured</value>
+  </data>
+  <data name="SignIn.NotConfigured" xml:space="preserve">
+    <value>This Aronia has no identity provider (Aronia:Identity:Oidc or Aronia:Identity:Providers) and no built-in users, so nobody can sign in to connect apps.</value>
+  </data>
+  <data name="SignIn.FailedTitle" xml:space="preserve">
+    <value>Sign-in failed</value>
+  </data>
+  <data name="SignIn.NoProvider" xml:space="preserve">
+    <value>No identity provider answers here. Start again from the app.</value>
+  </data>
+  <data name="SignIn.ProviderAnswer" xml:space="preserve">
+    <value>The identity provider's answer couldn't be handled. Start again from the app.</value>
+  </data>
+  <data name="SignIn.ProviderNoSubject" xml:space="preserve">
+    <value>The identity provider didn't say who signed in. Start again from the app.</value>
+  </data>
+  <data name="SignIn.UsualWayTitle" xml:space="preserve">
+    <value>Sign in the usual way</value>
+  </data>
+  <data name="SignIn.RefusedTitle" xml:space="preserve">
+    <value>Sign-in refused</value>
+  </data>
+  <data name="SignIn.RemoteFailure" xml:space="preserve">
+    <value>The identity provider's sign-in didn't complete ({0}). Start again from the app.</value>
+  </data>
+  <data name="SignIn.UnknownError" xml:space="preserve">
+    <value>unknown error</value>
+  </data>
+  <data name="App.CantSignInTitle" xml:space="preserve">
+    <value>This app can't sign in</value>
+  </data>
+  <data name="Consent.Title" xml:space="preserve">
+    <value>Connect {0}?</value>
+  </data>
+  <data name="Consent.PageTitle" xml:space="preserve">
+    <value>Connect {0}</value>
+  </data>
+  <data name="Consent.FromTerminal" xml:space="preserve">
+    <value>{0} from {1} wants to act as {2} in this Aronia from your terminal.</value>
+  </data>
+  <data name="Consent.FromAgent" xml:space="preserve">
+    <value>{0} from {1} wants to act as {2} in this Aronia, as an agent.</value>
+  </data>
+  <data name="Consent.RegisteredTerminal" xml:space="preserve">
+    <value>{0} (an app that registered itself with this Aronia; its name isn't verified, and it returns to {1}) wants to act as {2} in this Aronia from your terminal.</value>
+  </data>
+  <data name="Consent.RegisteredAgent" xml:space="preserve">
+    <value>{0} (an app that registered itself with this Aronia; its name isn't verified, and it returns to {1}) wants to act as {2} in this Aronia, as an agent.</value>
+  </data>
+  <data name="Consent.DeviceCode" xml:space="preserve">
+    <value>Check that your terminal shows this code: {0}. If it doesn't, or you didn't just run {1} yourself, deny.</value>
+  </data>
+  <data name="Consent.After" xml:space="preserve">
+    <value>After you approve, you are sent to {0}.</value>
+  </data>
+  <data name="Consent.Loopback" xml:space="preserve">
+    <value>That is an app on this computer. Approve only if you just started connecting it yourself: any app can claim to be {0} on a local address.</value>
+  </data>
+  <data name="Consent.NoRole" xml:space="preserve">
+    <value>Your account ({0}) has no role here, so there is nothing to grant. Ask an administrator to give you one.</value>
+  </data>
+  <data name="Consent.MayDo" xml:space="preserve">
+    <value>It may:</value>
+  </data>
+  <data name="Consent.Changeset" xml:space="preserve">
+    <value>Its changes go into a changeset of its own that you review and publish. You can revoke the connection at any time.</value>
+  </data>
+  <data name="Consent.Approve" xml:space="preserve">
+    <value>Approve</value>
+  </data>
+  <data name="Consent.Deny" xml:space="preserve">
+    <value>Deny</value>
+  </data>
+  <data name="Consent.NothingTitle" xml:space="preserve">
+    <value>Nothing to approve</value>
+  </data>
+  <data name="Consent.CantApproveTitle" xml:space="preserve">
+    <value>This request can't be approved</value>
+  </data>
+  <data name="Consent.FormFromPage" xml:space="preserve">
+    <value>The consent form must be sent from this page.</value>
+  </data>
+  <data name="Consent.NoRequest" xml:space="preserve">
+    <value>The form names no request.</value>
+  </data>
+  <data name="Consent.FormStale" xml:space="preserve">
+    <value>The consent form is stale or wasn't sent from this page.</value>
+  </data>
+  <data name="Scope.content:read" xml:space="preserve">
+    <value>Read content, drafts and changesets</value>
+  </data>
+  <data name="Scope.content:write" xml:space="preserve">
+    <value>Write drafts (into its own changeset unless it names another)</value>
+  </data>
+  <data name="Scope.content:publish" xml:space="preserve">
+    <value>Publish changesets (each publish is confirmed)</value>
+  </data>
+  <data name="Scope.content:delete" xml:space="preserve">
+    <value>Delete and restore entries (each delete is confirmed)</value>
+  </data>
+  <data name="Scope.schema:apply" xml:space="preserve">
+    <value>Apply schema plans and run content migrations</value>
+  </data>
+  <data name="Scope.admin" xml:space="preserve">
+    <value>Administer this Aronia as far as your roles allow (users, roles, tokens, webhooks)</value>
+  </data>
+  <data name="Device.Title" xml:space="preserve">
+    <value>Sign in the Aronia CLI</value>
+  </data>
+  <data name="Device.Lede" xml:space="preserve">
+    <value>Enter the code your terminal shows ({0}). You sign in next, and confirm the code once more.</value>
+  </data>
+  <data name="Device.Code" xml:space="preserve">
+    <value>Code</value>
+  </data>
+  <data name="Device.Continue" xml:space="preserve">
+    <value>Continue</value>
+  </data>
+  <data name="Device.SignedInTitle" xml:space="preserve">
+    <value>Signed in</value>
+  </data>
+  <data name="Device.SignedIn" xml:space="preserve">
+    <value>The Aronia CLI that showed {0} is signed in as {1}. You can close this page and go back to the terminal.</value>
+  </data>
+  <data name="Device.DeclinedTitle" xml:space="preserve">
+    <value>Not signed in</value>
+  </data>
+  <data name="Device.Declined" xml:space="preserve">
+    <value>You declined: the terminal is told so. You can close this page.</value>
+  </data>
+  <data name="Link.BrokenTitle" xml:space="preserve">
+    <value>This link doesn't work</value>
+  </data>
+  <data name="Link.AskInvitation" xml:space="preserve">
+    <value>Ask for a new invitation.</value>
+  </data>
+  <data name="Link.AskLink" xml:space="preserve">
+    <value>Ask for a new link.</value>
+  </data>
+  <data name="Link.WrongPage" xml:space="preserve">
+    <value>This link belongs on another page. Open it from the email again.</value>
+  </data>
+  <data name="Link.RevokeOthers" xml:space="preserve">
+    <value>Also remove my other passkeys and password, and sign out everywhere else (my tokens and connected apps are revoked)</value>
+  </data>
+  <data name="Link.RecoveryTitle" xml:space="preserve">
+    <value>Set up a new passkey for {0}</value>
+  </data>
+  <data name="Link.WelcomeTitle" xml:space="preserve">
+    <value>Welcome to {0}</value>
+  </data>
+  <data name="Link.YouAre" xml:space="preserve">
+    <value>You are {0}.</value>
+  </data>
+  <data name="Link.Register" xml:space="preserve">
+    <value>Register a passkey: this device or your password manager keeps it, and you sign in with it from now on.</value>
+  </data>
+  <data name="Link.RegisterButton" xml:space="preserve">
+    <value>Register a passkey</value>
+  </data>
+  <data name="Link.OrPassword" xml:space="preserve">
+    <value>Or set a password (at least {0} characters):</value>
+  </data>
+  <data name="Link.SetPassword" xml:space="preserve">
+    <value>Set password</value>
+  </data>
+  <data name="Link.WorksOnce" xml:space="preserve">
+    <value>This link works once, until {0}.</value>
+  </data>
+  <data name="Flow.FromPage" xml:space="preserve">
+    <value>This must be sent from the page the link opened.</value>
+  </data>
+  <data name="Flow.NoLink" xml:space="preserve">
+    <value>This page names no link. Open it from the email again.</value>
+  </data>
+  <data name="Flow.Stale" xml:space="preserve">
+    <value>This page is stale. Open the link from the email again.</value>
+  </data>
+  <data name="Flow.CantGoOnTitle" xml:space="preserve">
+    <value>This can't go on</value>
+  </data>
+  <data name="Flow.SendForm" xml:space="preserve">
+    <value>Send the form from the page the link opened.</value>
+  </data>
+  <data name="Recover.Title" xml:space="preserve">
+    <value>Set up a new passkey</value>
+  </data>
+  <data name="Recover.UnavailableTitle" xml:space="preserve">
+    <value>Recovery isn't available</value>
+  </data>
+  <data name="Recover.Lede" xml:space="preserve">
+    <value>Lost your passkey, or setting up this installation's first one? Enter your email address: if it belongs to a user here, a link to register a new passkey goes to it.</value>
+  </data>
+  <data name="Recover.Send" xml:space="preserve">
+    <value>Send me a link</value>
+  </data>
+  <data name="Recover.Sent" xml:space="preserve">
+    <value>If {0} belongs to a user here, a link is on its way. It works once, for a short while.</value>
+  </data>
+  <data name="Recover.FormStale" xml:space="preserve">
+    <value>The form is stale or wasn't sent from this page. Open it again.</value>
+  </data>
+  <data name="Done.Title" xml:space="preserve">
+    <value>You're set up</value>
+  </data>
+  <data name="Done.SignedInAs" xml:space="preserve">
+    <value>You are signed in as {0}.</value>
+  </data>
+  <data name="Done.Connect" xml:space="preserve">
+    <value>Connect what you edit with:</value>
+  </data>
+  <data name="Done.Assistant" xml:space="preserve">
+    <value>an assistant (Claude, say): add the MCP server {0} and sign in with your passkey;</value>
+  </data>
+  <data name="Done.Cli" xml:space="preserve">
+    <value>the {0} CLI: {1}.</value>
+  </data>
+  <data name="Done.Close" xml:space="preserve">
+    <value>You can close this tab.</value>
+  </data>
+  <data name="Session.NotSignedInTitle" xml:space="preserve">
+    <value>Not signed in</value>
+  </data>
+  <data name="Session.NotSignedIn" xml:space="preserve">
+    <value>This browser isn't signed in here.</value>
+  </data>
+  <data name="StepUp.Title" xml:space="preserve">
+    <value>Confirm it's you</value>
+  </data>
+  <data name="StepUp.Lede" xml:space="preserve">
+    <value>You are signed in as {0}. Approving changes needs you to confirm it's you again.</value>
+  </data>
+  <data name="StepUp.Local" xml:space="preserve">
+    <value>Confirm as the local developer</value>
+  </data>
+  <data name="StepUp.Passkey" xml:space="preserve">
+    <value>Confirm with your passkey</value>
+  </data>
+  <data name="StepUp.Provider" xml:space="preserve">
+    <value>Confirm with {0}</value>
+  </data>
+  <data name="StepUp.NoWay" xml:space="preserve">
+    <value>Your user has no way to confirm it's you here (a passkey, or an identity provider that asks for a second factor). Register a passkey first.</value>
+  </data>
+  <data name="StepUp.Stale" xml:space="preserve">
+    <value>This page is stale or wasn't sent from this host. Open it again.</value>
+  </data>
+  <data name="StepUp.SessionEnded" xml:space="preserve">
+    <value>The session ended. Sign in again.</value>
+  </data>
+  <data name="StepUp.SendForm" xml:space="preserve">
+    <value>Send the form from the step-up page.</value>
+  </data>
+  <data name="StepUp.LocalOnly" xml:space="preserve">
+    <value>Only the local developer, in development on this machine, confirms this way.</value>
+  </data>
+  <data name="StepUp.CantTitle" xml:space="preserve">
+    <value>Can't confirm here</value>
+  </data>
+  <data name="StepUp.Cant" xml:space="preserve">
+    <value>Sign in first, then confirm with an identity provider this host has.</value>
+  </data>
+  <data name="StepUp.NotSameTitle" xml:space="preserve">
+    <value>Not the same person</value>
+  </data>
+  <data name="StepUp.NotSame" xml:space="preserve">
+    <value>The identity provider signed in someone other than the user signed in here.</value>
+  </data>
+  <data name="StepUp.NotConfirmedTitle" xml:space="preserve">
+    <value>Not confirmed</value>
+  </data>
+  <data name="StepUp.NoAuthTime" xml:space="preserve">
+    <value>The identity provider didn't say when you signed in (its ID token has no auth_time), so it can't confirm a fresh sign-in, which approving needs. Confirm with your passkey instead; if you have none, an administrator can send you a recovery link to make one.</value>
+  </data>
+  <data name="StepUp.NoSecondFactor" xml:space="preserve">
+    <value>The identity provider didn't confirm a fresh sign-in with a second factor, which approving needs. Try again, or confirm with your passkey. If the provider never says so (some don't send the claim), an administrator sets its step-up rule (StepUpAmr, StepUpAcr or StepUpAnySignIn) or gives you a passkey.</value>
+  </data>
+  <data name="StepUp.SignedOutTitle" xml:space="preserve">
+    <value>Signed out</value>
+  </data>
+  <data name="StepUp.EndedMeanwhile" xml:space="preserve">
+    <value>The session ended meanwhile. Sign in again.</value>
+  </data>
+  <data name="Account.RecoveryUnavailable" xml:space="preserve">
+    <value>Recovery by email isn't available here. Ask an administrator.</value>
+  </data>
+  <data name="Account.NotAnEmail" xml:space="preserve">
+    <value>That isn't an email address.</value>
+  </data>
+  <data name="Account.RecoveryThrottled" xml:space="preserve">
+    <value>Too many recovery requests from here. Try again in an hour.</value>
+  </data>
+  <data name="Account.ProviderOnly" xml:space="preserve">
+    <value>This installation signs people in through its identity provider only.</value>
+  </data>
+  <data name="Account.LinkInvalid" xml:space="preserve">
+    <value>This link isn't valid.</value>
+  </data>
+  <data name="Account.LinkUsed" xml:space="preserve">
+    <value>This link was used already.</value>
+  </data>
+  <data name="Account.LinkExpired" xml:space="preserve">
+    <value>This link has expired.</value>
+  </data>
+  <data name="Account.LinkUsedOrExpired" xml:space="preserve">
+    <value>This link was used already or has expired.</value>
+  </data>
+  <data name="Account.Disabled" xml:space="preserve">
+    <value>This user can't sign in here. Ask an administrator.</value>
+  </data>
+  <data name="Account.LocalDeveloperInvitation" xml:space="preserve">
+    <value>This invitation was sent by the local developer of a development environment, so it doesn't work here. Ask an administrator to invite you again.</value>
+  </data>
+  <data name="Account.FlowGone" xml:space="preserve">
+    <value>This page isn't valid in this browser any more. Open the link from the email again.</value>
+  </data>
+  <data name="Account.RecoverAtProvider" xml:space="preserve">
+    <value>This user signs in through an identity provider: recover access there, or ask an administrator.</value>
+  </data>
+  <data name="Account.NoPasswords" xml:space="preserve">
+    <value>Passwords aren't used here.</value>
+  </data>
+  <data name="Account.NoPasswordsRegister" xml:space="preserve">
+    <value>Passwords aren't used here: register a passkey.</value>
+  </data>
+  <data name="Account.PasswordTooShort" xml:space="preserve">
+    <value>Use at least {0} characters.</value>
+  </data>
+  <data name="Account.PasswordTooLong" xml:space="preserve">
+    <value>Use at most 256 characters.</value>
+  </data>
+  <data name="Account.PasskeyUnknown" xml:space="preserve">
+    <value>That passkey isn't registered here.</value>
+  </data>
+  <data name="Account.PasskeyNotYours" xml:space="preserve">
+    <value>That passkey isn't yours: confirm with the passkey of the user signed in here.</value>
+  </data>
+  <data name="Account.PasswordThrottled" xml:space="preserve">
+    <value>Too many attempts from here. Try again in 15 minutes.</value>
+  </data>
+  <data name="Account.BadPassword" xml:space="preserve">
+    <value>The email or password isn't right.</value>
+  </data>
+  <data name="Account.Locked" xml:space="preserve">
+    <value>Too many failed attempts: this user is locked for a while. Try again later, or recover with a passkey by email.</value>
+  </data>
+  <data name="Account.NotInvited" xml:space="preserve">
+    <value>There is no user here for {0}. Ask an administrator for an invitation.</value>
+  </data>
+  <data name="Account.NoUsableKey" xml:space="preserve">
+    <value>The identity provider gave no verified email, and its subject looks like an email address, so it can't key a user here. Ask an administrator.</value>
+  </data>
+  <data name="Account.Indistinct" xml:space="preserve">
+    <value>This sign-in can't be told apart from the user {0}, who signs in another way. Ask an administrator.</value>
+  </data>
+  <data name="Account.SignInElsewhere" xml:space="preserve">
+    <value>There is already an account for this address here, and it signs in another way. Sign in the way you usually do, or ask an administrator to link this sign-in.</value>
+  </data>
+  <data name="Account.JustLinked" xml:space="preserve">
+    <value>This sign-in was just linked to another user. Try again.</value>
+  </data>
+  <data name="Account.CeremonyGone" xml:space="preserve">
+    <value>Start the passkey again: the server has no ceremony for this answer.</value>
+  </data>
+  <data name="Account.SignInCeremonyGone" xml:space="preserve">
+    <value>Start the passkey sign-in again: the server has no ceremony for this answer.</value>
+  </data>
+  <data name="Account.PasskeyRejected" xml:space="preserve">
+    <value>The passkey wasn't accepted ({0}).</value>
+  </data>
+  <data name="Account.PasskeyOtherUser" xml:space="preserve">
+    <value>it was made for another user</value>
+  </data>
+  <data name="OAuth.CodeThrottled" xml:space="preserve">
+    <value>Too many codes were tried from here. Wait 15 minutes, then try again.</value>
+  </data>
+  <data name="OAuth.CodeInvalid" xml:space="preserve">
+    <value>That code isn't valid, or it has expired. Check the code in your terminal, or run aronia login --device again.</value>
+  </data>
+  <data name="OAuth.NoRole" xml:space="preserve">
+    <value>Your user ({0}) has no role in this Aronia. Ask an administrator to grant you one.</value>
+  </data>
+  <data name="OAuth.Answered" xml:space="preserve">
+    <value>This request was answered already.</value>
+  </data>
+  <data name="OAuth.CodeAnswered" xml:space="preserve">
+    <value>This code was answered already, or it has expired. Run aronia login --device again.</value>
+  </data>
+  <data name="OAuth.RequestGone" xml:space="preserve">
+    <value>This sign-in request isn't valid in this browser any more. Start again from the app.</value>
+  </data>
+  <data name="OAuth.OtherAddress" xml:space="preserve">
+    <value>This sign-in request was started at another address. Start again from the app.</value>
+  </data>
+  <data name="OAuth.TookTooLong" xml:space="preserve">
+    <value>The sign-in took too long or the request is gone. Start again from the app.</value>
+  </data>
+  <data name="OAuth.SignInFirst" xml:space="preserve">
+    <value>Sign in first. Start again from the app.</value>
+  </data>
+  <data name="OAuth.ConnectionRevoked" xml:space="preserve">
+    <value>The connection was just revoked or ended. Start again from the app.</value>
+  </data>
+  <data name="OAuth.UserGone" xml:space="preserve">
+    <value>Your user no longer exists here. Ask an administrator.</value>
+  </data>
+  <data name="Email.Greeting" xml:space="preserve">
+    <value>Hello{0},</value>
+  </data>
+  <data name="Email.Invitation.Subject" xml:space="preserve">
+    <value>You're invited to {0}</value>
+  </data>
+  <data name="Email.Invitation.Body" xml:space="preserve">
+    <value>{0} invited you to edit content at {1}.
+
+Set up how you sign in (a passkey on this device, or your password manager) here:
+
+{2}
+
+The link works once, until {3}. If you didn't expect this invitation, ignore this email.</value>
+  </data>
+  <data name="Email.InvitationProvider.Body" xml:space="preserve">
+    <value>{0} gave you access to edit content at {1} ({2}).
+
+Sign in with {3} as {4} when you connect an app (an assistant, or the aronia CLI) to it.</value>
+  </data>
+  <data name="Email.InvitationProvider.Default" xml:space="preserve">
+    <value>your organisation's sign-in</value>
+  </data>
+  <data name="Email.Recovery.Subject" xml:space="preserve">
+    <value>Set up a new passkey for {0}</value>
+  </data>
+  <data name="Email.Recovery.Body" xml:space="preserve">
+    <value>Someone (hopefully you) asked to recover signing in to {0} as {1}.
+
+Register a new passkey here:
+
+{2}
+
+The link works once, until {3}. If you didn't ask for it, ignore this email: nothing changes.</value>
+  </data>
+  <data name="Email.SignInChanged.Subject" xml:space="preserve">
+    <value>Your sign-in to {0} changed</value>
+  </data>
+  <data name="Email.SignInChanged.Passkey" xml:space="preserve">
+    <value>A new passkey was set up for {0} at {1} with a recovery link, at {2}.</value>
+  </data>
+  <data name="Email.SignInChanged.Password" xml:space="preserve">
+    <value>A new password was set up for {0} at {1} with a recovery link, at {2}.</value>
+  </data>
+  <data name="Email.SignInChanged.Revoked" xml:space="preserve">
+    <value>Your other passkeys were removed, and your other sign-ins, tokens and connected apps were revoked.</value>
+  </data>
+  <data name="Email.SignInChanged.Kept" xml:space="preserve">
+    <value>Your other passkeys, sign-ins, tokens and connected apps still work.</value>
+  </data>
+  <data name="Email.SignInChanged.NotYou" xml:space="preserve">
+    <value>If this wasn't you, tell an administrator now: they can disable the user.</value>
+  </data>
+</root>

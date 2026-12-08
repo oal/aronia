@@ -1,0 +1,338 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
+using Aronia.Content;
+using Aronia.Operations.Changesets;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+[Operation("sites.tree", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "A site's page tree as the shared drafts (or a changeset) have it, depth first, a page at a time: published, changed and unpublished pages alike, each with its title, type, status per locale and whether it has children. Paged with next; the cost is the page's, never the tree's.")]
+[HttpEndpoint("GET", "sites/{site}/tree")]
+[OperationExample("The site's top level", """{ "site": "main", "depth": 0 }""")]
+[OperationExample("Below a page, two levels", """{ "site": "main", "root": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "depth": 2, "limit": 50 }""")]
+[OperationExample("As a changeset has it, titles in nb", """{ "site": "docs", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "locale": "nb" }""")]
+[OperationReasons(NotFoundReason.Site, NotFoundReason.Entry, NotFoundReason.Changeset, UsageReason.BadInput, UsageReason.BadCursor)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetSiteTree : IOperation<SiteTree>, IValidatableOperation
+{
+    public const int MaxDepth = 64;
+
+    public required string Site { get; init; }
+
+    /// <summary>The page to start from (depth 0); without it, the site's top-level pages are depth 0.</summary>
+    public Guid? Root { get; init; }
+
+    /// <summary>How deep to go below depth 0: 0 to 64 (the default: all of it).</summary>
+    public int? Depth { get; init; }
+
+    /// <summary>The changeset whose view to read; the shared drafts' when left out.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary>The locale titles and statuses are read in (the site's default when left out or not the page's).</summary>
+    public string? Locale { get; init; }
+
+    /// <summary>Pages per page: 1 to 200, default 50.</summary>
+    [System.ComponentModel.DataAnnotations.Range(1, 200)]
+    public int? Limit { get; init; }
+
+    /// <summary>The <c>next</c> of the previous page.</summary>
+    public string? Cursor { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (Depth is < 0 or > MaxDepth)
+        {
+            yield return new ProblemError("/depth", "badInput", $"between 0 and {MaxDepth}");
+        }
+        if (Limit is < 1 or > 200)
+        {
+            yield return new ProblemError("/limit", "badInput", "between 1 and 200");
+        }
+    }
+}
+
+/// <summary>A page of a site's tree in depth-first order; <see cref="Next"/> continues it (null on the last page).</summary>
+public sealed record SiteTree(string Site, Guid? Changeset, IReadOnlyList<SiteTreeNode> Items, string? Next);
+
+/// <summary>
+/// A page in the tree: its summary in the view (as entries.find reports one: title, status, each locale's status), where
+/// it sits (<see cref="Depth"/> from the walk's start, <see cref="Parent"/>), whether it has children, and whether the
+/// view's changeset moves or creates it there (<see cref="Moved"/>), and its live edit leases.
+/// </summary>
+public sealed record SiteTreeNode(
+    Guid Id,
+    string Type,
+    string? Locale,
+    string? Title,
+    EntryStatus Status,
+    IReadOnlyList<EntryLocaleStatus> Statuses,
+    IReadOnlyList<string> Locales,
+    Guid? Parent,
+    string? Url,
+    DateTimeOffset UpdatedAt,
+    int Depth,
+    bool HasChildren,
+    bool Moved)
+{
+    /// <summary>Its live edit leases in every layer (who has a form open on it).</summary>
+    public IReadOnlyList<EntryLease> Leases { get; init; } = [];
+
+    /// <summary>
+    /// <c>shared</c> when a changeset's view reads the page from its shared draft (never published, and the changeset
+    /// holds no draft of it), as <c>entries.find</c>'s summaries do; null otherwise.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.AllowedValues("shared", null)]
+    public string? Layer { get; init; }
+}
+
+/// <summary>
+/// sites.tree (docs/spec/06-api.md#searching-entries-and-the-authoring-tree): a depth-first walk over the authoring structure. The shared drafts'
+/// structure is the published placements plus the pages without one (not yet published, or unpublished) under the parent
+/// their shared draft names, among their placed siblings by their draft sort keys (entry_find_keys' tree_parent and
+/// tree_key; a page without a key goes after its keyed siblings); a changeset's view moves the pages
+/// its moves and creates name (read once: they are the changeset's, not the tree's). Each step reads one sibling range
+/// (two index ranges cut at the page size) and probes that batch's pages for children at once (so a leaf isn't asked for
+/// its children), so a page costs a few statements per parent it passes through plus its depth, never the tree's size.
+/// The cursor is the last page's path from depth 0.
+/// </summary>
+internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTree>
+{
+    public async ValueTask<SiteTree> Handle(GetSiteTree op, OperationContext ctx, CancellationToken ct)
+    {
+        var site = ctx.Schema.FindSite(op.Site) ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.",
+            $"The sites are: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
+        if (op.Locale is { } wanted && !site.Locales.Contains(wanted))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The site '{site.Id}' has no locale '{wanted}'.", $"Its locales are: {string.Join(", ", site.Locales)}.",
+                [new ProblemError("/locale", "badInput", "not a locale of the site")]);
+        }
+        Guid? layer = null;
+        if (op.Changeset is { } changesetId)
+        {
+            layer = (await ChangesetRules.GetAsync(ctx, changesetId, ct).ConfigureAwait(false)).Id;
+        }
+        var limit = op.Limit ?? 50;
+        var maxDepth = op.Depth ?? GetSiteTree.MaxDepth;
+
+        // The changeset's moves and creates: where its view puts those pages (ADR-free: the changeset's own size).
+        var overrides = new Dictionary<Guid, (Guid? Parent, TreeChildRow Row)>();
+        if (layer is { } changeset)
+        {
+            var structural = (await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false))
+                .Where(c => c.Kind is ChangeKinds.Move or ChangeKinds.Create).ToList();
+            var rows = await ctx.Content.GetEntryInputsAsync([.. structural.Select(c => c.EntryId).Distinct()], ct).ConfigureAwait(false);
+            foreach (var change in structural.OrderBy(c => c.Kind == ChangeKinds.Move))
+            {
+                if (!rows.TryGetValue(change.EntryId, out var input) || input.Entry.SiteId != site.Id || input.Entry.Lifecycle != "active"
+                    || ctx.Schema.FindType(input.Entry.Type)?.IsTreePage != true)
+                {
+                    continue;
+                }
+                var parent = Guid.TryParse((string?)change.Payload["parent"], out var p) ? p : (Guid?)null;
+                var row = (string?)change.Payload["sortKey"] is { } sortKey ? new TreeChildRow(0, sortKey, change.EntryId)
+                    : new TreeChildRow(1, (string?)change.Payload["order"] ?? "", change.EntryId);
+                overrides[change.EntryId] = (parent, row);
+            }
+        }
+        var excluded = overrides.Keys.ToList();
+        var overrideParents = overrides.Values.Select(o => o.Parent).OfType<Guid>().ToHashSet();
+        // Pages known to have no children: each batch of siblings is probed once, so the walk doesn't ask a leaf for its
+        // children (a statement per leaf: a page of 200 leaves took 200 statements).
+        var childless = new HashSet<Guid>();
+
+        // Each parent's children, a batch at a time, in sibling order (the store's ranges and the overrides merged).
+        var batches = new Dictionary<Guid, (List<TreeChildRow> Rows, bool Complete)>();
+        async ValueTask<TreeChildRow?> NextAsync(Guid? parent, TreeChildRow? after, int want)
+        {
+            var key = parent ?? Guid.Empty;
+            if (batches.TryGetValue(key, out var batch))
+            {
+                var cached = batch.Rows.FirstOrDefault(r => after is null || r.CompareTo(after) > 0);
+                if (cached is not null || batch.Complete)
+                {
+                    return cached;
+                }
+            }
+            var size = Math.Max(want, 1);
+            var stored = await ctx.Content.GetTreeChildrenAsync(site.Id, parent, after, excluded, size, ct).ConfigureAwait(false);
+            var merged = stored.Rows
+                .Concat(overrides.Values.Where(o => o.Parent == parent).Select(o => o.Row))
+                .Where(r => after is null || r.CompareTo(after) > 0)
+                .Order()
+                .ToList();
+            // The store cut each range at the size: past the size'th row, a range may hold rows the merge didn't see.
+            var complete = stored.Complete;
+            var kept = complete ? merged : merged.Take(size).ToList();
+            batches[key] = (kept, complete);
+            if (kept.Count > 0)
+            {
+                var withChildren = await ctx.Content.GetTreeParentsAsync(site.Id, [.. kept.Select(r => r.EntryId)], excluded, ct).ConfigureAwait(false);
+                childless.UnionWith(kept.Select(r => r.EntryId).Where(id => !withChildren.Contains(id) && !overrideParents.Contains(id)));
+            }
+            return kept.FirstOrDefault();
+        }
+
+        var fingerprint = Fingerprint(site.Id, layer, op.Root, maxDepth);
+        var stack = new List<(TreeChildRow Row, int Depth)>();
+        var emitted = new List<(TreeChildRow Row, int Depth, Guid? Parent)>();
+        IReadOnlyList<TreeChildRow>? nextPath = null;
+        void Emit(TreeChildRow row, int depth)
+        {
+            var parent = stack.Count > 0 ? stack[^1].Row.EntryId : (Guid?)null;
+            stack.Add((row, depth));
+            emitted.Add((row, depth, parent));
+            if (emitted.Count == limit)
+            {
+                nextPath = [.. stack.Select(s => s.Row)];
+            }
+        }
+
+        if (op.Root is { } rootId)
+        {
+            var root = await EntryLoader.LoadAsync(ctx, new EntryRef(rootId), lockEntry: false, ct, layer: layer).ConfigureAwait(false);
+            if (root.Entry.SiteId != site.Id || !root.Type.IsTreePage)
+            {
+                throw Fail.NotFound(NotFoundReason.Entry, $"The entry '{rootId}' isn't a page in the tree of the site '{site.Id}'.");
+            }
+        }
+        if (op.Cursor is { } cursor)
+        {
+            var path = DecodeCursor(cursor, fingerprint);
+            for (var i = 0; i < path.Count; i++)
+            {
+                stack.Add((path[i], i));
+            }
+        }
+        else if (op.Root is { } start)
+        {
+            Emit(new TreeChildRow(0, "", start), 0);
+        }
+        else if (await NextAsync(null, null, limit + 1).ConfigureAwait(false) is { } first)
+        {
+            Emit(first, 0);
+        }
+
+        while (emitted.Count <= limit && stack.Count > 0)
+        {
+            var (top, depth) = stack[^1];
+            if (depth < maxDepth && !childless.Contains(top.EntryId) && await NextAsync(top.EntryId, null, limit + 1 - emitted.Count).ConfigureAwait(false) is { } child)
+            {
+                Emit(child, depth + 1);
+                continue;
+            }
+            var found = false;
+            while (stack.Count > 0)
+            {
+                var (current, level) = stack[^1];
+                stack.RemoveAt(stack.Count - 1);
+                if (op.Root is not null && stack.Count == 0)
+                {
+                    break; // the root's siblings aren't part of the walk
+                }
+                var parent = stack.Count > 0 ? stack[^1].Row.EntryId : (Guid?)null;
+                if (await NextAsync(parent, current, limit + 1 - emitted.Count).ConfigureAwait(false) is { } sibling)
+                {
+                    Emit(sibling, level);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                break;
+            }
+        }
+        var more = emitted.Count > limit;
+        var page = emitted.Take(limit).ToList();
+
+        // The page's pages in bulk, their children probed once (a few statements for the page).
+        var ids = page.Select(n => n.Row.EntryId).ToList();
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        // A page's address in the view: the layer's draft route where its drafts give it one (a page never published, a
+        // slug changed, a move), else its published route; the address its preview opens at. In a changeset's view a page
+        // read from its shared draft (never published, no draft in the changeset) takes the shared draft's route when the
+        // changeset gives it none: both layers in one statement, the changeset's first.
+        var layers = layer is { } own ? new[] { own, ChangesetRules.SharedLayer } : [ChangesetRules.SharedLayer];
+        var drafted = (await ctx.Content.GetCanonicalDraftRoutesAsync(layers, ids, ct).ConfigureAwait(false))
+            .Where(r => r.SiteId == site.Id)
+            .ToLookup(r => r.EntryId);
+        var published = (await ctx.Content.GetCanonicalRoutesAsync(ids, ct).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+        List<RouteRow> RoutesOf(Guid id, bool shared)
+        {
+            // Only a page the view reads from its shared draft takes the shared draft's routes; any other keeps the
+            // changeset's (or its published ones).
+            var own = drafted[id].Where(d => shared || layer is null || d.LayerId == layer)
+                .Select(r => new RouteRow(r.SiteId, r.Locale, r.Path, r.EntryId, RouteRow.Canonical, r.CreatedAt)).ToList();
+            return [.. own, .. published[id].Where(p => !own.Any(d => d.Locale == p.Locale && d.SiteId == p.SiteId))];
+        }
+        var unprobed = ids.Where(id => !childless.Contains(id) && !batches.ContainsKey(id)).ToList();
+        var parents = unprobed.Count == 0 ? new HashSet<Guid>() : await ctx.Content.GetTreeParentsAsync(site.Id, unprobed, excluded, ct).ConfigureAwait(false);
+        var leases = await EditLeases.LoadAsync(ctx, ids, ct).ConfigureAwait(false);
+        var items = new List<SiteTreeNode>();
+        foreach (var (row, depth, parent) in page)
+        {
+            if (!inputs.TryGetValue(row.EntryId, out var input))
+            {
+                continue;
+            }
+            var (shown, shared, loaded) = FindEntriesHandler.LoadForSummaryWithLayer(ctx, input, layer);
+            var locale = FindEntriesHandler.LocaleFor(ctx, shown, op.Locale ?? site.DefaultLocale);
+            var summary = FindEntriesHandler.Summarize(ctx, shown, locale, RoutesOf(row.EntryId, shared));
+            var hasChildren = parents.Contains(row.EntryId) || overrideParents.Contains(row.EntryId)
+                || (batches.TryGetValue(row.EntryId, out var children) && children.Rows.Count > 0);
+            items.Add(new SiteTreeNode(summary.Id, summary.Type, summary.Locale, summary.Title, summary.Status, summary.Statuses, summary.Locales,
+                depth == 0 && op.Root is not null ? loaded.CurrentParent : parent, summary.Url, summary.UpdatedAt, depth, hasChildren, overrides.ContainsKey(row.EntryId))
+            {
+                Leases = [.. leases[row.EntryId]],
+                Layer = shared ? FindEntriesHandler.SharedLayerName : null,
+            });
+        }
+        return new SiteTree(site.Id, layer, items, more && nextPath is not null ? EncodeCursor(nextPath, fingerprint) : null);
+    }
+
+    private static string Fingerprint(string site, Guid? layer, Guid? root, int depth) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"tree|{site}|{layer}|{root}|{depth.ToString(CultureInfo.InvariantCulture)}")))[..16];
+
+    // A cursor: base64url of "{fingerprint}/{group}.{key, base64url}.{id}/…", the last page's path from depth 0.
+    private static string EncodeCursor(IReadOnlyList<TreeChildRow> path, string fingerprint) =>
+        Base64Url(Encoding.UTF8.GetBytes(fingerprint + string.Concat(path.Select(r =>
+            $"/{r.Group.ToString(CultureInfo.InvariantCulture)}.{Base64Url(Encoding.UTF8.GetBytes(r.Key))}.{r.EntryId:N}"))));
+
+    private static List<TreeChildRow> DecodeCursor(string cursor, string fingerprint)
+    {
+        try
+        {
+            var segments = Encoding.UTF8.GetString(FromBase64Url(cursor)).Split('/');
+            if (segments[0] != fingerprint || segments.Length < 2 || segments.Length > GetSiteTree.MaxDepth + 2)
+            {
+                throw new FormatException("another walk's cursor");
+            }
+            return [.. segments.Skip(1).Select(s =>
+            {
+                var parts = s.Split('.');
+                var group = int.Parse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture);
+                return parts.Length == 3 && group is >= 0 and <= 3
+                    ? new TreeChildRow(group, Encoding.UTF8.GetString(FromBase64Url(parts[1])), Guid.ParseExact(parts[2], "N"))
+                    : throw new FormatException("a malformed step");
+            })];
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or OverflowException or IndexOutOfRangeException)
+        {
+            throw Fail.Usage(UsageReason.BadCursor, "'cursor' isn't a cursor sites.tree gave out for this site, root, depth and changeset.",
+                "Pass the 'next' of the previous page, unchanged, with the same site, root, depth and changeset.",
+                [new ProblemError("/cursor", "badCursor", "not a cursor of this walk")]);
+        }
+    }
+
+    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static byte[] FromBase64Url(string text)
+    {
+        var base64 = text.Replace('-', '+').Replace('_', '/');
+        return Convert.FromBase64String(base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '='));
+    }
+}

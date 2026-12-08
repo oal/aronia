@@ -1,0 +1,121 @@
+// Covers: references.tsx (the reference editors builtins.ts registers, through the scratch form)
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
+import type { Json } from "../../testing/fakeHost.js";
+import { FieldStates, ScratchForm, formHost, statesHost, type FieldStatesProps, type Scratch } from "../../testing/editorStory.js";
+import { ids } from "../../testing/fixtures.js";
+import { StoryRouter } from "../../testing/StoryRouter.js";
+import { CreateStep } from "./CreateEntry.js";
+import { EntryPicker } from "./Picker.js";
+
+function Field(props: FieldStatesProps) {
+  return (
+    <StoryRouter path="/entries/sample">
+      <FieldStates {...props} />
+    </StoryRouter>
+  );
+}
+
+const ingrid: Json = { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author", sys: { title: "Ingrid Berg" } };
+const per: Json = { id: "0195f3b0-0000-7000-8000-000000000101", type: "author", sys: { title: "Per Hansen" } };
+const blossom: Json = { id: "0195f3b0-0000-7000-8000-0000000003a1", type: "image", sys: { title: "Apple trees in bloom" } };
+
+/** The types the fields point at. */
+const targets: Json[] = [
+  { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
+  { key: "article", kind: "entry", name: "Article", label: "Article", localized: true, titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", required: true }] },
+  { key: "landingPage", kind: "page", name: "Landing page", label: "Landing page", localized: true, titleField: "title", route: { pattern: "{parent}/{slug}", tree: true }, fields: [{ key: "title", kind: "text", label: "Title", required: true }] },
+  { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text" }, { key: "file", kind: "blob" }] },
+];
+
+/**
+ * The editors that point elsewhere (registered in builtins.ts), each in its four states: a reference and a reference
+ * list (through the entry picker), a link (internal through the picker, or an address), an asset (the picker over the
+ * asset types, or an upload in place) and an asset type's own file.
+ */
+const meta = {
+  title: "Editor/Fields/References",
+  component: Field,
+  parameters: { layout: "padded" },
+} satisfies Meta<typeof Field>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+function story(props: FieldStatesProps): Story {
+  return { args: props, parameters: { fakeHost: statesHost(props) } };
+}
+
+export const Reference = story({ label: "Speaker", field: { kind: "ref", targets: ["author"], nullable: true }, value: ingrid, problem: "Speaker must be published before the event.", types: targets });
+
+export const ReferenceList = story({ label: "Hosts", field: { kind: "refs", targets: ["author"], default: [], constraints: { maxItems: 3 } }, value: [ingrid, per], problem: "Hosts holds at most 3 entries.", types: targets });
+
+export const Link = story({ label: "Sign-up link", field: { kind: "link", nullable: true }, value: { kind: "external", href: "https://events.example.org/garden-talk" }, problem: "Sign-up link must be an https address." });
+
+export const InternalLink = story({ label: "Read more", field: { kind: "link", nullable: true }, value: { kind: "internal", ref: { id: ids.hours, type: "landingPage", sys: { title: "Opening hours" } }, anchor: "spring" }, problem: "Read more points at a page that isn't published.", types: targets });
+
+export const Asset = story({ label: "Image", field: { kind: "asset", targets: ["image"], nullable: true }, value: blossom, problem: "Image needs alt text.", types: targets });
+
+export const File = story({
+  label: "File",
+  field: { kind: "blob", nullable: true },
+  value: { sha256: "9f2c1e7a4b3d5f60718293a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4", name: "apple-trees.jpg", mediaType: "image/jpeg", width: 1600, height: 1067, size: 234_000 },
+  problem: "File is larger than 20 MB.",
+});
+
+const scratch: Scratch = { fields: [{ key: "speaker", kind: "ref", targets: ["author", "article"], label: "Speaker", nullable: true }], values: {}, types: targets };
+
+function PickerOpen({ assets }: { assets?: boolean }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={scratch}>
+        {({ model }) => (
+          <EntryPicker
+            isOpen={open}
+            onOpenChange={setOpen}
+            targets={assets ? ["image"] : ["author", "article"]}
+            model={model}
+            changeset={null}
+            title={assets ? "Choose an image" : "Choose a speaker"}
+            onPick={() => setOpen(false)}
+            exclude={[]}
+            assets={assets ? { site: "main", locale: "en" } : undefined}
+          />
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  );
+}
+
+/** The entry picker: search, the type filter, each result's title, type, status and locales; Create new at its foot. */
+export const EntryPickerDialog: Story = {
+  args: Reference.args!,
+  render: () => <PickerOpen />,
+  parameters: { fakeHost: formHost(scratch) },
+};
+
+/** The asset picker: thumbnails, and Upload, which makes the asset where the form writes. */
+export const AssetPickerDialog: Story = {
+  args: Asset.args!,
+  render: () => <PickerOpen assets />,
+  parameters: { fakeHost: formHost(scratch) },
+};
+
+/** Create new, from the picker: the type, title, slug and parent, then the new entry's form. */
+export const CreateNew: Story = {
+  args: Reference.args!,
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={scratch}>
+        {({ model }) => (
+          <div className="dialog picker story-dialog" role="dialog" aria-label="Create new">
+            <CreateStep types={[model.types.get("author")!, model.types.get("article")!].filter(Boolean)} onCreated={() => undefined} onBack={() => undefined} />
+          </div>
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: formHost(scratch) },
+};
+

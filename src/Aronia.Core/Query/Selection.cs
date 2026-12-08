@@ -1,0 +1,386 @@
+using Aronia.Problems;
+using Aronia.Schema;
+
+namespace Aronia.Query;
+
+/// <summary>
+/// A parsed <c>select</c> (docs/spec/06-api.md#paging-selection-filtering): which fields of an entry, plain object or
+/// component are returned, and which references are expanded into full entries. The same tree serves the REST syntax
+/// (<c>heading,author{name},sections{...hero{headline}}</c>), batch sub-queries and, from v1, GraphQL selection sets.
+/// </summary>
+public sealed class Selection
+{
+    /// <summary>Everything: all own fields, references as stubs. What a missing <c>select</c> means.</summary>
+    public static Selection All { get; } = new(true, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal), new Dictionary<string, Selection>(StringComparer.Ordinal));
+
+    public Selection(bool all, bool sys, IReadOnlyDictionary<string, FieldSelection> fields, IReadOnlyDictionary<string, Selection> fragments)
+    {
+        IncludesAll = all;
+        Sys = sys;
+        Fields = fields;
+        Fragments = fragments;
+    }
+
+    /// <summary><c>*</c>: every own field (the default when nothing else is named).</summary>
+    public bool IncludesAll { get; }
+
+    /// <summary><c>sys</c> was named. Entries always carry <c>sys</c>; naming only <c>sys</c> returns no fields.</summary>
+    public bool Sys { get; }
+
+    /// <summary>Fields named explicitly, with what is selected inside them.</summary>
+    public IReadOnlyDictionary<string, FieldSelection> Fields { get; }
+
+    /// <summary>Per component type (<c>...hero{headline}</c>): the selection for components of that type.</summary>
+    public IReadOnlyDictionary<string, Selection> Fragments { get; }
+
+    /// <summary>Whether a field is returned.</summary>
+    public bool Includes(string field) => IncludesAll || Fields.ContainsKey(field);
+
+    /// <summary>The selection for a component of <paramref name="type"/>: its fragment, or this selection's own fields.</summary>
+    public Selection ForComponent(string type) =>
+        Fragments.TryGetValue(type, out var fragment) ? fragment
+        : Fragments.Count > 0 && Fields.Count == 0 && !IncludesAll ? Empty
+        : this;
+
+    private static readonly Selection Empty = new(false, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal), new Dictionary<string, Selection>(StringComparer.Ordinal));
+
+    /// <summary>
+    /// The selection for an entry of <paramref name="type"/> where the selection is per entry type (M9-A, the GraphQL
+    /// spike: <c>... on Article { heading }</c>, in REST <c>...article{heading}</c> at an entry's level): the fields
+    /// selected for every type, with those of the type's fragment. Without fragments, the selection itself.
+    /// </summary>
+    public Selection ForEntryType(string type)
+    {
+        if (Fragments.Count == 0)
+        {
+            return this;
+        }
+        var shared = new Selection(IncludesAll, Sys, Fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
+        return Fragments.TryGetValue(type, out var fragment) ? Merge(shared, fragment) : shared;
+    }
+
+    /// <summary>Two selections as one: every field either names (sub-selections merged), every fragment, <c>*</c> and <c>sys</c> if either has them.</summary>
+    public static Selection Merge(Selection a, Selection b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        var fields = new Dictionary<string, FieldSelection>(a.Fields, StringComparer.Ordinal);
+        foreach (var (key, field) in b.Fields)
+        {
+            fields[key] = fields.TryGetValue(key, out var other) ? FieldSelection.Merge(other, field) : field;
+        }
+        var fragments = new Dictionary<string, Selection>(a.Fragments, StringComparer.Ordinal);
+        foreach (var (key, fragment) in b.Fragments)
+        {
+            fragments[key] = fragments.TryGetValue(key, out var other) ? Merge(other, fragment) : fragment;
+        }
+        return new Selection(a.IncludesAll || b.IncludesAll, a.Sys || b.Sys, fields, fragments);
+    }
+
+    /// <summary>How deep references are expanded below this selection (0 when every reference stays a stub).</summary>
+    public int Depth => Math.Max(Fields.Values.Select(f => f.Expand is { } e ? 1 + e.Depth : f.Nested?.Depth ?? 0).DefaultIfEmpty(0).Max(),
+        Fragments.Values.Select(f => f.Depth).DefaultIfEmpty(0).Max());
+
+    /// <summary>The canonical text of the selection: equal selections print equally (sorted), for cache keys and cursors.</summary>
+    public override string ToString()
+    {
+        var parts = new List<string>();
+        if (IncludesAll)
+        {
+            parts.Add("*");
+        }
+        if (Sys)
+        {
+            parts.Add("sys");
+        }
+        parts.AddRange(Fields.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Key + f.Value));
+        parts.AddRange(Fragments.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => "..." + f.Key + "{" + f.Value + "}"));
+        return string.Join(",", parts);
+    }
+}
+
+/// <summary>What is selected inside one field.</summary>
+/// <param name="Expand">For a reference, link or asset field: the selection of the referenced entry, which is then returned whole instead of as a stub.</param>
+/// <param name="Nested">For a plain object, a list of them, or components: the selection inside.</param>
+/// <param name="Presets">For an asset field: the image presets requested (<c>hero:card:wide</c>).</param>
+public sealed record FieldSelection(Selection? Expand, Selection? Nested, IReadOnlyList<string> Presets)
+{
+    /// <summary>Both selections of one field as one.</summary>
+    public static FieldSelection Merge(FieldSelection a, FieldSelection b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        static Selection? Both(Selection? x, Selection? y) => x is null ? y : y is null ? x : Selection.Merge(x, y);
+        return new FieldSelection(Both(a.Expand, b.Expand), Both(a.Nested, b.Nested), [.. a.Presets.Union(b.Presets, StringComparer.Ordinal)]);
+    }
+
+    public override string ToString() =>
+        string.Concat(Presets.Order(StringComparer.Ordinal).Select(p => ":" + p)) + ((Expand ?? Nested) is { } inner ? "{" + inner + "}" : "");
+}
+
+/// <summary>Parses and checks <c>select</c> against the manifest, with typed errors (<c>usage</c>/<c>badSelect</c>).</summary>
+public static class SelectParser
+{
+    /// <summary>The deepest reference expansion a selection may ask for (06: the default maximum depth is 3).</summary>
+    public const int MaxDepth = 3;
+
+    /// <summary>Parses the compact syntax. Null or empty is <see cref="Selection.All"/>.</summary>
+    public static Selection Parse(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return Selection.All;
+        }
+        var position = 0;
+        var selection = ParseList(text, ref position, 0);
+        if (position < text.Length)
+        {
+            throw Bad(text, position, $"unexpected '{text[position]}'");
+        }
+        return selection;
+    }
+
+    private static Selection ParseList(string text, ref int position, int nesting)
+    {
+        if (nesting > 12)
+        {
+            throw Bad(text, position, "it nests too deeply");
+        }
+        var all = false;
+        var sys = false;
+        var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
+        var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+        while (true)
+        {
+            SkipSpace(text, ref position);
+            if (position >= text.Length || text[position] is '}' or ',')
+            {
+                throw Bad(text, position, "a field name is missing");
+            }
+            if (text[position] == '*')
+            {
+                position++;
+                all = true;
+            }
+            else if (text.AsSpan(position).StartsWith("..."))
+            {
+                position += 3;
+                var type = Name(text, ref position);
+                SkipSpace(text, ref position);
+                if (position >= text.Length || text[position] != '{')
+                {
+                    throw Bad(text, position, $"'...{type}' needs a selection in braces");
+                }
+                position++;
+                var inner = ParseList(text, ref position, nesting + 1);
+                Expect(text, ref position, '}');
+                if (!fragments.TryAdd(type, inner))
+                {
+                    throw Bad(text, position, $"'...{type}' is selected twice");
+                }
+            }
+            else
+            {
+                var name = Name(text, ref position);
+                var presets = new List<string>();
+                while (position < text.Length && text[position] == ':')
+                {
+                    position++;
+                    presets.Add(Name(text, ref position));
+                }
+                SkipSpace(text, ref position);
+                Selection? inner = null;
+                if (position < text.Length && text[position] == '{')
+                {
+                    position++;
+                    inner = ParseList(text, ref position, nesting + 1);
+                    Expect(text, ref position, '}');
+                }
+                if (name == "sys" && presets.Count == 0 && inner is null)
+                {
+                    sys = true;
+                }
+                else if (!fields.TryAdd(name, new FieldSelection(inner, inner, presets)))
+                {
+                    throw Bad(text, position, $"'{name}' is selected twice");
+                }
+            }
+            SkipSpace(text, ref position);
+            if (position < text.Length && text[position] == ',')
+            {
+                position++;
+                continue;
+            }
+            return new Selection(all || (fields.Count == 0 && fragments.Count == 0 && !sys), sys, fields, fragments);
+        }
+    }
+
+    private static string Name(string text, ref int position)
+    {
+        SkipSpace(text, ref position);
+        var start = position;
+        while (position < text.Length && (char.IsAsciiLetterOrDigit(text[position]) || text[position] == '_'))
+        {
+            position++;
+        }
+        if (position == start)
+        {
+            throw Bad(text, position, position < text.Length ? $"unexpected '{text[position]}'" : "it ends early");
+        }
+        return text[start..position];
+    }
+
+    private static void Expect(string text, ref int position, char c)
+    {
+        SkipSpace(text, ref position);
+        if (position >= text.Length || text[position] != c)
+        {
+            throw Bad(text, position, $"'{c}' is missing");
+        }
+        position++;
+    }
+
+    private static void SkipSpace(string text, ref int position)
+    {
+        while (position < text.Length && char.IsWhiteSpace(text[position]))
+        {
+            position++;
+        }
+    }
+
+    private static ProblemException Bad(string text, int position, string message) =>
+        Fail.Usage(UsageReason.BadSelect, $"The select doesn't parse at position {position}: {message}.",
+            "Write select like heading,author{name},sections{...hero{headline}}.", [new ProblemError("/select", "badSelect", message)]);
+
+    /// <summary>
+    /// Checks a selection against a content type: every field exists, sub-selections go only into fields that have
+    /// something inside (references, objects, components), fragments name allowed component types, presets exist, and
+    /// reference expansion stays within <see cref="MaxDepth"/>. Resolves each field's sub-selection into the right slot.
+    /// </summary>
+    public static Selection Check(Selection selection, ContentSchema schema, IFieldSet set, IReadOnlyCollection<string> presets, string path = "")
+    {
+        var resolved = CheckSet(selection, schema, set, presets, path, 0);
+        if (resolved.Depth > MaxDepth)
+        {
+            throw Fail.Usage(UsageReason.BadSelect, $"The select expands references {resolved.Depth} levels deep; at most {MaxDepth} are allowed.",
+                "Select fewer nested references; deeper ones come back as stubs with a title and URL.", [new ProblemError("/select", "badSelect", "too deep")]);
+        }
+        return resolved;
+    }
+
+    private static Selection CheckSet(Selection selection, ContentSchema schema, IFieldSet set, IReadOnlyCollection<string> presets, string path, int depth)
+    {
+        if (selection.Fragments.Count > 0)
+        {
+            throw Error(path, $"'...{selection.Fragments.Keys.First()}' selects a component type, but {Describe(path)} isn't a component field");
+        }
+        var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
+        foreach (var (name, field) in selection.Fields)
+        {
+            var schemaField = set.FindField(name) ?? (set as ContentTypeSchema)?.FindByAlias(name)
+                ?? throw Error(path, $"{Describe(path)} has no field '{name}'", set.Fields.Select(f => f.Key));
+            fields[name] = CheckField(field, schema, schemaField, presets, Join(path, name), depth);
+        }
+        return new Selection(selection.IncludesAll, selection.Sys, fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
+    }
+
+    private static FieldSelection CheckField(FieldSelection field, ContentSchema schema, FieldSchema schemaField, IReadOnlyCollection<string> presets, string path, int depth)
+    {
+        if (field.Presets.Count > 0)
+        {
+            if (schemaField.Kind != FieldKind.Asset)
+            {
+                throw Error(path, $"'{path}' isn't an asset field, so it takes no image presets");
+            }
+            if (field.Presets.FirstOrDefault(p => !presets.Contains(p)) is { } unknown)
+            {
+                throw Error(path, $"there is no image preset '{unknown}'", presets);
+            }
+        }
+        var inner = field.Expand;
+        if (inner is null)
+        {
+            return field with { Expand = null, Nested = null };
+        }
+        switch (schemaField.Kind)
+        {
+            case FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link:
+            {
+                var targets = schemaField.Targets.Select(schema.FindType).OfType<ContentTypeSchema>().ToList();
+                var expanded = CheckTargets(inner, schema, targets, presets, path, depth + 1);
+                return field with { Expand = expanded, Nested = null };
+            }
+            case FieldKind.Object or FieldKind.Objects when schemaField.Object is { } objectType:
+                return field with { Expand = null, Nested = CheckSet(inner, schema, objectType, presets, path, depth) };
+            case FieldKind.Component or FieldKind.Components:
+            {
+                var allowed = schemaField.Components.Select(schema.FindType).OfType<ContentTypeSchema>().ToList();
+                var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+                foreach (var (type, fragment) in inner.Fragments)
+                {
+                    var componentType = allowed.FirstOrDefault(t => t.Key == type)
+                        ?? throw Error(path, $"'{path}' doesn't allow components of type '{type}'", allowed.Select(t => t.Key));
+                    fragments[type] = CheckSet(fragment, schema, componentType, presets, path + "{..." + type + "}", depth);
+                }
+                var common = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
+                foreach (var (name, sub) in inner.Fields)
+                {
+                    var owners = allowed.Where(t => t.FindField(name) is not null).ToList();
+                    if (owners.Count == 0)
+                    {
+                        throw Error(path, $"no component type '{path}' allows has a field '{name}'", allowed.SelectMany(t => t.Fields.Select(f => f.Key)).Distinct());
+                    }
+                    common[name] = CheckField(sub, schema, owners[0].FindField(name)!, presets, Join(path, name), depth);
+                }
+                return field with { Expand = null, Nested = new Selection(inner.IncludesAll, inner.Sys, common, fragments) };
+            }
+            default:
+                throw Error(path, $"'{path}' is a {schemaField.Kind.ToString().ToLowerInvariant()} field, which has nothing to select inside");
+        }
+    }
+
+    /// <summary>A referenced entry's selection: checked against every type the field may point to (a field another target lacks is allowed if one has it).</summary>
+    private static Selection CheckTargets(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> targets, IReadOnlyCollection<string> presets, string path, int depth)
+    {
+        if (depth > MaxDepth + 1)
+        {
+            return selection;
+        }
+        // Per entry type (M9-A): each fragment must name a type the field may point to, and is checked against it with
+        // the shared fields merged in (the shaper picks a referenced entry's by its type, ForEntryType).
+        var checkedFragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+        foreach (var (type, fragment) in selection.Fragments)
+        {
+            var target = (targets.Count == 0 ? schema.FindType(type) is { CanBeEntry: true } any ? any : null : targets.FirstOrDefault(t => t.Key == type))
+                ?? throw Error(path, $"'{path}' can't point to an entry of type '{type}'", targets.Count == 0 ? schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key) : targets.Select(t => t.Key));
+            var shared = new Selection(selection.IncludesAll, selection.Sys, selection.Fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
+            checkedFragments[type] = CheckTargets(Selection.Merge(shared, fragment), schema, [target], presets, path, depth);
+        }
+        if (targets.Count == 0)
+        {
+            // Ref<IEntry> and the like: any type; the fields are checked when the entry is shaped.
+            return checkedFragments.Count == 0 ? selection : new Selection(selection.IncludesAll, selection.Sys, selection.Fields, checkedFragments);
+        }
+        var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
+        foreach (var (name, field) in selection.Fields)
+        {
+            var owner = targets.FirstOrDefault(t => t.FindByAlias(name) is not null)
+                ?? throw Error(path, $"{(targets.Count == 1 ? $"'{targets[0].Key}'" : "none of " + string.Join(", ", targets.Select(t => $"'{t.Key}'")))} has a field '{name}'",
+                    targets.SelectMany(t => t.Fields.Select(f => f.Key)).Distinct());
+            fields[name] = CheckField(field, schema, owner.FindByAlias(name)!, presets, Join(path, name), depth);
+        }
+        return new Selection(selection.IncludesAll, selection.Sys, fields, checkedFragments);
+    }
+
+    private static string Join(string path, string name) => path.Length == 0 ? name : path + "." + name;
+
+    private static string Describe(string path) => path.Length == 0 ? "the type" : $"'{path}'";
+
+    private static ProblemException Error(string path, string message, IEnumerable<string>? allowed = null)
+    {
+        var list = allowed?.Order(StringComparer.Ordinal).ToList();
+        return Fail.Usage(UsageReason.BadSelect, $"The select can't be applied: {message}.",
+            list is { Count: > 0 } ? $"Allowed here: {string.Join(", ", list)}." : "Check the field keys in the schema (GET /schema).",
+            [new ProblemError("/select", "badSelect", message)]);
+    }
+}

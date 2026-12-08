@@ -1,0 +1,281 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Events;
+using Aronia.Json;
+using Aronia.Operations.Entries;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Changesets;
+
+/// <summary>
+/// Publishing a changeset, and validating changesets as future published state: a scheduled changeset is validated
+/// against the state every change due before it produces, and a change that would make a scheduled changeset fail is
+/// refused (<c>breaksScheduled</c>). See docs/spec/03-content-model.md#scheduled-changesets-are-future-published-state.
+/// </summary>
+internal static class ChangesetPublishing
+{
+    /// <summary>
+    /// The plan of every entry a changeset changes, in entry id order (the order entries are locked in). With
+    /// <paramref name="over"/>, entries are read as that future state has them published, and each draft gets the
+    /// conflict markers publishing that state would give it.
+    /// </summary>
+    public static async ValueTask<List<EntryPlan>> LoadPlansAsync(OperationContext ctx, ChangesetRow changeset, FutureState? over, bool lockEntries, CancellationToken ct,
+        IReadOnlyList<Guid>? entries = null)
+    {
+        // With entries (a page of a diff), only theirs are read: the cost follows the page, not the changeset.
+        List<Guid> ids;
+        ILookup<Guid, ChangeRow>? byEntry = null;
+        if (entries is null)
+        {
+            var drafts = await ctx.Content.GetChangesetDraftsAsync(changeset.Id, ct).ConfigureAwait(false);
+            var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+            ids = drafts.Select(d => d.EntryId).Concat(changes.Select(c => c.EntryId)).Distinct().Order().ToList();
+            byEntry = changes.ToLookup(c => c.EntryId);
+        }
+        else
+        {
+            ids = [.. entries];
+        }
+        if (lockEntries)
+        {
+            await ctx.Content.LockEntriesAsync(ids, ct).ConfigureAwait(false);
+        }
+        // Every entry in a fixed number of statements, as loading each would read it (deleted ones included).
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        byEntry ??= inputs.Values.SelectMany(i => i.Changes).Where(c => c.ChangesetId == changeset.Id).ToLookup(c => c.EntryId);
+        var plans = new List<EntryPlan>();
+        foreach (var id in ids)
+        {
+            var loaded = inputs.TryGetValue(id, out var input)
+                ? EntryLoader.Load(ctx, input, changeset.Id)
+                : throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}'.");
+            if (over?.Get(id) is { } future)
+            {
+                loaded = Overlay(loaded, future, ctx.Now);
+            }
+            plans.Add(Plan(loaded, [.. byEntry[id]]));
+        }
+        return plans;
+    }
+
+    private static EntryPlan Plan(LoadedEntry loaded, IReadOnlyList<ChangeRow> changes)
+    {
+        var deleted = loaded.Entry.Lifecycle != "active";
+        var delete = changes.Any(c => c.Kind == ChangeKinds.Delete);
+        var restore = changes.Any(c => c.Kind == ChangeKinds.Restore);
+        var published = loaded.AllParts.Where(p => p.Published is not null).ToList();
+        IReadOnlyList<PartState> unpublish = delete
+            ? published
+            : changes.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale is null)
+                ? published
+                : [.. published.Where(p => !p.IsInvariant && changes.Any(c => c.Kind == ChangeKinds.Unpublish && c.Locale == p.Locale))];
+        return new EntryPlan(loaded)
+        {
+            Publish = delete ? [] : [.. loaded.AllParts.Where(p => p.HasPending)],
+            Unpublish = unpublish,
+            Lifecycle = delete && !deleted ? "deleted" : restore && deleted ? "active" : null,
+            Create = changes.Any(c => c.Kind == ChangeKinds.Create),
+            Changes = changes,
+            // The loader put a recorded move in the layer's view of the placement.
+            Move = loaded.Moved && !delete ? loaded.Placement : null,
+        };
+    }
+
+    /// <summary>
+    /// An entry loaded in a changeset's layer, read over a future state: its published facts are the future state's,
+    /// and each of its drafts is rebased onto it with the same function a publish uses to rebase other drafts
+    /// (<see cref="Conflicts.Rebase"/>), so the simulation and the write path agree.
+    /// </summary>
+    private static LoadedEntry Overlay(LoadedEntry loaded, LoadedEntry future, DateTimeOffset now)
+    {
+        PartState Rebase(PartState part, PartState? futurePart)
+        {
+            var row = part.Part with
+            {
+                PublishedVersionId = futurePart?.Published?.Id,
+                PublishedAt = futurePart?.Part.PublishedAt,
+                FirstPublishedAt = futurePart?.Part.FirstPublishedAt ?? part.Part.FirstPublishedAt,
+            };
+            var rebased = part with
+            {
+                Part = row,
+                Published = futurePart?.Published,
+                LastPublished = futurePart is null ? part.LastPublished : futurePart.LastPublished,
+            };
+            if (part.Draft is { } draft && rebased.Base?.Id != part.Base?.Id)
+            {
+                var schema = part.Schema;
+                var outcome = Conflicts.Rebase(schema, schema.Upgrade(draft.Data), draft.ChangedFields, draft.Bases, draft.Conflicts,
+                    part.BaseFields, rebased.BaseFields, rebased.Base?.Id, now);
+                rebased = rebased with { Draft = draft with { ChangedFields = outcome.ChangedFields, Bases = outcome.Bases, Conflicts = outcome.Conflicts } };
+            }
+            return rebased;
+        }
+
+        var invariant = Rebase(loaded.Invariant, future.Invariant);
+        var variants = loaded.Variants.ToDictionary(v => v.Key, v => Rebase(v.Value, future.Variant(v.Key)), StringComparer.Ordinal);
+        foreach (var (locale, futurePart) in future.Variants.Where(v => !loaded.Variants.ContainsKey(v.Key)))
+        {
+            variants[locale] = futurePart with { Draft = null, Layer = loaded.Layer, SharedInChangeset = null };
+        }
+        return loaded with
+        {
+            Entry = loaded.Entry with { Lifecycle = future.Entry.Lifecycle },
+            Invariant = invariant,
+            Variants = variants,
+            Placement = loaded.Moved ? loaded.Placement : future.Placement,
+        };
+    }
+
+    /// <summary>
+    /// Validates a changeset over a future state without writing anything: the state with the changeset applied, or the
+    /// problem publishing it there would raise.
+    /// </summary>
+    public static async ValueTask<(FutureState? State, Problem? Problem)> SimulateAsync(OperationContext ctx, ChangesetRow changeset, FutureState state, CancellationToken ct)
+    {
+        try
+        {
+            var plans = await LoadPlansAsync(ctx, changeset, state, lockEntries: false, ct).ConfigureAwait(false);
+            var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
+            var next = state.Clone();
+            await Publisher.ValidateAsync(ctx, next, outcomes, changeset.Id, ct).ConfigureAwait(false);
+            return (next, null);
+        }
+        catch (ProblemException ex)
+        {
+            return (null, ex.Problem);
+        }
+    }
+
+    /// <summary>
+    /// Refuses a change that would break a scheduled changeset: each one, in the order they come due, is validated over
+    /// the future state with the change (<paramref name="with"/>) and without it (<paramref name="without"/>). One that
+    /// fails only with the change is broken by it. One that fails either way is already broken by something else (a
+    /// schema change, say) and will fail when due; it doesn't block unrelated work.
+    /// </summary>
+    public static async ValueTask GuardScheduledAsync(OperationContext ctx, IEnumerable<ChangesetRow> scheduled, FutureState with, FutureState without, CancellationToken ct)
+    {
+        foreach (var changeset in scheduled)
+        {
+            var (withState, problem) = await SimulateAsync(ctx, changeset, with, ct).ConfigureAwait(false);
+            var (withoutState, _) = await SimulateAsync(ctx, changeset, without, ct).ConfigureAwait(false);
+            if (problem is not null && withoutState is not null)
+            {
+                throw BreaksScheduled(changeset, problem);
+            }
+            with = withState ?? with;
+            without = withoutState ?? without;
+        }
+    }
+
+    private static JsonObject OwnerJson(ActorRef owner) =>
+        new() { ["kind"] = owner.Kind.ToString().ToLowerInvariant(), ["id"] = owner.Id, ["client"] = owner.Client };
+
+    private static ProblemException BreaksScheduled(ChangesetRow changeset, Problem problem)
+    {
+        var at = changeset.PublishAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
+        return Fail.Validation(ValidationReason.BreaksScheduled, "The change would break a scheduled changeset",
+            $"The changeset {ChangesetLabels.Of(changeset)} ({changeset.Id}), scheduled for {at}, would fail when it comes due: {problem.Detail}",
+            "Unschedule that changeset, or make this change in it instead.",
+            [new ProblemError($"/scheduled/{changeset.Id}", problem.Reason ?? problem.Code.WireName(), problem.Detail ?? problem.Title), .. problem.Errors],
+            new ProblemFix("changesets.unschedule", new JsonObject { ["changeset"] = changeset.Id.ToString() }),
+            new JsonObject
+            {
+                ["changeset"] = new JsonObject { ["id"] = changeset.Id.ToString(), ["title"] = changeset.Title, ["kind"] = changeset.Kind, ["owner"] = OwnerJson(changeset.Owner), ["publishAt"] = changeset.PublishAt?.ToString("O", CultureInfo.InvariantCulture) },
+                ["cause"] = new JsonObject { ["code"] = problem.Code.WireName(), ["reason"] = problem.Reason },
+            });
+    }
+
+    /// <summary>
+    /// The future state at a scheduled position: what is published now, with every valid scheduled changeset due before
+    /// <paramref name="position"/> applied in order (skipping <paramref name="skip"/>).
+    /// </summary>
+    public static async ValueTask<(FutureState State, List<ChangesetRow> Later)> StateBeforeAsync(OperationContext ctx, (DateTimeOffset At, Guid Id)? position, Guid? skip, CancellationToken ct)
+    {
+        var scheduled = (await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false)).Where(s => s.Id != skip).ToList();
+        var state = new FutureState(ctx);
+        var later = new List<ChangesetRow>();
+        foreach (var changeset in scheduled)
+        {
+            if (position is { } p && Before((changeset.PublishAt!.Value, changeset.Id), p))
+            {
+                var (next, _) = await SimulateAsync(ctx, changeset, state, ct).ConfigureAwait(false);
+                state = next ?? state;
+            }
+            else
+            {
+                later.Add(changeset);
+            }
+        }
+        return (state, later);
+    }
+
+    private static bool Before((DateTimeOffset At, Guid Id) a, (DateTimeOffset At, Guid Id) b) => a.At < b.At || (a.At == b.At && a.Id.CompareTo(b.Id) < 0);
+
+    /// <summary>
+    /// Validates a changeset (what <c>changesets.validate</c> and the publish check): its whole future published state,
+    /// and that publishing it now breaks no scheduled changeset.
+    /// </summary>
+    public static async ValueTask<List<EntryOutcome>> ValidateNowAsync(OperationContext ctx, ChangesetRow changeset, bool lockEntries, CancellationToken ct)
+    {
+        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct).ConfigureAwait(false);
+        var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
+        var baseline = new FutureState(ctx);
+        var state = baseline.Clone();
+        await Publisher.ValidateAsync(ctx, state, outcomes, changeset.Id, ct).ConfigureAwait(false);
+        var scheduled = (await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false)).Where(s => s.Id != changeset.Id);
+        await GuardScheduledAsync(ctx, scheduled, state, baseline, ct).ConfigureAwait(false);
+        return outcomes;
+    }
+
+    /// <summary>
+    /// Publishes a changeset in the caller's transaction, under the publish lock and with the changeset row locked:
+    /// validates its whole future state, then writes every entry, or nothing. Its drafts are consumed; its structural
+    /// changes stay as its record.
+    /// </summary>
+    public static async ValueTask<ChangesetPublishResult> PublishAsync(OperationContext ctx, ChangesetRow changeset, string? expectedHash, CancellationToken ct)
+    {
+        var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, expectedHash, ct).ConfigureAwait(false);
+        // The environment policy's approval, checked before any entry is locked or anything written (every surface,
+        // scheduled publishes and plans included).
+        await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+        var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct).ConfigureAwait(false);
+        var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
+
+        var published = ChangesetRules.Touch(ctx, changeset) with
+        {
+            State = ChangesetStates.Published,
+            PublishedAt = ctx.Now,
+            ContentHash = hash,
+            Failure = null,
+        };
+        // Recorded first, so the changeset's own changes no longer count as pending when draft documents are reprojected.
+        await ctx.Content.UpdateChangesetAsync(published, ct).ConfigureAwait(false);
+        var publications = await Publisher.WriteAsync(ctx, outcomes, changeset.Id, drafted, ct).ConfigureAwait(false);
+        await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
+
+        var entries = publications
+            .OrderBy(p => p.EntryId)
+            .Select(p => new ChangesetPublishedEntry(p.EntryId, p.After.Entry.Type, p.Published, p.Unpublished, p.After.Entry.Lifecycle,
+                [.. Publishing.LiveKeys(ctx.Schema, p.After).Select(k => k.Locale)]))
+            .ToList();
+        var tags = publications.SelectMany(p => p.CacheTags).Distinct().ToList();
+        ctx.Emit(EventTypes.ChangesetPublished, null, changeset.Id, new ChangesetPublishedPayload(changeset.Title, hash, entries) { Kind = changeset.Kind, Owner = changeset.Owner },
+            AroniaJson.Context.ChangesetPublishedPayload, tags);
+
+        return new ChangesetPublishResult
+        {
+            Changeset = await ChangesetViews.BuildAsync(ctx, published, ct).ConfigureAwait(false),
+            Entries = [.. publications.OrderBy(p => p.EntryId).Select(p => new ChangesetPublishedEntryInfo(
+                p.EntryId, p.After.Entry.Type,
+                [.. p.Published.Select(v => new PublishedPartInfo(v.Locale, v.Version, v.Number))],
+                p.Unpublished, p.After.Entry.Lifecycle,
+                [.. p.Routes.Select(r => new RouteInfo(r.SiteId, r.Locale, r.Path))]))],
+            DryRun = ctx.DryRun,
+            Warnings = publications.Count > 0 ? [] :
+                [new WriteWarning("nothingToPublish", null, "The changeset had no changes, so publishing it changed nothing.")],
+        };
+    }
+}

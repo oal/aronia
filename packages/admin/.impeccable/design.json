@@ -1,0 +1,553 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T23:00:00Z",
+  "title": "Design System: Aronia admin",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Mist Ground",
+        "canonical": "#f4f3f7",
+        "dark": "#120f18",
+        "cssVar": "--bg"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Panel White",
+        "canonical": "#ffffff",
+        "dark": "#1a1622",
+        "cssVar": "--surface"
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Quiet Fill",
+        "canonical": "#f8f7fa",
+        "dark": "#1f1a28",
+        "cssVar": "--surface-2"
+      },
+      "surface-3": {
+        "role": "neutral",
+        "displayName": "Token Fill",
+        "canonical": "#ecebf1",
+        "dark": "#272130",
+        "cssVar": "--surface-3"
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover",
+        "canonical": "#f0eef4",
+        "dark": "#241e2e",
+        "cssVar": "--hover"
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e3e1ea",
+        "dark": "#2e2838",
+        "cssVar": "--border"
+      },
+      "border-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline",
+        "canonical": "#d2cfdc",
+        "dark": "#3c344a",
+        "cssVar": "--border-strong"
+      },
+      "control-border": {
+        "role": "neutral",
+        "displayName": "Control Edge",
+        "canonical": "#807b8f",
+        "dark": "#847d94",
+        "cssVar": "--control-border"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1b1824",
+        "dark": "#eeecf2",
+        "cssVar": "--text"
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#514c62",
+        "dark": "#c3bdd0",
+        "cssVar": "--text-2"
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "#615c72",
+        "dark": "#aaa3b9",
+        "cssVar": "--text-3"
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Preview Canvas",
+        "canonical": "#e8e6ee",
+        "dark": "#0d0b12",
+        "cssVar": "--canvas"
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Aronia Violet",
+        "canonical": "#5a3fb0",
+        "dark": "#b19cff",
+        "cssVar": "--accent"
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Aronia Violet, hovered",
+        "canonical": "#4a3393",
+        "dark": "#c5b5ff",
+        "cssVar": "--accent-hover"
+      },
+      "on-accent": {
+        "role": "primary",
+        "displayName": "On Violet",
+        "canonical": "#ffffff",
+        "dark": "#1a1033",
+        "cssVar": "--on-accent"
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "Violet Soft",
+        "canonical": "#eeeafa",
+        "dark": "#2a2148",
+        "cssVar": "--accent-soft"
+      },
+      "accent-soft-ink": {
+        "role": "primary",
+        "displayName": "Violet Soft Ink",
+        "canonical": "#3f2a86",
+        "dark": "#d0c4ff",
+        "cssVar": "--accent-soft-text"
+      },
+      "rail": {
+        "role": "primary",
+        "displayName": "Blackberry Rail",
+        "canonical": "#17121f",
+        "dark": "#0e0b14",
+        "cssVar": "--rail"
+      },
+      "rail-2": {
+        "role": "primary",
+        "displayName": "Rail, current",
+        "canonical": "#2a2138",
+        "dark": "#211a2c",
+        "cssVar": "--rail-2"
+      },
+      "rail-ink": {
+        "role": "primary",
+        "displayName": "Rail Ink",
+        "canonical": "#ffffff",
+        "dark": "#f1eef6",
+        "cssVar": "--rail-ink"
+      },
+      "rail-dim": {
+        "role": "primary",
+        "displayName": "Rail Dim",
+        "canonical": "#c3bad3",
+        "dark": "#b1a8c3",
+        "cssVar": "--rail-dim"
+      },
+      "brand-dot": {
+        "role": "primary",
+        "displayName": "Mark Berry",
+        "canonical": "#d0608f",
+        "dark": "#ec84b2",
+        "cssVar": "--brand"
+      },
+      "changeset": {
+        "role": "secondary",
+        "displayName": "Changeset Teal",
+        "canonical": "#0f6b66",
+        "dark": "#5cc2b9",
+        "cssVar": "--cs"
+      },
+      "changeset-soft": {
+        "role": "secondary",
+        "displayName": "Changeset Soft",
+        "canonical": "#e1efed",
+        "dark": "#15302d",
+        "cssVar": "--cs-soft"
+      },
+      "changeset-ink": {
+        "role": "secondary",
+        "displayName": "Changeset Ink",
+        "canonical": "#0b4f4b",
+        "dark": "#9fe0d9",
+        "cssVar": "--cs-ink"
+      },
+      "on-changeset": {
+        "role": "secondary",
+        "displayName": "On Changeset",
+        "canonical": "#ffffff",
+        "dark": "#06201e",
+        "cssVar": "--on-cs"
+      },
+      "agent-spark": {
+        "role": "tertiary",
+        "displayName": "Agent Magenta (the spark only)",
+        "canonical": "#a43e72",
+        "dark": "#f29ac4",
+        "cssVar": "--agent"
+      },
+      "agent-soft": {
+        "role": "tertiary",
+        "displayName": "Agent Soft",
+        "canonical": "#f9e9f1",
+        "dark": "#3a1d2c",
+        "cssVar": "--agent-soft"
+      },
+      "agent-ink": {
+        "role": "tertiary",
+        "displayName": "Agent Ink",
+        "canonical": "#84305b",
+        "dark": "#f7b9d6",
+        "cssVar": "--agent-ink"
+      },
+      "person-caret": {
+        "role": "tertiary",
+        "displayName": "Caret Blue",
+        "canonical": "#1f6aa6",
+        "dark": "#7fb8e6",
+        "cssVar": "--person"
+      },
+      "attention": {
+        "role": "state",
+        "displayName": "Attention Amber",
+        "canonical": "#8f5200",
+        "dark": "#f2bd62",
+        "cssVar": "--attn"
+      },
+      "attention-soft": {
+        "role": "state",
+        "displayName": "Attention Soft",
+        "canonical": "#fdf0d9",
+        "dark": "#31260f",
+        "cssVar": "--attn-soft"
+      },
+      "attention-line": {
+        "role": "state",
+        "displayName": "Attention Line",
+        "canonical": "#e9c27e",
+        "dark": "#6a4d18",
+        "cssVar": "--attn-line"
+      },
+      "success": {
+        "role": "state",
+        "displayName": "Success Green",
+        "canonical": "#17703f",
+        "dark": "#6fd49a",
+        "cssVar": "--success"
+      },
+      "success-soft": {
+        "role": "state",
+        "displayName": "Success Soft",
+        "canonical": "#e6f3ea",
+        "dark": "#12301f",
+        "cssVar": "--success-soft"
+      },
+      "danger": {
+        "role": "state",
+        "displayName": "Danger Red",
+        "canonical": "#b4232b",
+        "dark": "#ff8c8c",
+        "cssVar": "--danger"
+      },
+      "danger-soft": {
+        "role": "state",
+        "displayName": "Danger Soft",
+        "canonical": "#fcecea",
+        "dark": "#3a1719",
+        "cssVar": "--danger-soft"
+      },
+      "danger-line": {
+        "role": "state",
+        "displayName": "Danger Line",
+        "canonical": "#f0bfbd",
+        "dark": "#6e2a2e",
+        "cssVar": "--danger-line"
+      },
+      "added": {
+        "role": "state",
+        "displayName": "Added",
+        "canonical": "#e6f4eb",
+        "dark": "#133022",
+        "cssVar": "--added"
+      },
+      "removed": {
+        "role": "state",
+        "displayName": "Removed",
+        "canonical": "#fcecec",
+        "dark": "#3a1a1c",
+        "cssVar": "--removed"
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "The page's h1 and the entry's title; 1.375rem below 760 px."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "h2, panel and dialog titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Everything else, 15 px."
+      },
+      "field": {
+        "displayName": "Field",
+        "purpose": "Text inside inputs, 16 px."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Section titles, table headers, h5; sentence case, ink 2 or 3."
+      },
+      "token": {
+        "displayName": "Token",
+        "purpose": "Badges, chips, locale tokens."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Slugs, paths, hashes, JSON."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-sm",
+        "value": "0 1px 2px rgb(29 36 34 / 0.06), 0 1px 1px rgb(29 36 34 / 0.03)",
+        "dark": "0 1px 2px rgb(0 0 0 / 0.3)",
+        "purpose": "Hairline lift under buttons."
+      },
+      {
+        "name": "shadow",
+        "value": "0 2px 6px rgb(29 36 34 / 0.06), 0 8px 24px rgb(29 36 34 / 0.06)",
+        "dark": "0 8px 24px rgb(0 0 0 / 0.35)",
+        "purpose": "Panels and cards."
+      },
+      {
+        "name": "shadow-lg",
+        "value": "0 12px 40px rgb(29 36 34 / 0.18), 0 2px 8px rgb(29 36 34 / 0.08)",
+        "dark": "0 16px 48px rgb(0 0 0 / 0.55)",
+        "purpose": "What floats: popovers, menus, dialogs, the preview sheet."
+      },
+      {
+        "name": "overlay",
+        "value": "rgb(16 22 20 / 0.4)",
+        "dark": "rgb(0 0 0 / 0.6)",
+        "purpose": "The scrim under modals and the sheet."
+      },
+      {
+        "name": "focus-ring",
+        "value": "outline: 2px solid var(--focus); outline-offset: 2px",
+        "purpose": "Every focus-visible element; --rail-focus (white) on the sidebar."
+      },
+      {
+        "name": "field-focus",
+        "value": "outline: 2px solid var(--focus); outline-offset: -1px; box-shadow: 0 0 0 4px var(--accent-soft)",
+        "purpose": "A focused input: ring and halo."
+      },
+      {
+        "name": "changeset-edge",
+        "value": "inset 0 3px 0 var(--cs)",
+        "purpose": "The top line while the tab works in a changeset (amber --attn once it is closed)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-transition",
+        "value": "background-color, border-color, color 120ms ease",
+        "purpose": "Button state changes."
+      },
+      {
+        "name": "move",
+        "value": "transform 120ms ease",
+        "purpose": "Drag handles and reordering."
+      },
+      {
+        "name": "sheet-in",
+        "value": "translateX(24px) and opacity 0 to rest, 240ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The narrow editor's preview sheet."
+      },
+      {
+        "name": "spinner",
+        "value": "rotate 0.8s linear infinite",
+        "purpose": "Pending buttons and loading."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce sets animation and transition durations to 0.01ms, one iteration",
+        "purpose": "Nothing slides, fades or spins (WCAG 2.3.3, 2.2.2)."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "canvas",
+        "value": "1180px",
+        "purpose": "The editor's Canvas layout from here up."
+      },
+      {
+        "name": "wide",
+        "value": "1080px"
+      },
+      {
+        "name": "medium",
+        "value": "860px"
+      },
+      {
+        "name": "phone",
+        "value": "820px",
+        "purpose": "Bottom tab bar, stacked list rows, the sheet full screen."
+      },
+      {
+        "name": "small",
+        "value": "760px"
+      },
+      {
+        "name": "narrow",
+        "value": "560px"
+      }
+    ],
+    "layout": {
+      "navWidth": "248px",
+      "railFolded": "76px",
+      "headerHeight": "63px",
+      "contentWidth": "1160px",
+      "inspectorWidth": "460px",
+      "narrowForm": "780px",
+      "translatingForm": "1080px",
+      "sheet": "min(1120px, 100vw)",
+      "previewWidths": [
+        "1280px",
+        "768px",
+        "390px"
+      ]
+    }
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action of a view.",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Publish…</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:0 14px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;font-weight:600;box-shadow:var(--shadow-sm);cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}.ds-btn-primary{background:var(--accent-solid);border-color:var(--accent-solid);color:var(--on-accent)}.ds-btn-primary:hover{background:var(--accent-solid-hover);border-color:var(--accent-solid-hover)}.ds-btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Every other action.",
+      "html": "<button class=\"ds-btn2\">History</button>",
+      "css": ".ds-btn2{display:inline-flex;align-items:center;min-height:38px;padding:0 14px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;font-weight:600;box-shadow:var(--shadow-sm);cursor:pointer}.ds-btn2:hover{background:var(--hover)}.ds-btn2:active{background:var(--surface-3)}.ds-btn2:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "A labelled 16 px input with a teal ring and halo on focus.",
+      "html": "<label class=\"ds-field\"><span class=\"ds-label\">Heading</span><input class=\"ds-input\" value=\"A guide to winter pruning\"></label>",
+      "css": ".ds-field{display:grid;gap:6px}.ds-label{font-weight:600;color:var(--text)}.ds-input{min-height:40px;padding:8px 12px;border:1px solid var(--control-border);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;font-size:1rem}.ds-input:hover{border-color:var(--text-2)}.ds-input:focus{border-color:var(--focus);outline:2px solid var(--focus);outline-offset:-1px;box-shadow:0 0 0 4px var(--accent-soft)}"
+    },
+    {
+      "name": "Changeset Badge",
+      "kind": "chip",
+      "refersTo": "badge-changeset",
+      "description": "A 4 px token in the one changeset colour, with its dot.",
+      "html": "<span class=\"ds-badge ds-badge-cs\">Opening hours</span>",
+      "css": ".ds-badge{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:0 7px;border-radius:4px;background:var(--surface-3);color:var(--text-2);font-size:.75rem;font-weight:600}.ds-badge-cs{background:var(--cs-soft);color:var(--cs-ink)}.ds-badge-cs::before{content:\"\";width:7px;height:7px;border-radius:50%;background:var(--cs)}"
+    },
+    {
+      "name": "Working-in Switch",
+      "kind": "custom",
+      "refersTo": "working-in-changeset",
+      "description": "Edits go to {layer}: neutral for the shared draft, filled indigo in a changeset.",
+      "html": "<button class=\"ds-working\">Edits go to <b>Shared draft</b></button> <button class=\"ds-working ds-working-cs\">Edits go to <b>Opening hours</b></button>",
+      "css": ".ds-working{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;font-size:.90625rem;cursor:pointer}.ds-working:hover{background:var(--hover)}.ds-working-cs{border-color:var(--cs);background:var(--cs);color:var(--on-cs)}.ds-working:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A white panel with a hairline on the warm ground; never nested.",
+      "html": "<section class=\"ds-panel\"><header class=\"ds-panel-h\">Recent entries</header><div class=\"ds-panel-b\">Opening hours · Page</div></section>",
+      "css": ".ds-panel{background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow)}.ds-panel-h{padding:16px 20px;border-bottom:1px solid var(--border);font-weight:600}.ds-panel-b{padding:16px 20px;color:var(--text-2)}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-link-current",
+      "description": "The deep teal rail with its sections.",
+      "html": "<nav class=\"ds-rail\"><a class=\"ds-nav\" aria-current=\"page\" href=\"#\">Content</a><a class=\"ds-nav\" href=\"#\">Assets</a></nav>",
+      "css": ".ds-rail{display:grid;gap:2px;width:220px;padding:14px;background:var(--rail)}.ds-nav{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:6px;color:var(--rail-dim);text-decoration:none;font-weight:500}.ds-nav:hover{background:rgb(255 255 255 / .07);color:var(--rail-ink)}.ds-nav[aria-current=page]{background:var(--rail-2);color:var(--rail-ink);font-weight:600}.ds-nav:focus-visible{outline:2px solid var(--rail-focus);outline-offset:2px}"
+    },
+    {
+      "name": "Attention Notice",
+      "kind": "custom",
+      "refersTo": "notice",
+      "description": "A tinted box with its tone's 3 px edge; the words stay in ink.",
+      "html": "<div class=\"ds-notice\"><b>Someone else changed this field</b><span>Choose which value to keep.</span></div>",
+      "css": ".ds-notice{display:grid;gap:4px;padding:12px 16px;border:1px solid var(--attn-line);border-left:3px solid var(--attn);border-radius:6px;background:var(--attn-soft);color:var(--text)}.ds-notice b{color:var(--attn)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Enamel",
+    "overview": "Warm and calm, the content leading. A warm off-white ground, white panels with hairline borders, ink greys, and a few colours that each have one job. The frame is a blackberry sidebar beside a light top line; pages are quiet lists and forms. The entry editor is the Canvas: on a wide screen the site's preview is the main area and the form an inspector column beside it, so the person edits the page they will publish rather than a form about it.\n\nDensity is that of a working tool: 15 px body text, 16 px in fields, 38–44 px targets, 4 px grid. Nothing decorates; state is said in words, with colour as a second channel.",
+    "keyCharacteristics": [
+      "Few colours, one job each: violet acts, teal means \"in a changeset\", amber asks for attention.",
+      "Where edits go is always visible in the frame, never only in a banner.",
+      "Agents are named, with a spark; they get no colour.",
+      "White panels with hairlines on a warm ground; never cards inside cards.",
+      "Figtree for everything but code; sentence case everywhere.",
+      "Light and dark, AA in both; no inline styles (the CSP)."
+    ],
+    "rules": [
+      {
+        "name": "The One Changeset Colour Rule",
+        "body": "Every changeset is teal; a changeset has no colour of its own, and the shared draft is neutral (--cs-shared*). Teal means \"edits go to a changeset\" and nothing else.",
+        "section": "colors"
+      },
+      {
+        "name": "The Named Agent Rule",
+        "body": "An agent is always shown by its name with the spark beside it (on a neutral disc as an avatar). It never gets a colour, a tinted box or a badge tone of its own.",
+        "section": "colors"
+      },
+      {
+        "name": "The Words First Rule",
+        "body": "Colour never carries a state alone: the switch says \"Edits go to …\", tokens carry text, a closed changeset adds an alert with words.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "No label is set in capitals: table headers, section and group headings, the diff's sides.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Layer Rule",
+        "body": "Never a card inside a card: a section inside a panel is a hairline divider (the editor's form sections are flat, divided by --border).",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** take every colour, space, radius and shadow from the tokens in `styles.css`; add a token (in both dark blocks, and in `pages.css` if the host's pages draw it) before using a new value.",
+      "**Do** add a new ink/ground pair to `test/tokens.test.ts` (text 4.5:1; control edges and focus 3:1, both themes).",
+      "**Do** show focus with the 2 px `--focus` outline at 2 px offset (`--rail-focus` on the sidebar); every Tab stop shows a ring and is on screen.",
+      "**Do** keep targets at least 24 px (WCAG 2.5.8); the whole label of a checkbox is its target.",
+      "**Do** give motion a reduced form: `prefers-reduced-motion` cuts every transition and animation to 0.01 ms and stops the spinners.",
+      "**Do** set computed geometry from JS as custom properties through the CSSOM (`el.style.setProperty(\"--fx\", …)`, as the focal point and the preview's scale do), read by rules in `styles.css`.",
+      "**Do** take every word from `src/i18n/en.ts` and `nb.ts` and lay out for Norwegian, which runs longer: let labels wrap or ellipsize, never fix widths to English.",
+      "**Do** give every new component stories in a `*.stories.tsx` in its own folder (every variant and state, long Norwegian text); `test/story-coverage.test.ts` fails otherwise, and `test/stories.test.tsx` runs axe on each story in English/light and Norwegian/dark."
+    ],
+    "donts": [
+      "**Don't** give a changeset, an agent or a person a colour of their own.",
+      "**Don't** write a `style` attribute or inline `<style>` (the CSP blocks them; TipTap is made with `injectCSS: false`).",
+      "**Don't** put a card inside a card, or set labels in capitals.",
+      "**Don't** use orange anywhere but the mark, or indigo for anything but where edits go.",
+      "**Don't** show the preview at a width the site wasn't designed for.",
+      "**Don't** use emoji or icon fonts for icons; draw them in `icons.tsx`."
+    ]
+  }
+}

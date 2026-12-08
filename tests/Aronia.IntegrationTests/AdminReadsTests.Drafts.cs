@@ -1,0 +1,360 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+public sealed partial class AdminReadsTests
+{
+    // sites.tree: a page's address in the view
+
+    [Fact]
+    public async Task Sites_tree_gives_each_page_its_address_in_the_view_never_published_renamed_and_below_a_rename()
+    {
+        await using var host = await StartAsync();
+        var (root, pages) = await Cs.PagesAsync(host, "about");
+        var about = pages[0];
+        var team = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("team", "Team", site: "main", parent: about));
+        async Task<string?> UrlAsync(string page, string? changeset = null)
+        {
+            var tree = (await host.Authoring.GetJson($"sites/main/tree?root={page}&depth=0&limit=1" + (changeset is null ? "" : $"&changeset={changeset}"))).Expect(HttpStatusCode.OK).Json;
+            return (string?)tree["items"]!.AsArray().Single(i => (string?)i!["id"] == page)!["url"];
+        }
+
+        // A page never published has the address its shared draft gives it (the preview opens there).
+        var garden = await Entries.CreateAsync(host, Entries.LandingPage("garden", "Garden", site: "main", parent: root));
+        Assert.Equal("/garden", await UrlAsync(garden));
+        Assert.Equal("/about", await UrlAsync(about));
+
+        // In a changeset: a page made there, a published page renamed there and the page below it, each at the address
+        // the changeset gives it; the shared drafts keep the published ones.
+        var view = await Cs.CreateAsync(host, "Spring");
+        var made = Entries.LandingPage("talk", "Talk", site: "main", parent: root);
+        made["changeset"] = view;
+        var talk = await Entries.CreateAsync(host, made);
+        Assert.Equal("/talk", await UrlAsync(talk, view));
+        (await Cs.PatchAsync(host, about, view, new JsonObject { ["slug"] = "about-us" })).Expect(HttpStatusCode.OK);
+        Assert.Equal("/about-us", await UrlAsync(about, view));
+        Assert.Equal("/about-us/team", await UrlAsync(team, view));
+        Assert.Equal("/about", await UrlAsync(about));
+        Assert.Equal("/about/team", await UrlAsync(team));
+        // The whole walk agrees with the rooted one.
+        var walk = (await host.Authoring.GetJson($"sites/main/tree?changeset={view}&limit=50")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Equal("/about-us/team", (string?)walk.Single(i => (string?)i!["id"] == team)!["url"]);
+        Assert.Equal("/", (string?)walk.Single(i => (string?)i!["id"] == root)!["url"]);
+    }
+
+    // entries.duplicate
+
+    [Fact]
+    public async Task Entries_duplicate_copies_every_part_as_a_draft_with_a_fresh_slug_and_goes_after_the_original_in_a_changeset()
+    {
+        await using var host = await StartAsync();
+        var (root, pages) = await Cs.PagesAsync(host, "about", "contact");
+        var about = pages[0];
+
+        // In the shared drafts: about-copy, then about-copy-2 (the first copy's draft route holds about-copy).
+        var first = (await host.Authoring.PostJson($"entries/{about}/duplicate")).Expect(HttpStatusCode.Created);
+        Assert.StartsWith("/api/authoring/v1/entries/", first.Header("Location"));
+        var copy = first.Json["entry"]!;
+        Assert.NotEqual(about, (string?)copy["id"]);
+        Assert.Equal("about-copy", (string?)copy["fields"]!["slug"]);
+        Assert.Equal("Heading about", (string?)copy["fields"]!["heading"]);
+        Assert.Equal("unpublished", (string?)copy["sys"]!["status"]);
+        Assert.Equal(root, (string?)copy["sys"]!["parent"]);
+        var second = (await host.Authoring.PostJson($"entries/{about}/duplicate")).Expect(HttpStatusCode.Created).Json["entry"]!;
+        Assert.Equal("about-copy-2", (string?)second["fields"]!["slug"]);
+        // Nothing was published.
+        Assert.Null(await Cs.PublishedHeadingAsync(host, "/about-copy"));
+
+        // A published page holding the next candidate is stepped over too.
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("contact-copy", "Taken", site: "main", parent: root));
+        var contact = (await host.Authoring.PostJson($"entries/{pages[1]}/duplicate")).Expect(HttpStatusCode.Created).Json["entry"]!;
+        Assert.Equal("contact-copy-2", (string?)contact["fields"]!["slug"]);
+
+        // In a changeset: the copy is made there, right after the original in its view, and the shared drafts don't see it.
+        var view = await Cs.CreateAsync(host, "Copies");
+        var inView = (await host.Authoring.PostJson($"entries/{about}/duplicate", new JsonObject { ["changeset"] = view })).Expect(HttpStatusCode.Created).Json["entry"]!;
+        var id = (string)inView["id"]!;
+        Assert.Equal("about-copy-3", (string?)inView["fields"]!["slug"]);
+        var tree = (await host.Authoring.GetJson($"sites/main/tree?changeset={view}&root={root}&depth=1&limit=200")).Expect(HttpStatusCode.OK).Json;
+        var order = Ids(tree);
+        Assert.Equal(order.IndexOf(about) + 1, order.IndexOf(id));
+        (await host.Authoring.GetJson($"entries/{id}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+
+        // Every variant: an article in en and nb gets both, each with its own fresh slug.
+        var (author, docsRoot) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("guide", "Guide", author, parent: docsRoot));
+        (await host.Authoring.PostJson($"entries/{article}/locales",
+            new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["slug"] = "veiledning", ["heading"] = "Veiledning" } })).Expect(HttpStatusCode.Created);
+        var both = (await host.Authoring.PostJson($"entries/{article}/duplicate")).Expect(HttpStatusCode.Created).Json["entry"]!;
+        var copied = (string)both["id"]!;
+        Assert.Equal("guide-copy", (string?)(await Cs.EntryAsync(host, copied, locale: "en"))["fields"]!["slug"]);
+        var nb = await Cs.EntryAsync(host, copied, locale: "nb");
+        Assert.Equal("veiledning-copy", (string?)nb["fields"]!["slug"]);
+        Assert.Equal("Veiledning", (string?)nb["fields"]!["heading"]);
+
+        // A singleton has one per site; a viewer can't write.
+        var settings = (await host.Authoring.GetJson("entries?type=settings")).Json["items"]?.AsArray().FirstOrDefault();
+        if (settings is not null)
+        {
+            (await host.Authoring.PostJson($"entries/{settings["id"]}/duplicate")).Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
+        }
+        using var viewer = await ClientAsync(host, Viewer, "content:read");
+        (await viewer.PostJson($"entries/{about}/duplicate")).Expect(HttpStatusCode.Forbidden);
+    }
+
+    // entries.diff
+
+    [Fact]
+    public async Task Entries_diff_compares_versions_drafts_and_what_is_published()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("diff", "First", author, parent: root));
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Second" }, "en")).Expect(HttpStatusCode.OK);
+
+        // The default: what is published against the shared draft, the default locale's parts.
+        var diff = (await host.Authoring.GetJson($"entries/{article}/diff")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("published", (string?)diff["from"]);
+        Assert.Equal("draft", (string?)diff["to"]);
+        var en = diff["parts"]!.AsArray().Single(p => (string?)p!["locale"] == "en")!;
+        var change = en["changes"]!.AsArray().Single()!;
+        Assert.Equal("heading", (string?)change["path"]);
+        Assert.Equal("First", (string?)change["before"]);
+        Assert.Equal("Second", (string?)change["after"]);
+        Assert.Empty(diff["parts"]!.AsArray().Single(p => p!["locale"] is null)!["changes"]!.AsArray());
+
+        // A changeset's draft.
+        var view = await Cs.CreateAsync(host, "Rewrite");
+        (await Cs.PatchAsync(host, article, view, new JsonObject { ["heading"] = "Third" }, "en")).Expect(HttpStatusCode.OK);
+        var inView = (await host.Authoring.GetJson($"entries/{article}/diff?changeset={view}&locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Third", (string?)inView["parts"]!.AsArray().Single(p => (string?)p!["locale"] == "en")!["changes"]![0]!["after"]);
+
+        // Versions: the published one against the draft, and two versions of the same part.
+        var versions = (await host.Authoring.GetJson($"entries/{article}/versions?locale=en")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var published = (string)versions.First(v => (string?)v!["kind"] == "published")!["id"]!;
+        // Each version names who made it (M12-B: the admin's history shows the name).
+        Assert.All(versions, v => Assert.Equal("Local developer", (string?)v!["actor"]!["name"]));
+        Assert.Equal("Local developer", (string?)(await host.Authoring.GetJson($"entries/{article}/versions/{published}")).Expect(HttpStatusCode.OK).Json["version"]!["actor"]!["name"]);
+        var fromVersion = (await host.Authoring.GetJson($"entries/{article}/diff?from={published}&to=draft")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("en", (string?)fromVersion["parts"]!.AsArray().Single()!["locale"]);
+        Assert.Equal("Second", (string?)fromVersion["parts"]![0]!["changes"]![0]!["after"]);
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+        var after = (await host.Authoring.GetJson($"entries/{article}/versions?locale=en&kind=published")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var between = (await host.Authoring.GetJson($"entries/{article}/diff?from={published}&to={after[0]!["id"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Second", (string?)between["parts"]![0]!["changes"]![0]!["after"]);
+
+        // Two parts' versions, and a bad side, are refused.
+        var invariant = (await host.Authoring.GetJson($"entries/{article}/versions?locale=invariant")).Expect(HttpStatusCode.OK).Json["items"]![0]!["id"];
+        (await host.Authoring.GetJson($"entries/{article}/diff?from={published}&to={invariant}")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Authoring.GetJson($"entries/{article}/diff?from=yesterday")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
+    // entries.events
+
+    [Fact]
+    public async Task Entries_events_pages_newest_first_and_keeps_other_events_to_audit_read_or_their_actor()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("events", "First", author, parent: root));
+        using var editor = await ClientAsync(host, Editor, "content:read", "content:write");
+        (await editor.PatchJson($"entries/{article}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Second" }, ["locale"] = "en" })).Expect(HttpStatusCode.OK);
+
+        static List<string> Types(JsonNode page) => [.. page["items"]!.AsArray().Select(e => (string)e!["type"]!)];
+        var all = (await host.Authoring.GetJson($"entries/{article}/events?limit=100")).Expect(HttpStatusCode.OK).Json;
+        var types = Types(all);
+        Assert.Equal("entry.draftSaved", types[0]);
+        Assert.Contains("entry.published", types);
+        Assert.Equal("entry.created", types[^1]);
+        // Who did it, with a name.
+        var saved = all["items"]![0]!;
+        Assert.Equal("user", (string?)saved["actor"]!["kind"]);
+        Assert.Equal(Editor, (string?)saved["actor"]!["name"]);
+        Assert.Equal("Local developer", (string?)all["items"]!.AsArray().Last()!["actor"]!["name"]);
+
+        // A page at a time.
+        var paged = new List<string>();
+        string? cursor = null;
+        do
+        {
+            var page = (await host.Authoring.GetJson($"entries/{article}/events?limit=1{(cursor is null ? "" : "&cursor=" + cursor)}")).Expect(HttpStatusCode.OK).Json;
+            paged.AddRange(Types(page));
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null);
+        Assert.Equal(types, paged);
+
+        // An event outside the content's own (a refused operation): the local developer (audit.read) sees both, the
+        // editor only the one it did, a viewer neither.
+        var editorActor = await Database.ScalarTextAsync(host, "SELECT actor::text FROM aronia.events WHERE entry_id = $1 AND type = 'entry.draftSaved' ORDER BY position DESC LIMIT 1", Guid.Parse(article));
+        await Database.ExecuteAsync(host,
+            """
+            INSERT INTO aronia.events (id, type, retention, entry_id, actor, payload, at) VALUES
+                (gen_random_uuid(), 'operation.refused', 'audit', $1, '{"kind":"user","id":"someone-else","client":null}', '{}', now()),
+                (gen_random_uuid(), 'operation.refused', 'audit', $1, $2::jsonb, '{}', now())
+            """, Guid.Parse(article), editorActor!);
+        Assert.Equal(2, Types((await host.Authoring.GetJson($"entries/{article}/events?limit=100")).Expect(HttpStatusCode.OK).Json).Count(t => t == "operation.refused"));
+        Assert.Single(Types((await editor.GetJson($"entries/{article}/events?limit=100")).Expect(HttpStatusCode.OK).Json), t => t == "operation.refused");
+        using var viewer = await ClientAsync(host, Viewer, "content:read");
+        var seen = Types((await viewer.GetJson($"entries/{article}/events?limit=100")).Expect(HttpStatusCode.OK).Json);
+        Assert.DoesNotContain("operation.refused", seen);
+        Assert.Contains("entry.draftSaved", seen);
+        (await host.Authoring.GetJson($"entries/{article}/events?cursor=x")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+    }
+
+    // drafts.list and drafts.discard
+
+    [Fact]
+    public async Task Drafts_list_shows_every_layers_draft_with_who_wrote_it()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("drafts", "First", author, parent: root));
+        Assert.Empty((await host.Authoring.GetJson($"entries/{article}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+
+        using var editor = await ClientAsync(host, Editor, "content:read", "content:write");
+        (await editor.PatchJson($"entries/{article}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Shared" }, ["locale"] = "en" })).Expect(HttpStatusCode.OK);
+        var view = await Cs.CreateAsync(host, "Rewrite");
+        (await Cs.PatchAsync(host, article, view, new JsonObject { ["heading"] = "In a changeset" }, "en")).Expect(HttpStatusCode.OK);
+        var gone = await Cs.CreateAsync(host, "Abandoned");
+        (await Cs.PatchAsync(host, article, gone, new JsonObject { ["heading"] = "Gone" }, "en")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{gone}/abandon")).Expect(HttpStatusCode.OK);
+
+        var items = (await host.Authoring.GetJson($"entries/{article}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var shared = items.Single(d => d!["changeset"] is null && (string?)d["locale"] == "en")!;
+        Assert.Equal(["heading"], JsonAssert.Strings(shared["changedFields"]));
+        Assert.Equal(Editor, (string?)shared["updatedBy"]!["name"]);
+        var inView = items.Single(d => (string?)d!["changeset"]?["id"] == view && (string?)d["locale"] == "en")!;
+        Assert.Equal("Rewrite", (string?)inView["changeset"]!["title"]);
+        Assert.Equal("open", (string?)inView["changeset"]!["state"]);
+        Assert.DoesNotContain(items, d => (string?)d!["changeset"]?["id"] == gone);
+        // The shared draft comes first.
+        Assert.Null(items[0]!["changeset"]);
+    }
+
+    [Fact]
+    public async Task Drafts_discard_keeps_a_checkpoint_shows_the_loss_in_its_dry_run_and_restores()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("discard", "First", author, parent: root));
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Lost work" }, "en")).Expect(HttpStatusCode.OK);
+
+        // The dry run shows what goes and changes nothing.
+        var dry = (await host.Authoring.PostJson($"entries/{article}/drafts/discard?dryRun=true")).Expect(HttpStatusCode.OK).Json;
+        var part = dry["parts"]!.AsArray().Single()!;
+        Assert.Equal("en", (string?)part["locale"]);
+        Assert.Equal(["heading"], JsonAssert.Strings(part["changedFields"]));
+        Assert.Equal("Lost work", (string?)(await Cs.EntryAsync(host, article, locale: "en"))["fields"]!["heading"]);
+
+        // For real: the draft goes, the checkpoint keeps it, and restoring it brings it back.
+        var done = (await host.Authoring.PostJson($"entries/{article}/drafts/discard")).Expect(HttpStatusCode.OK).Json;
+        var checkpoint = done["parts"]![0]!["checkpoint"]!;
+        Assert.Equal("discard", (string?)checkpoint["reason"]);
+        Assert.Equal("Local developer", (string?)checkpoint["actor"]!["name"]);
+        var now = await Cs.EntryAsync(host, article, locale: "en");
+        Assert.Equal("First", (string?)now["fields"]!["heading"]);
+        Assert.Equal("published", (string?)now["sys"]!["status"]);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "entry.draftDiscarded"));
+        (await host.Authoring.PostJson($"entries/{article}/versions/{checkpoint["id"]}/restore", new JsonObject { ["target"] = "shared" })).Expect(HttpStatusCode.OK);
+        Assert.Equal("Lost work", (string?)(await Cs.EntryAsync(host, article, locale: "en"))["fields"]!["heading"]);
+
+        // A changeset's draft, one locale; the shared draft stays.
+        var view = await Cs.CreateAsync(host, "Rewrite");
+        (await Cs.PatchAsync(host, article, view, new JsonObject { ["heading"] = "In the changeset" }, "en")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{article}/drafts/discard", new JsonObject { ["changeset"] = view, ["locale"] = "en" })).Expect(HttpStatusCode.OK);
+        // The changeset's view is what is published again (a changeset forks from what is published).
+        Assert.Equal("First", (string?)(await Cs.EntryAsync(host, article, view, "en"))["fields"]!["heading"]);
+        Assert.Equal("Lost work", (string?)(await Cs.EntryAsync(host, article, locale: "en"))["fields"]!["heading"]);
+
+        // Nothing left to discard there; an entry the changeset made is removed instead.
+        (await host.Authoring.PostJson($"entries/{article}/drafts/discard", new JsonObject { ["changeset"] = view })).Problem(HttpStatusCode.NotFound, "not_found", "draft");
+        var made = Entries.Article("made", "Made here", author, parent: root);
+        made["changeset"] = view;
+        var created = await Entries.CreateAsync(host, made);
+        (await host.Authoring.PostJson($"entries/{created}/drafts/discard", new JsonObject { ["changeset"] = view })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+
+        // An agent client confirms a discard with its dry run's token (it is destructive).
+        using var agent = host.CreateAuthoringClient();
+        agent.DefaultRequestHeaders.Add("Aronia-Client", "Claude");
+        agent.DefaultRequestHeaders.Add("Aronia-Agent", "true");
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Again" }, "en")).Expect(HttpStatusCode.OK);
+        var body = new JsonObject { ["target"] = "shared" };
+        (await agent.PostJson($"entries/{article}/drafts/discard", body)).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        var token = (await agent.PostJson($"entries/{article}/drafts/discard?dryRun=true", body)).Expect(HttpStatusCode.OK).Header("Aronia-Confirm-Token");
+        Assert.NotNull(token);
+        (await agent.PostJson($"entries/{article}/drafts/discard", body, r => r.Headers.Add("Aronia-Confirm-Token", token!))).Expect(HttpStatusCode.OK);
+        Assert.Equal("First", (string?)(await Cs.EntryAsync(host, article, locale: "en"))["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task Changesets_addEntry_move_takes_the_shared_draft_into_the_changeset_and_keeps_a_checkpoint()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("move", "First", author, parent: root));
+        (await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Started in shared" }, "en")).Expect(HttpStatusCode.OK);
+        var view = await Cs.CreateAsync(host, "Moved here");
+
+        (await host.Authoring.PostJson($"changesets/{view}/entries", new JsonObject { ["entry"] = article, ["move"] = true })).Expect(HttpStatusCode.OK);
+        Assert.Equal("Started in shared", (string?)(await Cs.EntryAsync(host, article, view, "en"))["fields"]!["heading"]);
+        var shared = await Cs.EntryAsync(host, article, locale: "en");
+        Assert.Equal("First", (string?)shared["fields"]!["heading"]);
+        var checkpoints = (await host.Authoring.GetJson($"entries/{article}/versions?kind=checkpoint")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var kept = checkpoints.Single(v => (string?)v!["reason"] == "discard")!;
+        Assert.Contains(view, (string?)kept["note"]);
+
+        // move takes its draft from shared and discards it: from=changeset or discardShared=false contradict it.
+        (await host.Authoring.PostJson($"changesets/{view}/entries", new JsonObject { ["entry"] = article, ["move"] = true, ["from"] = "published" }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
+    // uploads.file
+
+    [Fact]
+    public async Task Uploads_file_serves_a_blob_and_unsigned_transforms_with_safe_headers()
+    {
+        await using var host = await StartAsync();
+        var png = MediaTests.Jpeg(64, 48);
+        var sha = await UploadAsync(host, png, "photo.jpg", "image/jpeg");
+        var html = await UploadAsync(host, "<html><script>alert(1)</script></html>"u8.ToArray(), "page.html", "text/html");
+
+        var file = await host.Authoring.GetAsync(new Uri($"uploads/{sha}/file", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, file.StatusCode);
+        Assert.Equal("image/jpeg", file.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(png, await file.Content.ReadAsByteArrayAsync(Ct));
+        Assert.Equal("nosniff", file.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.StartsWith("sandbox", file.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.Equal("inline", file.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Contains("private", file.Headers.CacheControl?.ToString());
+
+        // An active type is an attachment; a transform within the policy renders; one outside it doesn't.
+        var active = await host.Authoring.GetAsync(new Uri($"uploads/{html}/file", UriKind.Relative), Ct);
+        Assert.Equal("attachment", active.Content.Headers.ContentDisposition?.DispositionType);
+        var thumb = await host.Authoring.GetAsync(new Uri($"uploads/{sha}/file?w=640&fmt=webp", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, thumb.StatusCode);
+        Assert.Equal("image/webp", thumb.Content.Headers.ContentType?.MediaType);
+        (await host.Authoring.GetJson($"uploads/{sha}/file?w=333")).Problem(HttpStatusCode.Forbidden, "refused", "signatureRequired");
+        (await host.Authoring.GetJson($"uploads/{sha}/file?h=10")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Authoring.GetJson($"uploads/{new string('0', 64)}/file")).Problem(HttpStatusCode.NotFound, "not_found", "blob");
+
+        // A viewer reads it (content:read); without a token, nothing.
+        using var viewer = await ClientAsync(host, Viewer, "content:read");
+        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync(new Uri($"uploads/{sha}/file", UriKind.Relative), Ct)).StatusCode);
+        using var anonymous = host.CreateAuthoringClient(null);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(new Uri($"uploads/{sha}/file", UriKind.Relative), Ct)).StatusCode);
+    }
+
+    private static async Task<string> UploadAsync(AroniaTestHost host, byte[] bytes, string name, string mediaType)
+    {
+        using var form = new MultipartFormDataContent();
+        var part = new ByteArrayContent(bytes);
+        part.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(mediaType);
+        form.Add(part, "file", name);
+        var response = await host.Authoring.PostAsync(new Uri("uploads", UriKind.Relative), form, Ct);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (string)JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["blob"]!["sha256"]!;
+    }
+}

@@ -1,0 +1,645 @@
+# Notes for coding agents
+
+Aronia was built milestone by milestone ([roadmap](docs/spec/12-roadmap.md)), and **v0, v1 and v2 are done as far as code
+goes**. What remains is the human step: a real site running on it. The spec describes intent and the code
+behaviour; keep them in step. Read [README.md](README.md) first, then the spec page for the area you are working on.
+
+- **v0, the dogfood cut (M1–M7 and the gap phase G):** the complete content model with thin surfaces. M1 the path from a
+  C# type to a rendered page; M2 the model core (variants, components, references, changesets with field-level merge and
+  conflict markers, scheduling, the tree, anchored routes, redirects, singletons, schema plans with expand/contract,
+  the key history, the property suite); M3 the operation catalog and Authoring API (authorization in the executor, dry
+  runs and confirm tokens, idempotency, tokens, runs and chunked plans, OpenAPI); M4 the query engine and Query API
+  (REST, `select`/`where`/`sort`, cache tags, preview stacks, `batch`, full-text search, `LatencyBenchmark`); M5 the
+  tools (the typed client, Markdown, the CLI's verbs, plan files, the stdio MCP, `aronia skill`/`doctor`, `/llms.txt`);
+  M6 the front end and platform (jobs, webhooks, blobs, NetVips, `@aronia-cms/preview`/`react`/`tanstack-start`,
+  `dotnet new aronia`, Aspire, `aronia dev`); M7 the remote MCP server on our own OAuth server (ADR 0023); G draft
+  history and restore, `/resolve?url=`, the key ring in Postgres, S3 and Azure blobs, the CLI's browser sign-in.
+- **v1, the production cut (M8–M10):** M8 identity and approvals (built-in users and passkeys, providers, invitations
+  and recovery, the rest of the OAuth server, approvals with step-up and four-eyes in `ChangesetReviews`, the review UI
+  at `/admin`, ADR 0025); M9 read-only GraphQL on the query engine with trusted documents; M10 platform and DX hardening
+  (rate limits, AVIF and decompression-bomb checks, vector search (ADR 0026), environment sync and restored mode, the
+  Astro adapter and starter, `@aronia-cms/testing`, and in M10-C2 the native CLI distribution (`.github/workflows/release.yml`,
+  `packages/aronia-cms` for `npx aronia-cms`, `packaging/`, the OS keychain for token secrets), the `aronia-test` docs blocks,
+  "nothing the local developer made works outside development", and the quality-bar report in
+  [docs/perf/v1.md](docs/perf/v1.md); and in M10-D the batched publishing pipeline that makes the publish bar hold, a
+  change feed bounded by `limit` (a cursor that resumes inside an event), `@aronia-cms/testing` deleting only recorded
+  sandboxes, the release workflow's inputs as environment variables, and the local developer's grants, invitations and
+  credential chains ignored outside development).
+- **v2, the admin cut (M11–M15, [13](docs/spec/13-admin.md)):** M11 admin foundations (the shell, `access.mine`,
+  `entries.find`, model labels in en/nb, host pages and emails in the person's language, edit leases); M12 the entry
+  editor (the field editor registry, autosave as patches with rebase, history, conflicts); M13 rich text (TipTap on the
+  document format) and the preview pane; M14 the Content section (the tree with drafted places, type lists), the media
+  library and the Ctrl/Cmd-K palette; M15 the changeset workflow, publishing from the editor, People and the
+  accessibility sweep (WCAG 2.2 AA). Each phase's verification fixes went into the next
+  phase (`*FixTests` classes). Open decisions before anything is published: the NuGet, Homebrew and winget names (npm's
+  `@aronia-cms` and `aronia-cms` are decided) and code signing ([12](docs/spec/12-roadmap.md#open-decisions)). The licence is MPL-2.0, and MIT-0 for the template's
+  content (ADR 0027): keep starter code that users are meant to copy in the template.
+
+## Build and test
+
+- `dotnet build Aronia.slnx` must finish with zero warnings (warnings are errors). `dotnet test Aronia.slnx` runs
+  unit, generator snapshot and integration tests.
+- Integration tests start Postgres 18 with Testcontainers. Without `DOCKER_HOST`, `Aronia.Testing` finds the rootless
+  Podman socket under `$XDG_RUNTIME_DIR`, and with that socket runs the servers on the host's network on a free
+  loopback port (published ports stall 8–32 KB results by ~40 ms there; `ARONIA_TEST_HOST_NETWORK=0` turns it off,
+  as `ARONIA_DEV_HOST_NETWORK=0` does for `aronia dev`). Each test clones its own database from a template, so tests run in
+  parallel; build on `AroniaTestHost` (see [11 DX](docs/spec/11-dx-testing.md#net-aroniatesting)).
+- Generator output is snapshot-tested. After an intended change to generated code, run the generator tests with
+  `ARONIA_UPDATE_SNAPSHOTS=1`, review the `.verified.txt` diff, and commit it.
+- A model project's build rewrites its committed `aronia.schema.json`. Commit the manifest with the model change;
+  CI builds (`ContinuousIntegrationBuild=true`) fail on a stale manifest and restore in locked mode.
+- New operations: a record with `[Operation]` and `[HttpEndpoint]`, at least one `[OperationExample]` (valid against
+  its input schema) and `[OperationReasons]` for the typed reasons it returns, a handler, and an entry in
+  `AroniaJsonContext` for its input and result. A write also needs a case in `tests/Aronia.IntegrationTests/WriteFixtures.cs`
+  (its dry run must equal its real call). Then regenerate the OpenAPI document (`ARONIA_UPDATE_SNAPSHOTS=1` on
+  `OpenApiTests`) and commit `docs/openapi/authoring.v1.json`. The generator does the binding; the HTTP route appears
+  on its own. Give inputs nullable properties instead of initializers (`int? Limit`): the source-generated JSON
+  contract sets every init-only property. A new typed reason needs an entry in `ReasonCatalog`.
+- Authorization lives in the executor's policy (scopes, then permissions: the operation's, its `Permissions`, and
+  `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldPermissions`. Don't
+  check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
+  showed to be confirmed; it is not a boundary.
+- State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
+  operation reading other state that its effect depends on should observe it too.
+- The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
+  packages build to `dist/` with `tsc`, the front end with Vite) and `pnpm test` (typecheck + Vitest in each
+  project; it needs `pnpm build` first, because the front end typechecks against the packages' `dist/`). Commit
+  `pnpm-lock.yaml`.
+- The review UI (`packages/admin`, private) is built into `src/Aronia.Admin/bundle`, which is committed so `dotnet
+  build` needs no Node. After changing the UI (or a package it uses): `pnpm build && pnpm --filter @aronia-cms/admin bundle`
+  and commit the bundle; `pnpm test` fails while it differs from the build. Its tests are Vitest with Testing Library
+  on happy-dom against a fake host (`packages/admin/test/harness.tsx`); keep it free of `any`, and of rules (it calls
+  the Authoring API only). The page's CSP allows no inline script or style: host settings go in the
+  `aronia-config` meta tag `Aronia.Admin` fills in. Storybook (M16-A, local only): `pnpm --filter @aronia-cms/admin
+  storybook` (port 6006) or `build-storybook` (CI builds it); every component in `src` (since M16-D every page and dialog)
+  gets stories in a `*.stories.tsx` in its own folder (`tags: ["autodocs"]`, no `any`), on the
+  fake host in `packages/admin/testing/fakeHost.tsx` that `test/harness.tsx` re-exports and the fixtures in
+  `packages/admin/testing/fixtures.ts` (a page's host: `changesetHost`, `assetHost`, `peopleHost`, `settingsHost`,
+  `schemaHost`). `test/story-coverage.test.ts` fails on a `.tsx` exporting a component that no stories file beside it
+  imports or names in a `// Covers: a.tsx, b.tsx` line (its allow-list says why for the few exceptions), and
+  `test/stories.test.tsx` renders every story in English/light and Norwegian/dark with axe (a story can't fix its own
+  language: `<html lang>` follows the run). Tokens live on `:root` in `styles.css` with the dark values twice
+  (`data-theme` and the media query); `test/tokens.test.ts` checks them, `pages.css` and AA contrast. The design system as built (tokens, the named rules, the frame and layouts, how to add a component) is
+  [packages/admin/DESIGN.md](packages/admin/DESIGN.md) (sidecar `packages/admin/.impeccable/design.json`); keep it in step with `styles.css`. Its hashed files are served under `/admin/static/` (Vite's
+  `assetsDir`); every other `/admin/…` path is the router's (`/admin/assets` is the media library). The host's own pages (`Aronia.Identity`) are styled only by
+  `src/Aronia.Identity/Assets/pages.css` (the admin's tokens, embedded, `style-src 'self'`); keep both token sets in step.
+  An admin call that writes the draft outside autosave (restore, resolving a marker) goes through
+  `EditorSession.serverWrite`, so typed changes are flushed first and rebased after; a dry run's confirm token comes
+  from the typed client's `onConfirmToken`.
+- The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
+  model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer.
+  A change to `entries.update`'s patch rules (ops, paths, refusals, conflicts) changes its host too; extend its
+  commands when the editor gains a way to change content. `ARONIA_PROPERTY_ITERATIONS`/`ARONIA_PROPERTY_SEED` work
+  there as in the .NET suites.
+- The admin's rich-text editor (`packages/admin/src/editor/richtext`, M13-A) is TipTap with its schema named and shaped
+  as the document format, so nothing converts: keep extensions open-source, MIT and pinned exactly, and keep
+  `test/richtext-roundtrip.test.ts` green over `tests/fixtures/richtext` (a new node, mark or attribute in the format
+  is one in `schema.ts`). The editor is made with `injectCSS: false` and no extension may render a `style` attribute
+  (the CSP); its CSS is in `styles.css`. A node view with inputs keeps what it last wrote in local state
+  (`ComponentView`): TipTap draws the new node a microtask later and a controlled input loses its caret meanwhile.
+- The slug rule exists twice, on purpose: `Routing.Slugify` (core) and `packages/admin/src/model/slug.ts` (the form's
+  slug follows the title per keystroke). A change to one is a change to both and to `tests/fixtures/slugs/cases.json`,
+  which both suites run (`SlugFixtureTests`, `slug.test.ts`).
+- The entry editor (`packages/admin/src/editor`, M12-A): every field editor is registered in `builtins.ts` (`{ kind,
+  format?, component, labelling }`), and the form looks each field up there; add an editor there, never a branch on a
+  kind in `Form.tsx`. Editors hold no content rules: they send values as patches through the editor session (`set`,
+  `unset`, `ops` by item key, never `replacePart`) and show the core's warnings and refusals. `editorFlow` in
+  `scripts/admin-shots.mjs` is its browser proof (two browsers, leases, uploads), run by `e2e-admin.sh`.
+- `@aronia-cms/client/authoring` is generated from `docs/openapi/authoring.v1.json`: after regenerating the OpenAPI
+  document, run `pnpm --filter @aronia-cms/client gen:authoring` and commit `packages/client/src/authoring.gen.ts` (a test
+  fails while it is stale).
+- CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
+  test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
+  `build-storybook`, and the
+  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`). Run the same locally before a large change.
+  It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
+- Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
+  `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
+  broke CI's locked restore. Their versions follow the SDK's runtime (10.0.15 now, the same in CI); after an SDK
+  update, restore with `--force-evaluate` (and `-p:PublishAot=true` on `src/Aronia.Cli` for its AOT lock file).
+- On some Linux setups (rootless Podman, a source-built SDK), set `MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0` in shells that run dotnet (the
+  E2E script does), and run `dotnet build-server shutdown` when done.
+- `tests/Aronia.PropertyTests` is the property-based suite (CsCheck): random programs over localized `note`
+  entries (draft and changeset writes in two locales with component lists and nulls, publishes, conflict resolutions,
+  abandons, unpublish, delete, restore, delete and restore recorded in changesets, scheduling and the worker, review
+  requests), checked against an in-memory model (`NoteModel`,
+  which predicts every refusal's reason) and storage invariants after every step; route programs (moves, renames,
+  mounts) checked against the route invariants; and concurrent rounds of both (`ConcurrentProperties`), where the model
+  must explain each round in some order (linearizability). The note programs also make throwaway entries in changesets
+  (`CreateIn`) and run the search indexer after every step, checking the draft search documents against the draft
+  documents (`Invariants.CheckDraftSearchAsync`), so a removal path that forgets a derived table fails there.
+  `ARONIA_PROPERTY_ITERATIONS=300` runs them longer; a failure
+  prints a seed that `ARONIA_PROPERTY_SEED` replays. Extend `Programs` and `NoteModel` when a change adds a way to
+  change content.
+- `ARONIA_TEST_LOG=<file>` makes test hosts append their warnings and errors to a file: the cause of a 500 a test sees.
+- Schema plans: a model change shows up as plan steps (`schema.plan`). Integration tests pretend the database applied an
+  older manifest (`SchemaPlanTests.PretendAppliedAsync`), with content stored the old way, then apply. Destructive
+  steps need `allowDestructive` (and a confirm token from the dry run). Schema actions reshape storage under the
+  publish lock without changing published values; anything that changes routes or values goes through `Publisher`.
+  Plans write through the operation handlers. An operation that writes many entries locks them all up front (`LockEntriesAsync`; an entry lock the
+  transaction already holds is re-entrant, so the handlers' own locking after that is a no-op).
+- Entry and changeset locks are advisory and must be taken before a transaction's first write (the store throws
+  otherwise; ADR 0022). Resolve the write target with `WriteTargets.ResolveAsync(..., entry: id)`, which takes the
+  locks in order, then load the entry without locking again.
+- A model project that uses `JsonElement` on purpose silences `ARN0023` with `NoWarn` (generator diagnostics ignore
+  `#pragma`).
+- Every path that revokes tokens calls `ChangesetReviews.VoidRevokedAsync` in its transaction (approvals given with a
+  revoked token are voided for good; `moveState: false` where the transaction holds a user's access lock exclusively,
+  see ADR 0022's lock order). A new revoking path must call it too; never purge a revoked token's row that stored work
+  still names (`PostgresOperationStore.PruneOAuthTokensSql`).
+- `entries.find`'s sort keys (`entry_find_keys`, M11-A2) are derived: `refresh_entry_find_keys` is
+  their one definition, and the content store calls it at commit for the entries a transaction wrote. A new writer of
+  entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the
+  property suite's `FindKeysSql` invariant fails otherwise. `EntryFindBenchmark` (`ARONIA_PERF=1`) measures it
+  (docs/perf/v2.md).
+- Edit leases (M11-D, `EditLeases`, docs/spec/13-admin.md#edit-leases): every draft write to a part checks its live
+  leases with `EditLeases.CheckWriteAsync`, called from the core's draft-writing helpers only (`EntryWrites.SaveDraftAsync`,
+  `DraftDiscards`, `Forking.WriteForkAsync`), never from handlers; a new way to write, discard or fork drafts goes
+  through them or calls it. Others' leases become `ctx.Warn` (`leasedBy`), which the executor attaches to results that
+  implement `IWarningResult`: give a new write result `Warnings` and that interface. With `Aronia:Leases:Blocking` the
+  check refuses (`draftLeased`). The property suite's `NoteModel` predicts both (`ProgramRunner(host, blockingLeases)`);
+  extend it with a new draft write path.
+- The host's own pages and emails (`Aronia.Identity`, `UserAccounts`) take every word from `HostText.resx` and
+  `HostText.nb.resx` (`src/Aronia.Core/Localization`): a page through `PageText` (`t["Key"]`, `t.Html` encodes the
+  template and takes encoded arguments), a problem a page shows as a `HostMessage` (key and arguments; its English is
+  what logs and the API see), an email in the recipient's `users.language`. Add a key to both files with the same
+  placeholders (`HostTextTests` fails otherwise, and on a key the code names that doesn't exist); developer-facing
+  protocol errors (token, register, revoke, client metadata) stay English. Norwegian wording follows `packages/admin/src/i18n/nb.ts`.
+- Every draft write goes through `EntryWrites.SaveDraftAsync`, which first runs the autosave history
+  (`Checkpoints.AutosaveAsync`: the draft as it stood becomes a checkpoint when it was last written in an earlier bucket
+  of `Aronia:History:AutosaveInterval`). Writes that aren't edits (schema actions) pass `autosave: false`. Checkpoints
+  share the part's version numbers, so a test that counts version numbers after moving the clock sees them. Restoring a
+  version is a patch through `UpdateEntryHandler.ApplyAsync`; keep it that way (field permissions, validation, merge).
+- Draft documents and a preview stack's overlay share one projection: `DraftProjection.BuildAsync`. A layer writes
+  what it builds; `StackOverlayBuilder` merges an entry's drafts across a stack's layers and builds from the merge,
+  per request. Change how drafts project there, and keep `QueryProperties`' preview-equivalence test green
+  (`ARONIA_PROPERTY_ITERATIONS=300`). The overlay loads its entries in bulk (`IContentStore.GetEntryInputsAsync` and
+  `EntryLoader.Load(ctx, inputs, layer)`, the same view `LoadAsync` builds) on the Query pool; don't add per-entry
+  queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap.
+- Markdown is parsed twice, on purpose: `fromMarkdown` in `@aronia-cms/richtext` and `Aronia.Content.Markdown` (server-side
+  `{ "$markdown" }` input). A change to one is a change to both and to `tests/fixtures/richtext/markdown`, which both
+  test suites run. Both must stay linear in their input: no recursion input can deepen past `MaxNesting`, no rescan
+  per character (use the bracket stack, `TextIndex` and the delimiter stack), no regex that backtracks, whitespace
+  only through `IsSpace`/`isMarkdownSpace`. `markdown/adversarial/cases.json` times both; add a case for any new
+  construct's worst input. The scratch parity harness idea (feed the same inputs to both and diff) is cheap to redo.
+- Every change to published state goes through `Publisher` (prepare after-states, validate against a `FutureState`,
+  check scheduled changesets with `ChangesetPublishing.GuardScheduledAsync`, write). Don't add a second publishing
+  path. Since M10-D it is batched (the publish bar, [docs/perf/v1.md](docs/perf/v1.md)): plans load in bulk
+  (`GetEntryInputsAsync`), validation prefetches routes, holders and anchors (`FutureState.PrefetchRoutesAsync`,
+  `PrefetchHoldersAsync`), and `WriteAsync` reads everything its writes need once (`GetPublishInputsAsync`, kept current
+  by `PublishWrites`) and defers its writes (`IContentStore.DeferWrites`: statements whose result nothing reads go as
+  one `NpgsqlBatch` before the session's next statement of any store, at `FlushWritesAsync`, or at commit). Keep reads
+  out of the per-entry write loop: a read there flushes the batch and costs a round trip per entry (count statements
+  with a throwaway counter in `PostgresStoreBase` and `QualityBarBenchmark` when in doubt). Store writes whose result
+  isn't read use `WriteAsync`, everything else `CommandAsync`/`ExecuteAsync` (which send held-back writes first);
+  draft documents are projected again once, after all writes (`DraftProjection.RefreshAsync(ctx, ids)`).
+- GraphQL (`src/Aronia.GraphQL`, served since M9-B1) is a second syntax for the same engine: `GraphQLExecutor` parses and
+  validates with Hot Chocolate (`HotChocolate.Language`, `HotChocolate.Validation`, `HotChocolate.Types.Mutable` for the
+  SDL model; never its executor or `HotChocolate.Types`), compiles each root field to the engine call REST makes with a
+  `Selection` (unchecked, a field's sub-selection sits in both `Expand` and `Nested`, as `SelectParser.Parse` leaves it),
+  and projects the REST-shaped result. Rules and limits stay in the engine; a GraphQL feature that needs one adds it
+  there for REST too (as per-entry-type selections, `Selection.ForEntryType`). Its tests are in
+  `tests/Aronia.IntegrationTests/GraphQL` (on the sample model, `SampleContent`); `GraphQLBenchmark` (`ARONIA_PERF=1`)
+  measures its overhead (docs/perf/m9-graphql.md). The schema is written by `Sdl/SdlWriter` from the manifest's JSON;
+  the same files compile into `Aronia.Generators` (netstandard2.0: no ranges, `GetValueOrDefault`, `TryAdd` or
+  `string.Contains(char)` there), which emits `aronia.graphql.g.cs`, and the model build writes `aronia.graphql` beside
+  `aronia.schema.json`: commit both after a model change (the starter's too: build a scratch project over its model
+  file, or a generated project). Its names follow 06's naming rule; a collision is `ARN0027`. The endpoint is
+  `GraphQLEndpoint` in `Aronia.AspNetCore` (in `QueryApi`'s list; `Aronia:GraphQL` options). Test hosts run in
+  development, so ad-hoc documents and introspection are on; `Aronia:Environment=test` with
+  `Aronia:Authoring:DevelopmentToken` null turns them off. A change to the limits keeps `GraphQLLimitTests`' adversarial
+  set refused within its time bound; add a case for a new construct's worst input. The shape walk (`GraphQLShape`)
+  counts every selection it visits, followed or not: keep every step of it a counted one, so its work stays bounded by
+  `MaxSelections`.
+- Trusted documents (M9-B2): `graphql.registerDocuments` lives in the core (`Operations/GraphQL`) and checks documents
+  through `IGraphQLDocumentChecker`, which the host registers as the `GraphQLExecutor`; ids are the lowercase hex SHA-256
+  of the exact text (`GraphQLDocumentIds`), never a normalized form. The executor keeps texts by id and parsed,
+  validated documents per id and read schema hash (`Trusted`); a request with `DocumentId` skips parsing and validation
+  but still coerces variables, compiles and checks the cost budget. Only ad-hoc documents are gated
+  (`GraphQLEndpoint.CheckAdHoc`). Tests: `GraphQLTrustedDocumentTests`; outside development use `Aronia:Environment=test`
+  as above (a token with the `admin` scope registers).
+- Codegen's GraphQL outputs: the CLI compiles `src/Aronia.GraphQL/Sdl/*.cs` in as source (the CLI still references no
+  Aronia assembly) and computes the introspection from that SDL (`GraphQLIntrospectionWriter`, with its own lexer,
+  `GraphQLSyntax.cs`); `GraphQLDocuments` extracts documents (outside comments and quoted strings) and assembles each
+  named query with its fragments. The sample's `codegen.graphql` makes plain `aronia codegen` (in `samples/`) write
+  `web/src/aronia.introspection.gen.ts`, `aronia.documents.gen.ts` and `aronia.documents.json`: regenerate and commit
+  them after a model change or a change to the front end's GraphQL documents (`GraphQLCodegenTests` and `codegen
+  --check` fail while they are stale; the introspection snapshot is `GraphQL.Introspection.Sample` in Aronia.Cli.Tests).
+  `GraphQLCommandTests` compares the introspection with the host's own; keep them equal.
+- `GraphQLProperties` (property tests) is the REST/GraphQL equivalence suite: it renders one random selection in both
+  syntaxes and compares the answers in a shape derived from the selection. Extend its field catalog (`LandingFields`,
+  `ArticleFields`, …) when the test model or the GraphQL projection gains a kind; `ARONIA_PROPERTY_ITERATIONS=300`
+  runs it longer.
+- Rate limits (M10-A): the limiter is the core's `RateLimiter` (`Aronia:RateLimits`, per process); a surface names its
+  policy with `RequireRateLimit(policy)` on its endpoints (a group's, then an endpoint's own; the counting wraps the
+  request delegate in a finally convention, so it runs before the endpoint's own wrappers, MCP's authentication
+  included). A new surface (or a module's endpoints) picks a policy the same way; never count inside a handler. Test
+  hosts run in development, where limits are off: set `Aronia:RateLimits:Enabled=true` and a non-loopback
+  `RemoteAddress` (loopback is exempt in development unless the request carries forwarding headers) to exercise
+  them (`RateLimitTests`, `M10BFixTests`). A token counts against its actor only on a policy whose API accepts it
+  (`RateLimiting.Keys`; read and preview tokens as themselves); anything else counts against its network and its prefix
+  (an IPv4 /24, an IPv6 /48). The request's counted keys reach the engine as `ReadScope.RateKeys` (the `search` policy
+  for new query embeddings). The per-flow security throttles (`HitThrottleAsync`) stay in Postgres; key any per-IP one
+  on `ClientNetwork.Of(ip)` (an IPv6 /64).
+- Restored mode (M10-B): `EnvironmentState` (a startup task) stamps a database with the host's environment name and
+  kind; anything that goes out (jobs, webhooks, email, embedding calls, blob fall-through) asks
+  `AllowsOutboundAsync`/`OutboundAllowed` first; add that check to any new outbound path. Test hosts stamp their own
+  clone (templates are made without a `HostInfo`); simulate a restore by changing `aronia.environment` and calling
+  `RestartAsync` (`RestoredModeTests`). Every Production host started over a development database (as `e2e-m1.sh`
+  does) reports `restoredOutboundOn` and keeps working.
+- Environment sync (M10-B, `src/Aronia.Core/Sync`): `SyncApplier` applies pages as plans through `PlanExecutor`, after
+  locking every entry the steps touch and before anything is written (blob rows for fall-through included; read blobs
+  with `GetBlobAsync`, not the key-share-locking `GetBlobsAsync`, before those locks). Publishing a sync changeset is a
+  separate step at the start of a call (`FinishAsync`), so the publishing pipeline takes its locks first. Tests run two
+  hosts (`SyncTests`: the source with `listen: true`, the target configured with its URL and a `content:read` token);
+  the source's feed trails its commits, so wait on `sync.changes` after the target's cursor before pulling. Since
+  M10-B2: before the plan, the applier restores deleted entries in the changeset (`EntryLoader` lets a layer that
+  records an entry's restore draft it), forks parts unpublished here into it (`changesets.addEntry` from shared) and
+  removes the changeset's drafts of parts coming down; anything it writes before `PlanExecutor.ApplyAsync` comes after
+  `PlanExecutor.LockAsync`, and a settlement of a changeset a person published (`SettleAsync`) is written after the
+  page's locks too. `FinishAsync` validates an open changeset first and removes the entries publishing's problems name
+  (`ProblemException.Entry`, set by `Publisher.ValidateAsync` and `Routing.PlanAsync`), then publishes on the next
+  step. `sync.readPersonalData` is an explicit permission (`Permissions.Explicit`: `*` doesn't stand for it; the local
+  developer holds it); a test source that should send personal data runs in development or grants it in a role.
+  M10-C1: a sync changeset that goes to review (or is found waiting) records the hash each entry will have once it
+  publishes (`sync_pending_bases`, computed with `Publisher.Prepare`); settling one a person published takes those as
+  the bases, never the entries' state when the next sync runs (an edit made after that publish must stay a conflict).
+- Images (M10-A): every upload and render checks `ImageLimits.Check` on the header the processor's `Probe` reads
+  (frames, decoded bytes); keep new decoding paths behind it. AVIF encodes take an `AvifBudget` slot (non-blocking for
+  requests, which fall back to WebP with `no-store`; blocking for the `transforms.avif` job). Tests: `MediaAvifTests`
+  (hold the budget with `AvifBudget.TryEnter()` to force the fallback; run the job with `JobScheduler.RunPendingAsync`).
+- Vector search (M10-A, `src/Aronia.Search.Vector`): the package makes its own tables at startup (`VectorStartup`, an
+  `IAroniaStartupTask`), never in the system migrations; the SQL that ranks lives in `Aronia.Postgres`' `SearchSql`
+  (`Nearest`, and the fusion in `Compile`) beside full text, so read sources and visibility stay in one place. Its
+  tests need pgvector: start hosts with `server: await AroniaPostgres.GetVectorAsync()` (a second container,
+  `docker.io/pgvector/pgvector:pg18`, `ARONIA_TEST_PGVECTOR_IMAGE` overrides) and register a fake
+  `IEmbeddingGenerator<string, Embedding<float>>` (`ConceptEmbeddings`); call `VectorIndexer.RunAsync` as you would
+  `SearchIndexer.RunAsync`. After a change to the generator (or the SDL writer it links), run `dotnet build-server
+  shutdown` before building the model projects: the compiler server keeps the old generator loaded and the committed
+  `aronia.graphql` files would not change.
+- Query API caps live in the engine and the endpoints, shared by REST, batch and GraphQL: `QueryOptions.MaxWhereTerms`
+  (counted in `QueryParser.ParseWhere`) and `MaxRequestBytes` (POST bodies, `AuthoringEndpoints.ReadBodyAsync(context,
+  maxBytes)`).
+- Query API reads go through `QueryEngine` (never straight to storage from an endpoint): the endpoint list in
+  `QueryApi` maps routes and generates `docs/openapi/query.v1.json` (accept a change with `ARONIA_UPDATE_SNAPSHOTS=1`).
+  Plans name their source (`ReadSource`: published, or a preview `StackSource`); only `QuerySql.Relation` (documents)
+  and `RouteSql.Effective` (canonical routes) know what a source reads. A new read path takes the scope's source and
+  reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
+`LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
+  `QueryProperties` (stack versus publishing in order) are the checks.
+- Search documents trail publishing: the `SearchIndexer` (worker role) reads the event log. Tests call
+  `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. Since M11-C it keeps `draft_search_documents` (each
+  layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a
+  draft write. `AdminReadsBenchmark` (`ARONIA_PERF=1`) measures `entries.search` and `sites.tree` at size,
+  `EntryFindBenchmark` `entries.find` (`editedBy` included); numbers in docs/perf/v2.md.
+- The tree (`GET /sites/{site}/tree`, [06](docs/spec/06-api.md#trees)) is a paged depth-first walk: one recursive
+  statement per page (`TreeSql`, published and stack variants) over `published_documents`' own `parent_id` and
+  `sort_key` (the tree index on `published_documents`). Every writer of a published document keeps those two in step with
+  `placements` (publishing, moves, projecting again, schema actions). `Invariants.TreeColumnsSql` (every site and
+  locale) checks it after every step of the route programs (`RouteRunner`: creates, renames, moves, unpublishes,
+  republishes, deletes and restores, now and in changesets) and after each case of the stack properties
+  (`TreeProperties`' stack case, and `QueryProperties`, which publishes a second locale's variant too); the note
+  programs' `Invariants` leave tree pages out. A new writer of either table must keep it green. Siblings never share a
+  sort key (`placements_sibling_key`, checked at commit): every placement goes through `SiblingPlacer` (`Publisher`,
+  over the sibling keys `GetPublishInputsAsync` prefetches; `MoveEntryHandler`'s changeset view; `StackPlacements` for
+  a preview stack, layer by layer), which moves a recorded key a sibling holds right after it. Since M14-A2 a page that
+  isn't placed has a draft sort key and a drafted parent in the shared draft: its **drafted place**, since M14-A4 a row
+  of its own (`draft_places`), never on its drafts, so nothing that drops a draft (an edit undone,
+  `drafts.discard`, a rebase) moves the page. It is written only through `IContentStore.SetDraftPlaceAsync` (creates,
+  moves and re-keys in the shared draft, restores, publishing when it takes a page down or moves it unplaced) and
+  removed by publishing when it places the page (`DeleteDraftPlaceAsync`) or with the entry; a changeset's places are
+  its `create`/`move` changes. Unplaced pages count as siblings (`GetDraftChildrenAsync`, `GetLastChildKeyAsync`),
+  `refresh_entry_find_keys` derives `tree_parent`/`tree_key` from it, the entry loader reads it as
+  `LoadedEntry.SharedPlace` (its `CurrentParent`, and `Created`, which publishing takes as a recorded key through
+  `SiblingPlacer`), and a preview stack reads its key. **Whoever chooses a sort key takes `LockPlacementAsync` under the
+  parent first** (creates, moves, restores, re-keys; a plan's steps as they go; ADR 0022's lock order). A new way to
+  create, move, unplace or re-key a page writes the place there; the route programs check every unplaced page has a
+  keyed place under a parent outside changesets and that `sites.tree` shows it there (`Invariants.DraftPlacesSql`),
+  and that edits undone, discards, changeset publishes and publishing keep the shared tree's order (`KeepsPlaceAsync`). Moving a published page in
+  the shared draft needs a confirm token (`entries.move`); tests use `Http.PostConfirmed` or `Routes.MoveAsync`. A page's cost is bounded by `limit` and
+  `QueryOptions.TreeBudget` (hidden pages stepped over), never by the tree: keep it that way (no per-tree reads, no
+  sort of a whole level). Cursors are `TreeCursor` (binary, signed, bound to site, locale, root and depth; every
+  failure `badCursor`); `tree_versions` counts each locale's `r:` tags for `meta.treeVersion`. The checks are
+  `TreeProperties` (a reference walk with random readers, limits, budgets and depths; a stack against publishing its
+  layers, with programs that tie keys on purpose), `TreeFixTests`, `NavigationTests` (paging under change, cursor tampering) and `TreeBenchmark` (`ARONIA_PERF=1`, the
+  shapes in docs/perf/v1-readiness.md, finding 3). The routes listing pages by (locale, entry id) through one index
+  range; don't sort routes by path there.
+- `LatencyBenchmark` is the Query API latency harness: `ARONIA_PERF=1` (and `ARONIA_PERF_ENTRIES`, `ARONIA_PERF_SAMPLES`,
+  `ARONIA_PERF_OUT`) runs it against a seeded read model; otherwise it is skipped. Record new numbers in docs/perf.
+- `AroniaTestHost.RestartAsync()` starts a new host over the same database (a deploy), and `RemoteAddress` sets the
+  address requests come from (loopback by default; an unknown one isn't loopback).
+- `AroniaTestHost` runs the `web` role only: call `ScheduledPublisher.RunDueAsync` after advancing the fake clock (and
+  `RunProcessor.RunPendingAsync` for runs), or pass `Aronia:Roles = web,worker` to run the worker loops.
+- The same goes for M6-A's loops: tests call `JobScheduler.RunPendingAsync` (or `RunDueAsync` after advancing the
+  clock), `WebhookDispatcher.RunAsync` and `WebhookSender.RunAsync` (webhook tests poll, like event log tests, and use
+  `FakeReceiver` on a loopback port). A host that takes uploads needs a blob store: `cms.UseFileSystemBlobs(dir)`, plus
+  `UseNetVips()` for dimensions and transforms (the CLI integration tests share one temp folder; blobs are
+  content-addressed). NetVips loads libvips from `NetVips.Native`; nothing needs installing.
+- Blob stores: `BlobStoreContract` (in `tests/Aronia.IntegrationTests/BlobStoreTests.cs`) is what every `IBlobStore`
+  must do; it runs against the file system store, `S3BlobStore` on MinIO and `AzureBlobStore` on Azurite, which
+  `BlobEmulators` starts once per run with Testcontainers (MinIO no longer publishes images: the default is
+  `docker.io/coollabsio/minio`, a build of its last release; `ARONIA_TEST_MINIO_IMAGE`/`ARONIA_TEST_AZURITE_IMAGE`
+  override). A change to the store contract changes the suite. `ContainerRuntime.Configure()` points other test
+  containers at Podman.
+- The CLI's browser sign-in (`src/Aronia.Cli/Host/BrowserSignIn.cs`) talks to `Aronia.Identity` as the first-party CLI
+  client (`AuthorizationServer.CliClientId`); its tokens are the person's and may mint only the agent token (the rule is
+  in `CreateTokenHandler`). Tests script the browser through `CliSession.Browser` (`CliContext.OpenBrowser`); never let
+  a test open a real one. The device sign-in (`aronia login --device`, or when no browser opens) prints the link with
+  the code: tests read it with `CliSession.ErrorSoFar()`, approve it with `SignInBrowser.ApproveDeviceAsync`, and set
+  `CliSession.Delay` to advance the host's clock (polling waits use `CliContext.Delay`).
+- New jobs: a class implementing `IJob` with a static `JobDefinition Definition` (name, schedule, `Destructive`), added
+  with `cms.AddJob<T>()`. Maintenance that removes data is a destructive job; nothing runs it by hand without
+  `allowDestructive`.
+- If `dotnet test Aronia.slnx` hangs at the end on such a setup, MSBuild nodes it left behind (orphaned, parent
+  `conmon`) hold the output pipe: run the test projects one by one, and kill only those nodes by PID.
+- Event log tests poll: the consumer horizon is cluster-wide, so other tests' transactions on the shared Postgres
+  container can hold events back for a moment (they are delayed, never skipped).
+- `scripts/e2e-m1.sh` is the M1 end-to-end proof (extended with M2-A's references, components and a second locale,
+  M2-D's redirects, M3's tokens, confirm tokens and runs, M4-A's listings, M4-B's preview, batch and search, and M6-A's
+  hero image uploaded through the seed's `$asset`, a WebP preset and a signed revalidation webhook, and G-A's
+  `GET /resolve?url=` by configured host names; since M5-B it seeds the site with `aronia login` and `aronia seed` in its own `ARONIA_CONFIG_DIR`): Postgres in Podman, the sample host, content over HTTP, codegen,
+  the built front end over HTTP, and a C# model change flowing into the TS types. It stops and removes everything it
+  starts (only by PID, in a uniquely named container; `ARONIA_E2E_*` variables override ports and the name) and
+  changes no tracked file. Run it after changes that touch the path from the model to the page.
+
+- Docs as tests: a fenced block whose info string has `aronia-test` (` ```sh aronia-test `, `http`, `graphql`, `yaml`)
+  in the README or under `docs/` runs in `DocExampleTests` (Aronia.Cli.IntegrationTests) against a fresh, seeded sample
+  host per document; the formats are in [11](docs/spec/11-dx-testing.md#docs-as-tested-artifacts). Mark an example
+  `aronia-test` only when it runs against the sample model; a changed CLI verb or Query API shape fails them.
+- The local developer is development-only, completely: no token it has, made or made through its credentials (stamped
+  `localDeveloper`), nor a service client it registered, signs in outside development, and `StoredActors` refuses its
+  stored work there (`LocalDeveloperCredentials`; `LocalDeveloperSweep` voids its approvals at startup). A test on a
+  host outside development makes its credentials as a user granted in `Aronia:Access:Grants` (`Actor.ForUser`, or
+  `AroniaBootstrap.IssueUserTokenAsync`); `host.ExecuteAsync` (the local developer passed straight to the executor) still
+  works for setup, but its tokens don't.
+- `scripts/stress/stress.sh load|soak` is the load and soak harness: Postgres in Podman on the host's network (capped
+  at `STRESS_PG_MEMORY`, 3g) and the Release sample host in Production (a user token from `bootstrap-token`, rate
+  limits off, `web,worker`, events and revalidate webhooks to the driver), `STRESS_ENTRIES` pages seeded in bulk
+  (`seed.sql`, as `LatencyBenchmark` does), then `driver.mjs` (Node, `node:http` only: Node's `fetch` stalls about
+  500 ms per request after short gaps on some Linux setups) runs an open-model read mix, shared-draft writers and a
+  500-change changeset publish per minute, samples every 10 s (RSS, `dotnet-counters` into `artifacts/stress/tools`,
+  server time from ASP.NET Core's request duration, Postgres, consumer lag, deliveries) and prints PASS/FAIL per bar
+  into `artifacts/stress/<mode>-<time>/summary.md`. Defaults: load 10 min at 200 reads/s on 100 000 pages, soak 30 min
+  at 50 reads/s on 10 000; `STRESS_DURATION` and the rest are in the script's header. Ports 55450, 5200 and 5201
+  (`STRESS_*_PORT`).
+- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `b1cdf25`, the last
+  v0 commit; `65ded68` is the end of M8; since the migrations were squashed into one baseline before the first public release, no earlier
+  commit works as a starting point until the default moves to a later one) into a git worktree under `artifacts/upgrade/`, fills a database with the old
+  host and CLI (the seed plus shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
+  nobody titled, a moved page's redirect, tokens, an invitation where the version has them), then starts HEAD over it
+  in Development and in Production and compares reads, drafts, tokens, redirects, the asset, the untitled uploads'
+  titles (published, `entries.find`, `entries.search`) and the scheduled publishes (`upgrade.mjs`, with
+  every allowed difference named there; trees are compared as pre-order lists and routes in path order, since both
+  changed shape with the paged tree), and last runs expand/contract on scratch copies of the sample model
+  (`artifacts/upgrade/expand-v2..v4`: add a field with a default, `[RenamedFrom]`, prune the old field) under a steady
+  read load across restarts. Results in `artifacts/upgrade/<from>-<time>/summary.md`. Ports 55470 and 5220.
+- `scripts/stress/large.sh` is the large-content harness (`large.mjs`): 100 000 pages in bulk under 10 sections, then
+  10 000 children (listings, deep pages, tree pages and the whole site's walk with a 15 ms bar per page, the routes
+  listing, moves), a 5 000-change changeset (get, validate, diff, dry run,
+  publish), one entry with thousands of versions and checkpoints (history pages, `id@version`, restore, `versions.prune`),
+  rich text at and over each limit, overlapping preview stacks against publishing in order, and listings, cursors and
+  batch at their maximum; every limit must be a typed problem, and it records host RSS per case. `LARGE_CASES=1,3`
+  runs some cases; the sizes are in its header. Results in `artifacts/large/<time>/summary.md`. Ports 55470 and 5220
+  (it and the upgrade harness don't run together).
+- `scripts/stress/crash.sh` is the crash and failure injection harness (kill -9 during publish, runs, webhook deliveries,
+  uploads and sync pull; Postgres restart and stop; a read-only blob store; a receiver outage; a scheduled publish coming
+  due while the host is down): Postgres on 55460 (host network, 2 GB), hosts on 5210–5212, receiver on 5213
+  (`ARONIA_CRASH_*`), artifacts in `artifacts/stress/crash`; `CrashFixTests` holds its fixes.
+- `scripts/stress/security.sh` is the security fuzzing harness (Schemathesis on both OpenAPI documents with admin,
+  `content:read`, read and preview credentials; ports 55480 and 5230; `artifacts/security/`). The other security checks
+  are `AuthorizationMatrixTests`, `VisibilitySweepTests`, `ForwardedHeaderRateLimitTests`, `HostileImageTests` and
+  `SecuritySweepFixTests`; extend the matrix's expectations when an operation's permissions change.
+- `scripts/stress/rehearsal.sh` is the local production rehearsal (`rehearsal.mjs` runs the checks): the published
+  sample host in Production with environment-only configuration behind Caddy's TLS (`https://aronia.localhost:8443`,
+  the one known proxy through `Aronia:ForwardedHeaders:KnownProxies`), Dex as the OIDC provider (`dex.localhost`), MinIO for
+  S3 blobs (`Aronia:Blobs:S3`), Mailpit as SMTP and passkeys in headless Chromium (Playwright in
+  `ARONIA_REHEARSAL_PLAYWRIGHT`, default `~/.cache/aronia/playwright`): startup and doctor, an invitation by email,
+  Dex sign-in rules, the CLI's device and browser sign-ins and seed over TLS, approvals with step-up and four-eyes, S3
+  originals and transforms, signed webhooks, a restart with a publish due during the downtime, rate limits behind the
+  proxy against spoofed `X-Forwarded-For`, `pg_dump` into a restored staging host and adopt, and security headers.
+  Containers are `aronia-rehearsal-<role>-<pid>` on the host network, each capped; ports 55490 (Postgres), 5240/5241
+  (host, staging), 5242–5248 (MinIO, Mailpit, Dex, receiver, Caddy's http) and 8443 (`ARONIA_REHEARSAL_*_PORT`);
+  `ARONIA_REHEARSAL_CHECKS=2,5` runs some checks, `ARONIA_REHEARSAL_SKIP_BUILD=1` reuses the publish in
+  `artifacts/rehearsal/host`. Results in `artifacts/rehearsal/<time>/summary.md`; `RehearsalFixTests` holds its fixes.
+- `scripts/e2e-cli-dist.sh` is the M10-C2 proof of the CLI's distribution on Linux x64: the native AOT publish, an
+  archive with its SHA-256, `npx aronia-cms` from the packed wrapper and platform package, and the Homebrew and winget
+  manifests (`scripts/packaging.mjs`). The other RIDs build only in `.github/workflows/release.yml` (manual; a draft
+  release, nothing published). It writes under `artifacts/e2e-cli-dist` only.
+- `scripts/e2e-template.sh` is the M6 proof: it packs every NuGet package (one `0.1.0-e2e.*` version) into
+  `artifacts/e2e-template/feed` and the npm packages as tarballs, runs `dotnet new aronia` from the packed template (a
+  private template hive), wires the project to the feed and tarballs (a `nuget.config` with the user's package cache as
+  a read-only fallback, npm `overrides`; packages land in `artifacts/e2e-template/nuget-packages`), builds and tests it,
+  starts the AppHost (`aspire run --detach` with `ARONIA_E2E_ASPIRE=<aspire CLI>`; install one into a scratch path with
+  `dotnet tool install Aspire.Cli --version 13.6.5 --tool-path <dir>`, never globally), and checks the seeded page,
+  preview, revalidation and `aronia dev`. It needs ports 5180, 5181, 15180, 19180 and 20180 free (`ARONIA_E2E_TPL_*`
+  move them) and removes its containers, the data volume and its user secrets at the end. Aspire itself writes
+  `~/.aspire` (dashboard runs, CLI state).
+- The template E2E's last pass is the Astro starter (`--frontend astro`, the template's `web-astro/` renamed to `web/`):
+  built, `astro check`ed and `astro build`ed, then run under `aronia dev` (page, 404, preview with an `Origin` header on
+  the handshake's form post, revalidation through the middleware's page cache). Its AppHost is built, not run. Astro 7
+  starts `astro dev` in the background when it detects a coding agent (`CLAUDECODE` and friends), which looks like a
+  crash to Aspire and `aronia dev`: the starter's `dev` script is `astro dev --ignore-lock`, which stays in the
+  foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the script retries those.
+- `@aronia-cms/astro` (`packages/astro`): TS in `src/` (built to `dist/`), the `.astro` components in `components/`
+  (shipped as source; they import `../dist/…`, so build before testing). Its tests run a static Astro build of
+  `test/fixture` over `test/fake-cms.ts` in a child process (`test/build-fixture.mjs`; spawn it asynchronously, the
+  fake answers from the test's process) twice, the second from the change feed. `@astrojs/check` needs TypeScript 5 or
+  6, so the starter pins TypeScript 6 for `astro check`; the workspace stays on TypeScript 7.
+- `@aronia-cms/testing` (`packages/testing`): `definePlan` and the session in `src/` (framework-free, unit-tested against a
+  fake Authoring API), the Playwright fixtures in `src/playwright.ts` (`@aronia-cms/testing/playwright`). The sample's suite
+  is `samples/web/e2e` (`playwright.config.ts`; vitest only reads `test/`). `scripts/e2e-testing.sh` runs it: Postgres
+  in Podman, the sample host seeded, the built front end, `playwright test` with two workers (Chromium's headless shell
+  in `ARONIA_E2E_TESTING_PLAYWRIGHT`, default `~/.cache/aronia/playwright`, never in the repo), then checks the workers'
+  changesets were abandoned and the sandboxes deleted. Ports 55445, 5195 and 3195 (`ARONIA_E2E_TESTING_*`).
+- `scripts/e2e-sync.sh` is the M10-B proof: Postgres in Podman with three databases and three sample hosts (prod,
+  dev with prod as its sync source, staging stamped by a development start): `aronia sync pull --scrub`, a conflict and
+  `--theirs`, blob fall-through, restored mode (`aronia env status`, doctor, `aronia env adopt`) and `aronia sync push`
+  waiting for approval. Ports 55441, 5191, 5192 and 5193 (`ARONIA_E2E_SYNC_*`).
+- `scripts/e2e-mcp.sh` is the M7 proof: Postgres in Podman, a fake OIDC provider and a Node "Claude"
+  (`scripts/mcp-claude.mjs`), and the sample host with `AddMcp()`; Claude signs in over OAuth (CIMD on loopback, PKCE,
+  the consent page), edits through `/mcp` into its per-client changeset, and the user publishes. Ports 55433, 5183 and
+  3290 (`ARONIA_E2E_MCP_*`); `ARONIA_E2E_MCP_KEEP=1` leaves it running for a real MCP host. Its in-process twin is
+  `RemoteMcpTests` (on `FakeOidcProvider` and the official C# MCP client).
+- `scripts/e2e-m1.sh`'s GraphQL step (M9) starts a second sample host in `Production` over the same database
+  (`ARONIA_E2E_PROD_PORT`, default 5186) and a second front end against it (`ARONIA_E2E_PROD_WEB_PORT`, 3186): the
+  article page's GraphQL author card renders there only through the registered trusted document. The front ends run
+  with `NODE_ENV=production`, so the client sends ids.
+- `scripts/e2e-admin.sh` is the M8-C proof: the review UI in headless Chromium (`playwright-core` and its headless
+  shell installed once into `ARONIA_E2E_ADMIN_PLAYWRIGHT`, default `~/.cache/aronia/playwright`, never into the repo or
+  globally), driven by `scripts/admin-e2e.mjs` with the virtual WebAuthn authenticator: passkey sign-in from an
+  invitation, the approval URL from `request_review`, the rendered diff, step-up, approve, publish, the drop after an
+  edit, connections, passkeys, sign-out. The host runs on `http://localhost` (WebAuthn takes no IP address). Ports
+  55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
+  host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
+  `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
+  into `artifacts/admin-shots/m14-b/`, or `m15b`) skips the other milestones' flows while iterating (never as the gate).
+  Since M15-B its last phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
+  `fourEyesFlow`, reusing Ola's and Nora's passkeys saved under the run's work folder), and `m15bFlow` covers People,
+  an editor invited in Norwegian going the whole way, a keyboard-only pass (`tabStops`: every stop must show a ring),
+  reflow at 320 and 640 px (`noSidewaysScroll`) and reduced motion; new flows build on `flowKit` (`open` with
+  passkeys, `check` with axe's `target-size`, a failure only with `strict`, `approve`, `publish`). The fake OIDC
+  "Claude" signs in as kari@example.com, so Kari is already a user there. Since M11-B it lands on
+  Home, seeds realistic content and runs `scripts/admin-shots.mjs` (axe in Chromium, failing on serious and critical
+  violations, and any CSP violation, on every page in English and Norwegian, light and dark, desktop and phone; the
+  tour's screenshots in `artifacts/admin-shots/m11-c/`, and since M11-D the host's sign-in, invitation and step-up
+  pages and an invitation email in `artifacts/admin-shots/m11-d/`); `ARONIA_E2E_ADMIN_KEEP=1` keeps the host for running the tour
+  alone. Admin strings go in `src/i18n/en.ts` and `nb.ts` (the types make a missing key a build error). Since M13-B
+  it also builds the sample front end and serves it on `http://localhost:3292` (`ARONIA_E2E_ADMIN_WEB_PORT`) as the
+  host's preview site, so the editor's preview pane shows at desktop width in every flow (run `pnpm build` first). The
+  preview protocol (`aronia:ready`/`focus`/`highlight`, version 1) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
+  `editor/preview/link.ts`: a change to one is a change to both and to 07. The overlay trusts only the admin origin the
+  host confirms (`IPreviewAdminOrigin`, `Aronia:Admin:Origin`); never fall back to the referrer. Every request a preview frame makes
+  names its slot (M14-A2: `aronia-preview-slot` on fetches, `aronia_slot` on full-page loads, `?slot=` on the stream;
+  `installSlotTransport`, `requestedPreviewSlot`); an adapter reads the session with `previewSessionOfRequest` (or
+  passes the slot to `previewSessionOf`), never from the selector cookie alone, which is only the fallback.
+- A person's own passkeys change only through `passkeys.*` from a session-bound token (`PasskeyRules`); the WebAuthn
+  part is `IPasskeyCeremonies`, which `Aronia.Identity` implements on the current request. A changeset's content
+  changing as a side effect (a rebase, a schema rewrite) calls `ctx.RecordContentChange`, so `FlushWritesAsync` drops
+  its approval without making anyone an author; run chunks pass their input to `RunInTransactionAsync`, which
+  authorizes it again.
+- The remote MCP server and the stdio one share their tool definitions: a curated tool is `[McpTool(name, Title =,
+  Description =)]` on its core operation, and both servers read it (with `McpToolRules`' annotations) from the catalog.
+  Add a tool there, not in `src/Aronia.Cli/Mcp/McpTools.cs` or `src/Aronia.Mcp/McpToolset.cs` (those hold only the
+  composite and developer tools). The agent rules live in `AgentRules` (core) and `SkillGenerator.Rules` (CLI), kept
+  equal by a test.
+- OAuth (`Aronia.Identity`) is our own server over the token store (ADR 0023, kept for v1): access tokens are `api_tokens` of
+  kind `oauth`, bound to a resource by `details.audience`; the MCP server accepts only those issued for it.
+- Users (M8-A): the rules (linking by verified email, provisioning, role mapping, links, throttles, lockout, disabled
+  users, sessions) live in the core's `UserAccounts`; `Aronia.Identity` only does WebAuthn (`Passkeys`), password
+  hashing and the pages. A user's access is `AccessGrants.LoadAsync` (configuration grants plus stored ones); roles are
+  defined in configuration only. Passkey tests use `SoftwarePasskey` and `SignInBrowser` (Aronia.Testing) against a
+  host started with `listen: true`, and read invitation and recovery links from `DevelopmentEmailSender.Sent`
+  (`UserIdentityTests`). Recovery emails go out from the `users.recovery` job, never the request: tests call
+  `JobScheduler.RunPendingAsync` after asking. An identity provider's sign-in finds an existing user only by a linked
+  login or a trusted email, never by a bare subject; keep it that way (M8-A2). Built-in users are on by default, so an
+  authorization goes to `/oauth/signin` first: a scripted
+  browser follows the provider's `data-provider` link there (the test browsers and `scripts/mcp-claude.mjs` do). Read
+  events in tests from `aronia.events` (there is no `GET /events` yet). Tokens made
+  with them carry their connection (`details.authorization`) and are revoked with it. Whether a connection is the
+  CLI's (first-party) is decided at authorize time and stored on it; never derive it from a token request. Outside
+  development `Aronia:Identity:Issuer` is required.
+- M8-B1's OAuth additions live beside the code flow: `AuthorizationServer.Flows.cs` (registration, the device flow,
+  client credentials), `ClientMetadataResolver` (resolves `dcr_` ids from `clients` as it does CIMD URLs; the
+  redirect-host allow-list), and `ConnectionOperations.cs` in the core (`connections.*`, `clients.*`). A device
+  sign-in is an authorization request without a redirect URI that names its device grant, so it reuses the sign-in and
+  consent pages. Remembered consent is a live connection that covers the request (https redirects only). A user's
+  writes take the user's access lock shared in the executor (`LockUserAccessAsync`) before anything else; keep new
+  identity writes that create tokens for a user behind it (or the user row's `FOR KEY SHARE`, as the authorization
+  server does). A provider's trusted email finds a user who already signs in another way only with `LinkByEmail`
+  (`IdentityFixTests`, `OAuthServerTests`).
+- Approvals (M8-B2): the gate is `ChangesetReviews.EnsureApprovedAsync`, called from `ChangesetPublishing.PublishAsync`
+  (every changeset publish: the operation, scheduled publishes, plans) and the schedule handler; direct publishes go
+  through `ChangesetReviews.EnsureDirectAllowed` in `Publisher.RunAsync` (and restore). Don't add a publish path that
+  skips them. A write into a changeset goes through `ChangesetRules.ForWriteAsync` (via `WriteTargets.ResolveAsync`,
+  `AgentChangesetAsync`, add/remove entry) before its entry locks: it records the author and, for an approved
+  changeset, takes its lock exclusively so `ChangesetReviews.FlushWritesAsync` (run by the executor after the handler)
+  can drop the approval. Review steps are ordered by `changeset_reviews.seq` (times can be equal under a fake clock).
+  Approving needs `ctx.Actor.SessionId` (a session-bound token) and a stepped-up session: tests get one with
+  `SignInBrowser.RegisterPasskeyAsync` (or a provider sign-in at `/auth/signin?return=`), `SignInBrowser.SessionTokenAsync`
+  and `SignInBrowser.StepUpAsync` (`ApprovalTests`), or insert a stepped-up `user_sessions` row and run the operation
+  with `Actor.LocalDeveloper(...) with { SessionId = … }` (`SchemaPlanTests`). Nothing acts through a stored actor
+  without `StoredActors.RecheckAsync` (runs' chunks, due changesets, counted approvals and schema approvals); lock order
+  is in ADR 0022's last section.
+- The template's content (`templates/Aronia.Templates/content/aronia`) is a real project named `AroniaStarter` (the
+  template's `sourceName`) with Aronia versions written as `0.0.0-aronia`, which packing replaces with the package's
+  version. After a change to the starter model, regenerate its committed `aronia.schema.json` and `web/src/aronia.gen.ts`
+  (build a generated project, or `aronia codegen --manifest … --out …`; `CodegenTests` and the E2E fail while they are
+  stale), and rewrite its skill with `ARONIA_E2E_UPDATE=1 scripts/e2e-template.sh`.
+- npm package changes that the starter uses need the template E2E (the sample front end uses the workspace packages,
+  the starter the packed tarballs).
+- Deploy v0 as a single replica: remote MCP sessions are stateful and the token cache is per replica. The Data
+  Protection key ring lives in Postgres (`data_protection_keys`), so sign-ins survive restarts. Persist the blob directory (see
+  [02](docs/spec/02-architecture.md#processes-and-roles)).
+
+## The CLI and codegen
+
+- `src/Aronia.Cli` is the `aronia` .NET tool. It references no other Aronia assembly ("protocol only"; it has its
+  own copy of the manifest's wire shape). It must stay trim-safe: `IsAotCompatible` turns the trim, AOT and
+  single-file analyzers on, warnings are errors, and JSON goes through `CliJsonContext` only.
+- A native AOT publish (`dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true`, the v1
+  distribution) restores against its own `packages.aot.lock.json`, which covers every RID the CLI ships for. After
+  a dependency change, refresh it with that publish (not `dotnet restore -r`) and commit it.
+- Run it from the repository with `dotnet run --project src/Aronia.Cli -- <args>`. It finds `aronia.json` in the
+  working directory or a parent; the sample's is `samples/aronia.json`.
+- Every command prints through `CliOutput` (the envelope and exit codes in
+  [08 Agents](docs/spec/08-agents.md#output-contract)) and fails by throwing `CliProblemException`.
+- Commands live in `src/Aronia.Cli/Commands` (one file per area), each a thin layer over an operation run through
+  `Exec.RunAsync` (sign-in, the catalog from `GET /operations`, confirmations, the envelope's meta). Never hand-write an
+  operation's input shape: bind it from the catalog. `Host/` is the HTTP side (`Connection`, `OperationCaller`,
+  credentials), `Plans/` the YAML reader and writer, plan files and export, `Mcp/` the stdio MCP server, `Skill/` the
+  skill and the CLI reference generators.
+- `tests/Aronia.Cli.IntegrationTests` runs the CLI in process against a `AroniaTestHost` of the sample model
+  (`CliSession`: its own config folder and environment variables, none of the machine's), and `aronia mcp` as a process
+  against a host started with `listen: true`. After changing commands, options or descriptions, regenerate
+  `docs/reference/cli.md` and the sample's skill (`samples/.claude/skills/aronia/`) with `ARONIA_UPDATE_SNAPSHOTS=1`
+  and commit them; tests fail while they are stale.
+- The CLI keeps credentials in `$ARONIA_CONFIG_DIR` (else `$XDG_CONFIG_HOME/aronia`); tests and scripts set
+  `ARONIA_CONFIG_DIR` so they never touch yours (a named config folder also keeps token secrets out of the OS
+  keychain unless `ARONIA_KEYCHAIN=1`; tests replace `CliContext.OpenKeychain` with one in memory, never the machine's). Under Claude Code `CLAUDECODE` is set, so the CLI acts as an agent
+  (agent token, per-client changeset, no prompts); `ARONIA_AGENT=0` turns that off.
+- To use the stdio MCP from Claude Code in a project (the sample: `samples/`), put a `.mcp.json` beside `aronia.json`
+  and sign in once (`aronia login`); the server signs in with the agent token itself:
+
+  ```json
+  { "mcpServers": { "aronia": { "command": "aronia", "args": ["mcp", "--env", "local"] } } }
+  ```
+
+  From this repository without installing the tool, use `"command": "dotnet"` with
+  `"args": ["run", "--project", "../src/Aronia.Cli", "--", "mcp", "--env", "local"]`. Don't add it to anyone's own
+  configuration for them.
+- After a change to the sample model, regenerate the front end's types:
+  `cd samples && dotnet run --project ../src/Aronia.Cli -- codegen`, and commit `samples/web/src/aronia.gen.ts`
+  with the manifest. A test fails while it is stale. After an intended change to codegen output, accept the new
+  snapshots with `ARONIA_UPDATE_SNAPSHOTS=1` as for the generator.
+
+## Running the sample site
+
+```sh
+podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 postgres:18
+dotnet run --project samples/Example.Cms        # http://localhost:5180, Development environment
+```
+
+The host also serves the review and approval UI at `/admin` (`AddAdmin()`) and the remote MCP server at `/mcp` (`AddMcp()`): without an identity provider its sign-in page offers
+the local developer over loopback in development, beside passkeys (`scripts/e2e-mcp.sh` shows a run with a fake OIDC
+provider). `aronia users invite` sends the invitation email to the host's log in development (the development sender).
+Startup migrates the system schema and applies the model's schema plan. Uploads go to
+`samples/Example.Cms/data/blobs` (ignored by git; `Blobs:Root` moves them). The Authoring API takes
+`Authorization: Bearer aru_dev_local_example_token` (from `appsettings.Development.json`); the Query API needs no
+token. Remove the container afterwards (`podman rm -f aronia-pg`).
+
+The front end (`samples/web`, TanStack Start) reads the host from `ARONIA_URL` (default `http://localhost:5180`):
+
+```sh
+pnpm install && pnpm build                       # at the repository root
+pnpm --filter example-web dev                    # Vite dev server (port 3000, or the next free one)
+cd samples/web && ARONIA_URL=http://localhost:5180 pnpm start   # the production build, served with srvx on :3000
+```
+
+It renders whatever is published. Seed the sample content from `samples/`:
+`dotnet run --project ../src/Aronia.Cli -- login` then `dotnet run --project ../src/Aronia.Cli -- seed` (pages, articles,
+authors, tags, settings and a menu; applying it again changes nothing). The first page is the site root `/`.
+
+## Ground rules
+
+- **The spec is the source of truth until code exists.** Once code exists, the spec describes intent and the code
+  describes behaviour, and the two must agree. A change that alters behaviour updates the spec page in the same
+  change.
+- **Use the glossary's words.** [GLOSSARY.md](GLOSSARY.md) defines the domain language: entry, variant, version,
+  changeset, component, reference and so on. Don't introduce synonyms ("document", "block", "page" as a storage
+  concept, "project", "release"). If a new concept is needed, add it to the glossary first.
+- **Keep [docs/overview.html](docs/overview.html) in step.** It is a visual summary of the spec. A spec change that
+  affects what it shows updates it in the same change.
+- **Know which cut you are building.** v0 is the dogfood cut and v1 the production cut. The
+  [roadmap](docs/spec/12-roadmap.md) lists what v0 leaves out. Don't build v1-only surfaces during v0.
+- **Record hard-to-reverse decisions** as an ADR in [docs/adr/](docs/adr/). Write one only when the decision is
+  hard to reverse, surprising without context, and the result of a real trade-off.
+- **Rules live in the domain core.** Never enforce a content rule only in an API endpoint, the CLI, the MCP layer
+  or the admin. If a rule must hold for one surface, it must hold for all of them.
+- **One definition per operation.** Operations are defined once in the operation catalog. HTTP routes,
+  CLI commands, MCP tools and SDK methods are generated from it or are thin wrappers over it. Don't hand-write a
+  second shape.
+- **Keep examples generic.** Use made-up hosts (`example.com`, `docs.example.org`) and generic content (articles,
+  authors, landing pages). Never name a client or real site.
+- **Out of scope unless the spec changes:** commerce, GraphQL mutations, an embedded AI chat, search analytics, admin-authored
+  scripts, runtime-defined content types, and hard multi-tenant isolation. See
+  [01 Vision and scope](docs/spec/01-vision-scope.md#non-goals).

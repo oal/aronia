@@ -1,0 +1,212 @@
+using System.CommandLine;
+using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Host;
+using Aronia.Cli.Output;
+using Aronia.Cli.Plans;
+
+namespace Aronia.Cli.Commands;
+
+/// <summary><c>apply</c>, <c>export</c>, <c>seed</c> and <c>reset</c>: plans (docs/spec/08-agents.md#plans) and the local dev loop (11).</summary>
+internal static class PlanCommands
+{
+    public static IEnumerable<Command> Create(CliContext context, Func<CliOutput> output)
+    {
+        yield return Apply(context, output);
+        yield return Upload(context, output);
+        yield return Export(context, output);
+        yield return Seed(context, output);
+        yield return Reset(context, output);
+    }
+
+    private static Command Apply(CliContext context, Func<CliOutput> output)
+    {
+        var plan = new Argument<string>("plan") { Description = "The plan file (YAML or JSON)." };
+        var noWait = Common.NoWait();
+        var noPublish = NoPublish();
+        var command = new Command("apply",
+            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end.")
+        {
+            plan, noWait, noPublish,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var document = WithoutPublish(PlanFile.Read(context, parse.GetValue(plan)!), parse.GetValue(noPublish));
+            return await ApplyAsync(connection, document, write.From(parse) with { Wait = !parse.GetValue(noWait) }, ct).ConfigureAwait(false);
+        });
+        return command;
+    }
+
+    private static Command Upload(CliContext context, Func<CliOutput> output)
+    {
+        var file = new Argument<string>("file") { Description = "The file to upload." };
+        var command = new Command("upload",
+            "Upload a file (uploads.create, streamed): prints its blob (sha256, media type, dimensions). An asset entry references it: create image blob='{\"sha256\":\"…\"}' alt=…, or $asset in a plan. Uploads only what the host doesn't have.")
+        {
+            file,
+        };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var path = context.ResolvePath(parse.GetValue(file)!);
+            if (!File.Exists(path))
+            {
+                throw new CliProblemException(new CliProblem("usage", "fileNotFound", $"There is no file '{parse.GetValue(file)}'."));
+            }
+            var sha = await PlanAssets.EnsureUploadedAsync(connection, path, ct).ConfigureAwait(false);
+            var blob = await Exec.RunAsync(connection, "uploads.get", new JsonObject { ["sha256"] = sha }, new ExecOptions(), ct).ConfigureAwait(false);
+            return Exec.Print(connection.Output, blob.Data, text: $"{blob.Data?["sha256"]} {blob.Data?["mediaType"]} {blob.Data?["size"]} bytes" +
+                (blob.Data?["width"] is JsonValue w ? $" {w}×{blob.Data?["height"]}" : ""));
+        });
+        return command;
+    }
+
+    public static async Task<int> ApplyAsync(Connection connection, JsonObject document, ExecOptions options, CancellationToken ct)
+    {
+        // Files the plan names with $asset go up first (only those the host doesn't have).
+        await PlanAssets.UploadAsync(connection, document, ct).ConfigureAwait(false);
+        var publishes = (bool?)document["publish"] == true;
+        var result = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = document }, options with { ForceConfirmation = publishes }, ct).ConfigureAwait(false);
+        return Exec.Print(connection.Output, result.Data, text: PlanText(result.Data));
+    }
+
+    private static string PlanText(JsonNode? data)
+    {
+        if (data?["run"] is JsonObject run && data["steps"] is not JsonArray { Count: > 0 })
+        {
+            return $"run {run["id"]}: {run["state"]} (aronia op runs.get run={run["id"]})";
+        }
+        var counts = (data?["steps"]?.AsArray() ?? []).GroupBy(s => (string?)s!["outcome"] ?? "?").Select(g => $"{g.Count()} {g.Key}");
+        var text = new StringBuilder($"changeset {data?["changeset"] ?? "(none)"}: {string.Join(", ", counts)}");
+        text.Append((bool?)data?["published"] == true ? "; published" : "; not published");
+        foreach (var step in data?["steps"]?.AsArray() ?? [])
+        {
+            if ((string?)step!["outcome"] != "unchanged")
+            {
+                text.Append($"\n  {step["index"]}: {step["action"]} {step["entry"]} {step["outcome"]}");
+            }
+        }
+        return text.ToString();
+    }
+
+    private static Command Seed(CliContext context, Func<CliOutput> output)
+    {
+        var noPublish = NoPublish();
+        var command = new Command("seed", "Apply the project's seed plan (seed in aronia.json, default seed/plan.yaml). It is idempotent: applying it again repairs what drifted.")
+        {
+            noPublish,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var path = SeedPath(connection);
+            return await ApplyAsync(connection, WithoutPublish(PlanFile.Read(context, path), parse.GetValue(noPublish)), write.From(parse), ct).ConfigureAwait(false);
+        });
+        return command;
+    }
+
+    private static Option<bool> NoPublish() => new("--no-publish")
+    {
+        Description = "Keep the plan's changeset open instead of publishing it (the plan's publish: false), for example where publishing needs a person's approval: request a review of it then.",
+    };
+
+    /// <summary>The plan with its <c>publish</c> set to false when <paramref name="noPublish"/> is given.</summary>
+    private static JsonObject WithoutPublish(JsonObject document, bool noPublish)
+    {
+        if (noPublish)
+        {
+            document["publish"] = false;
+        }
+        return document;
+    }
+
+    private static string SeedPath(Connection connection)
+    {
+        var path = connection.Config?.SeedPlan ?? throw new CliProblemException(new CliProblem("usage", "noConfig", "There is no aronia.json here or above, so there is no seed plan.",
+            Hint: "Run it in the project."));
+        return File.Exists(path) ? path : throw new CliProblemException(new CliProblem("usage", "fileNotFound", $"The seed plan {connection.Context.Display(path)} doesn't exist.",
+            Hint: "Write one (docs/spec/08-agents.md#plans), or point seed in aronia.json at it."));
+    }
+
+    private static Command Reset(CliContext context, Func<CliOutput> output)
+    {
+        var noSeed = new Option<bool>("--no-seed") { Description = "Leave the database empty instead of applying the seed plan again." };
+        var command = new Command("reset", "Delete all content in a development environment (system.reset) and apply the seed plan again. Refused in every other environment. Confirmed first.") { noSeed };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var options = write.From(parse);
+            var reset = await Exec.RunAsync(connection, "system.reset", [], options, ct).ConfigureAwait(false);
+            if (options.DryRun || parse.GetValue(noSeed))
+            {
+                return Exec.Print(output(), reset.Data, text: $"{reset.Data?["entries"]} entries {(options.DryRun ? "would be" : "were")} deleted.");
+            }
+            var seed = PlanFile.Read(context, SeedPath(connection));
+            await PlanAssets.UploadAsync(connection, seed, ct).ConfigureAwait(false);
+            var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = seed }, new ExecOptions(IdempotencyKey: null), ct).ConfigureAwait(false);
+            return Exec.Print(output(), new JsonObject { ["reset"] = reset.Data?.DeepClone(), ["seed"] = applied.Data?.DeepClone() },
+                text: $"{reset.Data?["entries"]} entries deleted; seed: {PlanText(applied.Data)}");
+        });
+        return command;
+    }
+
+    private static Command Export(CliContext context, Func<CliOutput> output)
+    {
+        var refs = new Argument<string[]>("ref") { Description = "Entries to export by id (leave out to export by --type, or everything).", Arity = ArgumentArity.ZeroOrMore };
+        var types = new Option<string[]>("--type") { Description = "Export every entry of this type (repeat it).", HelpName = "type", AllowMultipleArgumentsPerToken = true };
+        var site = new Option<string?>("--site") { Description = "Only entries of this site.", HelpName = "site" };
+        var withRefs = new Option<bool>("--with-refs") { Description = "Add the entries the exported ones reference, and theirs." };
+        var outDir = new Option<string?>("--out", "-o") { Description = "The folder to write the plan into (plan.yaml).", HelpName = "dir" };
+        var into = new Option<string?>("--into")
+        {
+            Description = "Write the entries into this plan (a seed written with keys) instead: its steps keep their keys, references to its entries are $key, rich text is Markdown (in the plan's own text files where it names them), new entries are added with a key and deleted ones removed.",
+            HelpName = "plan",
+        };
+        var command = new Command("export", "Export entries as a plan folder (plan.yaml, and published assets' files in files/): steps that create each entry by id with its fields per locale, ready for aronia apply in any environment. With --into, write them into an existing plan instead.")
+        {
+            refs, types, site, withRefs, outDir, into,
+        };
+        command.Validators.Add(result =>
+        {
+            if ((result.GetValue(outDir) is null) == (result.GetValue(into) is null))
+            {
+                result.AddError("Give --out <dir> (a new plan folder) or --into <plan> (an existing plan), not both.");
+            }
+        });
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            if (parse.GetValue(into) is { } target)
+            {
+                var merged = await PlanMerge.MergeAsync(connection, context, target, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs), ct).ConfigureAwait(false);
+                var path = context.ResolvePath(target);
+                var body = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                    ? merged.Plan.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, TypeInfoResolver = CliJsonContext.Default }) + "\n"
+                    : merged.Text ?? merged.Header + YamlWriter.Write(merged.Plan);
+                await File.WriteAllTextAsync(path, body, new System.Text.UTF8Encoding(false), ct).ConfigureAwait(false);
+                if (merged.DroppedComments)
+                {
+                    connection.Output.Warnings.Add(merged.Text is null
+                        ? $"Comments inside {context.Display(path)} weren't kept (only the ones at its top)."
+                        : $"Comments inside the steps that changed in {context.Display(path)} weren't kept (the ones before them were).");
+                }
+                var count = merged.Plan["steps"]!.AsArray().Count;
+                return Exec.Print(output(), new JsonObject
+                {
+                    ["plan"] = context.Display(path),
+                    ["steps"] = count,
+                    ["added"] = new JsonArray([.. merged.Added.Select(k => (JsonNode)k)]),
+                    ["removed"] = new JsonArray([.. merged.Removed.Select(k => (JsonNode)k)]),
+                    ["texts"] = new JsonArray([.. merged.Texts.Select(t => (JsonNode)t)]),
+                }, text: $"Wrote {context.Display(path)} ({count} steps; {merged.Added.Count} added, {merged.Removed.Count} removed, {merged.Texts.Count} text files).");
+            }
+            var folder = context.ResolvePath(parse.GetValue(outDir)!);
+            Directory.CreateDirectory(folder);
+            var plan = await PlanExport.BuildAsync(connection, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs), folder, ct).ConfigureAwait(false);
+            var file = Path.Combine(folder, "plan.yaml");
+            await File.WriteAllTextAsync(file, "# Exported by aronia export. Apply it with: aronia apply plan.yaml\n" + YamlWriter.Write(plan), ct).ConfigureAwait(false);
+            var steps = plan["steps"]!.AsArray().Count;
+            return Exec.Print(output(), new JsonObject { ["plan"] = context.Display(file), ["steps"] = steps }, text: $"Wrote {context.Display(file)} ({steps} steps).");
+        });
+        return command;
+    }
+}

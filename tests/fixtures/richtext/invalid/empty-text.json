@@ -1,0 +1,21 @@
+{
+  "description": "Text nodes are never empty.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": ""
+          }
+        ]
+      }
+    ]
+  },
+  "pointer": "/fields/body/content/0/content/0/text"
+}

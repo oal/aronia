@@ -1,0 +1,393 @@
+namespace Aronia.Problems;
+
+// Typed reasons per problem code. They are part of the public contract: clients switch on them.
+// Add members freely; never rename or remove one.
+
+public enum UsageReason
+{
+    BadInput,
+    UnknownField,
+    UnknownType,
+    BadRef,
+    BadPath,
+    NotSupported,
+
+    /// <summary>The field is retired (read-only until it is pruned), or computed.</summary>
+    ReadOnlyField,
+
+    /// <summary>The confirm token is unknown, expired, or was issued for another actor, operation or input.</summary>
+    BadConfirmToken,
+
+    /// <summary>A Query API <c>where</c> names a field that isn't a system field or <c>[Filterable]</c>, or an operator the field doesn't take.</summary>
+    NotFilterable,
+
+    /// <summary>A Query API <c>sort</c> names a field that isn't a system field or <c>[Sortable]</c>.</summary>
+    NotSortable,
+
+    /// <summary>A Query API <c>select</c> doesn't parse, names an unknown field or preset, or nests deeper than allowed.</summary>
+    BadSelect,
+
+    /// <summary>A Query API cursor is malformed, tampered with, or belongs to another query.</summary>
+    BadCursor,
+
+    /// <summary>An image transform's parameters don't parse, or ask for something the image can't give.</summary>
+    BadTransform,
+
+    /// <summary>An upload isn't multipart with one file, or its type isn't allowed where it is used.</summary>
+    BadUpload,
+
+    /// <summary>An upload is larger than its kind's size limit.</summary>
+    UploadTooLarge,
+
+    /// <summary>An image's dimensions exceed the pixel limit (checked from its header, before decoding).</summary>
+    ImageTooLarge,
+
+    /// <summary>A webhook URL isn't an absolute http(s) URL, or points where webhooks may not go.</summary>
+    UnsafeUrl,
+
+    /// <summary>A GraphQL document doesn't parse, or isn't valid against the schema, or names no operation to run.</summary>
+    BadDocument,
+
+    /// <summary>A GraphQL operation's variables don't coerce to their declared types.</summary>
+    BadVariables,
+
+    /// <summary>A GraphQL document is over a limit: its length, tokens, fields, aliases, depth, root fields or the cost budget.</summary>
+    TooComplex,
+
+    /// <summary>The API has the path, but not for the request's method (HTTP 405, with <c>Allow</c>).</summary>
+    MethodNotAllowed,
+}
+
+public enum UnauthenticatedReason
+{
+    MissingToken,
+    InvalidToken,
+    TokenExpired,
+    TokenRevoked,
+}
+
+public enum RefusedReason
+{
+    MissingPermission,
+    MissingScope,
+    EnvironmentPolicy,
+    DestructiveNotAllowed,
+
+    /// <summary>The resource is configured in code or configuration, so the API can't change it.</summary>
+    ConfiguredInCode,
+
+    /// <summary>An image transform outside the transform policy has no valid signature.</summary>
+    SignatureRequired,
+
+    /// <summary>Only a development environment, over loopback, issues the local developer identity.</summary>
+    LocalIdentityNotAllowed,
+
+    /// <summary>An administrator can't disable or delete their own user.</summary>
+    OwnUser,
+
+    /// <summary>
+    /// The change would leave nobody holding <c>roles.manage</c>: it takes it from the last user who holds it through
+    /// stored roles, and no configuration grant gives it (M15-B2).
+    /// </summary>
+    LastRoleManager,
+
+    /// <summary>The environment policy requires a person's approval (of the changeset, or of the schema plan) first.</summary>
+    ApprovalRequired,
+
+    /// <summary>Approving needs a person in a first-party session: a token with API scopes alone can't approve (and an agent can't set its person's preferences).</summary>
+    PersonRequired,
+
+    /// <summary>Approving needs a recent step-up in the session (a passkey with user verification, or the provider's multi-factor sign-in).</summary>
+    StepUpRequired,
+
+    /// <summary>Four-eyes: the approver wrote to the changeset (themselves or through an agent).</summary>
+    AuthorCannotApprove,
+
+    /// <summary>A service client acting with its own access token can't create tokens or clients.</summary>
+    ServiceClient,
+
+    /// <summary>Removing the passkey would leave the user no way to sign in (no other passkey, password or identity provider).</summary>
+    LastSignInMethod,
+
+    /// <summary>Ad-hoc GraphQL documents aren't accepted here: outside development, only with a read or preview token on a site that enables them.</summary>
+    AdHocDocumentsOff,
+
+    /// <summary>GraphQL introspection is answered in development only.</summary>
+    IntrospectionOff,
+
+    /// <summary>Preferences belong to a user: a service, Aronia itself, or a user id without a stored user has none.</summary>
+    UserRequired,
+
+    /// <summary>Someone else holds the edit lease on the part, and edit leases are blocking (<c>Aronia:Leases:Blocking</c>).</summary>
+    DraftLeased,
+}
+
+public enum NotFoundReason
+{
+    Entry,
+    Version,
+    Route,
+    Site,
+    Operation,
+
+    /// <summary>There is no changeset with the id.</summary>
+    Changeset,
+
+    /// <summary>The user has no passkey with the id.</summary>
+    Passkey,
+
+    /// <summary>The path was published once; what was there is no longer live.</summary>
+    Gone,
+
+    /// <summary>A singleton of the type doesn't exist in the site yet.</summary>
+    Singleton,
+
+    /// <summary>There is no run with the id (or it belongs to someone else).</summary>
+    Run,
+
+    /// <summary>There is no token with the id (or it belongs to someone else).</summary>
+    Token,
+
+    /// <summary>No content migration with the id is registered.</summary>
+    Migration,
+
+    /// <summary>The entry has no component with the key.</summary>
+    Component,
+
+    Job,
+
+    JobRun,
+
+    Webhook,
+
+    Delivery,
+
+    Blob,
+
+    /// <summary>An asset that isn't published, has no file, or whose file changed since the URL was made.</summary>
+    Asset,
+
+    /// <summary>The entry has no draft in the layer named (nothing to checkpoint).</summary>
+    Draft,
+
+    /// <summary>No served site is configured for the URL's host (<c>GET /resolve?url=</c>).</summary>
+    Host,
+
+    /// <summary>The Authoring or Query API has no endpoint at the path.</summary>
+    Endpoint,
+
+    /// <summary>There is no user with the id.</summary>
+    User,
+
+    /// <summary>There is no connection with the id (or it is someone else's).</summary>
+    Connection,
+
+    /// <summary>There is no registered OAuth client with the id.</summary>
+    Client,
+
+    /// <summary>No trusted GraphQL document is registered with the id (<c>graphql.registerDocuments</c>).</summary>
+    TrustedDocument,
+
+    /// <summary>No sync source of the name is configured (<c>Aronia:Sync:Sources</c>; M10-B).</summary>
+    SyncSource,
+}
+
+public enum ConflictReason
+{
+    RevisionMismatch,
+    FieldConflict,
+    RouteTaken,
+    EntryExists,
+    ConcurrentChange,
+
+    /// <summary>The entry already has a variant in the locale.</summary>
+    VariantExists,
+
+    /// <summary>The changeset isn't open for writing (it is scheduled, published, failed or abandoned).</summary>
+    ChangesetNotOpen,
+
+    /// <summary>The changeset's content changed since the content hash the caller sent.</summary>
+    ContentChanged,
+
+    /// <summary>The site already has the singleton (of the key) being created.</summary>
+    SingletonExists,
+
+    /// <summary>The idempotency key was used before for a different request.</summary>
+    IdempotencyKeyReused,
+
+    /// <summary>What the confirm token's dry run showed has changed since: run the dry run again and confirm what it shows now.</summary>
+    ApprovalStale,
+
+    /// <summary>The run has finished, so it can't be cancelled.</summary>
+    RunFinished,
+
+    /// <summary>The address is a user who has signed in already (or is disabled), so there is nobody to invite.</summary>
+    UserExists,
+
+    /// <summary>A sync source runs another schema than this environment (sync moves content, not schema; M10-B).</summary>
+    SchemaMismatch,
+
+    /// <summary>A sync source is another environment (or database) than the one the stored cursor came from (M10-B).</summary>
+    SyncSourceChanged,
+
+    /// <summary>No sort key fits between two siblings' stored keys (written outside Aronia: equal, or adjacent like "b" and "b0").</summary>
+    NoRoomBetween,
+}
+
+public enum NeedsConfirmationReason
+{
+    /// <summary>The operation needs the confirm token from its dry run.</summary>
+    ConfirmTokenRequired,
+
+    /// <summary>The change breaks references; confirm it with the token from its dry run.</summary>
+    ReferencesWillBreak,
+
+    /// <summary>The schema plan removes data; it applies only when asked to (and, outside development, confirmed).</summary>
+    DestructiveSteps,
+}
+
+public enum ValidationReason
+{
+    FieldInvalid,
+    RequiredMissing,
+    NotAllowedChild,
+    ParentNotLive,
+
+    /// <summary>A variant can't go live while the entry's invariant part has never been published.</summary>
+    InvariantNotPublished,
+
+    /// <summary>A required reference points to an entry that won't be live.</summary>
+    RequiredRefNotLive,
+
+    /// <summary>Published content requires the entry (a required reference), so it can't be unpublished or deleted.</summary>
+    Referenced,
+
+    /// <summary>A tree page with live children can't stop being live in their locale.</summary>
+    LiveChildren,
+
+    /// <summary>Another live entry of the type already has this value (<c>[Unique]</c>).</summary>
+    NotUnique,
+
+    /// <summary>The change would make a scheduled changeset fail when it comes due.</summary>
+    BreaksScheduled,
+
+    /// <summary>The entry is deleted, so its drafts can't be published without restoring it.</summary>
+    EntryDeleted,
+
+    /// <summary>
+    /// A reference crosses sites: a site-scoped entry points to another site's entry, or a shared entry has a required
+    /// reference to a site-scoped one.
+    /// </summary>
+    CrossSite,
+
+    /// <summary>A collection's route needs its mount: the singleton's page reference, live in the locale.</summary>
+    MountNotLive,
+
+    /// <summary>The mount would disappear while routes below it are live.</summary>
+    MountInUse,
+
+    /// <summary>A move would make a page its own ancestor.</summary>
+    TreeCycle,
+
+    /// <summary>A manual redirect would redirect to itself, directly or through other redirects.</summary>
+    RedirectLoop,
+
+    /// <summary>Singletons can't be deleted.</summary>
+    Singleton,
+}
+
+public enum UnavailableReason
+{
+    Maintenance,
+    SchemaPending,
+
+    /// <summary>The database has applied a newer schema that this host's model can't safely run beside.</summary>
+    SchemaAhead,
+
+    /// <summary>A Query API read ran longer than its statement timeout.</summary>
+    QueryTimeout,
+
+    /// <summary>Email can't go out: no sender, no sign-in pages to link to, or the send failed.</summary>
+    EmailUnavailable,
+
+    /// <summary>The embedding provider vector search uses didn't answer (M10-A).</summary>
+    EmbeddingsUnavailable,
+
+    /// <summary>The database was restored from another environment: outbound work is off until it is adopted (M10-B).</summary>
+    RestoredDatabase,
+
+    /// <summary>A sync source didn't answer, or answered something that isn't its change feed (M10-B).</summary>
+    SyncSourceUnavailable,
+
+    /// <summary>The database didn't answer: it is restarting, or the connection to it was lost.</summary>
+    DatabaseUnavailable,
+
+    /// <summary>The blob store didn't take a file (a folder that isn't writable, a bucket or container out of reach).</summary>
+    BlobStoreUnavailable,
+}
+
+public enum RateLimitedReason
+{
+    /// <summary>Too many long-lived streams (preview streams) are open for the token or on the replica.</summary>
+    TooManyStreams,
+
+    /// <summary>Too many emails to one address (invitations) in the last hour.</summary>
+    TooManyEmails,
+
+    /// <summary>Too many requests from the actor, the client or the network in the rate limit's window (M10-A).</summary>
+    TooManyRequests,
+}
+
+/// <summary>Builds problem exceptions with typed reasons: <c>throw Fail.Validation(...)</c>.</summary>
+public static class Fail
+{
+    public static ProblemException Usage(UsageReason reason, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null) =>
+        Create(ProblemCode.Usage, reason.ToString(), "The request is invalid", detail, hint, errors);
+
+    public static ProblemException Unauthenticated(UnauthenticatedReason reason, string detail, string? hint = null) =>
+        Create(ProblemCode.Unauthenticated, reason.ToString(), "Authentication is required", detail, hint);
+
+    public static ProblemException Refused(RefusedReason reason, string detail, string? hint = null) =>
+        Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint);
+
+    /// <summary>A refusal with a fix (the next step a person or agent can take) and extension members (an approval page, say).</summary>
+    public static ProblemException Refused(RefusedReason reason, string detail, string? hint, ProblemFix? fix, System.Text.Json.Nodes.JsonObject? extensions) =>
+        Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint, null, extensions, fix);
+
+    public static ProblemException NotFound(NotFoundReason reason, string detail, string? hint = null) =>
+        Create(ProblemCode.NotFound, reason.ToString(), "Not found", detail, hint);
+
+    public static ProblemException Conflict(ConflictReason reason, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, System.Text.Json.Nodes.JsonObject? extensions = null) =>
+        Create(ProblemCode.Conflict, reason.ToString(), "The change conflicts with the current state", detail, hint, errors, extensions);
+
+    public static ProblemException Validation(ValidationReason reason, string title, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, ProblemFix? fix = null,
+        System.Text.Json.Nodes.JsonObject? extensions = null) =>
+        Create(ProblemCode.Validation, reason.ToString(), title, detail, hint, errors, extensions, fix);
+
+    public static ProblemException NeedsConfirmation(NeedsConfirmationReason reason, string title, string detail, string? hint = null, IReadOnlyList<ProblemError>? errors = null, ProblemFix? fix = null) =>
+        Create(ProblemCode.NeedsConfirmation, reason.ToString(), title, detail, hint, errors, null, fix);
+
+    public static ProblemException RateLimited(RateLimitedReason reason, string detail, string? hint = null) =>
+        Create(ProblemCode.RateLimited, reason.ToString(), "Too many requests", detail, hint);
+
+    public static ProblemException Unavailable(UnavailableReason reason, string detail, string? hint = null) =>
+        Create(ProblemCode.Unavailable, reason.ToString(), "The service is unavailable", detail, hint);
+
+    private static ProblemException Create(
+        ProblemCode code, string reason, string title, string detail, string? hint,
+        IReadOnlyList<ProblemError>? errors = null, System.Text.Json.Nodes.JsonObject? extensions = null, ProblemFix? fix = null) =>
+        new(new Problem
+        {
+            Code = code,
+            Reason = CamelCase(reason),
+            Title = title,
+            Detail = detail,
+            Hint = hint,
+            Errors = errors ?? [],
+            Extensions = extensions,
+            Fix = fix,
+        });
+
+    public static string CamelCase(string value) =>
+        string.IsNullOrEmpty(value) ? value : char.ToLowerInvariant(value[0]) + value[1..];
+}

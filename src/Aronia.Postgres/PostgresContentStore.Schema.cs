@@ -1,0 +1,185 @@
+using Npgsql;
+using Aronia.Storage;
+
+namespace Aronia.Postgres;
+
+// What schema plans read and change in stored content (docs/spec/04-schema.md#applying-plans).
+internal sealed partial class PostgresContentStore
+{
+    /// <summary>The entry's invariant part is published (it may still be live in no locale, when its type has variants).</summary>
+    private const string InvariantPublished =
+        "e.lifecycle = 'active' AND e.created_in IS NULL AND EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale = '' AND p.published_version_id IS NOT NULL)";
+
+    /// <summary>
+    /// Live in some locale (docs/spec/03-content-model.md): the invariant part is published and, for an entry with
+    /// variants, at least one variant too. An entry with no variant parts at all is one of a type without variants.
+    /// </summary>
+    private const string LiveInSomeLocale =
+        InvariantPublished + " AND (NOT EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale <> '') " +
+        "OR EXISTS (SELECT 1 FROM parts p WHERE p.entry_id = e.id AND p.locale <> '' AND p.published_version_id IS NOT NULL))";
+
+    private static string ScopeSql(EntryScope scope) => scope switch
+    {
+        EntryScope.Live => LiveInSomeLocale,
+        EntryScope.Active => "e.lifecycle = 'active'",
+        _ => "true",
+    };
+
+    public async ValueTask<IReadOnlyList<Guid>> GetEntryIdsAsync(string type, EntryScope scope, Guid? after, int limit, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT e.id FROM entries e WHERE e.type = $1 AND ($2::uuid IS NULL OR e.id > $2) AND {ScopeSql(scope)} ORDER BY e.id LIMIT $3",
+            r => r.GetGuid(0), ct, Sql.Text(type), Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<Guid>> GetLivePagesAsync(string siteId, IReadOnlyCollection<string> types, Guid? after, int limit, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT e.id FROM entries e WHERE e.site_id = $1 AND e.type = ANY($2) AND ($3::uuid IS NULL OR e.id > $3) AND {LiveInSomeLocale} ORDER BY e.id LIMIT $4",
+            r => r.GetGuid(0), ct, Sql.Text(siteId), Sql.TextArray(types), Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
+
+    public async ValueTask<long> CountEntriesAsync(string type, EntryScope scope, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, $"SELECT count(*) FROM entries e WHERE e.type = $1 AND {ScopeSql(scope)}", Sql.Text(type));
+        return (long)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    public async ValueTask<bool> HasStoredValuesAsync(string type, string jsonPath, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, 
+            """
+            SELECT EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE e.type = $1 AND jsonb_path_exists(v.data, $2::jsonpath))
+                OR EXISTS (SELECT 1 FROM drafts d JOIN entries e ON e.id = d.entry_id WHERE e.type = $1 AND jsonb_path_exists(d.data, $2::jsonpath))
+            """,
+            Sql.Text(type), Sql.Text(jsonPath));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    public async ValueTask<IReadOnlyList<Guid>> GetDuplicateValuesAsync(string type, string key, CancellationToken ct) =>
+        await ListAsync(
+            """
+            WITH dup AS (
+                SELECT site_id, locale, doc -> 'fields' -> $2 AS value FROM published_documents
+                WHERE type = $1 AND jsonb_typeof(doc -> 'fields' -> $2) NOT IN ('null') AND doc -> 'fields' ->> $2 <> ''
+                GROUP BY 1, 2, 3 HAVING count(DISTINCT entry_id) > 1
+            )
+            SELECT DISTINCT d.entry_id FROM published_documents d JOIN dup ON d.site_id IS NOT DISTINCT FROM dup.site_id AND d.locale = dup.locale
+                AND d.doc -> 'fields' -> $2 = dup.value
+            WHERE d.type = $1 ORDER BY d.entry_id
+            """,
+            r => r.GetGuid(0), ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
+
+    public async ValueTask<bool> HasStoredFieldAsync(string type, string key, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, 
+            """
+            SELECT EXISTS (SELECT 1 FROM versions v JOIN entries e ON e.id = v.entry_id WHERE e.type = $1 AND v.data ? $2)
+                OR EXISTS (SELECT 1 FROM drafts d JOIN entries e ON e.id = d.entry_id WHERE e.type = $1 AND d.data ? $2)
+            """,
+            Sql.Text(type), Sql.Text(key));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Locale, string? ValueJson)>> GetPublishedValuesAsync(string type, string key, bool variants, Guid? after, int limit, CancellationToken ct) =>
+        await ListAsync(
+            """
+            WITH page AS (
+                SELECT e.id FROM entries e WHERE e.type = $1 AND e.lifecycle = 'active' AND ($3::uuid IS NULL OR e.id > $3) ORDER BY e.id LIMIT $4
+            )
+            SELECT p.entry_id, p.locale, (v.data -> $2)::text
+            FROM page JOIN parts p ON p.entry_id = page.id JOIN versions v ON v.id = p.published_version_id
+            WHERE (p.locale = '') <> $5
+            ORDER BY p.entry_id, p.locale
+            """,
+            r => (r.GetGuid(0), r.GetString(1), r.GetText(2)), ct, Sql.Text(type), Sql.Text(key), Sql.Uuid(after), Sql.Int(limit), Sql.Bool(variants)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string? Site, string? Key)>> GetSingletonCandidatesAsync(string type, string? keyField, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT e.id, e.site_id, CASE WHEN $2::text IS NULL THEN '' ELSE btrim(coalesce(d.data, v.data, '{}') ->> $2) END
+            FROM entries e
+            JOIN parts p ON p.entry_id = e.id AND p.locale = ''
+            LEFT JOIN versions v ON v.id = p.published_version_id
+            LEFT JOIN drafts d ON d.entry_id = e.id AND d.locale = '' AND d.changeset_id IS NULL
+            WHERE e.type = $1 AND e.lifecycle = 'active' AND e.created_in IS NULL
+            ORDER BY e.id
+            """,
+            r => (r.GetGuid(0), r.GetText(1), r.GetText(2)), ct, Sql.Text(type), Sql.Text(keyField)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Type, Guid? Parent, string? ParentType)>> GetPlacementsAroundAsync(string type, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT p.entry_id, e.type, p.parent_id, pe.type
+            FROM placements p JOIN entries e ON e.id = p.entry_id LEFT JOIN entries pe ON pe.id = p.parent_id
+            WHERE e.type = $1 OR pe.type = $1
+            ORDER BY p.entry_id
+            """,
+            r => (r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetText(3)), ct, Sql.Text(type)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesOutsideSitesAsync(string type, IReadOnlyCollection<string> sites, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT e.id FROM entries e WHERE e.type = $1 AND e.lifecycle = 'active' AND (e.site_id IS NULL OR NOT e.site_id = ANY($2)) ORDER BY e.id",
+            r => r.GetGuid(0), ct, Sql.Text(type), Sql.TextArray(sites)).ConfigureAwait(false);
+
+    public async ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken ct)
+    {
+        TouchFindKeyType(from);
+        TouchFindKeyType(to);
+        await WriteAsync("UPDATE entries SET type = $2 WHERE type = $1", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        foreach (var table in new[] { "published_documents", "draft_documents" })
+        {
+            await WriteAsync(
+                $$"""
+                UPDATE {{table}} SET type = $2, doc = jsonb_set(doc, '{type}', to_jsonb($2::text)),
+                       etag = {{EtagOf("jsonb_set(doc, '{type}', to_jsonb($2::text))")}}
+                WHERE type = $1
+                """,
+                ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        }
+        // Anchor keys name the type of a reference prefix (ref:{type}.{field}) and the settings type of a mount.
+        foreach (var table in new[] { "routes", "draft_routes" })
+        {
+            foreach (var prefix in new[] { "ref:", "mount:" })
+            {
+                await WriteAsync(
+                    $"UPDATE {table} SET anchor_key = $3 || $2 || substr(anchor_key, length($3 || $1) + 1) WHERE anchor_key LIKE $3 || $1 || '.%'",
+                    ct, Sql.Text(from), Sql.Text(to), Sql.Text(prefix)).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async ValueTask PruneFieldAsync(string type, string key, CancellationToken ct)
+    {
+        TouchFindKeyType(type);
+        await WriteAsync(
+            """
+            UPDATE drafts d SET data = d.data - $2, changed_fields = array_remove(d.changed_fields, $2), bases = d.bases - $2,
+                   field_revisions = CASE WHEN d.field_revisions IS NULL THEN NULL ELSE d.field_revisions - $2 END
+            FROM entries e WHERE e.id = d.entry_id AND e.type = $1 AND (d.data ? $2 OR $2 = ANY(d.changed_fields))
+            """,
+            ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
+        await WriteAsync(
+            """
+            DELETE FROM reference_index x USING entries e
+            WHERE e.id = x.from_entry_id AND e.type = $1 AND (x.field_path = $2 OR x.field_path LIKE $2 || '.%' OR x.field_path LIKE $2 || '[%')
+            """,
+            ct, Sql.Text(type), Sql.Text(key)).ConfigureAwait(false);
+    }
+
+    public async ValueTask PruneTypeAsync(string type, CancellationToken ct)
+    {
+        TouchFindKeyType(type);
+        foreach (var sql in new[]
+        {
+            "DELETE FROM published_documents WHERE type = $1",
+            "DELETE FROM draft_documents WHERE type = $1",
+            "DELETE FROM draft_routes x USING entries e WHERE e.id = x.entry_id AND e.type = $1",
+            "DELETE FROM drafts x USING entries e WHERE e.id = x.entry_id AND e.type = $1",
+        })
+        {
+            await WriteAsync(sql, ct, Sql.Text(type)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask SetSingletonKeysAsync(IReadOnlyList<Guid> entries, IReadOnlyList<string?> keys, CancellationToken ct) =>
+        await WriteAsync(
+            "UPDATE entries e SET singleton_key = k.key FROM unnest($1::uuid[], $2::text[]) AS k(id, key) WHERE e.id = k.id",
+            ct, Sql.UuidArray(entries), new NpgsqlParameter { Value = keys.Select(k => (object?)k ?? DBNull.Value).ToArray(), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text }).ConfigureAwait(false);
+}

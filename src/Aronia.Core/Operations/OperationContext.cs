@@ -1,0 +1,270 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Aronia.Events;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations;
+
+/// <summary>What a handler gets: the actor, the clock, the transaction's stores, the schema, and the event sink.</summary>
+public sealed class OperationContext
+{
+    private readonly List<EventRecord> _events = [];
+    private readonly List<Action> _onCommitted = [];
+
+    internal OperationContext(OperationDescriptor operation, Actor actor, bool dryRun, TimeProvider clock, IStorageSession session, SchemaRegistry schema, IChangesetPolicy changesetPolicy)
+        : this(operation, actor, dryRun, clock, session, schema, changesetPolicy, confirmed: false)
+    {
+    }
+
+    internal OperationContext(OperationDescriptor operation, Actor actor, bool dryRun, TimeProvider clock, IStorageSession session, SchemaRegistry schema, IChangesetPolicy changesetPolicy,
+        bool confirmed)
+    {
+        Confirmed = confirmed;
+        ChangesetPolicy = changesetPolicy;
+        Operation = operation;
+        Actor = actor;
+        DryRun = dryRun;
+        Clock = clock;
+        Session = session;
+        Registry = schema;
+        // Postgres keeps microseconds; truncating here keeps write results equal to later reads.
+        var now = clock.GetUtcNow();
+        Now = now.AddTicks(-(now.Ticks % 10));
+    }
+
+    public OperationDescriptor Operation { get; }
+
+    public Actor Actor { get; }
+
+    /// <summary>The operation runs for real and is rolled back at the end.</summary>
+    public bool DryRun { get; }
+
+    public TimeProvider Clock { get; }
+
+    /// <summary>The operation's time, read once so every row it writes agrees.</summary>
+    public DateTimeOffset Now { get; }
+
+    public IStorageSession Session { get; }
+
+    public IContentStore Content => Session.Content;
+
+    public IPlatformStore Platform => Session.Platform;
+
+    /// <summary>Builds asset URLs for the stubs authoring reads return (null when the host has none).</summary>
+    public Media.IAssetUrls? AssetUrls { get; init; }
+
+    /// <summary>How draft history is kept: the autosave bucket (<c>Aronia:History</c>).</summary>
+    public Entries.HistoryOptions History { get; init; } = new();
+
+    /// <summary>How edit leases behave (<c>Aronia:Leases</c>).</summary>
+    public Entries.LeaseOptions Leases { get; init; } = new();
+
+    private readonly List<Content.WriteWarning> _warnings = [];
+
+    /// <summary>Warnings the core noted while the operation ran (<c>leasedBy</c>); the executor adds them to a result that carries warnings.</summary>
+    internal IReadOnlyList<Content.WriteWarning> Warnings => _warnings;
+
+    /// <summary>Notes a warning for the operation's result (once).</summary>
+    internal void Warn(Content.WriteWarning warning)
+    {
+        if (!_warnings.Contains(warning))
+        {
+            _warnings.Add(warning);
+        }
+    }
+
+    /// <summary>The leases this operation's writes checked (<see cref="Entries.EditLeases.CheckWriteAsync"/>).</summary>
+    internal Entries.LeaseCache LeaseCache { get; } = new();
+
+    /// <summary>
+    /// The operation's writes don't meet edit leases (no <c>leasedBy</c>, never <c>draftLeased</c>): environment sync, which
+    /// applies another environment's published content into its own changeset (docs/spec/13-admin.md#edit-leases).
+    /// </summary>
+    internal bool LeasesExempt { get; set; }
+
+    /// <summary>Entries this operation created (no lease can be on them).</summary>
+    internal HashSet<Guid> CreatedEntries { get; } = [];
+
+    /// <summary>Limits on rich-text values (<c>Aronia:RichText</c>).</summary>
+    public Content.RichTextOptions RichText { get; init; } = new();
+
+    public SchemaRegistry Registry { get; }
+
+    /// <summary>The environment policy's changeset rules (where untargeted writes go).</summary>
+    public IChangesetPolicy ChangesetPolicy { get; }
+
+    /// <summary>The environment policy's approval rules (when publishing needs a person's approval).</summary>
+    public Changesets.IApprovalPolicy Approvals { get; init; } = new Changesets.ApprovalPolicy(new Changesets.ApprovalOptions());
+
+    /// <summary>Roles and grants, for checking a stored actor again (an approver when their approval is counted).</summary>
+    public Access.AccessOptions Access { get; init; } = new();
+
+    private readonly Dictionary<Guid, bool> _writtenChangesets = [];
+
+    /// <summary>The changesets this operation wrote to (drafts or structural changes), and whether each was approved when it began.</summary>
+    internal IReadOnlyDictionary<Guid, bool> WrittenChangesets => _writtenChangesets;
+
+    /// <summary>
+    /// Notes a write into a changeset: its author is recorded, and an approval the write's edit no longer matches is
+    /// dropped, when the operation ends (<see cref="Changesets.ChangesetReviews.FlushWritesAsync"/>).
+    /// </summary>
+    internal void RecordChangesetWrite(Guid changesetId, bool approved) =>
+        _writtenChangesets[changesetId] = approved || _writtenChangesets.GetValueOrDefault(changesetId);
+
+    private readonly HashSet<Guid> _changedChangesets = [];
+
+    /// <summary>The changesets whose content this operation changed without writing to them (a rebase, a schema rewrite).</summary>
+    internal IReadOnlyCollection<Guid> ChangedChangesets => _changedChangesets;
+
+    /// <summary>
+    /// Notes that a changeset's content changed as a side effect, not as a write into it: another publish rebased its
+    /// drafts, or a schema plan rewrote them. Nobody becomes its author, but an approval of the content it had is dropped
+    /// when the operation ends (<see cref="Changesets.ChangesetReviews.FlushWritesAsync"/>).
+    /// </summary>
+    internal void RecordContentChange(Guid changesetId) => _changedChangesets.Add(changesetId);
+
+    /// <summary>
+    /// Set by a schema apply that locked every entry it touches up front (before its first write): the publishing
+    /// pipeline then doesn't take entry locks of its own, which would come after writes (ADR 0022).
+    /// </summary>
+    internal bool EntriesLocked { get; set; }
+
+    /// <summary>
+    /// Set by a plan, whose steps run in one transaction: a step's placement lock (<see cref="Storage.IContentStore.LockPlacementAsync"/>)
+    /// comes when the step needs it, after the steps before it wrote, and a step re-keys no siblings that share a key.
+    /// </summary>
+    internal bool PlacesInSteps { get; set; }
+
+    /// <summary>Changesets this operation created (an agent's first write): nobody else sees them, so their placements need no lock.</summary>
+    internal HashSet<Guid> CreatedChangesets { get; } = [];
+
+    /// <summary>Drafted children a parent's projection has projected again in this operation (each once, so a cycle of moves ends).</summary>
+    internal HashSet<(Guid Layer, Guid Entry)> ReprojectedChildren { get; } = [];
+
+    /// <summary>The content schema the code declares.</summary>
+    public ContentSchema Schema => Registry.Schema;
+
+    internal IReadOnlyList<EventRecord> Events => _events;
+
+    internal IReadOnlyList<Action> CommittedCallbacks => _onCommitted;
+
+    /// <summary>A new UUIDv7 from the operation's clock.</summary>
+    public Guid NewId() => Guid.CreateVersion7(Clock.GetUtcNow());
+
+    /// <summary>Records an event with a typed payload; the executor appends it in the operation's transaction.</summary>
+    public void Emit<TPayload>(EventType type, Guid? entryId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null) =>
+        Emit(type, entryId, null, payload, payloadInfo, cacheTags);
+
+    /// <summary>Records an event that belongs to a changeset (its <c>changesetId</c>).</summary>
+    public void Emit<TPayload>(EventType type, Guid? entryId, Guid? changesetId, TPayload payload, JsonTypeInfo<TPayload> payloadInfo, IReadOnlyList<string>? cacheTags = null) =>
+        _events.Add(new EventRecord(NewId(), type.Name, type.Retention, entryId, changesetId, Actor.ToRef(),
+            JsonSerializer.SerializeToNode(payload, payloadInfo)!.AsObject(), cacheTags ?? [], Now));
+
+    /// <summary>Drops the events recorded so far for a changeset that was created and removed again in this operation.</summary>
+    internal void DiscardEvents(Guid changesetId) => _events.RemoveAll(e => e.ChangesetId == changesetId);
+
+    /// <summary>Runs after a real (not dry-run) commit, for in-memory state that must follow the database.</summary>
+    public void OnCommitted(Action callback) => _onCommitted.Add(callback);
+
+    private readonly SortedDictionary<string, string> _observed = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Records state the operation read (an entry's revisions, a changeset's version, a schema plan): the first value
+    /// per key counts. A confirm token binds to the hash of it, so a real call confirms exactly what its dry run read.
+    /// </summary>
+    public void Observe(string key, string value)
+    {
+        if (_sealed)
+        {
+            return;
+        }
+        foreach (var (id, alias) in _aliases)
+        {
+            key = key.Replace(id, alias, StringComparison.Ordinal);
+            value = value.Replace(id, alias, StringComparison.Ordinal);
+        }
+        _observed.TryAdd(key, value);
+    }
+
+    private readonly Dictionary<string, string> _aliases = new(StringComparer.Ordinal);
+    private bool _sealed;
+
+    /// <summary>
+    /// Stops recording observed state: what the operation reads from here on is what it wrote itself (a plan publishing
+    /// the changeset its steps just wrote), which a dry run and its real call can't share (new version ids).
+    /// </summary>
+    public void SealObservations() => _sealed = true;
+
+    /// <summary>
+    /// Records an id this operation generated (a plan's new changeset) under a stable name in the observed state, so a
+    /// real call's state matches its dry run's although the id differs between them.
+    /// </summary>
+    public void ObserveAs(Guid generated, string alias) => _aliases[generated.ToString()] = alias;
+
+    /// <summary>The hash of the state the operation read (<see cref="Observe"/>).</summary>
+    public string StateHash =>
+        "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(string.Join("\n", _observed.Select(p => p.Key + "=" + p.Value)))));
+
+    /// <summary>The real call carries a valid confirm token from a dry run (checked again against the state at the end).</summary>
+    public bool Confirmed { get; }
+
+    /// <summary>
+    /// Whether the confirmation policy asks this actor to confirm changes to published content. Set by the executor;
+    /// a long-running plan that will publish asks for its confirm token when its run starts (the publish happens later,
+    /// in the worker, where nobody can confirm).
+    /// </summary>
+    public bool ConfirmsPublishedChanges { get; internal init; }
+
+    /// <summary>Set by the publishing pipeline when the operation changes published state.</summary>
+    public bool ChangedPublishedState { get; internal set; }
+
+    /// <summary>Whether this run asked for confirmation (its dry run then returns a confirm token).</summary>
+    public bool ConfirmationRequested { get; private set; }
+
+    /// <summary>
+    /// Asks for confirmation: a dry run notes it (and returns a confirm token), a real call without a valid token
+    /// stops here with <c>needs_confirmation</c>. The domain core calls it wherever a rule needs a person (or an agent)
+    /// to confirm what a dry run showed: destructive schema steps, agents publishing.
+    /// </summary>
+    public void RequireConfirmation(Problems.NeedsConfirmationReason reason, string title, string detail, string? hint = null, IReadOnlyList<Problems.ProblemError>? errors = null)
+    {
+        ConfirmationRequested = true;
+        if (DryRun || Confirmed)
+        {
+            return;
+        }
+        throw Problems.Fail.NeedsConfirmation(reason, title, detail,
+            hint ?? $"Run '{Operation.Name}' with dryRun=true, review the result, then repeat the call with its confirmToken (Aronia-Confirm-Token).",
+            errors);
+    }
+}
+
+/// <summary>How an operation is run: by whom, and whether for real.</summary>
+public sealed record ExecutionOptions(Actor Actor, bool DryRun = false)
+{
+    /// <summary>
+    /// The request's idempotency key: a retry with the same key and input returns the stored result (for 24 hours),
+    /// the same key with another input is a conflict.
+    /// </summary>
+    public string? IdempotencyKey { get; init; }
+
+    /// <summary>The confirm token from a dry run of the same call.</summary>
+    public string? ConfirmToken { get; init; }
+}
+
+/// <summary>What running an operation gave: the result, and how it came about.</summary>
+public sealed record OperationOutcome(object? Result, bool DryRun)
+{
+    /// <summary>The stored result of an earlier request with the same idempotency key.</summary>
+    public bool Replayed { get; init; }
+
+    /// <summary>The first result of a call that already used this confirm token.</summary>
+    public bool Repeated { get; init; }
+
+    /// <summary>From a dry run that a real call may need to confirm: the token, valid until <see cref="ConfirmTokenExpires"/>.</summary>
+    public string? ConfirmToken { get; init; }
+
+    public DateTimeOffset? ConfirmTokenExpires { get; init; }
+}

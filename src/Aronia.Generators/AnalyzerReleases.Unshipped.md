@@ -1,0 +1,41 @@
+; Unshipped analyzer release
+; https://github.com/dotnet/roslyn-analyzers/blob/main/src/Microsoft.CodeAnalysis.Analyzers/ReleaseTrackingAnalyzers.Help.md
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|-------
+ARN0001 | Aronia.Model | Error | Unsupported field type
+ARN0002 | Aronia.Model | Error | Two types (or sites) share a key
+ARN0005 | Aronia.Model | Error | Tree rule names a type that isn't a tree page
+ARN0006 | Aronia.Model | Error | Component union has no component types
+ARN0007 | Aronia.Model | Error | Field kind can't be indexed
+ARN0008 | Aronia.Model | Error | Invalid key
+ARN0009 | Aronia.Model | Error | Unsupported route pattern
+ARN0010 | Aronia.Model | Error | A leaf page declares children
+ARN0011 | Aronia.Model | Error | Content type has the wrong interface
+ARN0012 | Aronia.Model | Error | Field has no representable default
+ARN0013 | Aronia.Model | Error | Constraint doesn't apply to the field's kind
+ARN0014 | Aronia.Model | Error | Invalid title field
+ARN0015 | Aronia.Model | Error | Reserved field key
+ARN0016 | Aronia.Model | Error | Content type can't be constructed
+ARN0017 | Aronia.Model | Error | Invalid site declaration
+ARN0018 | Aronia.Model | Warning | No content model declared
+ARN0019 | Aronia.Model | Error | More than one content model
+ARN0020 | Aronia.Model | Error | Invalid reference target
+ARN0021 | Aronia.Model | Error | Localization attribute doesn't apply
+ARN0022 | Aronia.Model | Error | Invalid plain object type
+ARN0023 | Aronia.Model | Warning | JsonElement field
+ARN0024 | Aronia.Model | Error | Invalid enum type
+ARN0025 | Aronia.Model | Error | Invalid computed property
+ARN0026 | Aronia.Model | Error | Invalid singleton
+ARN0027 | Aronia.Model | Error | Generated name collision
+ARN0028 | Aronia.Model | Error | Personal data inside a component or object
+ARN0029 | Aronia.Model | Error | Personal data sync can't scrub
+ARN0030 | Aronia.Model | Error | Editor attribute doesn't apply
+ARN0031 | Aronia.Model | Error | Invalid label translation
+ARN0032 | Aronia.Model | Warning | Label translation missing
+ARN0101 | Aronia.Catalog | Error | Operation has no handler
+ARN0102 | Aronia.Catalog | Error | Operation has more than one handler
+ARN0103 | Aronia.Catalog | Error | Two operations share a name
+ARN0104 | Aronia.Catalog | Error | Operation doesn't implement IOperation<TResult>

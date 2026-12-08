@@ -1,0 +1,107 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "NetVips": {
+        "type": "Direct",
+        "requested": "[3.1.0, )",
+        "resolved": "3.1.0",
+        "contentHash": "/8vwrHjZYO8ec2hXtHxzoreA8TGeSUlcbM+EBc951jlhNQ3n6KfjmZSDQ4T3Is2YS/+FPQrAEUnMIXV2IhxRfg=="
+      },
+      "NetVips.Native": {
+        "type": "Direct",
+        "requested": "[8.17.1, )",
+        "resolved": "8.17.1",
+        "contentHash": "SVAquN6blGHq1UfPcG5wWsuV4ObWNOhplmyqQcHj0Rf8ZT9Vd2BaeBoTdFNRPicz8yvJ9d1lTxAa+wZM7frZ8w==",
+        "dependencies": {
+          "NetVips.Native.linux-arm": "8.17.1",
+          "NetVips.Native.linux-arm64": "8.17.1",
+          "NetVips.Native.linux-musl-arm64": "8.17.1",
+          "NetVips.Native.linux-musl-x64": "8.17.1",
+          "NetVips.Native.linux-x64": "8.17.1",
+          "NetVips.Native.osx-arm64": "8.17.1",
+          "NetVips.Native.osx-x64": "8.17.1",
+          "NetVips.Native.win-arm64": "8.17.1",
+          "NetVips.Native.win-x64": "8.17.1",
+          "NetVips.Native.win-x86": "8.17.1"
+        }
+      },
+      "NetVips.Native.linux-arm": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "cEQ+xnIzIhSZ/D7O8gD8fhSLu8krB/KBMzEhGPsMazAykRiRMv7aFzTLvE1nXB7AjU7bbZ7WpgAxVW1v6Muypg=="
+      },
+      "NetVips.Native.linux-arm64": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "VD+P7uYRbzGv4Qi2559+PCbentocffWBaPjxkLqE8JrS1tMnG9Q6WqbsDW3Eyj3NxigGSN+641QkRdfNKnXiPg=="
+      },
+      "NetVips.Native.linux-musl-arm64": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "PA16ABkfOwgap+7mXXCxt9kX4i6oNJTRAXPmd1tCpQjWAlANXPrZ7KgCk/JZg9cytRYrI3pl0HHVLIzR+4PJjg=="
+      },
+      "NetVips.Native.linux-musl-x64": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "4dEaAdjqvuu5Csht60cXT2tgZY5E5yu9kOSzejAoW3PY0wGuWgCvaJBegCAe0a8Ll1Vy7/4utYAG8lQHlY9nIw=="
+      },
+      "NetVips.Native.linux-x64": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "i5enEqi0SDWKoinxP/cyjq7T4Vo8bDCfvv5Nf5smBdynAj6EuyNxDaZ54inRjcRD2pA8hZV7mW9gI5H/v/Ls2w=="
+      },
+      "NetVips.Native.osx-arm64": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "lp++r2mKE+qNLyeLfThyAiafzl5xqaZRf4hEr8OlNxlo/KW0hduwH5a6qVO5swkbT747Ln/NQXAM8huzuiG45w=="
+      },
+      "NetVips.Native.osx-x64": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "guaCpLAq3S20h3skIwiG7voBQyg+3uYuL29vDYEQnJZ825hcitB2xeTXJA5s+CGsMVku/TpQ6tRP1XvxAm2yHQ=="
+      },
+      "NetVips.Native.win-arm64": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "tG0VWLHyWJYwuMdHsfJoQVqCatsKN0On+X8clC4uTKsZRY+DNBrLYCNR+xC5+TUYQOjHCAsFl3QSjxlC5mz9Bw=="
+      },
+      "NetVips.Native.win-x64": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "lU0ER7Fmpmz3sg7XfT2Q+XxybmdrSrcWJbC4r4+dTqf2s+fhR8e1if7c9L89wuZXtZ378kezxXno8bTZSqkxcw=="
+      },
+      "NetVips.Native.win-x86": {
+        "type": "Transitive",
+        "resolved": "8.17.1",
+        "contentHash": "r1N4KmZJ1IATMkAHAqmkoJDPzO/zq1M3etVw6PnrALxgVbVrjpO4EdsqbzARv6dWfOEQV0jaoyu5YdXX0UJpYQ=="
+      },
+      "aronia.abstractions": {
+        "type": "Project"
+      },
+      "aronia.core": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Abstractions": "[0.1.0, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.14, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.14, )"
+        }
+      },
+      "Microsoft.Extensions.DependencyInjection.Abstractions": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.14, )",
+        "resolved": "10.0.14",
+        "contentHash": "QtpQzuSZVyTPCuHW058yCs9Nj0394uUkNyFHS813nOmK9UgUdBdaprJ5PPsBgsQIpxADTsTkbaMMonykem6qdw=="
+      },
+      "Microsoft.Extensions.Logging.Abstractions": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.14, )",
+        "resolved": "10.0.14",
+        "contentHash": "SwcbEBtkECq3D2oywvHkm46fyrX9Dd2JPWphDnHUc2+cUWR1Mdo41atAjh/9iZjgQxuvbKfZKXqostT/LZfefA==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.14"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Attributes, field value types and interfaces for Aronia content models. Ships the source generator that turns content types into a registry, serializers and the schema manifest.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <!-- The generator is packed into this package as an analyzer, with the build props/targets that write the manifest. -->
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Generators/Aronia.Generators.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="../Aronia.Generators/bin/$(Configuration)/netstandard2.0/Aronia.Generators.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    <None Include="build/Aronia.Abstractions.props;build/Aronia.Abstractions.targets" Pack="true" PackagePath="build" />
+  </ItemGroup>
+</Project>

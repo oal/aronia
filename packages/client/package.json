@@ -1,0 +1,35 @@
+{
+  "name": "@aronia-cms/client",
+  "version": "0.1.0",
+  "description": "The Aronia client: the Query API (zero dependencies, fetch-based, typed by the module aronia codegen writes) and the Authoring API (@aronia-cms/client/authoring, typed from the operation catalog's OpenAPI document).",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oal/aronia.git",
+    "directory": "packages/client"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./authoring": {
+      "types": "./dist/authoring.d.ts",
+      "default": "./dist/authoring.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run",
+    "gen:authoring": "node scripts/authoring-gen.mjs"
+  },
+  "devDependencies": {
+    "@0no-co/graphql.web": "1.3.4"
+  }
+}

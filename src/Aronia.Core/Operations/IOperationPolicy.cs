@@ -1,0 +1,86 @@
+using Aronia.Problems;
+
+namespace Aronia.Operations;
+
+/// <summary>
+/// Decides whether an actor may run an operation. The executor asks it before anything else, so the decision holds
+/// for every surface. Return a problem (normally <c>refused</c>) to refuse.
+/// </summary>
+public interface IOperationPolicy
+{
+    ValueTask<Problem?> AuthorizeAsync(Actor actor, OperationDescriptor operation, object input, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The input to pass when asking whether an actor may run an operation at all, before any input (<c>access.mine</c>,
+    /// <c>changesets.list</c>'s <c>awaitingMyReview</c>): what the operation's scope and permissions allow, without the
+    /// permissions a particular input would add.
+    /// </summary>
+    public static readonly object NoInput = new();
+}
+
+/// <summary>
+/// The default policy (docs/spec/09-security.md#authorization): the token's scopes must cover the operation's scope,
+/// and the actor's effective permissions (grants ∩ scopes) must include every permission the operation needs, the
+/// ones it declares and the ones its input implies (<see cref="IRequiresPermissions"/>).
+/// </summary>
+public sealed class DefaultOperationPolicy : IOperationPolicy
+{
+    public ValueTask<Problem?> AuthorizeAsync(Actor actor, OperationDescriptor operation, object input, CancellationToken cancellationToken)
+    {
+        var scope = operation.Metadata.Scope;
+        if (scope.Length > 0 && !actor.HasScope(scope))
+        {
+            return ValueTask.FromResult<Problem?>(Fail.Refused(
+                RefusedReason.MissingScope,
+                $"'{operation.Name}' needs the scope '{scope}', which this token doesn't carry.",
+                "Use a token with that scope. Don't try to reach the same result through another operation.").Problem);
+        }
+        var needed = operation.Metadata.RequiredPermissions.Concat(input is IRequiresPermissions r ? r.RequiredPermissions : []);
+        if (needed.FirstOrDefault(p => !actor.HasPermission(p)) is { } missing)
+        {
+            return ValueTask.FromResult<Problem?>(Fail.Refused(
+                RefusedReason.MissingPermission,
+                $"'{operation.Name}' needs the permission '{missing}', which {actor.Name ?? actor.Id} doesn't have{(actor.TokenId is null ? "" : " with this token")}.",
+                "Ask for a role (or a token) that has it. Don't try to reach the same result through another operation.").Problem);
+        }
+        return ValueTask.FromResult<Problem?>(null);
+    }
+}
+
+/// <summary>
+/// When a real call that changes published content needs the confirm token from its dry run
+/// (docs/spec/08-agents.md#confirmations-versus-boundaries). It is asked about what an operation does, not what it
+/// declares: the executor asks once the handler has changed published state (a publish, a plan with <c>publish: true</c>,
+/// scheduling), and a long-running plan asks when its run starts. Confirmations protect against mistakes; they are not
+/// boundaries (scopes, grants and the environment policy are).
+/// </summary>
+public interface IConfirmationPolicy
+{
+    bool RequiresConfirmation(Actor actor, OperationDescriptor operation);
+}
+
+/// <summary>
+/// The v0 default: agent clients confirm every change to published content, whatever the operation's declared effect,
+/// and every destructive operation (<c>entries.delete</c>, even of a draft-only entry or into a changeset); people's
+/// clients don't.
+/// </summary>
+public sealed class DefaultConfirmationPolicy : IConfirmationPolicy
+{
+    public bool RequiresConfirmation(Actor actor, OperationDescriptor operation) => actor.Agent;
+}
+
+/// <summary>
+/// The environment policy's changeset rules (docs/spec/09-security.md#environments-and-policies): where a write that
+/// names neither a changeset nor the shared draft goes.
+/// </summary>
+public interface IChangesetPolicy
+{
+    /// <summary>Whether such a write goes to the actor's per-client changeset rather than the shared draft.</summary>
+    bool WritesToClientChangeset(Actor actor);
+}
+
+/// <summary>The default in every environment kind: agent clients write to their per-client changeset, people to the shared draft.</summary>
+public sealed class DefaultChangesetPolicy : IChangesetPolicy
+{
+    public bool WritesToClientChangeset(Actor actor) => actor.Agent;
+}

@@ -1,0 +1,248 @@
+using System.Text.Json.Nodes;
+
+namespace Aronia.Schema;
+
+// The schema manifest's wire shape (aronia.schema.json, format version 1). Documented in docs/spec/04-schema.md.
+// The generator writes it; the core reads it back from the content model and from schema_revisions. Members a manifest
+// may leave out are nullable: the source-generated reader sets an absent init-only member to null, not to its
+// initializer, so every reader coalesces.
+
+public sealed record ManifestDocument
+{
+    public required int FormatVersion { get; init; }
+    public required string Hash { get; init; }
+    public IReadOnlyList<ManifestSite> Sites { get; init; } = [];
+    public IReadOnlyList<ManifestType> Types { get; init; } = [];
+
+    /// <summary>Plain object types (records without a type key), by name. Absent when the model has none.</summary>
+    public IReadOnlyList<ManifestObject>? Objects { get; init; }
+
+    /// <summary>Enum types used by fields, by name. Absent when the model has none.</summary>
+    public IReadOnlyList<ManifestEnum>? Enums { get; init; }
+
+    /// <summary>Named image presets (<c>[ImagePreset]</c> on the model class), requested in <c>select</c> as <c>hero:card</c>. Absent when the model has none.</summary>
+    public IReadOnlyList<ManifestPreset>? Presets { get; init; }
+
+    /// <summary>The interfaces reference and component fields are declared with (<c>Ref&lt;IPage&gt;</c>, <c>Components&lt;ISection&gt;</c>), by name. Absent when there are none.</summary>
+    public IReadOnlyList<ManifestInterface>? Interfaces { get; init; }
+}
+
+/// <summary>
+/// An interface fields are declared with: its C# name, <c>entry</c> or <c>component</c>, the types implementing it, and
+/// the fields they all have with the same key and shape (GraphQL makes an entry interface an interface with them, and a
+/// component interface a union).
+/// </summary>
+public sealed record ManifestInterface
+{
+    public required string Name { get; init; }
+    public required string Kind { get; init; }
+    public IReadOnlyList<string> Types { get; init; } = [];
+    public IReadOnlyList<string> Fields { get; init; } = [];
+}
+
+/// <summary>A named image preset: its size, fit and formats (the first is the default).</summary>
+public sealed record ManifestPreset
+{
+    public required string Name { get; init; }
+    public int? Width { get; init; }
+    public int? Height { get; init; }
+    public string? Fit { get; init; }
+
+    /// <summary><c>webp</c>, <c>jpeg</c>, <c>png</c>; absent in manifests written before M6 (WebP and JPEG).</summary>
+    public IReadOnlyList<string>? Formats { get; init; }
+}
+
+public sealed record ManifestEnum
+{
+    public required string Name { get; init; }
+
+    /// <summary>The members' keys (camelCase names), in declaration order.</summary>
+    public required IReadOnlyList<string> Values { get; init; }
+
+    /// <summary>Earlier keys of renamed members (<c>[RenamedFrom]</c>), by current key. Absent when none were renamed.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? RenamedFrom { get; init; }
+}
+
+public sealed record ManifestSite
+{
+    public required string Id { get; init; }
+    public required IReadOnlyList<string> Locales { get; init; }
+    public required string DefaultLocale { get; init; }
+    public required string UrlStrategy { get; init; }
+
+    /// <summary>Each locale's fallback chain (the locales after it). Absent in older manifests: the default locale.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? Fallbacks { get; init; }
+
+    /// <summary><c>redirect</c> or <c>canonical</c> routes for locales where only a fallback is live; absent for <c>none</c>.</summary>
+    public string? FallbackRouting { get; init; }
+
+    /// <summary>Field fallback for empty optional localized fields (applied when reading, M4).</summary>
+    public bool FieldFallback { get; init; }
+}
+
+public sealed record ManifestType
+{
+    public required string Key { get; init; }
+    public required string Name { get; init; }
+    public required string Kind { get; init; }
+    public bool Localized { get; init; }
+    public string? TitleField { get; init; }
+    public ManifestRoute? Route { get; init; }
+
+    /// <summary>Component types only: may also exist as a shared entry.</summary>
+    public bool Standalone { get; init; }
+
+    /// <summary>The plural a listing is named with in GraphQL, when the model gives one (<c>[Entry("person", Plural = "people")]</c>).</summary>
+    public string? Plural { get; init; }
+
+    /// <summary>Asset types only: <c>image</c>, <c>video</c>, <c>audio</c> or <c>file</c>.</summary>
+    public string? AssetKind { get; init; }
+
+    /// <summary>Pages only, when declared: the page types that may be tree children (<c>[ChildTypes&lt;…&gt;]</c>).</summary>
+    public IReadOnlyList<string>? ChildTypes { get; init; }
+
+    /// <summary>Pages only, when declared: the page types that may be the tree parent (<c>[ParentTypes&lt;…&gt;]</c>).</summary>
+    public IReadOnlyList<string>? ParentTypes { get; init; }
+
+    /// <summary>Pages only: takes no tree children (<c>[LeafPage]</c>).</summary>
+    public bool Leaf { get; init; }
+
+    /// <summary>The sites entries of the type may belong to (<c>[AllowedIn&lt;…&gt;]</c>); absent for every site.</summary>
+    public IReadOnlyList<string>? AllowedSites { get; init; }
+
+    /// <summary>A taxonomy term type (<c>ITerm&lt;T&gt;</c>), with a built-in <c>parent</c> reference.</summary>
+    public bool Term { get; init; }
+
+    /// <summary>Exactly one entry per site (<c>[Singleton]</c>).</summary>
+    public bool Singleton { get; init; }
+
+    /// <summary>A keyed singleton's key field: one entry per site and value of it.</summary>
+    public string? SingletonKey { get; init; }
+
+    /// <summary>The built-in redirect type: its published entries are manual redirect routes.</summary>
+    public bool Redirects { get; init; }
+
+    /// <summary>Earlier keys of the type (<c>[RenamedFrom]</c>); stored entries are moved to the current key when the plan applies.</summary>
+    public IReadOnlyList<string>? RenamedFrom { get; init; }
+
+    /// <summary>A retired type (<c>[Retired]</c>): no new entries; existing ones are still served until it is pruned.</summary>
+    public bool Retired { get; init; }
+
+    public IReadOnlyList<ManifestField> Fields { get; init; } = [];
+
+    /// <summary>Values computed when the entry is published (<c>[Computed]</c>); absent when the type has none.</summary>
+    public IReadOnlyList<ManifestComputed>? Computed { get; init; }
+}
+
+/// <summary>A computed value: its key and shape.</summary>
+public sealed record ManifestComputed
+{
+    public required string Key { get; init; }
+    public required string Kind { get; init; }
+    public string? Format { get; init; }
+    public bool Nullable { get; init; }
+    public string? Enum { get; init; }
+    public ManifestItem? Item { get; init; }
+}
+
+/// <summary>The items of a <c>list</c> field.</summary>
+public sealed record ManifestItem
+{
+    public required string Kind { get; init; }
+    public string? Format { get; init; }
+    public string? Enum { get; init; }
+}
+
+public sealed record ManifestObject
+{
+    public required string Name { get; init; }
+    public IReadOnlyList<ManifestField> Fields { get; init; } = [];
+}
+
+public sealed record ManifestRoute
+{
+    /// <summary>
+    /// The pattern's steps: <c>parent</c>, <c>slug</c>, <c>literal:{segment}</c>, <c>field:{key}</c> (or
+    /// <c>field:{key}:{format}</c> for a date), <c>ref:{field}:{targetField}</c> and <c>mount:{settingsType}:{field}</c>.
+    /// </summary>
+    public required IReadOnlyList<string> Tokens { get; init; }
+    public bool Tree { get; init; }
+}
+
+public sealed record ManifestField
+{
+    public required string Key { get; init; }
+    public required string Kind { get; init; }
+    public string? Format { get; init; }
+    public bool Required { get; init; }
+    public bool Nullable { get; init; }
+    public bool Localized { get; init; }
+    public JsonNode? Default { get; init; }
+    public ManifestConstraints? Constraints { get; init; }
+    public bool BuiltIn { get; init; }
+
+    /// <summary><c>ref</c>, <c>refs</c> and <c>asset</c>: the type keys a reference may point to.</summary>
+    public IReadOnlyList<string>? Targets { get; init; }
+
+    /// <summary><c>component</c> and <c>components</c>: the component type keys the field allows.</summary>
+    public IReadOnlyList<string>? Components { get; init; }
+
+    /// <summary><c>object</c>: the plain object type's name.</summary>
+    public string? Object { get; init; }
+
+    /// <summary>A reference or component field declared with an interface (<c>Ref&lt;IPage&gt;</c>): its name (<see cref="ManifestDocument.Interfaces"/>).</summary>
+    public string? Interface { get; init; }
+
+    /// <summary><c>enum</c>: the enum type's name.</summary>
+    public string? Enum { get; init; }
+
+    /// <summary><c>list</c>: the items' kind.</summary>
+    public ManifestItem? Item { get; init; }
+
+    /// <summary><c>richText</c>, when declared (<c>[RichText(Allow = …)]</c>): the nodes and marks the field allows.</summary>
+    public ManifestRichTextAllow? Allow { get; init; }
+
+    /// <summary>The permission editing the field needs (<c>[RequiresPermission&lt;T&gt;]</c>); recorded, enforced with authorization (M3).</summary>
+    public string? RequiresPermission { get; init; }
+
+    /// <summary>Earlier keys of the field (<c>[RenamedFrom]</c>): stored values are read through them, and they are served as deprecated aliases.</summary>
+    public IReadOnlyList<string>? RenamedFrom { get; init; }
+
+    /// <summary>A retired field (<c>[Retired]</c>): still served, read-only, until it is pruned.</summary>
+    public bool Retired { get; init; }
+
+    /// <summary>Queries may filter on it (<c>[Filterable]</c>): an expression index exists for it.</summary>
+    public bool Filterable { get; init; }
+
+    /// <summary>Queries may sort on it (<c>[Sortable]</c>): an expression index exists for it.</summary>
+    public bool Sortable { get; init; }
+
+    /// <summary>The full-text weight (<c>A</c>–<c>D</c>) when the field is part of the search document (<c>[Searchable]</c>).</summary>
+    public string? Searchable { get; init; }
+
+    /// <summary>The field holds personal data (<c>[PersonalData]</c>): <c>sync pull --scrub</c> replaces its values (M10-B).</summary>
+    public bool PersonalData { get; init; }
+
+    /// <summary>What scrubbing puts in its place (<c>[PersonalData(Placeholder = …)]</c>, M10-B2): <c>{hash}</c> becomes 8 hex characters.</summary>
+    public string? PersonalDataPlaceholder { get; init; }
+}
+
+public sealed record ManifestConstraints
+{
+    public static ManifestConstraints None { get; } = new();
+
+    public int? MinLength { get; init; }
+    public int? MaxLength { get; init; }
+    public double? Min { get; init; }
+    public double? Max { get; init; }
+    public int? MaxItems { get; init; }
+    public string? Pattern { get; init; }
+    public bool Unique { get; init; }
+}
+
+/// <summary>The rich-text nodes and marks a field allows.</summary>
+public sealed record ManifestRichTextAllow
+{
+    public IReadOnlyList<string> Nodes { get; init; } = [];
+    public IReadOnlyList<string> Marks { get; init; } = [];
+}

@@ -1,0 +1,30 @@
+{
+  "description": "Slugs from text: the core's Routing.Slugify and the admin's slugify (packages/admin/src/model/slug.ts) give each case's slug (\"\" where the core gives none). Both test suites run these.",
+  "cases": [
+    { "text": "Hello world", "slug": "hello-world" },
+    { "text": "  Hello,   world!  ", "slug": "hello-world" },
+    { "text": "A guide to winter pruning", "slug": "a-guide-to-winter-pruning" },
+    { "text": "Café crème brûlée", "slug": "cafe-creme-brulee" },
+    { "text": "Blåbærsyltetøy på skiva", "slug": "blab-rsyltet-y-pa-skiva" },
+    { "text": "Straße", "slug": "stra-e" },
+    { "text": "Ærlig talt", "slug": "rlig-talt" },
+    { "text": "İstanbul", "slug": "istanbul" },
+    { "text": "ﬁne ﬂowers", "slug": "fine-flowers" },
+    { "text": "Ⅻ chapters", "slug": "xii-chapters" },
+    { "text": "²nd place", "slug": "2nd-place" },
+    { "text": "Ｆｕｌｌｗｉｄｔｈ", "slug": "fullwidth" },
+    { "text": "2027: the year", "slug": "2027-the-year" },
+    { "text": "already-a-slug", "slug": "already-a-slug" },
+    { "text": "--dashes--and__underscores--", "slug": "dashes-and-underscores" },
+    { "text": "Emoji 🌳 trees 🍎", "slug": "emoji-trees" },
+    { "text": "Ελληνικά and English", "slug": "and-english" },
+    { "text": "Ǆemal", "slug": "dzemal" },
+    { "text": "KELVIN sign", "slug": "kelvin-sign" },
+    { "text": "Tab\tand\nnewline", "slug": "tab-and-newline" },
+    { "text": "ÀÉÎÕÜ", "slug": "aeiou" },
+    { "text": "  ", "slug": "" },
+    { "text": "!!!", "slug": "" },
+    { "text": "日本語", "slug": "" },
+    { "text": "", "slug": "" }
+  ]
+}

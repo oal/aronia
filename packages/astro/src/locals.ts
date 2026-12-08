@@ -1,0 +1,34 @@
+import type { AroniaClient, SchemaShape, TagCollector } from "@aronia-cms/client";
+import type { PreviewSession } from "@aronia-cms/preview";
+
+/**
+ * What the middleware puts in `Astro.locals.aronia` for each request: the client bound to the request (the preview
+ * token from the HttpOnly cookie in preview, and the request's tag collector), and the preview session (null outside
+ * preview). Declare it in `src/env.d.ts`:
+ *
+ * ```ts
+ * declare namespace App {
+ *   interface Locals { aronia: import("@aronia-cms/astro").AroniaLocals<import("./aronia.gen").Schema> }
+ * }
+ * ```
+ */
+export interface AroniaLocals<S extends SchemaShape> {
+  client: AroniaClient<S>;
+  preview: PreviewSession | null;
+  /** The request's tag collector: every read through `client` adds its cache tags. */
+  tags: TagCollector & { readonly tags: readonly string[] };
+}
+
+/** The request's Aronia locals, or a TypeError naming the missing middleware. */
+export function aroniaOf<S extends SchemaShape>(locals: { aronia?: AroniaLocals<S> }): AroniaLocals<S> {
+  const aronia = locals.aronia;
+  if (!aronia) {
+    throw new TypeError("Astro.locals.aronia isn't set: export aroniaMiddleware(cms) as onRequest from src/middleware.ts.");
+  }
+  return aronia;
+}
+
+/** Sets the request's Aronia locals (the middleware does). */
+export function setAronia<S extends SchemaShape>(locals: object, aronia: AroniaLocals<S>): void {
+  (locals as { aronia?: AroniaLocals<S> }).aronia = aronia;
+}

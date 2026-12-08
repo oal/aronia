@@ -1,0 +1,62 @@
+{
+  "description": "An empty destination and an unsafe scheme keep the text, not the link; a protocol-relative destination needs a host.",
+  "markdown": "[empty]() and [script](javascript:alert(1)) and [host](//example.com/a) and [no host](///a)",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "empty and script and "
+          },
+          {
+            "type": "text",
+            "text": "host",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "//example.com/a"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and no host"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "unsafeLink"
+  ],
+  "issues": [
+    {
+      "kind": "unsafeLink",
+      "line": 1,
+      "column": 1,
+      "block": 0
+    },
+    {
+      "kind": "unsafeLink",
+      "line": 1,
+      "column": 15,
+      "block": 0
+    },
+    {
+      "kind": "unsafeLink",
+      "line": 1,
+      "column": 77,
+      "block": 0
+    }
+  ],
+  "roundTrip": false
+}

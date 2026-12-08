@@ -1,0 +1,884 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Content;
+using Aronia.Operations;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Plans;
+
+[Operation("plans.apply", Effect = Effect.Write, Scope = Scopes.ContentWrite, LongRunning = true,
+    Summary = "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back.")]
+[HttpEndpoint("POST", "plans/apply")]
+[OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
+[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.UnknownType, ValidationReason.FieldInvalid, ConflictReason.EntryExists, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions
+{
+    public required PlanDocument Plan { get; init; }
+
+    /// <summary>A plan that publishes its changeset needs publish rights too.</summary>
+    IEnumerable<string> IRequiresPermissions.RequiredPermissions => Plan.Publish ? [Operations.Access.Permissions.ContentPublish] : [];
+}
+
+[Operation("migrations.run", Effect = Effect.Write, Scope = Scopes.ContentWrite, LongRunning = true,
+    Summary = "Run a registered content migration: its changes to every published entry of its type go into a migration changeset, published when asked. A migration that was applied before writes nothing.")]
+[HttpEndpoint("POST", "migrations/{migration}/run")]
+[OperationExample("Run a content migration into its changeset", """{ "migration": "2027-03-split-author-name" }""")]
+[OperationReasons(NotFoundReason.Migration, ValidationReason.FieldInvalid, RefusedReason.MissingPermission, UsageReason.NotSupported)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RunContentMigration : IOperation<PlanApplyResult>, IRequiresPermissions
+{
+    /// <summary>The migration's id (<c>2027-03-split-author-name</c>).</summary>
+    public required string Migration { get; init; }
+
+    /// <summary>Publish the migration changeset once it is written (the atomic step).</summary>
+    public bool Publish { get; init; }
+
+    IEnumerable<string> IRequiresPermissions.RequiredPermissions => Publish ? [Operations.Access.Permissions.ContentPublish] : [];
+}
+
+internal sealed class ApplyPlanHandler(PlanOptions options) : IOperationHandler<ApplyPlan, PlanApplyResult>
+{
+    public ValueTask<PlanApplyResult> Handle(ApplyPlan op, OperationContext ctx, CancellationToken ct) =>
+        op.Plan.Steps.Count > options.DryRunStepLimit
+            ? PlanRuns.StartAsync(ctx, op.Plan, ChangesetKinds.Named, null, options, ct)
+            : PlanExecutor.ApplyAsync(ctx, op.Plan, ChangesetKinds.Named, ct);
+}
+
+internal sealed class RunContentMigrationHandler(IEnumerable<ContentMigration> migrations, PlanOptions options) : IOperationHandler<RunContentMigration, PlanApplyResult>
+{
+    public async ValueTask<PlanApplyResult> Handle(RunContentMigration op, OperationContext ctx, CancellationToken ct)
+    {
+        var migration = migrations.FirstOrDefault(m => m.Id == op.Migration)
+            ?? throw Fail.NotFound(NotFoundReason.Migration, $"There is no content migration '{op.Migration}'.",
+                $"Registered migrations: {string.Join(", ", migrations.Select(m => m.Id).DefaultIfEmpty("(none)"))}.");
+        var changesetId = DeterministicId.Create(PlanNamespaces.Migrations, migration.Id);
+        if (await ctx.Session.Schema.GetContentMigrationAsync(migration.Id, ct).ConfigureAwait(false) is { } applied &&
+            await ctx.Content.GetChangesetAsync(applied, ct).ConfigureAwait(false) is { State: ChangesetStates.Published })
+        {
+            return new PlanApplyResult(applied, [], false, ctx.DryRun) { Migration = migration.Id, AlreadyApplied = true };
+        }
+        var existing = await ctx.Content.GetChangesetAsync(changesetId, ct).ConfigureAwait(false);
+        var (steps, skipped) = await migration.PlanAsync(ctx, ct).ConfigureAwait(false);
+        var plan = new PlanDocument
+        {
+            Changeset = new PlanChangeset
+            {
+                Title = $"Content migration {migration.Id}",
+                // Running it again before it publishes writes into the same changeset.
+                Id = existing is { State: ChangesetStates.Open } || existing is null ? changesetId : null,
+            },
+            Steps = steps,
+            Publish = op.Publish,
+        };
+        if (plan.Steps.Count > options.DryRunStepLimit)
+        {
+            // Recorded as applied when the run finishes writing.
+            return await PlanRuns.StartAsync(ctx, plan, ChangesetKinds.Migration, migration.Id, options, ct).ConfigureAwait(false) with { Skipped = skipped };
+        }
+        var result = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Migration, ct).ConfigureAwait(false);
+        if (result.Changeset is { } written)
+        {
+            await ctx.Session.Schema.RecordContentMigrationAsync(migration.Id, written, ctx.Now, ctx.Actor.ToRef(), ct).ConfigureAwait(false);
+        }
+        return result with { Migration = migration.Id, Skipped = skipped };
+    }
+}
+
+/// <summary>
+/// Applies a plan document in the operation's transaction: one changeset, each step through the same handler its
+/// operation uses (so every rule holds), upserting by deterministic id. Large plans apply in chunks as a resumable run
+/// with M3 (ADR 0020); the steps are already idempotent, so a chunk that ran twice changes nothing.
+/// </summary>
+internal static class PlanExecutor
+{
+    public static async ValueTask<PlanApplyResult> ApplyAsync(OperationContext ctx, PlanDocument plan, string kind, CancellationToken ct)
+    {
+        if (plan.Version != 1)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The plan has version {plan.Version}; this version of Aronia applies version 1.", "Write the plan in format version 1.");
+        }
+        if (plan.Publish && !ctx.Actor.HasPermission(Operations.Access.Permissions.ContentPublish))
+        {
+            // The executor checks this before the handler (IRequiresPermissions); a migration's plan is built here.
+            throw Fail.Refused(RefusedReason.MissingPermission, "The plan publishes its changeset, which needs the permission 'content.publish'.",
+                "Apply it without publish: true, and have someone who may publish publish the changeset.");
+        }
+        var names = new PlanNames(plan);
+        Guid IdOf(string key) => names.IdOf(key);
+
+        // Every entry the plan touches is locked before its first write (ADR 0022), with what publishing it may move.
+        await LockAsync(ctx, plan, IdOf, ct).ConfigureAwait(false);
+
+        // The changeset: the open one the plan names, or a new one.
+        Guid changesetId;
+        var createdHere = false;
+        if (plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { } open)
+        {
+            if (open.State != ChangesetStates.Open)
+            {
+                throw ChangesetRules.NotOpen(open, "Apply the plan into a new changeset (leave out changeset.id).");
+            }
+            changesetId = open.Id;
+        }
+        else
+        {
+            var created = await new CreateChangesetHandler().Handle(new CreateChangeset
+            {
+                Title = plan.Changeset?.Title ?? "Plan",
+                Description = plan.Changeset?.Description,
+                Kind = kind,
+                Id = plan.Changeset?.Id,
+            }, ctx, ct).ConfigureAwait(false);
+            changesetId = created.Id;
+            createdHere = true;
+            // A confirm token binds to what the plan changes, not to the new changeset's id.
+            ctx.ObserveAs(changesetId, "plan-changeset");
+        }
+
+        var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, ct).ConfigureAwait(false);
+        var results = new List<PlanStepResult>();
+        var warnings = new List<WriteWarning>();
+        for (var index = 0; index < plan.Steps.Count; index++)
+        {
+            var step = plan.Steps[index];
+            try
+            {
+                results.Add(await ApplyStepAsync(ctx, step, index, changesetId, IdOf, warnings, names, createdFirst, ct).ConfigureAwait(false));
+            }
+            catch (ProblemException ex)
+            {
+                // The step is named, so the plan can be fixed and applied again.
+                throw names.Annotate(ex, step, index);
+            }
+        }
+
+        var published = false;
+        var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false)).Count > 0 ||
+            (await ctx.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0;
+        if (!hasContent && createdHere)
+        {
+            // Nothing drifted: applying the plan again leaves no empty changeset behind.
+            await ctx.Content.DeleteChangesetAsync(changesetId, ct).ConfigureAwait(false);
+            ctx.DiscardEvents(changesetId);
+            return new PlanApplyResult(null, results, false, ctx.DryRun) { Warnings = warnings };
+        }
+        if (plan.Publish && hasContent)
+        {
+            // The steps observed the state they were applied to; publishing reads what they wrote.
+            ctx.SealObservations();
+            try
+            {
+                await new PublishChangesetHandler().Handle(new PublishChangeset { Changeset = changesetId }, ctx, ct).ConfigureAwait(false);
+            }
+            catch (ProblemException e) when (createdHere && e.Problem.Reason is "approvalRequired" or "approvalStale")
+            {
+                // The plan is one transaction: refused, none of it is kept, so the publish's own fix (a review of the
+                // changeset, its approval page) would name a changeset that was rolled back.
+                throw Fail.Refused(RefusedReason.ApprovalRequired,
+                    $"{e.Problem.Detail} Applying a plan is one transaction, so nothing of it was kept.",
+                    "Apply the plan without publishing (publish: false in the plan, or aronia apply --no-publish / aronia seed --no-publish), request a review of its changeset (changesets.requestReview), and have a person approve and publish it.");
+            }
+            published = true;
+        }
+        return new PlanApplyResult(changesetId, results, published, ctx.DryRun) { Warnings = warnings };
+    }
+
+    /// <summary>
+    /// Applies a slice of a plan's steps into its changeset, in the operation's transaction: a chunk of a large plan's
+    /// run (ADR 0020). Steps upsert by deterministic id, so a chunk applied twice changes nothing the second time.
+    /// </summary>
+    public static async ValueTask<List<PlanStepResult>> ApplyStepsAsync(OperationContext ctx, PlanDocument plan, Guid changesetId, int offset, int count, CancellationToken ct)
+    {
+        var chunk = plan with { Steps = [.. plan.Steps.Skip(offset).Take(count)] };
+        var names = new PlanNames(plan);
+        Guid IdOf(string key) => names.IdOf(key);
+        await LockAsync(ctx, chunk, IdOf, ct).ConfigureAwait(false);
+        var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, ct).ConfigureAwait(false);
+        var results = new List<PlanStepResult>();
+        for (var i = 0; i < chunk.Steps.Count; i++)
+        {
+            var step = chunk.Steps[i];
+            try
+            {
+                results.Add(await ApplyStepAsync(ctx, step, offset + i, changesetId, IdOf, [], names, created, ct).ConfigureAwait(false));
+            }
+            catch (ProblemException ex)
+            {
+                throw names.Annotate(ex, step, offset + i);
+            }
+        }
+        return results;
+    }
+
+    private static async ValueTask<PlanStepResult> ApplyStepAsync(OperationContext ctx, PlanStep step, int index, Guid changeset, Func<string, Guid> idOf,
+        List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, CancellationToken ct)
+    {
+        void Warn(IReadOnlyList<WriteWarning> from)
+        {
+            // Only what the plan's author should act on: a locale given to a step that sets invariant fields only.
+            foreach (var warning in from.Where(w => w.Code == "invariantFields"))
+            {
+                warnings.Add(warning with { Path = $"/steps/{index}", Message = $"{names.Describe(step, index)}: {warning.Message}" });
+            }
+        }
+
+        var expanded = step.Fields is null ? null : (JsonObject?)await ExpandAssetsAsync(ctx, step.Fields, step.Locale, changeset, idOf, ct).ConfigureAwait(false);
+        var fields = expanded is null ? null : (JsonObject)ResolveKeys(expanded, idOf)!;
+        switch (step.Action)
+        {
+            case "create":
+            {
+                var mode = Mode(step);
+                if (created.TryGetValue(index, out var made))
+                {
+                    // Created (without fields) before the first step, so steps before this one could refer to it; placed
+                    // after or before a sibling now, among the siblings as the steps before it left them.
+                    await UpdateAsync(ctx, made, step.Locale, fields, changeset, Warn, ct).ConfigureAwait(false);
+                    if ((step.After ?? step.Before) is not null)
+                    {
+                        await CreateEntryHandler.PlaceAsync(ctx, changeset, made, Neighbour(step.After, idOf), Neighbour(step.Before, idOf), ct).ConfigureAwait(false);
+                    }
+                    return new PlanStepResult(index, "create", made, "created");
+                }
+                var id = step.Id ?? (step.Key is { } key ? idOf(key) : ctx.NewId());
+                var existing = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+                if (existing is null)
+                {
+                    if (mode == "update")
+                    {
+                        throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{id}' to update.");
+                    }
+                    var entry = await CreateAsync(ctx, step, id, fields, changeset, idOf, ct).ConfigureAwait(false);
+                    return new PlanStepResult(index, "create", entry, "created");
+                }
+                if (mode == "create")
+                {
+                    throw Fail.Conflict(ConflictReason.EntryExists, $"The entry '{id}' already exists.", "Use mode upsert (the default) to update it.");
+                }
+                if (ctx.Schema.FindType(existing.Type)?.Key != ctx.Schema.FindType(step.Create!)?.Key)
+                {
+                    throw Fail.Conflict(ConflictReason.EntryExists, $"The entry '{id}' is a '{existing.Type}', not a '{step.Create}'.", "Give the step another key.");
+                }
+                var outcome = await UpdateAsync(ctx, id, step.Locale, fields, changeset, Warn, ct).ConfigureAwait(false);
+                if ((step.After ?? step.Before) is not null)
+                {
+                    // An existing page goes where the step says, unless it is there already.
+                    var placed = await new MoveEntryHandler().Handle(new MoveEntry
+                    {
+                        Entry = new EntryRef(id),
+                        After = Neighbour(step.After, idOf),
+                        Before = Neighbour(step.Before, idOf),
+                        Changeset = changeset,
+                    }, ctx, ct).ConfigureAwait(false);
+                    outcome = placed.Unchanged || outcome != "unchanged" ? outcome : "moved";
+                }
+                return new PlanStepResult(index, "create", id, outcome);
+            }
+            case "set":
+            {
+                var id = Target(step.Set!, idOf);
+                return new PlanStepResult(index, "set", id, await UpdateAsync(ctx, id, step.Locale, fields, changeset, Warn, ct).ConfigureAwait(false));
+            }
+            case "move":
+            {
+                var id = Target(step.Move!, idOf);
+                var parent = step.Parent is null ? (Guid?)null : await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false);
+                var moved = await new MoveEntryHandler().Handle(new MoveEntry
+                {
+                    Entry = new EntryRef(id),
+                    Parent = parent is { } p ? new EntryRef(p) : null,
+                    Root = parent is null ? true : null,
+                    After = Neighbour(step.After, idOf),
+                    Before = Neighbour(step.Before, idOf),
+                    Changeset = changeset,
+                }, ctx, ct).ConfigureAwait(false);
+                return new PlanStepResult(index, "move", id, moved.Unchanged ? "unchanged" : "moved");
+            }
+            case "delete":
+            {
+                var id = Target(step.Delete!, idOf);
+                var deleted = await new DeleteEntryHandler().Handle(new DeleteEntry { Entry = new EntryRef(id), Changeset = changeset }, ctx, ct).ConfigureAwait(false);
+                return new PlanStepResult(index, "delete", id, deleted.Unchanged ? "unchanged" : "deleted");
+            }
+            case "unpublish":
+            {
+                var id = Target(step.Unpublish!, idOf);
+                // With a locale, only that variant comes down.
+                var done = await new UnpublishEntryHandler().Handle(new UnpublishEntry
+                {
+                    Entry = new EntryRef(id),
+                    Locales = step.Locale is { } locale ? [locale] : null,
+                    Changeset = changeset,
+                }, ctx, ct).ConfigureAwait(false);
+                return new PlanStepResult(index, "unpublish", id, done.Unchanged ? "unchanged" : "unpublished");
+            }
+            default:
+                throw Fail.Usage(UsageReason.BadInput, "A step names one of create, set, move, delete or unpublish.");
+        }
+    }
+
+    private static EntryRef? Neighbour(JsonNode? target, Func<string, Guid> idOf) => target is null ? null : new EntryRef(Target(target, idOf));
+
+    private static string Mode(PlanStep step)
+    {
+        var mode = step.Mode ?? "upsert";
+        return mode is "upsert" or "create" or "update" ? mode : throw Fail.Usage(UsageReason.BadInput, $"'mode' is '{mode}'; use upsert, create or update.");
+    }
+
+    /// <summary>Creates a create step's entry, with the fields given (none when it is created before the steps run).</summary>
+    private static async ValueTask<Guid> CreateAsync(OperationContext ctx, PlanStep step, Guid id, JsonObject? fields, Guid changeset, Func<string, Guid> idOf, CancellationToken ct,
+        bool place = true)
+    {
+        var parent = step.Parent is null ? (EntryRef?)null : new EntryRef(await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false));
+        var created = await new CreateEntryHandler().Handle(new CreateEntry
+        {
+            Type = step.Create!,
+            Id = id,
+            Site = step.Site,
+            Parent = parent,
+            After = place ? Neighbour(step.After, idOf) : null,
+            Before = place ? Neighbour(step.Before, idOf) : null,
+            Fields = fields,
+            Locale = step.Locale,
+            Changeset = changeset,
+        }, ctx, ct).ConfigureAwait(false);
+        return created.Entry.Id;
+    }
+
+    /// <summary>
+    /// Creates, before the first of the steps from <paramref name="offset"/> runs, the entries their create steps make
+    /// (in step order, a parent before its children), without their fields, so any step may refer to an entry the plan
+    /// creates, before or after its create step (08: <c>$key</c> refers forward or backward), and pages are placed in the
+    /// order of their steps. A step after the slice that creates an entry the slice refers to is created now too. The
+    /// create steps then write their fields. Returns the entry each such step created, by step index.
+    /// </summary>
+    private static async ValueTask<Dictionary<int, Guid>> CreateFirstAsync(OperationContext ctx, PlanDocument plan, int offset, int count, Guid changeset,
+        PlanNames names, CancellationToken ct)
+    {
+        Guid IdOf(string key) => names.IdOf(key);
+        // The first create step of each entry with a known id (a key or an id), and the ids the slice's steps name.
+        var creates = new Dictionary<Guid, int>();
+        var keyless = new Dictionary<int, Guid>();
+        for (var i = 0; i < plan.Steps.Count; i++)
+        {
+            var step = plan.Steps[i];
+            if (step.Action != "create" || Mode(step) == "update")
+            {
+                continue;
+            }
+            if ((step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } id)
+            {
+                creates.TryAdd(id, i);
+            }
+            else if (i >= offset && i < offset + count)
+            {
+                keyless[i] = ctx.NewId();
+            }
+        }
+        var wanted = new SortedSet<int>(keyless.Keys);
+        for (var i = offset; i < offset + count; i++)
+        {
+            var step = plan.Steps[i];
+            if (step.Action == "create" && (step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } own && creates.TryGetValue(own, out var first) && first == i)
+            {
+                wanted.Add(i);
+            }
+            foreach (var referenced in Referenced(step, IdOf, creates))
+            {
+                if (creates.TryGetValue(referenced, out var later) && later >= offset + count)
+                {
+                    wanted.Add(later);
+                }
+            }
+        }
+
+        var made = new Dictionary<int, Guid>();
+        var visiting = new HashSet<int>();
+        foreach (var index in wanted)
+        {
+            await MakeAsync(index).ConfigureAwait(false);
+        }
+        return made;
+
+        async ValueTask MakeAsync(int index)
+        {
+            if (made.ContainsKey(index) || !visiting.Add(index))
+            {
+                return;
+            }
+            var step = plan.Steps[index];
+            var id = keyless.TryGetValue(index, out var fresh) ? fresh : step.Id ?? IdOf(step.Key!);
+            try
+            {
+                if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is not null)
+                {
+                    return;
+                }
+                // A parent the plan creates in a later step comes first.
+                if (step.Parent is { } parent && !(parent is JsonObject o && o.ContainsKey("path")) && creates.TryGetValue(Target(parent, IdOf), out var parentStep))
+                {
+                    await MakeAsync(parentStep).ConfigureAwait(false);
+                }
+                // A keyed singleton is created with its key (it is fixed once created).
+                JsonObject? fields = null;
+                if (ctx.Schema.FindType(step.Create!)?.SingletonKey is { } keyField && step.Fields?[keyField] is { } keyValue)
+                {
+                    fields = new JsonObject { [keyField] = keyValue.DeepClone() };
+                }
+                made[index] = await CreateAsync(ctx, step, id, fields, changeset, IdOf, ct, place: false).ConfigureAwait(false);
+            }
+            catch (ProblemException ex)
+            {
+                throw names.Annotate(ex, step, index);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The entries a step names: its target, parent and neighbours, the <c>$key</c> references in its fields, and the ids
+    /// in its fields of entries the plan creates (<paramref name="created"/>; an export refers by id).
+    /// </summary>
+    private static IEnumerable<Guid> Referenced(PlanStep step, Func<string, Guid> idOf, IReadOnlyDictionary<Guid, int> created)
+    {
+        foreach (var target in new[] { step.Set, step.Move, step.Delete, step.Unpublish, step.After, step.Before, step.Parent })
+        {
+            if (target is not null && !(target is JsonObject o && o.ContainsKey("path")))
+            {
+                yield return Target(target, idOf);
+            }
+        }
+        foreach (var id in Ids(step.Fields))
+        {
+            yield return id;
+        }
+
+        IEnumerable<Guid> Ids(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject o when o.Count == 1 && (string?)o["$key"] is { } key:
+                    yield return idOf(key);
+                    break;
+                case JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.String && Guid.TryParse(v.GetValue<string>(), out var id) && created.ContainsKey(id):
+                    yield return id;
+                    break;
+                case JsonObject o:
+                    foreach (var (_, value) in o)
+                    {
+                        foreach (var id in Ids(value))
+                        {
+                            yield return id;
+                        }
+                    }
+                    break;
+                case JsonArray a:
+                    foreach (var item in a)
+                    {
+                        foreach (var id in Ids(item))
+                        {
+                            yield return id;
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Locks, in one statement and in id order, the entries the plan's steps name (and parents), and, when it publishes,
+    /// the stored subtrees of the tree pages among them and the drafted pages below anchors they may move.
+    /// </summary>
+    internal static async ValueTask LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct)
+    {
+        // The steps' placement locks come as each step places a page, after the steps before it wrote.
+        ctx.PlacesInSteps = true;
+        var ids = new SortedSet<Guid>();
+        foreach (var step in plan.Steps)
+        {
+            if (step.Action == "create")
+            {
+                if ((step.Id ?? (step.Key is { } key ? idOf(key) : null)) is { } id)
+                {
+                    ids.Add(id);
+                }
+            }
+            else if ((step.Set ?? step.Move ?? step.Delete ?? step.Unpublish) is { } target)
+            {
+                ids.Add(Target(target, idOf));
+            }
+            if (step.Parent is { } parent && !(parent is JsonObject o && o.ContainsKey("path")))
+            {
+                ids.Add(Target(parent, idOf));
+            }
+            // The asset entries $asset values upsert are written by this step too.
+            foreach (var asset in AssetValues(step.Fields))
+            {
+                ids.Add(AssetId(asset.Sha256, idOf));
+            }
+        }
+        if (plan.Publish)
+        {
+            var existing = await ctx.Content.GetEntryHeadsAsync([.. ids], ct).ConfigureAwait(false);
+            foreach (var head in existing.Values.Where(h => ctx.Schema.FindType(h.Type)?.IsTreePage == true))
+            {
+                ids.UnionWith(await ctx.Content.GetSubtreeAsync(head.Id, ct).ConfigureAwait(false));
+            }
+            var anchored = ctx.Schema.Types.Where(t => t.Route?.AnchorKey is not null).Select(t => t.Key).ToList();
+            if (existing.Count > 0 && anchored.Count > 0)
+            {
+                ids.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchored, ct).ConfigureAwait(false));
+            }
+        }
+        await ctx.Content.LockEntriesAsync([.. ids], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>An asset a plan names with <c>$asset</c>: the blob, the file name, the asset type (null: by the blob's kind), and the asset's other fields.</summary>
+    private sealed record AssetValue(JsonObject Node, string Sha256, string? Name, string? Type, JsonObject Fields);
+
+    /// <summary>
+    /// <c>{ "$asset": { "sha256": "…", "name": "hero.jpg" }, "alt": "…", "type"?: "image" }</c> (or <c>"$asset": "&lt;sha256&gt;"</c>)
+    /// anywhere in field values (08 plans): the CLI uploads the file a plan names (<c>"$asset": "@files/hero.jpg"</c>)
+    /// and sends its SHA-256 instead.
+    /// </summary>
+    private static IEnumerable<AssetValue> AssetValues(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject o when o.ContainsKey("$asset"):
+                var spec = o["$asset"];
+                var (sha, name) = spec switch
+                {
+                    JsonValue v when v.TryGetValue<string>(out var text) && text.StartsWith('@') => throw Fail.Usage(UsageReason.NotSupported,
+                        $"'$asset: {text}' names a file, which the CLI's plan apply uploads; the API takes the uploaded blob's sha256.",
+                        "Apply the plan with aronia apply, or upload the file (POST /uploads) and write { \"$asset\": { \"sha256\": \"…\" } }."),
+                    JsonValue v when v.TryGetValue<string>(out var text) => (text, null),
+                    JsonObject b when (string?)b["sha256"] is { } hash => (hash, (string?)b["name"]),
+                    _ => throw Fail.Usage(UsageReason.BadInput, "'$asset' is an uploaded blob: { \"sha256\": \"…\", \"name\": \"hero.jpg\" } (or the sha256 alone)."),
+                };
+                sha = sha.ToLowerInvariant();
+                if (sha.Length != 64 || !sha.All(char.IsAsciiHexDigit))
+                {
+                    throw Fail.Usage(UsageReason.BadInput, $"'$asset' names '{sha}', which isn't a SHA-256 (64 hex characters).");
+                }
+                var fields = new JsonObject();
+                foreach (var (key, value) in o.Where(p => p.Key is not ("$asset" or "type")))
+                {
+                    fields[key] = value?.DeepClone();
+                }
+                yield return new AssetValue(o, sha, name, (string?)o["type"], fields);
+                break;
+            case JsonObject o:
+                foreach (var (_, value) in o)
+                {
+                    foreach (var asset in AssetValues(value))
+                    {
+                        yield return asset;
+                    }
+                }
+                break;
+            case JsonArray a:
+                foreach (var item in a)
+                {
+                    foreach (var asset in AssetValues(item))
+                    {
+                        yield return asset;
+                    }
+                }
+                break;
+        }
+    }
+
+    private static Guid AssetId(string sha256, Func<string, Guid> idOf) => idOf("asset:" + sha256);
+
+    /// <summary>
+    /// Upserts the asset entry of each <c>$asset</c> value (one per blob, with a deterministic id, so applying the plan
+    /// again updates it) in the plan's changeset, and puts a reference to it in the value's place. The asset's type is the
+    /// one named, else the built-in type of the blob's kind (image, video, audio, file).
+    /// </summary>
+    private static async ValueTask<JsonNode?> ExpandAssetsAsync(OperationContext ctx, JsonObject fields, string? locale, Guid changeset, Func<string, Guid> idOf, CancellationToken ct)
+    {
+        var assets = AssetValues(fields).ToList();
+        if (assets.Count == 0)
+        {
+            return fields;
+        }
+        var copy = (JsonObject)fields.DeepClone();
+        var replacements = new Dictionary<JsonObject, Guid>(ReferenceEqualityComparer.Instance);
+        foreach (var asset in AssetValues(copy))
+        {
+            var blob = await ctx.Platform.GetBlobAsync(asset.Sha256, ct).ConfigureAwait(false)
+                ?? throw Fail.NotFound(NotFoundReason.Blob, $"'$asset' names the blob {asset.Sha256[..12]}…, which isn't uploaded.", "Upload the file first (aronia apply uploads the files a plan names).");
+            var type = asset.Type ?? Media.MediaTypes.Category(blob.MediaType);
+            if (ctx.Schema.FindType(type) is not { Manifest.AssetKind: not null })
+            {
+                throw Fail.Usage(UsageReason.UnknownType, $"'$asset' needs an asset type; '{type}' isn't one in this model.", "Name it with \"type\": \"image\" (an [Asset] type key).");
+            }
+            var id = AssetId(asset.Sha256, idOf);
+            var assetFields = (JsonObject)asset.Fields.DeepClone();
+            assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
+            if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is null)
+            {
+                await new CreateEntryHandler().Handle(new CreateEntry { Type = type, Id = id, Fields = assetFields, Locale = locale, Changeset = changeset }, ctx, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await UpdateAsync(ctx, id, locale, assetFields, changeset, _ => { }, ct).ConfigureAwait(false);
+            }
+            replacements[asset.Node] = id;
+        }
+        return Replace(copy);
+
+        JsonNode? Replace(JsonNode? node) => node switch
+        {
+            JsonObject o when replacements.TryGetValue(o, out var id) => JsonValue.Create(id.ToString()),
+            JsonObject o => new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Replace(p.Value)))),
+            JsonArray a => new JsonArray([.. a.Select(Replace)]),
+            _ => node?.DeepClone(),
+        };
+    }
+
+    private static async ValueTask<string> UpdateAsync(OperationContext ctx, Guid id, string? locale, JsonObject? fields, Guid changeset,
+        Action<IReadOnlyList<WriteWarning>> warn, CancellationToken ct)
+    {
+        if (fields is null || fields.Count == 0)
+        {
+            return "unchanged";
+        }
+        var updated = await new UpdateEntryHandler().Handle(new UpdateEntry { Entry = new EntryRef(id), Locale = locale, Set = fields, Changeset = changeset }, ctx, ct)
+            .ConfigureAwait(false);
+        warn(updated.Warnings);
+        return updated.Unchanged || updated.Changes.Count == 0 ? "unchanged" : "updated";
+    }
+
+    /// <summary>A step's target: <c>{ "$key": "…" }</c>, <c>{ "id": "…" }</c> or an id.</summary>
+    private static Guid Target(JsonNode node, Func<string, Guid> idOf) => node switch
+    {
+        JsonObject o when (string?)o["$key"] is { } key => idOf(key),
+        JsonObject o when Guid.TryParse((string?)o["id"], out var id) => id,
+        JsonValue v when Guid.TryParse((string?)v, out var id) => id,
+        _ => throw Fail.Usage(UsageReason.BadRef, $"'{node.ToJsonString()}' isn't a target: use {{ \"$key\": \"…\" }}, {{ \"id\": \"…\" }} or an id."),
+    };
+
+    /// <summary>A step's parent: a target, or <c>{ "path": "/en/news" }</c> (a page published at that path in the step's site).</summary>
+    private static async ValueTask<Guid> ParentAsync(OperationContext ctx, PlanStep step, Func<string, Guid> idOf, CancellationToken ct)
+    {
+        if (step.Parent is JsonObject o && (string?)o["path"] is { } path)
+        {
+            var site = (step.Site is not null ? ctx.Schema.FindSite(step.Site) : null) ?? ctx.Registry.ServedSites.FirstOrDefault() ?? ctx.Schema.Sites[0];
+            var normalized = RoutePaths.Normalize(path) ?? path;
+            var holder = (await ctx.Content.FindRouteHoldersAsync(site.Id, site.LocaleOfPath(normalized), normalized, ct).ConfigureAwait(false)).FirstOrDefault();
+            return holder?.EntryId ?? throw Fail.NotFound(NotFoundReason.Route, $"No page is published at '{path}' in '{site.Id}'.");
+        }
+        return Target(step.Parent!, idOf);
+    }
+
+    /// <summary>
+    /// A <c>$markdown</c> value that names a file (08): <c>@</c>, then a path without whitespace ending in <c>.md</c> or
+    /// <c>.markdown</c> (<c>@texts/hello.md</c>). Anything else is inline Markdown, so <c>@word</c> is text; Markdown that is
+    /// exactly such a path is written <c>\@notes.md</c>. A file reference is relative to the plan's folder and never leaves
+    /// it: see <see cref="IsEscapingFileReference"/>.
+    /// </summary>
+    internal static bool IsFileReference(string value) =>
+        value.Length > 1 && value[0] == '@' && !value.Any(Markdown.IsSpace)
+        && (value.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || value.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase))
+        && value.Length > (value.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? 4 : 10);
+
+    /// <summary>
+    /// A file reference whose path isn't relative to the plan's folder or leaves it: absolute (<c>@/x.md</c>,
+    /// <c>@\x.md</c>), with a drive or scheme (<c>@C:x.md</c>), or with a <c>..</c> segment (<c>@../x.md</c>,
+    /// <c>@a/../../x.md</c>). Such a value is refused wherever a plan is read, never read as a file or taken as text.
+    /// </summary>
+    internal static bool IsEscapingFileReference(string value)
+    {
+        if (!IsFileReference(value))
+        {
+            return false;
+        }
+        var path = value[1..];
+        return path[0] is '/' or '\\' || path.Contains(':', StringComparison.Ordinal)
+            || path.Split('/', '\\').Any(segment => segment == "..");
+    }
+
+    /// <summary>
+    /// Replaces <c>{ "$key": "…" }</c> anywhere in field values with the entry's id, and passes <c>{ "$markdown": "…" }</c>
+    /// (inline Markdown) on to the rich-text field; files (<c>@path</c>, <c>$asset</c>) are the CLI's to read, and a file
+    /// reference that leaves the plan's folder is refused.
+    /// </summary>
+    private static JsonNode? ResolveKeys(JsonNode? node, Func<string, Guid> idOf)
+    {
+        switch (node)
+        {
+            case JsonObject o when o.Count == 1 && (string?)o["$key"] is { } key:
+                return JsonValue.Create(idOf(key).ToString());
+            case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue escaping && escaping.TryGetValue<string>(out var path) && IsEscapingFileReference(path):
+                throw Fail.Usage(UsageReason.BadInput, $"The file reference '{path}' must be a relative path inside the plan's folder.",
+                    "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md). For Markdown that is literally such a path, write \\@ instead of @.");
+            case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
+                // Markdown for a rich-text field: the field's normaliser converts it (Aronia.Content.Markdown).
+                return o.DeepClone();
+            case JsonObject o:
+                if (o.Select(p => p.Key).FirstOrDefault(k => k.StartsWith('$')) is { } directive)
+                {
+                    throw Fail.Usage(UsageReason.NotSupported, $"The plan directive '{directive}' isn't supported here (files, '@path', are read by the CLI's plan apply, M5).");
+                }
+                var copy = new JsonObject();
+                foreach (var (k, v) in o)
+                {
+                    copy[k] = ResolveKeys(v, idOf);
+                }
+                return copy;
+            case JsonArray a:
+                return new JsonArray([.. a.Select(i => ResolveKeys(i, idOf))]);
+            default:
+                return node?.DeepClone();
+        }
+    }
+}
+
+/// <summary>
+/// A content migration (docs/spec/04-schema.md#content-migrations): a deterministic change to every published entry of
+/// a type, written into a named migration changeset through the typed plan builder, validated and published like any
+/// other. Register it with <c>AddContentMigration&lt;T&gt;()</c>; run it with <c>migrations.run</c>.
+/// </summary>
+/// <summary>A plan's ids by key (UUIDv5 in its namespace), and the other way, so problems name keys as the plan does.</summary>
+internal sealed class PlanNames
+{
+    private readonly PlanDocument _plan;
+    private readonly Dictionary<Guid, string> _keys = [];
+
+    /// <summary>Keys whose create step names its entry's id too (an entry made elsewhere, kept under a key: 08).</summary>
+    private readonly Dictionary<string, Guid> _explicit = new(StringComparer.Ordinal);
+
+    public PlanNames(PlanDocument plan)
+    {
+        _plan = plan;
+        foreach (var step in plan.Steps)
+        {
+            if (step.Action == "create" && step is { Key: { } key, Id: { } id })
+            {
+                if (_explicit.TryGetValue(key, out var other) && other != id)
+                {
+                    throw Fail.Usage(UsageReason.BadInput, $"The plan gives the key '{key}' two ids ({other} and {id}).", "Give each key one id, or none.");
+                }
+                _explicit[key] = id;
+            }
+        }
+    }
+
+    public Guid IdOf(string key)
+    {
+        var id = _explicit.TryGetValue(key, out var given) ? given
+            : _plan.Namespace is { } ns ? DeterministicId.Create(ns, key)
+            : throw Fail.Usage(UsageReason.BadInput, $"The plan refers to '{key}' by key but has no namespace.", "Give the plan a namespace (a UUID); ids are derived from it.");
+        _keys[id] = key;
+        return id;
+    }
+
+    /// <summary>How a problem names the step: its action and its key or target (<c>set 'home'</c>).</summary>
+    public string Describe(PlanStep step, int index)
+    {
+        var target = step.Key ?? (step.Set ?? step.Move ?? step.Delete ?? step.Unpublish) switch
+        {
+            JsonObject o when (string?)o["$key"] is { } key => key,
+            JsonObject o when Guid.TryParse((string?)o["id"], out var id) => Name(id),
+            JsonValue v when Guid.TryParse((string?)v, out var id) => Name(id),
+            _ => step.Id is { } id ? Name(id) : null,
+        };
+        return $"Step {index} ({step.Action}{(target is null ? "" : $" '{target}'")})";
+    }
+
+    /// <summary>The problem with the step named, and every id of the plan's keys in it shown with its key.</summary>
+    public ProblemException Annotate(ProblemException ex, PlanStep step, int index)
+    {
+        var detail = ex.Problem.Detail ?? "";
+        foreach (var (id, key) in _keys)
+        {
+            detail = detail.Replace(id.ToString(), $"{key} ({id})", StringComparison.OrdinalIgnoreCase);
+        }
+        return new ProblemException(ex.Problem with { Detail = $"{Describe(step, index)}: {detail}" });
+    }
+
+    private string Name(Guid id) => _keys.TryGetValue(id, out var key) ? key : id.ToString();
+}
+
+public abstract class ContentMigration(string id)
+{
+    /// <summary>The migration's persistent id (<c>2027-03-split-author-name</c>).</summary>
+    public string Id { get; } = id;
+
+    internal abstract ValueTask<(IReadOnlyList<PlanStep> Steps, IReadOnlyList<PlanSkipped> Skipped)> PlanAsync(OperationContext ctx, CancellationToken ct);
+}
+
+/// <inheritdoc />
+public abstract class ContentMigration<T>(string id) : ContentMigration(id) where T : class, IEntry
+{
+    /// <summary>
+    /// Describes the change to one entry (in one locale, for a type with localized fields). A required field the entry
+    /// has no value for (published before the field was added or became required) reads as null, or the default of a
+    /// value type, so the migration can backfill it.
+    /// </summary>
+    public abstract void Migrate(T current, EntryPlan<T> plan);
+
+    internal override async ValueTask<(IReadOnlyList<PlanStep> Steps, IReadOnlyList<PlanSkipped> Skipped)> PlanAsync(OperationContext ctx, CancellationToken ct)
+    {
+        var info = ctx.Registry.Model.Find<T>() ?? throw new InvalidOperationException($"{typeof(T).Name} isn't a content type of the model.");
+        var type = ctx.Schema.FindType(info.Key)!;
+        var steps = new List<PlanStep>();
+        var skipped = new List<PlanSkipped>();
+        for (Guid? after = null; ;)
+        {
+            var batch = await ctx.Content.GetEntryIdsAsync(type.Key, EntryScope.Live, after, 500, ct).ConfigureAwait(false);
+            foreach (var id in batch)
+            {
+                var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct).ConfigureAwait(false);
+                List<string?> locales = type.HasVariants
+                    ? [.. loaded.Variants.Values.Where(v => v.Published is not null).Select(v => (string?)v.Locale).Order(StringComparer.Ordinal)]
+                    : [null];
+                var first = true;
+                foreach (var locale in locales)
+                {
+                    T current;
+                    try
+                    {
+                        using (Aronia.Serialization.FieldJson.Lenient())
+                        {
+                            current = info.FromFields(type.Upgrade(Publishing.PublishedValues(loaded, locale ?? "")));
+                        }
+                    }
+                    catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException or InvalidOperationException)
+                    {
+                        // Published content the code's type can't hold at all: reported, never silently left out.
+                        skipped.Add(new PlanSkipped(id, locale, $"Its published values can't be read as {typeof(T).Name}: {ex.Message}"));
+                        continue;
+                    }
+                    var plan = new EntryPlan<T>(ctx.Registry.Model);
+                    Migrate(current, plan);
+                    // Invariant fields are set once (from the first locale); localized ones per locale.
+                    var changes = new JsonObject();
+                    foreach (var (key, value) in plan.Changes)
+                    {
+                        if (first || type.FindField(key) is { Localized: true })
+                        {
+                            changes[key] = value?.DeepClone();
+                        }
+                    }
+                    first = false;
+                    if (changes.Count > 0)
+                    {
+                        steps.Add(new PlanStep { Set = JsonValue.Create(id.ToString()), Locale = locale, Fields = changes });
+                    }
+                }
+            }
+            if (batch.Count < 500)
+            {
+                return (steps, skipped);
+            }
+            after = batch[^1];
+        }
+    }
+}

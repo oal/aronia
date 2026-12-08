@@ -1,0 +1,1461 @@
+# 13 Admin
+
+The goal: an editor who never opens a terminal writes, illustrates, translates, reviews and publishes a site's content
+in the browser, and sees and approves the work agents did. The admin is v2, the admin cut ([12](12-roadmap.md#v2-milestones)).
+
+The admin is a surface, not a second system. It calls the Authoring API only, holds no rules, and can do nothing the
+CLI and MCP can't ([ADR 0024](../adr/0024-admin-on-react-and-tanstack.md)). Every rule it seems to apply (a required
+field, a child type, an approval, a lease) is the core's, and the admin shows what the core answered.
+
+## Scope
+
+- **Who it is for: editors.** People doing day-to-day content work. Developers keep the CLI, MCP and plans; views only
+  developers need (schema plans beyond their approval page, tokens, webhooks, jobs, runs, sync, GraphQL documents) stay
+  there.
+- **A complete editing surface.** An editor can do every content task by hand. Agents work in their own changesets
+  ([08](08-agents.md)), and the admin is where people review, preview, approve and publish that work. There is no
+  embedded chat ([01](01-vision-scope.md#non-goals)).
+- **One app at `/admin`.** The admin grows out of the review UI (`packages/admin`, served by `Aronia.Admin`'s
+  `AddAdmin()`): one bundle, one sign-in, one CSP. The review and approval pages become the review part of the
+  admin's Changesets section, at the same URLs, so approval links the CLI and MCP hand out keep working.
+- **Devices.** Desktop first and usable on a tablet. On a phone: the home page, reviewing and approving, and small text
+  edits; the side-by-side preview and the tree's drag-and-drop are desktop and tablet features.
+- **Languages.** The admin's own text ships in English and Norwegian Bokmål from the first cut, and so do the model's
+  labels where the model translates them ([Languages](#languages)).
+
+## Structure
+
+The header holds the **site switcher** (the sites the actor can see), the **working-in switch**
+([Where edits go](#where-edits-go)), global search and the person's menu (settings, sign-out). The sections:
+
+| Section | What it holds |
+|---|---|
+| **Home** | Changesets waiting for my review, my changesets, scheduled publishes, entries I edited recently, agents' open changesets |
+| **Content** | The site's page tree, a list per entry type, singletons and menus ([Content](#content)) |
+| **Assets** | The media library ([Assets](#assets)) |
+| **Changesets** | Every changeset the actor can see; creating, working in, scheduling, publishing; the review pages ([Changesets](#changesets)) |
+| **People** | Users, invitations and roles, for administrators ([People](#people)) |
+| **Settings** | The person's own language, passkeys and connections ([Settings](#settings)) |
+
+Sections, actions and fields the actor may not use are hidden or disabled, from `access.mine`
+([Permissions in the admin](#permissions-in-the-admin)). Signing in lands on Home; `/admin/changesets/{id}` and
+`/admin/schema/plans/{hash}` stay the approval pages.
+
+**Global search** (Ctrl/Cmd-K) searches entries in the current layer (titles and full text, drafts included,
+`entries.search`), takes a path or URL (which names an entry wherever an operation takes one), and jumps to sections.
+
+*As built (M14-B)*: the header's Search button (its shortcut shown, only an icon on a phone) or Ctrl/Cmd-K anywhere
+(except where something below takes the key first: in rich text it is the link dialog) opens a command palette (`components/CommandPalette.tsx`): a combobox over a listbox in groups (WAI-ARIA; the arrows move
+the active option through `aria-activedescendant`, Enter takes it, Escape closes; a live region says how many entries
+matched). Typing searches `entries.search` in the tab's layer (eight results, after 200 ms), each with its type's
+label, status and address. Text that is a path (`/about`) or an `http(s)` URL offers only **Open the page at …**:
+`entries.get` with `{site}:{path}` (the tab's site) or the URL, which the core resolves through published routes
+([06](06-api.md#the-operation-catalog)), then the entry's form; the core's refusal shows in the palette. With nothing
+typed it lists the entries opened last in this browser (eight, kept in `localStorage`, written by the editor), and,
+filtered by what is typed, **New {type}** for each type the person may create that needs no parent (not components,
+assets or singletons; the Content section's create step) and **Go to {section}**.
+
+*As built (M14-B2)*: the recent entries are kept per signed-in user (`aronia:recent:{user id}`, `model/recent.ts`) and
+signing out forgets every user's in that browser, so the next person on a shared machine never sees them. Each
+remembers the layer it was opened in and opens there again ("in a changeset" beside it; an entry created in a
+changeset exists only there). The shortcut is Cmd-K on a Mac and Ctrl-K elsewhere, never both (the other is left to
+the page). The palette has a visible close button (a phone has no Escape key).
+
+*As built (M11-B)*: the shell (`components/Shell.tsx`) has a skip link, the header (the mark, the site switcher, the
+person's menu with their name, Settings and Sign out) and the sections' navigation, Home, Changesets and Settings so far
+(the rest come with their milestones; the working-in switch and global search come with M12). Below 760 px the sidebar
+becomes a menu behind a button in the header. The site switcher lists `sites.list` (named by its first configured host),
+keeps the choice per tab (`sessionStorage`) and is hidden when the host serves one site; nothing reads the chosen site
+yet (Home's panels aren't per site; Content will be). Each page sets the document title ("Changesets · Aronia").
+**Home** (`pages/Home.tsx`) has five panels, each with up to five rows, a count and a link to the filtered list:
+waiting for my review (`changesets.list` with `awaitingMyReview`, hidden when `access.mine` says the actor can't
+approve), my changesets (`owner=me`, open, in review or approved), scheduled publishes (`state=scheduled`), recently
+edited (`entries.find` with `editedBy=me`, `sort=-updatedAt`, six rows: the title, the type's label from the manifest's
+labels in the UI language, else its `[Display]` label, else its key, the status and the last edit's relative time; an
+entry not yet published shows as "Draft") and agents' open changesets (`kind=agent`, `state=open`). Each says what
+it would hold when it is empty.
+
+*As built (M11-C)*: after a route change (not on the first page) focus moves to the new page's main heading (`h1`,
+given `tabindex="-1"`), once the router has settled on the page; a page whose heading hasn't rendered within half a
+second gets focus on `main` instead. The phone menu moves focus to its first link when it opens, and closes on Escape
+or a press outside it, focus going back to its button (after a press outside, only when focus landed nowhere).
+Scheduled publishes on Home come from `changesets.list` with `sort=publishAt`, soonest first, as the host orders them.
+
+*As built (M16-B)*: the header is gone; the frame (`components/Shell.tsx`, [Look and layout](#look-and-layout)) holds
+the same things. The sidebar (an `aside` named "Sidebar") has the mark and "Aronia" (a link to Home), the site switcher
+(`components/SiteSwitcher.tsx`, still named by the site's first host and hidden with one site), the sections and, at
+its foot, the person's menu (`components/PersonMenu.tsx`: initials, name and email; Settings and Sign out). The top
+line has the **breadcrumbs** (a `nav` named "Breadcrumb", the last step `aria-current="page"`: the section by default; a
+page names its own with `useBreadcrumbs`, as the Content pages and a changeset's page do, whose own back link they
+replace), the working-in switch and the Search button. A page can fold the sidebar to a 76 px icon rail
+(`useFoldedRail`, `data-rail="folded"` on `.app`; the labels become the links' titles and stay their names); nothing
+folded it in M16-B; the entry editor's Canvas layout does since M16-C). At 820 px and below the sidebar is a tab bar at the bottom (Home, Content,
+Assets, Changesets and **More**); More (`aria-expanded`, `aria-controls`) opens a sheet (a `nav` named "More") with
+the site switcher, People and Settings, and the person with **Sign out**, in place of M11-B's menu button. The skip
+link, the focus on the new page's heading and the menu's focus rules (to its first control on opening, the site
+switcher with two sites, else its first link; Escape or a press outside closes it, focus back on More) are unchanged.
+Since M16-C (the M16-B review's carry-overs) Tab and Shift+Tab go from More into the sheet and from its last or first
+control back to More, so focus never reaches the page behind it, and More is marked `aria-current="page"` on People
+and Settings, which only the sheet holds. Left out for want of data the admin has: the site's display name
+(the host has none; the first host shows), the person's role under their name (the email shows), and a count beside
+Changesets.
+
+## Where edits go
+
+- **The shared draft by default.** Opening an entry and typing writes its shared draft, the everyday flow
+  ([03](03-content-model.md#the-shared-draft-the-everyday-flow)).
+- **Working in a changeset.** The working-in switch picks an open changeset the actor can write to, or creates one.
+  While it is on, every write (fields, moves, unpublish, delete, restore) goes to that changeset, the tree and lists
+  show the changeset's view, the preview shows its stack, and a banner says so. It is the same idea as a preview stack.
+  The choice is kept per tab.
+- **Agents' changesets** are opened like any changeset: read, previewed, edited (which makes the person an author),
+  reviewed and published.
+- Where the environment's policy needs approval for direct publishes, the shared draft is still where editing happens;
+  publishing goes through a changeset ([Publishing](#publishing)).
+
+*As built (M12-B)*: the **working-in switch** is in the header beside the site switcher (`components/WorkingIn.tsx`),
+shown to an actor who may run `entries.update` and `changesets.list`. Its menu offers the shared draft, the current
+changeset and the open changesets `changesets.list` returns (agents' among them, by their title or the agent's name), and
+**New changeset…** (`changesets.create` with a title and description), which switches to it. The choice is per tab
+(`sessionStorage`, `aronia:working-in`, read and written inside `try`), and the editor's address carries it
+(`?changeset=`): opening an entry while the tab works in a changeset opens it there, a link into a changeset (a
+review's) makes the tab work in it, and switching in the header moves the open form. A banner on every page names the
+changeset (a link to it) with **Back to the shared draft**; when the changeset no longer takes edits (not open, in
+review or approved) it says so. Home's recent entries are read in the changeset's view. Which changesets the actor can
+write to stays the core's: a write the core refuses is held in the form as any refusal is.
+
+*M12-B2*: switching layers (the header's menu, the banner's **Back to the shared draft**, a new changeset) asks the open
+form first, the same check as leaving the page (`editor/leave.tsx`): the form writes what is typed, waits for the
+answer, and when anything is still held or in a conflict, a dialog lists it with **Keep editing**, **Copy what isn't
+saved** (to the clipboard, else into a text box to copy from) and **Discard and switch**; nothing unmounts before the
+answer (the working-in context runs the open forms' guards before it changes). Following a link into a changeset
+(`?changeset=`) doesn't ask: the editor follows its address. The banner reads the changeset again every 30 seconds and
+when the tab becomes visible; once it no longer takes edits (or a write was refused with `changesetNotOpen`), the banner
+turns into an alert naming its state, with **Back to the shared draft** as the primary action.
+
+*As built (M15-A)*: in a changeset's view, an entry never published that the changeset holds no draft of is read from
+its shared draft (the core marks its summary `layer: "shared"`, [06](06-api.md#finding-entries)): the type lists, the
+library, the tree and the pickers show its title and file with a **Shared draft only** chip and offer **Add to
+changeset** (`changesets.addEntry` from its shared draft; in the tree, a row menu item; in a picker, choosing it adds it
+first, so a reference to it publishes with the changeset). Entries once published still show the published version
+there. `components/sharedDraft.tsx` holds the chip and the action; after any change to a changeset or to what is
+published, `components/refresh.ts` reads again every query that shows it (the changeset's page, the lists, Home's
+cards, the banner, the content lists, the library, pickers and the open editor).
+
+*As built (M16-B)*: the banner is gone; the frame says where edits go. The switch reads **Edits go to** and the layer's
+name ("Shared draft", or the changeset's title, an agent's with the spark), filled in the changeset colour while the tab
+works in a changeset, and `.app` carries `data-layer="changeset"` or `"shared"`, which tints the top line and gives it
+its 3 px edge. The banner's words stay for screen readers as the switch's description (`aria-describedby`: "Edits go to
+the changeset …", or what the shared draft means). The banner's actions moved: **Back to the shared draft** is the
+menu's *Shared draft* (the same guarded switch, so the open form is asked first), and the menu gained **Open {title}**,
+the changeset's page. A changeset that no longer takes edits marks the switch (`data-closed`, the alert icon, the
+attention colours) and adds a line under the top line (`WorkingInClosed`, `role="alert"`, `data-testid="working-closed"`)
+naming the changeset (a link) and its state, with **Back to the shared draft** as its primary action; it is read again
+every 30 seconds and when the tab comes back, as before. The switch keeps `data-testid="working-in"` and adds
+`data-layer`, `data-changeset` and `data-closed` for the tests and scripts.
+
+Since M16-C (the M16-B review's carry-overs): a changeset that no longer takes edits gives `.app` `data-layer="closed"`,
+whose top line has a 3 px edge in the attention colour and no changeset tint. Someone who may only read (without
+`entries.update` or `changesets.list`) who opens a `?changeset=` link sees a reduced switch (`data-reduced`): its name
+and description, and a menu holding only *Shared draft*, with no list of changesets read. Below 820 px "Edits go to"
+is hidden visually and stays in the switch's accessible name.
+
+## The entry editor
+
+### Layout
+
+The **Canvas** layout ([Look and layout](#look-and-layout), M16): on a wide screen (1180 px and up) the site's
+**preview** ([Preview](#preview)) is the main area and the form generated from the model is an **inspector** column
+on the right (about 460 px); the sections' sidebar folds to icons while an entry is open. Below that width the form is
+a centred column and the preview opens as a wide sheet over it (Preview in the header); on a phone the sheet takes the
+screen. An entry without a route (an author, a menu) previews through the pages that use it, or, when none does, its
+form takes the page's width. Translation mode needs two columns of form: it uses the narrow arrangement (the form
+centred, the preview as a sheet) at any width. Clicking a region in the preview focuses its field; focusing a field
+outlines its regions in the preview. Navigating inside the preview to another entry's page opens that entry's form
+beside it (the preview stays on the page, without loading it again).
+
+The editor's header is two rows above both. The first holds the entry's title, the save state and the actions: History
+and Publish (or Request review), with Save version, Duplicate, Unpublish, Discard and Delete in its "…" menu. The
+second, quieter row says where edits go (the changeset or the shared draft), the type, the locale switcher with each
+variant's status (draft, published, changed, scheduled, deleted), Translate, who else has it open
+([Edit leases](#edit-leases)), and at its end how many problems the last check found, which leads to them.
+
+*As built (M16-C)*: `editor/EntryEditor.tsx` picks the arrangement with `editorArrangement` (`editor/preview/layout.tsx`:
+`canvas` from 1180 px, `CANVAS_QUERY`, unless translating; `narrow` below it or when translating; `plain` when there is
+nothing to preview: no preview URL, no site, no `preview.createToken`, or an entry without a route that no page uses),
+written on the editor as `data-layout`. **Canvas**: `useFoldedRail` folds the sidebar; the header
+(`editor/EditorHeader.tsx`, presentational) spans the width; under it the preview canvas fills the rest of the window
+on the left and the inspector (`.editor-inspector`, 460 px, its own scroll, first in the DOM so Tab reaches the form
+before the frame) sits on the right. The inspector's tabs are **Fields**, **Problems** (with the last check's count)
+and **Details** (the entry panel, and where used for an asset): WAI-ARIA tabs (`TabBar`, a roving tabindex, arrows,
+Home, End), opening on Fields for every form, with every panel kept mounted and `hidden`, so the
+form's state, the problems found and the rich-text editors survive a switch. **Check for problems** is in the "…" menu
+and on the Problems tab; it opens that tab, and **Go to field** (or a region clicked in the preview) goes back to
+Fields. **Narrow**: the form is a centred column (780 px, 1080 px in translation mode, where each field shows the
+other locale beside it), and the header's **Preview** (`aria-haspopup="dialog"`, `aria-expanded`) opens the preview as
+a **modal sheet** from the right, `min(1120px, 100vw)` wide (since M16-D; its scrim covers the sidebar too) and the whole screen at 820 px and below. It is a
+`role="dialog"` with `aria-modal`, named by the pane's "Preview" heading: opening it moves focus to its **Close the
+preview** button, everything outside it is made `inert` (the siblings of each of its ancestors), Escape, Close or the
+scrim close it and focus goes back to Preview; a region clicked in it closes it and focuses the field. The pane is made
+the first time the sheet opens and then kept (hidden while closed), so reopening shows the page it showed without a
+new token or stream. **The header**: row one is the title (the page's `h1`), the save state, Preview (narrow only),
+History, the primary action (Publish…, Request review, or the changeset's Publish…) and the "…" menu (Check for
+problems, Save a version, Duplicate, then apart Unpublish (a published entry), Discard and Delete), each shown only when
+the actor may run it; row two is where edits go (the changeset's token in its colour, a link to it, an agent's with its
+spark, or a neutral *Shared draft*), the type, the locale switcher, Translate, who else has the entry open (avatars, an
+agent as its spark) and, at its end, the amber "{n} problems to fix", which opens the Problems tab. **The form** takes
+M16's look: flat sections, hairline fields with 6 px radii, a red asterisk after the label of a required field and
+a small grey globe after an invariant one's (both explained by a one-line legend above the form, and said in the field's
+description for screen readers; in a locale other than the site's first, focusing an invariant field says a change
+reaches every locale), help text, the slug in a box with the page's place before it (host and parent
+path, hidden from screen readers), the conflict and conflict-marker boxes in amber with the two values side by side
+(stacked in a column under 560 px: the inspector), and leases as neutral notes (an agent's by its spark and name, no
+tinted box). In a changeset, top fields the changeset changes are marked "Changed in {changeset}" in its colour, from
+`entries.diff` (published to the changeset's draft, read again with each revision; nothing for an entry never
+published). Left out: a lease line beside each field (leases are per variant, so there is no field-level presence to
+show) and the prototype's "1 thing to decide before review" wording (the count is the last check's problems).
+
+*As built (M16-D)*: the narrow sheet is `min(1120px, 100vw)` with its scrim above the sidebar (at 1024 px nothing of the
+rail shows beside it), and `useSheet` leaves `aria-live` regions out of what it makes inert, so the save state and other
+announcements still speak while it is open. Widening past 1180 px with focus in the sheet moves focus to the Fields tab
+(the sheet and its Close button go). The preview's layer badge keeps its width and only the path ellipsizes. The slug's
+prefix is left out when the entry has no URL yet, and when room is short the host gives way before the parent path. On
+a phone Translate shares the meta row as its globe alone (its name stays for screen readers), so the header is three
+lines. **An asset's form** never takes Canvas: it stays in the centred column at every width, so the focal point picker
+is as large as the column allows (its own preview is the image), and the pages that use it open from Preview as the
+sheet.
+
+*As built (the frame outlives the form)*: `EntryEditor.tsx` splits the editor in two. `EditorLayout`, not keyed by the
+entry, renders the `.editor` element (`data-layout`, `data-sheet`, `editor-translating`), an empty slot for the header
+(`.editor-slot`, `display: contents`), the `.editor-inspector`, the preview canvas with its pane, the sheet's scrim and
+the announcer, and owns the sheet (open, made, `useSheet`, focus back to Preview) and the folded rail. The form
+(`Editor`, keyed by entry, locale, layer and reload) renders its header and inspector into those slots with
+`createPortal` and tells the frame its arrangement, translation mode and what the pane previews (`setChrome`; while the
+pages that use an entry without a route are read it says nothing, so the frame keeps its arrangement and the preview).
+So switching entries never moves or remounts the iframe. While the next entry is read the previous form stays on screen
+(its header, the frame and the preview), the inspector `aria-busy` with *Loading…* in place of its tabs and panels, and
+its leave check stands down (the address already moved on; the router asked it before). Focus that was in the old form
+goes to the new form's title when it replaces it; focus in the preview's frame stays there (the shell doesn't move it
+to the new page's heading either).
+
+### The form
+
+Each field shows its label and description from the manifest, falling back to the field's key
+([Languages](#languages)). Fields are ordered by `[Display(Order)]`, then declaration order, and grouped by
+`[Display(Group)]` into sections, ordered by where each group's first field is. `[Hidden]` fields aren't shown; `[ReadOnly]`,
+`[Computed]` and `[Retired]` fields are shown read-only, and so are fields whose `requiresPermission` the actor lacks.
+Required fields and constraints are marked from the manifest; they are hints, and the core decides.
+
+Invariant fields carry a mark saying they are shared by every locale (the globe above), and editing one in any locale's
+form changes the invariant part.
+
+### Field editors
+
+| Kind | Editor |
+|---|---|
+| `text` | An input; a textarea with `[MultiLine]`, or when the value already holds a line break (an input would drop it); `[Format]` (`email`, `url`, `color`, …) picks the input type |
+| `number`, `decimal` | A number input (`decimal` keeps its string) |
+| `boolean` | A toggle |
+| `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC |
+| `slug` | Generated from the title until edited by hand, editable |
+| `richText` | The rich-text editor ([Rich text](#rich-text)) |
+| `link` | Internal (the entry picker) or external (a URL, checked for a safe scheme) |
+| `ref`, `refs` | The entry picker, limited to the field's targets; `refs` reorder |
+| `asset` | The picker over the media library, or an upload in place |
+| `component`, `components` | A nested form per component; add from the allowed types, reorder, collapse, remove; extract to a shared component and inline back (`components.extract`, `components.inline`) |
+| `object`, `objects` | A nested form; `objects` add, reorder and remove |
+| `enum` | A select, or radios for up to five members; member labels from the manifest |
+| `list` | Rows (chips for short text) |
+| `geo` | Latitude and longitude inputs |
+| `json` | A code textarea that checks the JSON parses |
+| `blob` | An upload (asset types; [Assets](#assets)) |
+
+Every editor, built in or later a plugin's, is registered by key in one registry
+(`{ kind, format?, component }`), which the form looks up per field. A module's custom field type gets its editor the
+same way ([04](04-schema.md#field-types)); until it has one, the field shows as read-only JSON.
+
+**The entry picker** searches entries of the allowed types in the current layer (`entries.search`, `entries.find`),
+shows title, type, status and locale, and offers **Create new**: the new entry's form opens in a dialog, writes where
+the edit goes (the shared draft or the working changeset), and is picked when the dialog closes.
+
+### Rich text
+
+The editor is **TipTap** on ProseMirror, with its open-source extensions only. Aronia's document format stays the
+contract ([ADR 0007](../adr/0007-portable-rich-text-ast.md)): the node and mark names already match, so the editor reads
+and writes it with no converter, and `@aronia-cms/richtext`'s types check what it produces.
+
+- The toolbar and keyboard shortcuts offer only what the field's `allow` (nodes and marks) permits.
+- **Components** are TipTap nodes at the top level of the document. Each renders its component type's form, built by the
+  same field editors; shared components show their entry and open it.
+- Internal links use the entry picker; external links are checked with `isSafeHref`.
+- Pasted Markdown is read with `fromMarkdown`, directives included. Pasted HTML is reduced to the allowed nodes and
+  marks.
+- The node limit and nesting depth stay the core's; the editor shows the problem when a write is refused.
+
+*As built (M13-A)*: rich-text editing is TipTap 3.35.0 (`@tiptap/core`, `react`, `pm`, `extensions` and one package
+per node and mark, all MIT, pinned exactly; no Pro extensions) in `packages/admin/src/editor/richtext/`, loaded as its
+own chunk the first time a form shows a rich-text field (`lazy.tsx`; until then the field shows its text read-only).
+Sizes as built: the editor chunk 488 kB (148 kB gzipped), the entry editor 123 kB (34 kB), the shell 726 kB (219 kB),
+which M13-A grew by 5 kB. Decisions the bullets above leave open:
+
+- **The schema is the format** (`schema.ts`): the extensions renamed to the format's node and mark names, with exactly
+  its attributes, and built per field from its `allow`, so the toolbar, shortcuts, input rules and pasted HTML can't
+  make anything else. A stored document older than the field's restriction is reduced on load (`convert.ts`'s
+  `reduce`). Nothing is converted: a node remembers which attributes it was stored with (`storedAttrs`) and an
+  attribute it didn't have is left out again while it holds its default. The round-trip test
+  (`test/richtext-roundtrip.test.ts`) loads every valid document under `tests/fixtures/richtext` (and every Markdown
+  fixture's expected document) into an editor and back: all come back equal, except that ProseMirror puts a text
+  node's marks in the schema's order (`markdown/nested-marks.json` and `valid/all-nodes.json`, named in the test; the
+  format gives mark order no meaning).
+- **Components** are atom nodes at the document's top level whose node view (`ComponentView.tsx`) renders the type's
+  form with the entry form's field editors in a nested form context: a field at `body[k:KEY].text` reads and writes the
+  node's `fields`, one editor step. The view keeps the fields it last wrote in local state, because TipTap draws a
+  node view's new node a microtask later and a controlled input drawn with the old value meanwhile loses its caret.
+  They are inserted from the toolbar's **Insert** menu (no "/" menu: one way in, reachable from the toolbar's keyboard
+  path), moved with the drag handle (ProseMirror's own drag, so it is one step) or **Move up**/**Move down** and
+  Alt+Arrow keys, and removed from their header. A key stays with its component through moves; a pasted or duplicated
+  component that brings a key the document already has gets a new one, and pasted types the field doesn't allow go.
+  A shared component shows its entry's title, read-only, with a link that opens it.
+- **Links**: a dialog (the toolbar, Mod-K) for internal links (the entry picker over types with an address, Create new
+  included) or external ones (`isSafeHref` before Apply), with an optional title; a link bar under the toolbar names the
+  link the cursor is in and edits or removes it.
+- **Paste**: plain text that reads as Markdown (a block marker at a line's start, emphasis, code or a link, decided in
+  linear time) and comes without structured HTML goes through `fromMarkdown`, and directives become components (their
+  attributes as fields over the type's defaults, the directive's content into the type's first rich-text field); the
+  result is reduced to the field's `allow`. HTML is reduced by the schema; other text becomes paragraphs. A paste that
+  starts and ends with paragraphs joins the text around the cursor; anything else goes in as whole blocks.
+- **Saving** is the field set whole through the edit buffer, debounced as any field, and flushed when focus leaves the
+  field (the toolbar, the link bar and a component's form count as inside). A value from outside (Take theirs, a
+  restore, another person's save taken in) replaces the content without an undo step; the editor's own value coming
+  back (normalised, or with a link's title read) is compared by identity and leaves the text and the cursor alone.
+  Refusals (the node limit, nesting, allowed nodes) show on the field with the text held, as any field's. Undo is
+  TipTap's (`UndoRedo`). Conflicts and diffs render both sides as rich text; translation mode shows the other locale's
+  text read-only beside the editor, with Copy.
+- **Under the CSP**: the editor is made with `injectCSS: false`; ProseMirror's base CSS and the editor's styles are in
+  `styles.css`; no extension renders a `style` attribute (a table column's width is a data attribute). Styles set
+  through the CSSOM (the drop cursor's position, the node view wrapper's `white-space`) are allowed by the policy.
+- **Accessibility**: the editable element is `role="textbox"` (multi-line) with `aria-labelledby` the field's label and
+  `aria-describedby` its description and problems; the toolbar (`aria-controls` the editor) has one tab stop with a
+  roving tabindex (arrows, Home, End; Escape back to the text; Alt+F10 from the text to the toolbar), toggles with
+  `aria-pressed` and `aria-keyshortcuts`, and React Aria menus for the block type, Insert and table rows and columns.
+  A component is a group named by its type and summary; moves and removals are announced.
+- **Left for later**: a "/" menu, problems inside a component's fields shown on that field (they show on the rich-text
+  field), merging and splitting table cells, and Firefox's handling of inputs inside a draggable node (untested).
+
+*As built (M12-A)*: the editor is `/admin/entries/{id}?locale&changeset&field`, linked from Home's recent entries
+and from a changeset's review (with its `changeset`), and loads as its own chunk. M12-A builds the form, every field
+editor but rich text's, saving, validation and leases; the preview pane, rich-text editing and Publish come with M13 and
+M15, History, Restore, Discard, the locale switcher's Add locale, translation mode and the picker's Create new with
+M12-B (as built below). Decisions the sections here leave open:
+
+- **Layout.** Until the preview pane comes, the side column holds the **problems panel** and an **entry panel** (each
+  locale's status, linked to its form, who has it open, the last edit, when it was published, its address). Below
+  860 px the form is one column, the problems panel above the form and the entry panel below it. Since M13-B these
+  panels share the side column with the preview as tabs (*As built (M13-B)* under [Preview](#preview)).
+- **The registry** is `packages/admin/src/editor/builtins.ts`: `{ kind, format?, component, labelling }`, where
+  `labelling` says whether the field's label is a `<label>` for one control or names a group (`fieldset`/`legend`
+  semantics through `role="group"`). The form looks every field up there (a format first, then the kind) and falls
+  back to read-only JSON. Editors hold no rules: they send values, and the core's warnings and refusals show on the
+  field.
+- **Values.** An emptied text field is `null` when the field is nullable and `""` otherwise; a non-nullable field set to
+  nothing is `unset`. A value the editor can't send yet (a half-typed number, date or JSON, an unsafe link) stays
+  local, marked on the field, and is sent once it is valid. `components` and `objects` lists are written as `ops`
+  (insert, move, remove by item key, the keys made by the admin) with the item's own fields as paths inside it
+  (`sections[k:KEY].headline`). A single `component` field is set whole only when it is chosen or removed; its fields
+  are paths inside it as an item's are (`factBox.title`, `factBox.facts` for ops, `factBox.source.name`), which the
+  core resolves through the component's `fields` (M12-A2; the path functions take a `Shape` of the model for it). Slugs
+  follow the title while the entry has never been published and the slug is empty or still the title's. The rule is
+  the core's (`Routing.Slugify`); the admin mirrors it in `model/slug.ts` so the slug follows every keystroke without
+  a round trip, and `tests/fixtures/slugs/cases.json` is run by both suites (`slug.test.ts`, `SlugFixtureTests`), so
+  the two can't drift: a change to one is a change to both and to the fixtures. (A read operation for one string per
+  keystroke would have been a second surface for nothing the fixtures don't already guard.)
+- **Autosave** (`model/patch.ts`'s `EditBuffer` under `editor/session.ts`) sends at most one batch at a time. Each
+  change remembers the value it was based on (a removal the item it removed). Whenever a newer draft state comes in
+  (a batch's answer, a conflict's re-read, the 30-second refresh), every unsent change is rebased on it: kept when its
+  path still holds its base, dropped when it already holds the value, and otherwise shown as a conflict, so a change
+  typed while a batch was out never goes over someone else's save of the same field (the core checks only the
+  batch's own fields). A batch's own values are adopted from its answer. Batches stay internally consistent as changes
+  are added and rebased: a value set inside an item the batch removes, or inside a value it sets whole, folds into or
+  gives way to the outer change, as the core's grammar requires. A dropped connection retries the same batch with the
+  same idempotency key. A refresh no newer than the state the form shows (by revision) is ignored. *M13-A*: one
+  that comes while a batch is out is kept, and used when the batch's answer (or a conflict's re-read) is older than it
+  (a retry can be answered from the idempotency record); the batch's own places are then adopted only where nothing
+  changed them since the answer. The form is flushed when the tab is hidden and before leaving the route.
+- **Refusals.** A batch refused for good (not a conflict, not the connection) is split by the problems' pointers
+  (`/set/{path}`, `/unset/{i}`, `/ops/{i}`, and index-based ones under `/fields`): the changes they name are held, still
+  shown in the form with the core's message on the field and **Try again** / **Discard yours**, and the rest is sent
+  again. A refusal that names no change (a closed changeset, a blocking lease, a permission) holds the whole batch.
+  The header says **Needs your attention** while anything is held or in a conflict, and a notice above the form lists
+  what isn't saved (with conflicts that have no field of their own: a changed item someone removed, or one you removed
+  that someone changed). Before holding anything, the form reads the draft again: if it moved since the batch's
+  revision, the refusal may be about a stale view (an item someone removed), so the batch is rebased as on a conflict.
+  Typing at a held change's place replaces it. *M12-B2*: index-based pointers are read against the draft the core
+  counted in: the server's fields with the refused batch applied as the core applies a patch (ops in order, then
+  `set` and `unset` outer paths first: `applyAsPatch`), so a refusal inside an item that an insert moved lands on that
+  item. Values are compared by identity (`identityOf`): a reference by its id, a shared component by its `ref`, never by
+  the title or fields a read expands, so a referenced entry published meanwhile is no conflict.
+- **The property test** (`packages/admin/test/session.properties.test.ts`, fast-check) runs the session against a
+  simulated host with the core's patch semantics (ops first, outer paths first, `badPath`/`not_found`/validation
+  refusals, conflicts per top-level field, idempotency keys, a closed changeset) and a second writer, over random
+  interleavings of typing, list operations, sends, answers (lost requests and lost responses, retries), the other
+  writer's saves, stale and fresh refreshes and the person's choices. It checks that no save of the other writer's is
+  ever overwritten unseen, that the form never shows an older state than it showed, that every typed value ends up
+  saved, waiting, held or in a conflict, and that every batch is one the core's grammar accepts. *M12-B2*: the host
+  stores references and shared components as the core does (an id, a `ref`) and expands them on reads (stubs with
+  titles, shared fields), and a "publish" command changes those titles and fields without a write; its refusals are the
+  core's (`not_found` with no pointer, `badPath` at `/ops/{i}/path`, a taken key at `/ops/{i}/value/key`, validation at
+  `/fields/...` in the patched view); it checks that a refusal holds exactly the changes it names and that every
+  conflict is at a path the other writer changed. 10 000 runs by default (about 2.5 s; 100 000 in about 20 s);
+  `ARONIA_PROPERTY_ITERATIONS` and `ARONIA_PROPERTY_SEED` as for the .NET suites.
+- **Validation.** A write's warnings are for the whole entry, so each write replaces the warnings shown. Problem
+  pointers are index-based (`/fields/sections/0/fields/headline`) and placed on the item by its key. The problems
+  panel's problems also show on their fields; a problem in another locale links to that locale's form with `?field=`.
+  For that, publishing's problems carry `entry` and `locale` ([06](06-api.md#errors)).
+- **Leases.** The form takes its lease when it opens and releases it when it closes (and on `pagehide`, with a
+  `keepalive` request). Someone else's live lease makes the form read-only with **Take over**, as a takeover does with
+  **Take back**: an editor doesn't type under another person's lease without saying so. After either, the form reads
+  the draft again, since the other person may have saved since it last read. Two browsers of the same person share the
+  lease, so they edit together and meet as conflicts. The tabs of one browser tell each other which forms they have
+  open (a `BroadcastChannel`): closing one tab releases the lease only when no other tab has the same form open, so it
+  doesn't end the lease the others edit under. A tab that crashes leaves the others not releasing, and the lease lapses
+  as it would anyway; separate browsers aren't counted (the core keeps one row per holder, not per tab).
+- **Assets.** An upload in place (`uploads.create`) makes an entry of the asset type that matches the file's kind, in
+  the form's layer, and references it. Thumbnails are read through `uploads.file` (`w=256`) and shown as data URLs, so
+  the CSP's `img-src 'self' data:` stays as it is. An asset nobody has described yet goes by its file's name.
+- **References** show the stub's title; stubs carry published titles only, so a referenced entry that isn't published
+  is read once (`entries.get` in the form's layer) for its draft title.
+
+*As built (M12-B)*: the entry picker's **Create new…** (`editor/CreateEntry.tsx`, from ref, refs, link and asset
+fields, for an actor who may run `entries.create`) swaps the dialog to a first step: the type among the field's allowed
+ones, its title field (with the type's own label) and the slug following it when the type has them, and for a page in
+the site's tree a parent among the pages the manifest's tree rules allow (a parent type that isn't a leaf and takes the
+child, and the child's parent types; "No parent (the site's root)" only when the child has no parent types), found with
+`entries.find` in the form's layer. `entries.create` writes where the form's edits go (the working changeset or the
+shared draft), with the form's site for pages and singletons and its locale for a localized type; the core checks every
+rule again and a refusal shows in the dialog. The new entry then opens in the dialog in the editor's own form (a second
+`EditorSession` and `useFormValue`, autosaving as the editor does); **Done** writes what is left and picks it. Once the
+entry exists, the dialog closes only through Done.
+
+*M12-B2*: each create attempt has its own idempotency key, kept while the input stays the same, so a retry after a
+lost answer doesn't make a second entry; when the create succeeded and reading the new entry failed, the dialog only
+reads it again (**Open it**). The new entry's form takes its lease as the editor does (read-only with the holder named
+when someone else has it), writes what is typed before it closes, and has the editor's leave check and held values (a
+refusal keeps the value on its field, and Done waits until nothing is held). The parent is a searchable list
+(`entries.search` with the typed text, else `entries.find` by last edit, limited to the allowed parent types, in the
+form's layer); the core decides the rules again on create.
+
+### Locales and translation mode
+
+- The **locale switcher** lists the site's locales with each variant's status. A missing variant offers **Add locale**
+  (`entries.addLocale`), empty or copied from another locale.
+- **Translation mode** shows, beside each localized field, another locale's value read-only (its draft, or its
+  published value), with a "copy" action per field. Invariant fields aren't repeated.
+- The preview follows the form's locale.
+
+*As built (M12-B)*: the **locale switcher** is a menu beside the status in the editor's header
+(`editor/locales.tsx`): the site's locales (the entry's own first when it has no site) in the site's order, each
+existing variant with its status in the form's layer, and under "Not translated yet" **Add {language}…** (when the actor
+may run `entries.addLocale` and the form isn't read-only). Add locale asks for a copy of an existing locale (the current
+one by default) or empty fields, writes what was typed first, calls `entries.addLocale` in the form's layer, and opens the
+new variant. The locale is in the address (`?locale=`). **Translation mode** is a toggle in the header (kept per tab,
+`aronia:translation`); a bar picks the other locale, by default the site's default locale when the form is in another
+one, else the locale the person last had open for this entry, else the first other variant. Beside each localized
+field that isn't a container (components, objects and lists are walked into, so nested fields are matched by item key)
+it shows the other locale's value read-only (its draft in the layer, else published, as `entries.get` gives it; read
+again every 30 seconds) with **Copy**, an ordinary `set` of that path; "Same as here" when the values agree, "Not in
+{language}" when the other variant has no such item, and no Copy for an empty value. Invariant fields aren't repeated.
+
+### Saving
+
+- **Autosave.** A field's change is written about a second after typing stops, and at once on blur, navigation or
+  closing the tab. Each write is `entries.update` with the paths that changed only (`set`, `unset` and `ops`, never
+  `replacePart`), the draft revision the form last saw, and an idempotency key, so a retry after a dropped connection
+  writes once. The header shows Saving, Saved or Not saved (with a retry), and leaving the page with unsent changes
+  asks first.
+- **Concurrent changes.** A patch applies unless a top-level field it touches changed since its revision
+  ([03](03-content-model.md#the-shared-draft-the-everyday-flow)). On a `conflict`, the admin reads the draft again. When
+  the paths it set still hold the values its change was based on (another editor changed a different component in the
+  same list, say), it sends the patch again against the new revision; otherwise the field shows both values ("changed
+  by Kari: keep yours, take theirs"). The core checks every attempt. Changes not yet sent are compared the same way
+  with every newer state the form takes, so they meet another editor's saves as conflicts too.
+- **Save version** makes a checkpoint (`drafts.checkpoint`), with an optional note. Autosave history is the core's
+  (time-bucketed checkpoints, [03](03-content-model.md#history)).
+- **Undo** is the field's own (TipTap's history, the input's) while it has focus. Anything larger is **History**: the
+  entry's versions and events (`entries.versions`, `entries.events`), a diff between any two (`entries.diff`), and
+  **Restore** (`entries.restoreVersion`, a patch into the current layer). There is no undo stack across the form.
+- **Discard** removes the entry's draft in the current layer (`drafts.discard`) after a dry run shows what is lost.
+- **Conflict markers** left by a publish under a changeset's draft show on their fields with their values (base,
+  published, theirs, mine) and are resolved per field (`drafts.resolveConflicts`).
+
+*As built (M12-B)*: **History** is a drawer (`editor/History.tsx`) with two tabs. *Versions* lists the parts the form
+edits (the invariant part and its locale's variant) from `entries.versions`: kind (published, saved version, autosave,
+sent for review, before discarding), number, part, who (`actor.name`, added to `entries.versions` and
+`entries.getVersion` for this) and when, the note, and the changeset; **Compare with this draft** and **Restore…**.
+*Compare* picks any two states (this draft, published now, or a version; beside a version the other side offers that
+part's versions only, as the core compares within a part) and shows `entries.diff` with the review page's field-change
+components, rich text rendered. *Activity* lists `entries.events`, changed fields by their labels. *M12-B2*: the diff
+(the review page's, the history's and Restore's, `components/FieldDiff.tsx`) reads the form model in the UI language: a
+plain object or a component shows as its labelled fields, each value by its kind (enums and booleans by their labels,
+references by title, rich text rendered); a component by its type's label and a short summary (its title field, else
+its first text), a shared one with the entry it comes from; a place inside a value by its fields' labels (`Sections ›
+Questions`), an order change's items by type and summary (else their former position). Item keys are only in tooltips. **Restore…** runs `entries.restoreVersion` as a dry
+run (what it changes, or that the draft already has these values) and restores with the dry run's confirm token when it
+gave one. **Discard draft…** (in the header's More menu, for an actor who may run `drafts.discard`) asks for this
+locale's variant or every part (a localized type), runs the dry run (each part's changed fields and conflicts, plus the
+changes in the form that aren't saved), says the draft is kept in the history, and discards with the confirm token;
+the form then opens afresh (in the entry's language when the variant went with its draft). The typed client passes a
+dry run's confirm token to an `onConfirmToken` callback (`@aronia-cms/client/authoring`); the admin never makes one up.
+Restore and resolving a marker go through `EditorSession.serverWrite`: what was typed is written first, no batch goes
+out while the operation runs (with `baseRevision`, the revision the form saw), and then the draft is read again with
+anything typed meanwhile rebased on it, as on any newer state (the property test's `own` command writes this way).
+**Conflict markers** are read with the entry (`entries.get` gives `sys.conflicts` since M12-B) and after every write;
+each shows on its top-level field with the value before both changes (`entries.getVersion` of the marker's base),
+the published value and this draft's, and **Keep this draft's** / **Take the published** (`drafts.resolveConflicts`);
+a notice above the form counts them. People acting through the admin (its session client, `access.mine`'s
+`actor.client`) are named as themselves; any other client is "through an agent".
+
+### Validation
+
+Draft writes accept incomplete content and return problems as warnings; publishing refuses them
+([04](04-schema.md#validation)). Each write's problems show on their fields as they come back. The **problems panel**
+runs `changesets.validate` or the publish dry run and lists every problem, linked to its field, locale and component
+(a problem in another locale switches the form there).
+
+### Publishing
+
+- **From the shared draft**, Publish runs `entries.publish` as a dry run first and shows what it would publish (the
+  locales with drafts, the changed fields, new references that must publish too, problems), then publishes with the
+  confirm token when one is needed.
+- **Where the policy needs approval** for direct publishes (the dry run is refused with `approvalRequired`), the button
+  is **Request review**: it moves the entry's shared drafts into a new changeset (`changesets.addEntry` with `move`,
+  which forks and discards in one transaction) and opens the changeset to request review.
+- **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
+- **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for
+  confirmation (`confirmationRequired`) shows what its dry run showed and confirms with its token; the admin never
+  builds a confirmation of its own.
+
+*As built (M15-A)*: the editor's header has **Publish…** (`editor/PublishEntry.tsx`). From the shared draft it writes
+what the form holds, runs `entries.publish` as a dry run and shows the languages it publishes (the shared fields named as
+such), the fields that change (by their labels, from the result's `changes`), the address, or that there is nothing to
+publish; a refusal shows each error linked to its entry, locale and field, and a `requiredRefNotLive` error names the
+entry that must publish first (its `target`, [06](06-api.md#errors)) with a link. Publish sends the dry run's confirm
+token. Where `access.mine` says the actor doesn't publish the entry's type on its site directly (for an entry outside
+any site, when any site says so), the button is **Request review…**, and a dry run refused with `approvalRequired`
+offers it too: a changeset is created (titled "Publish {title}", editable), the shared draft moved into it
+(`changesets.addEntry` with `move`), its review requested (with an optional comment), and its page opened with the tab
+working in it. In a changeset the button is **Publish changeset…**, the changeset's publish dialog.
+
+*As built (M15-B2)*: a request that moved the shared draft but didn't get its review out (the review step failed and the
+dialog was closed) leaves the editor on the shared draft, which no longer holds that work. The editor then shows a
+dismissible notice, "Your work is in a changeset now", linking to the changeset that holds the drafts. The dialog's own
+notice says the same while it is open ("The shared draft is in the changeset …, but it hasn't been sent for review
+yet"); nothing else explained the emptied shared draft before.
+
+## Edit leases
+
+An open form holds an **edit lease** on the parts it edits, so others see who is editing
+([03](03-content-model.md#the-shared-draft-the-everyday-flow)).
+
+- **What it covers:** an entry's variant and its invariant part, in one layer (the shared draft or a changeset's
+  drafts), stored in `draft_leases` ([05](05-storage.md)).
+- **Holding:** `drafts.lease` takes or renews it every 30 seconds while the tab is visible; it lapses 2 minutes after
+  the last renewal, and `drafts.releaseLease` gives it up when the form closes. The same person's other tabs share it.
+- **Seeing:** `entries.get`, `entries.find` and the tree carry an entry's live leases (`leases: [{ locale, layer, actor,
+  name, since, expiresAt }]`), so lists and the tree show who is editing, and the form's header shows the holder.
+- **Writing under someone else's lease:** a write to a leased part by another actor (agents and the CLI included) gets
+  a `leasedBy` warning naming the holder, shown in the CLI's and MCP's results too. With `Aronia:Leases:Blocking` it is
+  `refused`/`draftLeased` instead, for every actor but the holder.
+- **Taking over:** an explicit action (`drafts.lease` with `takeOver`), recorded as an event (`draft.leaseTakenOver`).
+  The previous holder's next renewal answers with the new holder; their form says so and turns read-only until they
+  take it back.
+
+Leases are advisory protection on top of patches and conflict markers, not the only one. Real-time co-editing comes
+later ([Later](#later)).
+
+*As built (M11-D)*: `drafts.lease` and `drafts.releaseLease` ([06](06-api.md#the-operation-catalog)), `draft_leases`
+([05](05-storage.md)), `Aronia:Leases` (`RenewInterval` 30 s, `Lifetime` 2 min, `Blocking` false).
+The admin's form takes them since M12-A ([The entry editor](#the-entry-editor)); the CLI and MCP see the warnings. Decisions the list above
+leaves open:
+
+- **The holder** is the actor (its kind and id) and, for an agent, its client: a person's tabs, sessions and CLI share
+  one lease, and an agent acting for them (an MCP host, the CLI under Claude Code) is a holder of its own, so the
+  person's open form warns it. A takeover's answer is `held: true, takenOver: false`; the holder taken over from gets
+  `held: false, takenOver: true` with the new holder on its next call. Releasing a lease that already lapsed answers
+  `released: false` (the caller's row goes anyway).
+- **Live** means unexpired and in a layer that can still be written: the shared draft, or a changeset that is open, in
+  review or approved. A lease in a scheduled (or failed) changeset doesn't count, and counts again if it is unscheduled
+  before it lapses; one in an abandoned or published changeset never counts again.
+- **Writes that meet leases** are draft writes to the part, in the layer: every draft save (`EntryWrites.SaveDraftAsync`:
+  `entries.update`, `replacePart`, `components.*`, `entries.addLocale`, `drafts.resolveConflicts`,
+  `entries.restoreVersion`, plans' steps), discards (`drafts.discard`, `changesets.addEntry`'s `discardShared` and
+  `move`, `changesets.removeEntry` and its purge of a created entry) and forks into a changeset
+  (`changesets.addEntry`). A write to a variant meets the leases on that variant; a write to the invariant part meets
+  every lease on the entry in the layer. Not counted: publishing, unpublishing, deleting, restoring and moving (they
+  write published state or structure, and a form sees them through the draft's base), checkpoints, schema actions,
+  publishing's rebases, an entry created in the same operation, Aronia itself (the system actor: scheduled
+  publishes, runs' bookkeeping) and, since M12-A, environment sync (`sync.pull` and `sync.push`: they apply another
+  environment's published content into the sync changeset, and a person's open form there must not make a pull fail).
+  Plans (and their runs' chunks) and content migrations count: they are an actor's edits, written into a changeset
+  someone may have open, so they get `leasedBy` (and, with blocking leases, a chunk refused with `draftLeased` fails
+  its run like any other refusal). In practice a migration writes into its own new changeset, where nobody holds a
+  lease.
+- **Agents** (M12-A): a lease's layer defaults the way a write's target does ([06](06-api.md#concurrency-and-idempotency)):
+  without `changeset` (or `target: "shared"`), a person's lease is on the shared draft and an agent's on its
+  per-client changeset, made as its first write would make it, so an agent that leases before writing holds the layer
+  its writes go to. `drafts.releaseLease` defaults the same way but never makes the changeset. An agent leases the
+  shared draft with `target: "shared"`. A takeover keeps the previous holder with its agent flag, so a person whose
+  agent was taken over isn't told it was their lease, and the other way round.
+- **Warnings** reach every result that carries `warnings` (`EntryWriteResult`, `ChangesetView`, `DraftDiscardResult`,
+  `PlanApplyResult`): the core notes them while the operation runs and the executor attaches them, so no handler
+  forgets one. A blocking refusal is `refused`/`draftLeased` (403), naming the holder, and so is its dry run.
+- **Events:** `draft.leaseTakenOver` (draft retention) is a content event, so `entries.events` shows it to anyone who
+  reads the entry. Taking, renewing and releasing write none (they happen every 30 seconds).
+- **The property suite** takes, renews, takes over, releases and lets lapse leases as a second editor (a user granted
+  as an editor) in the note programs; `NoteModel` predicts each write's `leasedBy` and, on a host with blocking
+  leases (a second fact), `draftLeased` and the refused write's absence.
+
+## Preview
+
+- The pane shows the site through a **preview token** for the current layer's stack (`preview.createToken`: the shared
+  drafts, or the working changeset), at the site's preview URL (`Aronia:Admin:PreviewUrl`). It reloads through the
+  existing SSE `change` event after each write ([07](07-frontend.md#preview)).
+- **Framing:** the admin's CSP gets a `frame-src` for the preview URL's origin. The overlay learns the admin's origin
+  from the preview handshake (the token's link carries it, checked against the configured admin origin), not from the
+  referrer, which the admin doesn't send.
+- **The protocol** is `aronia:focus` (preview to admin, `{ entry, locale, path }`) and `aronia:highlight` (admin to
+  preview), with a protocol `version` on every message. Paths are the `entry:locale:path` addresses `editable()`
+  emits, with components by key ([07](07-frontend.md#visual-editing)).
+- **Entries without a route** (an author, a shared component, a menu) preview through the pages that use them: the pane
+  offers those pages from `entries.whereUsed`.
+- Front ends without `editable()` still preview; only the focus and highlight links are missing.
+
+*As built (M13-B)*: the pane is `editor/preview/` (`PreviewPane.tsx`, `link.ts` for the link and the message channel,
+`layout.tsx` for the tab bar). Decisions the points above leave open:
+
+- **Layout.** At 1200 px and wider the editor is the form and a side column whose tabs are **Preview**, **Problems** and
+  **Details** (the entry panel); the column collapses to a rail of the same three (remembered for the tab's session,
+  as is the chosen tab), and the form then takes the width. From 760 to 1199 px the editor has two tabs, **Form** and
+  **Preview**, with the problems and entry panels under the form. Below 760 px there is no pane (the form as before;
+  the site opens in its own tab from a changeset's preview link). The pane shows only when the page has a preview URL,
+  the entry has a site and the actor may run `preview.createToken`. Check for problems opens the Problems tab (or the
+  Form tab).
+- **The token** is made for the form's layer (`{ site, shared: true }`, or `{ site, changesets: [id] }`) when the pane
+  opens, and made again 45 seconds before it expires (preview tokens end with the session token that made them, 15
+  minutes); the pane keeps the page it was showing (the overlay's `aronia:ready` names it), so a renewal doesn't take
+  the person back to the entry's page. The link is the preview URL's template with `{token}` and `path`, plus
+  `admin=<the admin page's origin>` in the fragment; **Open in a new tab** opens the same page without `admin`.
+- **The entry's page** is `sys.url` (the published route in the form's locale), else its place in the layer's tree
+  (`sites.tree` rooted at the entry, depth 0, which a page never published has once it has a parent and slug: the
+layer's draft route, M15-B). A page
+  without either says so and offers the front page. An entry without a route lists the pages that use it in the
+  form's locale (`entries.whereUsed`, the shared draft's or the working changeset's, each page once, only pages with an
+  address), and the pane opens the one chosen, with **Other pages** back to the list. The list is empty-stated when no
+  page uses it. An entry outside any site (an author, a tag) previews on the site chosen in the header.
+- **The device widths** are full width, tablet (768 px) and phone (390 px), a toggle group remembered per browser; a
+  narrower device is drawn at its width and scaled down to fit the pane when the pane is narrower (CSS variables set
+  from a `ResizeObserver`, since the CSP allows no inline style). **Reload** loads the link again.
+- **Focus from the preview** (`aronia:focus` from the frame's window and the preview URL's origin, version 1, else
+  ignored): the same entry and locale reveals the field (collapsed items opened, scrolled into view, its input, its own rich
+  text (never a list item's inside it) or a node view's field focused, or, for an editor that is a group (a list, references, a choice, sections), the
+  group itself, named by its label; a path the form has no row for falls back to its closest parent) and marks it, as
+  **Go to field** does, with a violet edge and a faint violet wash until focus or a click goes elsewhere; another locale
+  or entry opens that form at the field (`?field=`). In the tabs layout it switches to the Form tab first.
+- **Highlight to the preview**: focusing anything inside a field's row or a list item's header posts
+  `aronia:highlight` with that path (an item's whole path for its header); the last one is sent again when the overlay
+  says it is ready (a new page, a refresh).
+- **Trust.** Messages are posted with the preview origin as their target and accepted only from the frame's own window
+  with that origin; the frame has `referrerpolicy="no-referrer"`. The site's overlay accepts highlights only from the
+  admin origin the CMS confirmed in the handshake ([07](07-frontend.md#the-admin-preview-pane)).
+- **Accessibility.** The frame is titled "Preview of {title}"; the toolbar is a labelled `role="toolbar"`; the tab bars
+  are WAI-ARIA tabs with a roving tabindex (arrows, Home, End); every control has a label, and the collapse control
+  says what it hides.
+- **Left for later**: optimistic in-place text updates ([07](07-frontend.md#preview)).
+
+*As built (M14-A)*, the pane's carry-overs:
+
+- **Images that aren't published** show: a preview token's reads give asset URLs a grant bound to the token
+  ([07](07-frontend.md#images-in-a-preview)), so an image uploaded into a draft or a changeset shows in the pane before
+  it is published.
+- **Two tabs, two layers.** Each admin tab names its own preview slot in the link, so two tabs previewing different
+  layers in one browser each keep their own token ([07](07-frontend.md#the-admin-preview-pane)); Open in a new tab and
+  the site's Exit leave the pane's cookies alone. A duplicated admin tab starts with its opener's slot (sessionStorage
+  is copied) and takes a new one when the other tab answers its claim (M14-A3, `TabSlot` in `editor/preview/link.ts`).
+  M14-A4: the pane loads its first frame only once the claim settled (no answer within 150 ms, or a fresh slot), so a
+  duplicate never loads the site with the copied slot before the original could answer; and a tab coming back into
+  view claims again, so when the original was frozen in the background (it answered nobody and the duplicate kept the
+  slot), the original takes a new one.
+- **Mounted while it shows.** The pane is rendered only while it is visible (the Preview tab, or the side column on
+  its Preview tab), so a hidden pane holds no frame or stream; shown again, it opens the page it showed last. Its token
+  isn't renewed while the admin's tab is in the background (a stale one is fetched when the tab comes back).
+- The pane follows client-side navigation in the site (`aronia:ready` again), the frame is sandboxed, and a region's
+  focus from the site counts only after a person's click or key press there.
+
+*As built (the editor follows the preview)*:
+
+- **Following.** A `aronia:ready` naming another page than the one the frame showed, and not the first after the pane
+  set or changed the frame's link (its own load: the entry's page, a page chosen, Reload, a token renewal, a new frame),
+  is a page the person went to inside the frame (a link, Back, a full-page navigation). The pane resolves its path in
+  the stack the frame shows: the Query API's `GET /api/query/v1/sites/{site}/resolve?path=` on the admin's own host
+  (the admin is served by it; `connect-src 'self'`) with the pane's preview token as the bearer (`previewResolverFor`
+  in `api.ts`, `resolvePreview` among the app's services). An entry (only the latest navigation's answer counts) other
+  than the form's, or the form's in another locale, is opened (`/entries/$id` with that locale, the working changeset
+  kept, pushed so Back returns; the router asks the open form first, as for any navigation). A redirect, a 404 (a
+  listing, nothing there) or an error follows nothing. So an entry without a route, previewed on a page that uses it,
+  never jumps to that page; only a page the person goes to from there is followed.
+- **The frame survives the switch.** The pane is the frame's (see [Layout](#layout)), not the form's: a new entry
+  resets what was chosen for the last one, keeps the token (per site and layer) and keeps the frame's link when the
+  frame already shows the new entry's page (paths compared without a trailing slash) or while its page is still being
+  read, so nothing loads again. A region clicked for an entry without a route keeps the page it was clicked on (chosen
+  in the page picker once the pages that use the entry are read, when it is one of them); a region of another entry
+  with a page opens that page. In the narrow arrangement the sheet stays open on the page while the form behind it
+  switches.
+
+
+*As built (M16-C)*, the preview in the Canvas layout ([Layout](#layout)):
+
+- **Real widths.** The device control is a segmented group of **Desktop** (1280 px), **Tablet** (768 px) and **Phone**
+  (390 px) (`DEVICE_PIXELS` in `link.ts`, remembered per browser): the site is always laid out at that width and scaled
+  with a transform to fit the canvas's width (never above 100 %), and the frame is as tall as the canvas allows (its
+  height is the available height divided by the scale), so a scaled-down desktop still fills the canvas. Beside the
+  control: "1280 px · shown at 68 %" (localized; just "390 px" at full size). Sizes are set as custom properties from a
+  `ResizeObserver` (`--preview-scale`, `--preview-width`, `--preview-height` and the box's), never a `style` attribute;
+  the focus ring is drawn by the viewport around the scaled box, so it lines up with what shows.
+- **The toolbar** names the layer it shows (*Shared drafts*, or the changeset's token) and the page's path, then the
+  device control, the scale, Reload and Open in a new tab; an entry without a route has its page picker there.
+- **Mounted while it shows** (M14-A) is replaced: in the Canvas layout the pane shows whenever the editor does; in the
+  narrow arrangement it is made on the sheet's first opening and kept while the sheet is closed (no stream is lost and
+  the token goes on renewing until the editor closes). M13-B's side column with its collapse rail and the tablet's
+  Form/Preview tabs are gone; below 760 px the preview is the phone's full-screen sheet rather than none.
+- A renewal more than about 24 days away (a far expiry in tests) is capped to the longest timer a browser runs, which
+  would otherwise fire at once.
+
+## Content
+
+- **The tree** (`sites.tree`): the site's pages in the current layer, drafts and unpublished pages included, each with
+  its title, type, status, locales and leases. It pages and expands lazily, as the Query API's tree does
+  ([06](06-api.md#trees)).
+  - **Move and reorder** by drag-and-drop, with keyboard equivalents (cut and paste, move up and down) and a "move to"
+  dialog (`entries.move` with `after`/`before`).
+  - **New child page** offers the types the manifest's `childTypes` and `parentTypes` allow there.
+  - Unpublish, delete and restore; deleted pages appear under a filter.
+  - In changeset mode these are recorded in the changeset, as the API does.
+- **Lists per entry type:** title, status, locale coverage, last edited by and when, leases; sortable, and filterable by
+  status, locale and who edited (`entries.find`). Deleted entries under a filter.
+- **Singletons and menus** open their entry directly (`entries.singleton`).
+
+*As built (M14-A)*: the section (`pages/content/`) is a frame with an index beside the page (on a phone, a disclosure
+above it naming the page it shows, folded again after a choice; M14-A2; open, it floats over the page as a menu, folded
+by a tap outside it or Escape; M14-A3; it reaches down to the screen's bottom edge and, where it still doesn't fit,
+scrolls with a shade at the edge that has more, M14-A4): the page tree, then each type's list grouped as the manifest's kinds group them (pages, entries, assets;
+components have no list), the site's singletons under Settings, and a group per keyed singleton type (menus) listing
+its entries by key with New for another key. Type names are the manifest's labels in the UI language.
+
+- **The tree** (`/admin/content`, `ContentTree.tsx`, `treeStore.ts`) is a React Aria tree grid. The top level is a
+  `sites.tree` walk of depth 0; a page's children are a walk rooted at it, depth 1, read when it is first expanded,
+  50 at a time with "Show more pages" continuing the level's cursor, so what it reads follows what is open, never the
+  site's size. After a move, a creation or a delete, the levels that are loaded are read again, each as far as it
+  showed (up to 200 a call). Each row has the title, the type, a pill per locale toned by its status (the language and
+  status in words for assistive technology), avatars for other people's leases (the person's own forms in this admin
+  aren't shown; an agent acting for them is) and an actions menu: New child page, Move to…, Cut, Duplicate, Unpublish
+  and Delete. Arrows, Home/End and type-ahead are the tree grid's; Enter opens the editor. **Keys:** Alt+Up/Down
+  moves a page among its siblings (`entries.move` with `before`/`after`), Ctrl/Cmd+X cuts a page and Ctrl/Cmd+V pastes
+  it under the focused page when the rules allow it there, else after it; Escape drops the cut; Shift+F10 (or the
+  context menu key) opens the row's menu. A move is announced in a live region and focus follows the moved page; when
+  it lands beyond the part of its level that is loaded, focus goes to its new parent (or the level's Show more) and the
+  announcement says it is further down (M14-A2). The keyboard hint is left out on a phone and on touch screens.
+- **Drops and pastes are offered only where the manifest's tree rules allow them**: the child must be a tree page, at
+  the top level only without `parentTypes`, under a parent whose `childTypes` and its own `parentTypes` allow it, never
+  under itself or a page below it (as far as the tree has read). These are hints: the core decides, and a refusal
+  shows above the tree with its reason. Every page the tree shows is a neighbour a move can name, published or not:
+  unpublished pages hold draft places among their siblings (M14-A2, [06](06-api.md#trees)), which edits, discards and
+  publishes of their drafts leave where they are (M14-A4, their drafted place, [05](05-storage.md#drafted-places)).
+- **Move to…** searches the parents the rules allow (`entries.search` with a query, else recent pages of those types,
+  and the site's top level where allowed), leaving out the page itself and its descendants (the first 200 of its
+  subtree, read with `sites.tree`; the core refuses a cycle anyway), then a position among that parent's children (at
+  the end, before or after one). The parent list scrolls inside a border with a shade at the edge that has more; its rows have no borders of their own
+  (a tint marks the chosen one; M14-A4), and its label sits at the rows' inset (M14-B).
+- **New child page** (and New page at the top level) offers the types the rules allow there (each with its
+  description), then M12-B's create step with the parent fixed, and opens the editor.
+- **Unpublish, delete, restore and duplicate** run a dry run first and show what it found (the side effects and
+  warnings), then the real call with the dry run's confirm token. Deleted pages are listed under "Show deleted pages"
+  (`entries.find` with `deleted`, the tree's types), each with Restore. *M14-B*: a delete whose dry run warns
+  `unplacedChildren` (pages under it that aren't published, which the deleted page hides from the tree) says so in the
+  UI language with the count, and the deleted list says "n pages under it" for each (`entries.find`'s
+  `unplacedChildren`, [06](06-api.md#finding-entries)).
+- **In the shared draft**, moving a published page moves it on the site at once (as `entries.move` with
+  `target: "shared"` does), which the page says, and the core asks for a confirmation (M14-A2): every move (drag,
+  Alt+arrows, paste, the menu, Move to…) runs `entries.move`'s dry run first, and when it returns a confirm token a
+  dialog lists the addresses that change (`moved`, the first 100 and how many more) before the real call with the
+  token; a move of an unpublished page (no token) goes through at once (`moveFlow.tsx`). Where a direct change to
+  published content needs an approval, the refusal shows in the dialog with **Move it in a new changeset**, which
+  creates a changeset named after the move, records the move there and links to it. **In changeset mode** every action
+  goes to the working changeset without a dry run, and a page moved there is marked "Moved in this changeset".
+- **Lists per type** (`/admin/content/types/{type}`, `TypeList.tsx`): a table with the title, status per locale,
+  locale coverage (the locales with a variant of the site's), last edited by and when, and leases. Title and last
+  edited sort (`aria-sort`); status, locale, "Edited by me" and Deleted filter, all in the address (the default sort,
+  newest first, is left out of it); the filters fold behind a button on a phone, where a select sorts instead of the
+  headers. "Show more" continues the cursor. New creates an entry of the type and opens it; deleted rows have Restore.
+  `site` is sent for routed and singleton types only.
+- **Singletons** open their entry (`entries.singleton`); one not made yet is created (empty) when the person may create
+  entries, then opened; if someone made it meanwhile (`singletonExists`), theirs is read again and opened. A keyed
+  type's entries come from `entries.find` sorted by title. "New {type}" uses the type's label as a noun (lower case
+  first letter unless it is an acronym; "Opprett {type}" in Norwegian, which has no gender-free "new").
+
+## Assets
+
+- **The library:** a grid of asset entries, filtered by asset type and media type and searched by title and alt text
+  (`entries.find`), with thumbnails of unpublished assets read through the Authoring API (`uploads.file`).
+- **Upload** by dragging files in, several at once (`uploads.create`, then an asset entry per file, in the current
+  layer), with progress, and the kind's limits as the core reports them.
+- **Editing an asset** is its entry form, with the image and a **focal point picker** for the blob's `focalPoint`.
+- **Where used** lists the entries that use it (`entries.whereUsed`).
+- Cropping per preset and folders come later.
+
+*As built (M14-B)*: **Assets** is a section of the navigation (`/admin/assets`, `pages/assets/`, loaded when first
+opened; the bundle's own files moved to `/admin/static/` so the address is the library's).
+
+- **The library** reads `entries.find` over the model's asset types in the tab's layer, newest edit first, 48 a page
+  with "Show more" on the cursor, as a grid of cards (the thumbnail, the title or else the file's name, the media type,
+  dimensions and size, the status, who edited last and when) or a table with the same columns. The filters (asset
+  type when the model has more than one, media: images, video, audio or documents as `mediaType` `image/*`, `video/*`,
+  `audio/*`, `application/*`; status; edited by me; deleted) and the search (`q`, the title, which is an image's alt
+  text) live in the address (`?media=image&status=draft&q=lake&view=list`) and fold behind a Filters button on a phone.
+  Deleted assets have Restore. Thumbnails are `uploads.file` at a width of the default transform policy (384 for the
+  grid, 256 in tables and the picker, 1080 for the form's preview), read as data URLs (the CSP's `img-src 'self'
+  data:`), for published and unpublished assets alike, and cropped around the focal point (`object-position` from CSS
+  variables the page sets through the DOM); a file that isn't an image shows its kind's icon and its extension. A
+  draft's thumbnail is cached per file for the page's life.
+- **Uploads** come from Upload files or from files dropped anywhere on the library (a drop target shows while files
+  are dragged over it; a drag without files is ignored). Up to three upload at once, each listed with its name, size
+  and a `<progress>` (XMLHttpRequest, the one browser API that reports an upload's progress), then the asset entry is
+  made where the tab's edits go (`entries.create` in the shared draft or the working changeset, the site's locale for a
+  localized type), of the first candidate type whose `assetKind` matches the file's media type, else a `file` type, else
+  the first; with an asset type filter set, that type. A refusal (`uploadTooLarge`, `imageTooLarge`, `badUpload`,
+  `notSupported`, or the entry's) shows on its file with the core's detail and hint; the rest go on. A live region
+  announces the start, each file done and each refusal. Nothing in the admin decides what is allowed.
+  *M14-B2*: each file waiting or uploading has Cancel, and the list Cancel all; a cancelled upload's request is aborted
+  and no asset entry is made for it, even when the host answers after (the entry is made only once the upload answers,
+  and never for a cancelled file; a blob the host stored first is left unreferenced, and the blob sweep removes it).
+  Making the entry, once started, isn't cancelled. Leaving the library while files upload asks first (Stay until they
+  finish, or Cancel them and leave; the browser's own prompt on unload); changing the filters or the view doesn't ask.
+  A queue that goes away (the picker closed) cancels what it still runs.
+- **An asset's form** shows the file large: an image (not SVG) as the focal point picker, other files as their
+  thumbnail, with the name, media type, dimensions and size, and Replace. **The focal point picker**
+  (`editor/FocalPoint.tsx`) is the image with a marker and a crosshair at the point: a click or a drag moves it (only the
+  marker moves while dragging; the value is written when the pointer lets go), and the marker is a `slider` for the
+  keyboard (arrows by 1 %, Shift by 10 %, Home to the centre; its value text says both coordinates), with Clear. The
+  point is written through the form like any edit: the blob field's value `{ sha256, name, focalPoint: { x, y } }`
+  (rounded to thousandths), whose facts (media type, size, dimensions) the host fills in again; until it answers the
+  form keeps showing the facts it last read for that file.
+- **Where used** (`editor/WhereUsed.tsx`) is a panel beside an asset's form (the side column, or the Details tab with a
+  preview): `entries.whereUsed` with the form's changeset, 20 references a page with "Show more", each referring entry
+  once (its title, type, status, address and the fields it uses the asset in, by their labels), linked to its form in
+  the same layer. The core decides what the layer sees ([06](06-api.md#where-used)); since M14-B2 it finds an asset
+  made in the changeset the form works in.
+- **The asset picker** (an `asset` field's Choose from the library…) is a grid of thumbnails with each asset's title
+  and status, Upload… (the same queue: one file picked once its asset is made, several listed with Choose each) and no
+  Create new.
+- *M14-B2*: an asset without a title goes by its file's name in every surface (the core's title,
+  [03](03-content-model.md#system-fields)): Home, the form's header, the palette, where used, `entries.find`,
+  `entries.search` and the tree. The form labels an asset's file field **File** (**Fil**) when the model gives it no
+  label. The navigation and the page agree on the section's name: **Assets** (**Filer**). At phone width a card's title
+  takes two lines before it is cut. Action dialogs on a page say "this page" ("Delete this page?").
+- *Design choices not in the spec*: the library is a page of its own rather than a dialog; a card has no actions but
+  opening (and Restore when deleted); the library's search is the title only (`entries.find`'s `q`, which is the alt
+  text for the sample's images), not full text; uploads go to the site's current locale for a localized asset type.
+
+*As built (M16-D)*: the library, its uploads, an asset's form and the picker in the Enamel look: the grid's tiles and
+the table sit in one hairline panel, the picker's grid matches the library's. An asset's form stays in the centred
+column ([Layout](#layout)), so the focal point picker takes the column's width (up to 780 px) and where used is on the
+Details tab. Stories: `AssetLibrary.stories.tsx`, `uploads.stories.tsx`, `components/assets.stories.tsx` and the
+editor's *An image* stories, on `assetHost` (`testing/fixtures.ts`: six assets with drawn thumbnails, an image's
+versions, leases and where used).
+
+## Changesets
+
+- **The list:** every changeset the actor can see, filtered by state, kind (named, agent, migration, sync), owner and
+  author, with "waiting for my review" computed by the core (`changesets.list`).
+- **Create** with a title and description, and **work in** one (the working-in switch).
+- **A changeset's page** is the review page (its diff, validation, review state and history, authors, the approve and
+  reject flow with step-up, as built in M8-C; [09](09-security.md#approvals)), plus its entries with add and remove
+  (`changesets.addEntry`, `removeEntry`), open conflicts, a preview link, and the actions the actor may take: request
+  review, schedule (a date and time in a named time zone, shown in the browser's zone too) and unschedule, publish
+  (dry run, then confirm) and abandon.
+- `/admin/schema/plans/{hash}` stays the schema plan approval page.
+
+*As built (M15-A)*: the list has **New changeset…** (`changesets.create`), which works in the new changeset and opens its
+page; the working-in switch's **New changeset…** works in it where the person is. A changeset's page
+(`pages/ChangesetReview.tsx` with `pages/changeset/`) keeps M8-C's review and adds:
+
+- **The changeset panel** (`ChangesetActions.tsx`), offering what the state and `access.mine` allow
+  (`model/review.ts`'s `changesetOffers`; hints only): **Publish…**, **Request review** (open; an optional comment),
+  **Schedule…** and **Unschedule** (scheduled or failed), **Work in this changeset**, **Edit title and description**
+  (`changesets.update` with the version read) and **Abandon…** (its dry run, then a danger confirmation; the tab leaves
+  the changeset if it worked in it). A scheduled changeset shows when it publishes, in the browser's zone.
+- **Publishing** (`PublishChangeset.tsx`) reads the changeset, runs `changesets.publish` as a dry run with that
+  `contentHash`, lists each entry it publishes with its type, languages, addresses and a deletion or unpublish, says
+  when it is approved as it is, and publishes with the dry run's confirm token and the same hash. `approvalRequired` and
+  `approvalStale` are a notice saying plainly that it needs approval, with **Request review** when it is open (or that
+  it waits for review); other refusals list their errors as the editor's do.
+- **Scheduling** asks for a date, a time and a time zone (a native select of the browser's IANA zones, the browser's own
+  first chosen and marked), shows the instant in that zone and, when it differs, in the browser's, and runs
+  `changesets.schedule` as a dry run whenever the time settles (with the content hash): its refusals
+  (`GuardScheduledAsync`'s among them) show in the dialog, and Schedule sends that exact instant with the dry run's
+  token. `zones.ts` turns a wall-clock time in a zone into an instant with `Intl` only: a time a clock change skips moves
+  forward by the gap; one that happens twice is the first.
+- **Its entries** (`ChangesetEntries.tsx`, from `changesets.get`): each with its type, New or its structural changes,
+  the fields each part changes by their labels, and its conflicts linked to the editor in that locale and changeset; a
+  notice above the page counts the open conflicts. **Add an entry…** searches the shared view (`entries.search`, else the
+  latest edited) and, once one is chosen, asks how it comes in by its status: a copy of the shared draft (the default),
+  moving the shared draft in, or what is published. **Remove** runs `changesets.removeEntry`'s dry run, then removes (an
+  entry created in the changeset goes entirely).
+- The page reads `changesets.get` every 30 seconds and when the tab comes back into view; its state and review badges
+  come from it, and when its content hash changes the diff and validation are read again, so an approval dropped by a
+  later edit (an agent's, say) shows without a reload (and the last decision's "Approved" message goes); Home's cards
+  and the banner follow through the shared query keys.
+
+*As built (M11-B)*: the list and the review pages moved into the shell, in both languages. The list's filters are
+"show" (all, waiting for my review, mine, ones I wrote to), the state (default: every state) and the kind, kept in the
+URL's query (`/admin/changesets?show=mine&state=open`, which Home's links use), and pages of 50 with "Show more". The
+review page puts the decision and validation beside the changes on wide screens and above them on a phone; field labels
+in the diff follow the UI language. Approve shows only when `access.mine` says the actor may approve (`approve`, and
+`changesets.approve` among its operations) and Reject only with `changesets.reject`; the rest of the page's logic is
+M8-C's. Questions before something that can't be undone (rejecting aside, revoking a connection, removing a passkey) are
+modal alert dialogs (React Aria), not the browser's `confirm`.
+
+*As built (M11-C)*: people are named by their display name everywhere the admin names an actor (a changeset's owner
+and authors, review steps, Home's rows): the user's name, else a service's client, else the id; a user granted in
+configuration without a user row shows as their email. *M13-A*: well-known actors are named from the admin's
+catalog (the local developer "Local developer"/"Lokal utvikler"; the system and the scheduled publisher "Aronia"). An agent's changeset has no title of its own: the admin names
+it in the UI language from its owner and client ("Claude's changes for Kari Nordmann", "Endringer fra Claude for Kari
+Nordmann"; a service's own changeset is "Importer's changes"), as the CLI and MCP do in English. An author whose writes
+came through an agent client is marked "(through an agent)" only when it is a person: a service with an agent token is
+the agent itself and is named as it is (M11-C2; `changeset_authors.agent` stays true for it, as approvals' agent rules
+need). Below 760 px the
+list's filters fold behind a "Filters" button (`aria-expanded`, `aria-controls`) that shows how many are active. In the
+review page's diff a field the model gives no label is labelled from the catalog when it is a built-in (`slug`: "Slug",
+"Adressenavn"), else from its key made readable (`publishedAt` → "Published at"); paths inside a value
+(`items[2].heading`) stay as they are.
+
+*As built (M15-B)*: the changeset panel disables **Publish…** while publishing would surely be refused, and says why
+beside it (`aria-describedby`). For a changeset in review that isn't approved as it is, the panel runs `changesets.publish`
+as a dry run once per content hash. When that dry run answers `approvalRequired` ("waits for a person's approval") or
+`approvalStale` ("it changed after it was approved"), the button is disabled; any other answer leaves Publish… to its
+dialog. The publish, schedule and abandon dialogs run their dry run again on their own when a confirm comes back out of
+date (`api.ts`' `dryRunOutdated`), with a notice. The content hash shows as "Content fingerprint", a disclosure that
+explains what it is for, shows the hash shortened and copies it whole (`HashDetails`, `components/ui.tsx`). "It changed
+since you opened it" says what happened in words, and the two fingerprints are behind the same disclosure. The Entries
+card gives one line per entry: the fields it changes (or a count above three) and the languages they are in, plus its
+conflicts linked. The diff below no longer shows parts with no field changes and no conflict. A file in a diff (a blob
+value: name, size, width, height, length, type, focal point) is listed with labels in the UI language. Its size uses
+`sizeText` and its fingerprint shows the first eight characters, with the whole one in the tooltip. The schedule dialog
+names each zone by its place and its offset on the chosen day ("Oslo (GMT+1)", "Buenos Aires (GMT-3)", through `Intl`'s
+`shortOffset`), sorted by place, with the IANA name kept as the option's value.
+
+*As built (M16-D)*: a changeset's page in the Enamel look. Its entries are hairline sections with the title in ink and
+the type as a quiet label; a changed field's before and after are one bordered box split by a hairline (stacked, split
+by a top hairline, on a phone); a new entry no longer repeats "Created" among its changes; an instant in a diff reads as
+a localized date and time (`<time datetime>`). The list's table has sentence-case headers on the surface colour and the
+quiet row hover; on a phone its rows are one panel with hairlines between them, not separate cards. The schema plan
+page shows its steps the same way. Stories for every state (`ChangesetReview.stories.tsx`: in review, open with a
+conflict, approved, changed after approval, rejected, an agent's, scheduled, published, with problems, read-only,
+loading, not found, a phone), the panel and its Schedule, Abandon, Edit and Request review dialogs
+(`changeset/ChangesetActions.stories.tsx`), Publish and its problems, the list and the schema plan, on `changesetHost`
+and `schemaHost`.
+
+## People
+
+For actors with `users.manage`: the user list (state, roles and their source, sign-in methods, last
+sign-in), **Invite** (an email, roles, and the language of the invitation), set roles from the roles configuration
+defines (`roles.list`; roles aren't edited here), disable, enable and delete (destructive, confirmed). Every rule (a
+role needing every permission it grants, the target-permissions rule) stays the core's
+([09](09-security.md#effective-rights)).
+
+*As built (M15-B)*: `/admin/people` (`pages/People.tsx`, its own chunk). The section shows in the navigation and the
+palette when `access.mine`'s `permissions` hold `users.manage` (since M15-B2: `users.list` needs it, so `roles.manage`
+alone sets roles through the API and the CLI, not here). The page lists `users.list` 50 at a time
+with Show more. It searches with `q` (the id, email or name, case-insensitive) and filters by state. Each row has the
+person (a row header), the state, the roles with where each comes from ("from configuration", "from
+login.example.com"; built-in roles by their names in the UI language), how they sign in ("2 passkeys, a password and
+login.example.com"), and the last sign-in or, for someone invited, until when the invitation is open. A row's menu
+offers what `access.mine`'s operations allow:
+
+- **Set roles…**: the roles `roles.list` gives, with their permissions. A role held through configuration or an
+  identity provider shows checked and read-only (a disabled checkbox), with where it comes from as its accessible
+  description. Saving sends only the roles stored here; an assigned role that is also held otherwise stays as it is.
+- **Send the invitation again…**: `users.invite` with the email, with an idempotency key.
+- **Revoke the invitation…**: `users.revokeInvitation`.
+- **Disable…**: its dry run counts the sessions, tokens and app connections it would end (only the counts that aren't
+  zero are named), and the real call carries the dry run's token.
+- **Enable…**.
+- **Delete…**: its dry run, then a danger confirmation that says what goes and that the history keeps an anonymous id.
+  It carries the dry run's token.
+
+**Invite…** asks for an email, an optional name, the language of the email (the shipped UI languages; it becomes the
+person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. It sends an
+idempotency key. Done messages are announced in a live region. Every refusal comes from the core and shows as it comes,
+for example `ownUser` ("You can't do that to yourself") when an administrator removes their own roles.manage. Since
+M15-B2 the admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
+the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
+the name the core gives it (`signIn.providerNames`, `roles[].sourceName`: its configured display name, else its host).
+
+The core added for it:
+- `users.list`'s `q` and `state`, and each invited user's `invitationExpiresAt`;
+- `users.revokeInvitation`;
+- `users.setRoles` refusing to take `roles.manage` (or `*`) away from the caller unless they keep it another way;
+- `access.mine`'s `unsited`;
+- since M15-B2, `users.setRoles`, `users.disable` and `users.delete` refusing (`refused`/`lastRoleManager`) to take
+  `roles.manage` from the last who can give roles back (since M15-B3 a user who has signed in and holds it through
+  stored roles, or one a configuration grant gives it to who isn't disabled; [09](09-security.md#effective-rights)),
+  and the provider names above.
+
+*As built (M16-D)*: the table takes the Enamel look (sentence-case headers, one panel); on a phone each person is a
+row of that panel, separated by hairlines. Stories: the list, empty, a phone, and each dialog (invite, roles, disable,
+enable, delete) with the core's refusal of changing one's own roles (`People.stories.tsx`, on `peopleHost`).
+
+## Settings
+
+The person's own **language** ([Languages](#languages)), **passkeys** and **connections** (as built in M8-C), and
+sign-out. The pages move from `/admin/account/*` to `/admin/settings/*`.
+
+*As built (M11-B)*: `/admin/settings` (General: the language, who is signed in and how, sign-out),
+`/admin/settings/passkeys` and `/admin/settings/connections`; `/admin/account/*` is gone, without redirects
+(`passkeys.*`' step-up return and the approval page's link point at the new paths). The language is a radio group:
+"Browser default" (saved as null) and each shipped language by its own name. Choosing one saves it with
+`users.setPreferences` and switches the page at once (the answer replaces the cached `access.mine`). For an actor
+without a stored user (`preferences: null`) the group is disabled with a sentence saying why. The connections page
+offers "Everyone's connections" only with `tokens.manage`.
+
+*As built (M16-D)*: Settings is at most 960 px wide; passkeys and connections are one hairline panel each (a passkey's
+icon neutral, not tinted). Stories: General (the browser's language, no user, a phone), Passkeys (none, one, several)
+and Connections (each kind, none), on `settingsHost`.
+
+## Permissions in the admin
+
+`access.mine` returns the actor's effective permissions (`grants ∩ scopes ∩ policy`, as the executor resolves them),
+per site and content type so grant limits fit in when they come ([09](09-security.md#permissions)), and whether the
+environment's policy lets the actor publish directly. The admin uses it to hide or disable what would be refused; field
+permissions come from the manifest's `requiresPermission`. It is a convenience: the core checks every call, and publish
+and approval decisions still come from dry runs. The CLI and agents can use it to explain what they can't do.
+
+*As built (M11-A)*: `access.mine` (`GET /access`) asks the executor's own policy (`IOperationPolicy`, without an input)
+for each operation in the catalog and lists those it allows (`operations`); an input can need more (a field's
+permission, `roles.manage` for an invitation's roles). `permissions` is concrete (the built-in permissions and the
+model's field permissions the actor holds, never `*`). Per served site, each entry type its entries may belong to has
+`permissions` (the content ones: `content.read`, `content.write`, `content.publish`, `content.delete`,
+`changesets.approve`), `publishDirectly` (the policy allows `entries.publish` and the approval policy needs no approval
+for that type and site), `publishApproval` (the approval policy's reason when it does) and `readOnlyFields` (fields whose
+permission the actor lacks). **Permissions are the same in every site and type today**: grants have no site or type
+limits yet ([09](09-security.md#permissions)), so the per-type lists repeat the actor's; the shape is there so limits
+fit in when they come. The top level has the same `publishDirectly` and `publishApproval` without type or site rules,
+`approve` (a person, a user and not an agent, whom the policy lets run `changesets.approve`; approving one also needs a
+stepped-up session and, with four-eyes, not being its author), the actor (`kind`, `id`, `name`, `client`, `agent`), its
+`scopes`, and its `preferences` (null for an actor without a stored user). *M15-B*: `unsited` lists the same rows for the types whose
+entries can stand outside any site (an author, a tag: types that can be entries but aren't pages), with the approval
+policy asked for no site, so the editor names Publish… right for them.
+
+## Languages
+
+### The model's labels
+
+- `[Display(Name, Description, Group, Order)]` on types, fields and enum members gives the default labels (English
+  by convention; a model written for one language may use it). A group is named by its `Group` string, which is also
+  its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]` and
+  `[Format]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)).
+- **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
+  `{type}` and `{type}:description` for a type, `{type}.{field}` and `{type}.{field}:description` for a field,
+  `{object}.{field}` (and `:description`) for a plain object's field wherever the object is used, and
+  `{type}.{field}.{field}` for one use of it (looked up first), `group:{name}` for a group (once per model, since
+  groups such as "SEO" repeat across types), and `{enum}.{member}` for an enum member. Descriptions and groups are
+  marked with `:`, which no key holds, so a field keyed `description` or a type keyed `group` keeps a label of its own.
+- The generator reads them as additional files and writes every label into the manifest (`label`, `description`,
+  `group`, `order` and the hints on types and fields, and `labels: { "{language}": { "{key}": "…" } }` at the top level),
+  so the admin reads one document. A key the model doesn't have is an error; a language that lacks a key is a warning,
+  and the default text shows instead. Labels change the manifest's hash and no storage (no plan step).
+- *As built (M11-A)*: the attributes, the `.resx` files, the manifest members and the diagnostics (`ARN0030`–`ARN0032`)
+  as [04](04-schema.md#editor-and-query-metadata) describes them; the sample model is labelled in English with
+  `Labels.nb.resx` complete.
+
+### The admin's own text
+
+- Every string the admin shows is in a typed TypeScript catalog: `en` defines the keys, `nb` must give every one (a
+  test fails otherwise). Plurals use `Intl.PluralRules`; dates, times, numbers and lists use `Intl` in the UI language.
+- The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages,
+  from .NET resources.
+
+### Choosing the language
+
+The UI language is the person's preference (`users.setPreferences`, stored on the user), else the browser's
+`Accept-Language` among the shipped languages, else English. Emails use the recipient's preference; an invitation
+uses the language it was sent in. Content locales are separate: the form's locale is the content's.
+
+*As built (M11-A)*: the shipped languages are one list in the core (`UiLanguages`: `en`, `nb`), which preferences and
+invitations are checked against. `users.setPreferences` (`PUT /users/me/preferences`, `{ "language": "nb" }`, null to
+clear) sets the caller's own, on their stored user (`users.language`); `users.invite` takes an
+optional `language`, which becomes the invited person's preference (inviting again sets it again; they haven't chosen
+one yet). `users.get`/`users.list` show `preferences`, and `access.mine` the caller's own. Only a stored user has
+preferences: a service token or client, Aronia itself, and the local developer before it signs in on the host's pages
+(its row comes from that sign-in) get `preferences: null` from `access.mine` and `refused`/`userRequired` from
+`users.setPreferences`. Only the person sets them: an agent acting for them (`agent: true`, an MCP host) reads them
+through `access.mine` and gets `refused`/`personRequired` from `users.setPreferences` (M11-A2). Each change writes
+`user.preferencesChanged` (audit class: the user and the language; `users.delete` pseudonymizes it as it does the other
+`user.*` events). The host's pages and emails using the language came in M11-D (below).
+
+*As built (M11-B)*: the admin's catalogs are `src/i18n/en.ts` (the keys, `as const`) and `nb.ts` (typed as `Catalog`,
+so a missing or extra key fails `tsc`; `test/catalog.test.ts` also checks that both give the same placeholders and the
+plural categories `Intl.PluralRules` needs). `t(key, params)` is typed by key: a message with `{name}` placeholders
+needs those parameters, and a key that doesn't exist doesn't compile. The host sends its shipped languages in
+`aronia-config` (`languages`, from `UiLanguages`); the admin offers those it has a catalog for. The language is the
+preference, else the first of `navigator.languages` whose primary subtag is shipped (`no` and `nn` choose `nb`), else
+English; it sets `<html lang>` and React Aria's locale (`en-US`, `nb-NO`). Problems' reason titles are in the catalog;
+a problem's `detail` and `hint` come from the host in English for now.
+
+*As built (M11-D)*: the host's own pages and emails follow the same rule ([09](09-security.md#identity)). Their text is
+`HostText.resx` (English) and `HostText.nb.resx` in `Aronia.Core/Localization`, keyed by name (`SignIn.Title`,
+`Email.Invitation.Body`, …) with composite placeholders; `HostTextTests` checks that every language gives every key with
+the same placeholders and that every key the code names exists. A page builds its text with `PageText` (the language
+negotiated from the person it knows, else `Accept-Language`, `UiLanguages.Negotiate`), problems shown on a page carry
+their key (`HostMessage`), so a refusal is shown in the page's language while logs and the API see English. Dates are
+written the language's way (`2026-12-05 14:00 UTC`, `05.12.2026 kl. 14:00 UTC`), lists with "or"/"eller". The
+Norwegian wording follows the admin's `nb.ts` (passnøkkel, logg inn, godkjenne, endringssett). The invitation page and
+email are in the invitation's language; a recovery email in the person's preference only.
+
+*As built (M12-B)*: the host's pages (sign-in, consent, the device code, invitation, recovery, step-up, errors) have the
+admin's look: its tokens, light and dark from `prefers-color-scheme`, the product mark over a card. The styles are one
+file embedded in `Aronia.Identity` (`Assets/pages.css`), served at `/auth/assets/pages.css?v={hash}` (cached for good
+under its hash, outside the identity rate limits and the issuer check, since an error page needs it too); the pages'
+CSP is `style-src 'self'` with no inline style. The pages' structure and text keys are unchanged.
+
+## Look and layout
+
+M16 replaces M11–M15's plain look (system fonts, one blue, cards on grey) with one direction chosen from prototypes
+(`packages/admin/.impeccable/prototypes/warm/enamel-v3.html`, the editor's "Canvas" layout; the product brief is
+`packages/admin/PRODUCT.md`). It is meant to be warm and calm: few colours, quiet layouts, the content leading.
+
+- **Frame.** A blackberry sidebar (the mark, the site switcher, the sections, the person at its foot) and a light top
+  line (breadcrumbs, the working-in switch as "Edits go to …", search). Pages sit on a cool off-white ground; forms and
+  lists on white panels with hairline borders, never cards inside cards. On a phone the sections are a tab bar at the
+  bottom.
+- **Where edits go is a colour.** Working in a changeset gives the top line a 3 px teal edge and a faint teal tint,
+  and the working-in switch is filled teal; the shared draft is neutral. It is one colour for every changeset (a
+  changeset has none of its own), and the frame replaces the banner M12-B added (its words stay, for screen readers,
+  in the switch's name). The colour also marks fields changed in the changeset where the admin knows it.
+- **Agents** are always named, with a spark beside the name; they get no colour of their own.
+- **Attention** (a conflict to decide, problems before review) is amber; errors red; success green, used sparingly.
+- **Type**: Figtree, bundled with the admin (SIL OFL 1.1, Latin and Latin Extended `woff2`, served under
+  `/admin/static/`), for everything but code, which stays monospace. The host's own pages use the same tokens and font.
+- **Shape**: 6 px corners on controls and fields, 10 px on panels and dialogs, 4 px on chips and tokens; avatars round.
+- **The preview at real widths.** The preview renders the site at a device width (desktop 1280 px, tablet 768 px,
+  phone 390 px) and scales it down to fit its space, saying so ("1280 px · shown at 68%"); it is never shown at an
+  in-between width the site wasn't designed for.
+- Light and dark themes from `prefers-color-scheme`, contrast to AA in both ([Accessibility](#accessibility)).
+
+**Storybook.** Every component in `packages/admin` has stories (`*.stories.tsx` beside it; Storybook 10 with the
+React and Vite builder), with the tokens documented in MDX pages. Stories that need the Authoring API use the fake host
+the tests use (`test/harness.tsx`'s, moved where both read it) with fixtures. A toolbar switches language (en/nb) and
+theme. Vitest renders every story and runs axe on it; CI builds the Storybook. It is local (`pnpm --filter
+@aronia-cms/admin storybook`), not published.
+
+*As built (M16-A)*: the tokens are on `:root` in `packages/admin/src/styles.css` (the names from before M16 kept:
+`--bg`, `--surface`, `--text`, `--accent` and the rest; new ones for the sidebar (`--rail*`), where edits go (`--cs`,
+`--cs-soft`, `--cs-ink`, `--on-cs`, and `--cs-shared*` for the shared draft), attention (`--attn*`, which `--warning*`
+now name), agents' spark (`--agent*`) and people's carets (`--person`)); radii `--radius-sm` 4 px, `--radius` 6 px,
+`--radius-lg` 10 px. The dark values are written twice, under `:root[data-theme="dark"]` and under
+`prefers-color-scheme: dark` for `:root:not([data-theme="light"])`, so `<html data-theme>` forces a theme (Storybook's
+switch; the admin itself follows the system). `test/tokens.test.ts` keeps the two dark blocks equal, the host's
+`pages.css` on the admin's values, and the contrast pairs at AA in both themes (text 4.5:1, control edges and focus
+3:1). Figtree (variable, 300–900) is in `src/fonts/` with its `OFL.txt`: Vite emits it hashed under `/admin/static/`
+(served as `font/woff2`, `font-src 'self'`), and `Aronia.Identity` embeds the same two files and serves them beside
+`pages.css` at `/auth/assets/` (its pages' CSP gained `font-src 'self'`); both NuGet packages carry the licence. The
+building blocks restyled: buttons (violet primary, a pending state with a spinner), badges as 4 px tokens (a `changeset`
+tone in teal with its dot), notices with the tone's edge, fields at 16 px with a ring and halo and an invalid state
+(`errorMessage` on the text fields, React Aria's `FieldError`), checkboxes, popovers, dialogs, panels, empty states,
+the page header; the `spark` icon. Storybook 10.6.8 (`@storybook/react-vite`, `addon-docs`, `addon-a11y`) is in
+`packages/admin/.storybook`: the preview imports `styles.css`, sets `data-theme` from the toolbar's theme and wraps
+every story in the admin's providers against the fake host (`packages/admin/testing/fakeHost.tsx`, which
+`test/harness.tsx` re-exports; nothing in the app imports it), in the toolbar's language. A story that calls the
+Authoring API gives a handler as `parameters.fakeHost`. The token pages (`src/docs/Tokens.mdx`, read from
+`styles.css` itself) and the introduction are MDX. `test/stories.test.tsx` renders every story with
+`composeStories` and the preview's annotations in English (light) and Norwegian (dark) and runs axe on it (without
+colour contrast and the page-level landmark and heading rules).
+
+*As built (M16-B)*: the frame, Home and the Content section in the Enamel look. The sidebar is `--rail` blackberry at
+248 px (the mark: a white disc with an berry-pink dot), its current section on `--rail-2`; the top line is 63 px on the
+ground, sticky, with the breadcrumbs left and the switch and search right; the page column is at most 1240 px.
+**Home** keeps its five panels (M11-B), its rows' types and kinds quiet labels separated by a middle dot rather than
+chips. **Content**: the tree is a grid with column headers (*Page*, *Locales*, *On the site*, *Open by*, hidden from
+screen readers, which read each row's own words): the page's icon (dashed when not on the site), title, its type as a
+quiet label, the moved, shared-draft-only and cut chips; each locale as a 4 px token (`EN`, `NB`, a dot when it has
+changes, the changeset colour in a changeset, dashed when unpublished); a check with "On the site" (and a **Changed**
+token when a draft is ahead) or "Not on the site"; the avatars of those who have it open (an agent as the spark on a
+neutral disc, named "Claude for Kari Nilsen"); the row's menu. The drag handle, the keyboard moves and the row menu are
+unchanged. The type lists, the move and new-entry dialogs and the phone disclosure take the same tokens; the index
+stays a column beside the page (the prototype's tabs don't hold a manifest's many types and groups), its current item
+raised on the surface like the prototype's tab, its group headings in sentence case. The search palette is calmer:
+sentence-case groups, the active option on `--surface-3` with a violet edge, the type a quiet label and the address in
+small monospace. Left out, for want of data the admin has today: the prototype's *Waiting to publish* column on Home
+(nothing lists entries pending publication without new core reads) and its last-edited column in the tree. Stories
+sit beside the frame's pieces (`Shell`, `WorkingIn`, `SiteSwitcher`, `PersonMenu`, `CommandPalette`), Home and the
+Content pages and dialogs, on a library site's fixtures (`packages/admin/testing/fixtures.ts`: Garden talk in April,
+Opening hours; Ola Nordmann, Nora Berg, Kari Nilsen; Claude as the agent) and a router for linking components
+(`testing/StoryRouter.tsx`); `parameters.workingIn` sets the tab's changeset. `scripts/admin-shots.mjs`'s tour writes to
+`artifacts/admin-shots/m16/` and covers the tree (also framed in a changeset), a type list and the phone's More sheet.
+
+*As built (M16-D)*: no label is set in capitals any more (table headers, `h5`, the parts' heads and the diff's sides
+are sentence case, in `--text-2`/`--text-3`). The host's own pages (`Aronia.Identity`, `pages.css`) keep the admin's
+tokens; their spacing between blocks works again (the element rules for `h1` and `p` had overridden it), with the lede
+close under the title, and their mark is the admin's (the disc with the berry-pink dot on the sidebar's blackberry). The emails
+are plain text and carry no styles. The schema plan page has its breadcrumb. The design system as built is recorded in `packages/admin/DESIGN.md` (tokens in its
+frontmatter, with the dark values, shadows, motion and breakpoints in `packages/admin/.impeccable/design.json`): the
+direction, colour roles and their rules, type, spacing, shapes, elevation, focus, motion, the frame and layouts, the
+components' conventions and how to add one.
+
+## Accessibility
+
+WCAG 2.2 AA. Every action works from the keyboard, including the tree's moves, reordering in lists and components, and
+the rich-text toolbar; focus is visible and managed in dialogs; status changes (saved, conflict, lease taken over) are
+announced. The building blocks are **React Aria Components**, unstyled and styled with the admin's CSS tokens; the few
+styles React sets go through the DOM, which the CSP allows, so it stays free of inline `<style>` and `style` attributes.
+axe runs on every page in the Vitest suite and in `e2e-admin.sh`.
+
+*As built (M11-B)*: React Aria Components 1.22 (buttons, selects, the person's menu, radio groups, checkboxes, text
+fields, dialogs) behind the admin's own building blocks (`components/ui.tsx`), styled with tokens in `styles.css`
+(light and dark from `prefers-color-scheme`, one accent, system fonts, contrast checked to AA in both). React Aria's
+press handling injects a `<style>` unless an element with the id `react-aria-pressable-style` exists: `index.html`
+carries one (a `meta`) and `styles.css` the rule it would have added. One gap is known: on iOS, a modal dialog's
+scroll lock (`usePreventScroll`) still adds a `<style>`, which the CSP blocks (the page behind the dialog can scroll).
+Vitest runs axe on every page in both languages (`test/a11y.test.tsx`; without colour contrast, which happy-dom can't
+compute); `e2e-admin.sh` runs it in Chromium on every page in both languages and themes, on desktop and phone, failing
+on serious and critical violations, and fails on any CSP violation (a `securitypolicyviolation` listener). In the
+editor's lists (M12-A2), removing an item moves focus to the next item's header, else the previous one's, else the
+list's Add button, so keyboard focus never falls back to the page.
+
+*As built (M15-B)*: a sweep against WCAG 2.2 AA, checked in `e2e-admin.sh` (`m15bFlow`) beyond what axe finds.
+
+- **Keyboard (2.1.1, 2.4.3, 2.4.7, 2.4.11)**: a scripted keyboard-only pass covers Home, the sections, People, the
+  Invite dialog, the tree, the entry editor and a changeset page. Every Tab stop must show an outline or ring and be on
+  screen. The first Tab reaches the skip link, which moves focus to `main`. Following a section link focuses the new
+  page's heading. Focus goes into the dialog, stays there, and returns to Invite… on Escape.
+  The pass found the rich-text area's focus shown only by its border's colour: it now has the inputs' 2 px ring.
+- **Reflow and zoom (1.4.10, 1.4.4)**: the editor, the tree, People and a changeset page at 320 px and at 640 px (400%
+  and 200% of a 1280 px window) with no sideways scrolling. People's table becomes cards there, like the other lists.
+  The pass found the rich-text toolbar's mark group 35 px too wide at 320 px: its groups wrap now.
+- **Motion (2.3.3)**: `prefers-reduced-motion` stops every transition and animation (a global rule; the spinners stop).
+- **Target size (2.5.8)**: axe's `target-size` rule (off in axe by default) runs on every page of the e2e as a note,
+  and fails on M15-B's pages. The chip remove buttons (22 px) and the tree's drag handle (20 px wide) grew to 24 px.
+- **Status messages (4.1.3)**: People's results go to a live region (`role="status"`), the dialogs' rechecks are
+  status notices, and refusals are alerts.
+- **Contrast (1.4.3, 1.4.11)**: axe's colour contrast in Chromium on every page, light and dark, as before.
+- **Known gaps**: the iOS scroll lock's `<style>` (above). A disabled Publish… can't take focus; its reason is beside it
+  in the panel's text.
+
+*As built (M15-B2)*: the preview pane's frame is a Tab stop whose own outline the viewport cut off: the viewport draws
+a 2 px ring over the frame while focus is in it (the keyboard pass checks the ring there). People's row menu button
+has a border at 3:1 and is 32 px; the "…" icon's dots are filled. Checkboxes are at least 24 px tall, the label
+included (the whole label is the target). The approved state no longer says "Approved" three times: the "Approved as
+it is now" badge shows only when the changeset's state isn't `approved` already.
+
+*As built (M16-D)*: the story test renders every story in English and Norwegian with axe, which covers every page and
+dialog in both languages, including long Norwegian strings; the e2e's m16 tour checks the pages and the host's pages in
+the browser in both themes and at phone width, with no sideways scroll on a phone.
+
+## Build and test
+
+- `packages/admin` stays private, built into `src/Aronia.Admin/bundle` and committed ([AGENTS.md](../../AGENTS.md)).
+  Heavy parts (the rich-text editor, the media library, People) load when first opened. The page is configured through
+  the `aronia-config` meta tag (`previewUrl` and the shipped languages; the admin's origin in a preview link is the
+  page's own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer).
+- Vitest with Testing Library on happy-dom against the fake host (`test/harness.tsx`), axe per page, and the catalog
+  coverage test. `scripts/e2e-admin.sh` grows with each milestone: editing, autosave and conflicts across two browsers,
+  leases, the preview pane's focus and highlight, the tree, uploads, publishing and request review, People, in both
+  languages.
+- *As built (M11-B)*: `scripts/admin-shots.mjs` seeds realistic content through the Authoring API (pages, drafts, a
+  changeset in review, open and scheduled ones, an agent's) and takes the screenshot tour (Home, Changesets, a review,
+  Settings and Passkeys in English and Norwegian, light and dark, 1440×900 and 390×844) into
+  `artifacts/admin-shots/m11-b/` (ignored by git); `e2e-admin.sh` runs it, and it runs alone against a kept host
+  (`ARONIA_E2E_ADMIN_KEEP=1`). The bundle is one chunk (about 200 KB gzipped); since M12-A the editor is a second one.
+  Since M11-C the tour writes to `artifacts/admin-shots/m11-c/` and adds the changeset list's filters at phone width,
+  folded and opened (checking the active count), and Passkeys in Norwegian, light.
+  Since M11-D `identityShots` adds the host's own pages into `artifacts/admin-shots/m11-d/`: the sign-in page in
+  Norwegian (light) and English (dark), an invitation sent in Norwegian opened in an English browser, the step-up page
+  in Norwegian, each checked with axe and for CSP violations and for `<html lang>`, and the invitation email (its
+  `Content-Language` and subject checked) rendered as an `.html` page with its screenshot.
+- *As built (M12-A)*: `editorFlow` in `scripts/admin-shots.mjs` (run by `e2e-admin.sh`) seeds an article with every
+  kind the sample has and edits it in Chromium: autosave, a component added and moved, an image uploaded in place, the
+  asset picker, a conflict between two of the same person's browsers, a conflict with another person's change (keep
+  yours, take theirs), a field's problem and the problems panel, another person's lease taken over and the article
+  taken back, each page checked with axe and for CSP violations; its screenshots go to `artifacts/admin-shots/m12-a/`.
+  The editor's Vitest suite (`test/editor.test.tsx`, `test/patch.test.ts`, `test/form.test.ts`) covers the form, the
+  edit buffer's rebase, retries with one key, conflicts, leases, the problems panel and component ops.
+- *As built (M12-A2)*: `editorFlow` adds a save of Kari's while Ola's batch is held at the network (Ola's value typed
+  meanwhile must show as a conflict, and her save must stand), the sample article's fact box (a single component: its
+  title, a fact added to its list and its source, written as paths and ops, never the component whole) and a change
+  refused for good (the form's changeset abandoned while it is open: the value stays with its reason, and Discard drops
+  it). Vitest adds `test/session.properties.test.ts` (the model-based test under Autosave above), `test/slug.test.ts`
+  (the shared slug fixtures) and `test/lease.test.ts` (the tabs' presence).
+- *As built (M12-B)*: `m12bFlow` in `scripts/admin-shots.mjs` adds Norwegian to the about page from the locale
+  switcher (a copy of English), translation mode in Norwegian (the English form with Norwegian beside it, then Copy
+  from English into the Norwegian form), the history with a diff between two versions of one part, Restore of the
+  published version, Discard of a draft, a conflict marker (Kari publishes the summary Ola's changeset changed) resolved
+  with Take the published, working in a new changeset from the header (the banner, the editor following it, the edit
+  landing in the changeset only) and the author picker's Create new there; each result is checked over the API, every
+  step with axe and for CSP violations, screenshots in `artifacts/admin-shots/m12-b/`, where `identityShots` now writes
+  the host's restyled pages too (checking the stylesheet link, no inline styles, the mark). Vitest adds
+  `test/editor-m12b.test.tsx`.
+- *As built (M12-B2)*: `m12b2Flow` writes to `artifacts/admin-shots/m12-b2/`: a value refused in an abandoned changeset
+  and the layer switch's dialog listing it, the history's diff of a component and an object field (English and
+  Norwegian, light), the restore confirmation, the review page's diff of a component change and Create new's parent
+  search. Vitest adds `test/field-diff.test.tsx` (labels, never keys, in both languages) and
+  `test/session-refusal.test.ts`, and the switch, Create new and banner cases in `test/editor-m12b.test.tsx`.
+- *As built (M13-A)*: `m13aFlow` writes to `artifacts/admin-shots/m13-a/`: an article's body written in the editor
+  (a heading, bold, an internal link through the picker, a quote component, a pasted Markdown list) and checked over
+  the API, a move by keyboard and by the drag handle keeping the key, the body in Norwegian dark, the fact box's
+  restricted note (its toolbar, a Markdown paste reduced to paragraphs and italic), a rich-text conflict with Take
+  theirs, and translation mode beside the editor, each step with axe and the CSP check. Vitest adds
+  `test/richtext-editor.test.tsx` and `test/richtext-roundtrip.test.ts`.
+- *As built (M13-B)*: `e2e-admin.sh` builds the sample front end and serves it on `http://localhost` as the host's
+  preview site (`Aronia:Admin:PreviewUrl`, `ARONIA_E2E_ADMIN_WEB_PORT`), checks the admin's CSP frames that origin
+  only, and `m13bFlow` writes to `artifacts/admin-shots/m13-b/`: the article's page beside its form (the link's token
+  and admin origin checked) in English light and Norwegian dark, the summary focused and outlined in the page, the
+  hero's headline clicked in the page and focused in the form, the heading edited and shown after autosave, the
+  phone width, an author's pages that use it, and the preview tab at tablet width (a region clicked there goes back to
+  the form); none at phone width. Axe in the e2e skips the frame (the site is checked by its own tests). Vitest adds
+  `test/preview-pane.test.tsx`, where happy-dom loads no page into the frame, so the tests give it a window.
+- *As built (M14-A)*: `m14aFlow` writes to `artifacts/admin-shots/m14-a/`: the tree with statuses and Kari's lease
+  (English light, Norwegian dark, phone), Alt+Up, a drag onto another page (shot mid-drag), Move to…, New child page's
+  type choice and the page it made, a type's list with filters, delete, the deleted filter and restore, a keyboard move
+  in changeset mode (the shared tree unchanged), then the preview's carry-overs: an image uploaded in place and never
+  published shown in the pane (private, `no-store`, a 404 without the grant), a client-side navigation in the site
+  reaching the pane, and two tabs on different layers keeping their own previews across refreshes. Afterwards
+  `e2e-admin.sh` restarts the host with its preview site on `http://127.0.0.1` (another site than the admin's
+  `http://localhost`) and `crossSiteFlow` checks the page, the unpublished image and an edit there. The host runs with
+  `Aronia:Media:BaseUrl` set, since the sample front end doesn't proxy asset URLs. `E2E_ONLY=m14a` skips the earlier
+  milestones' flows (the sign-in, approval, seed and editor still run). Vitest adds `test/content.test.tsx`.
+- *As built (M14-B)*: `m14bFlow` writes to `artifacts/admin-shots/m14-b/`: the library (English light with an
+  unpublished image among published ones and a thumbnail cropped at its focal point, Norwegian dark, the list after a
+  search by alt text, phone width), two files dropped on it with the upload throttled at the network (one shown in
+  progress, one refused by the core with its reason, the other made an asset), the focal point moved with Shift+Right and
+  Up and checked over the API, where used opening the article, the asset picker's thumbnails, the palette with a search's
+  results and with a pasted path (Enter opens the page; the recent entries list it), a delete warning for two
+  unpublished pages under a section and the deleted list's count, and the palette at phone width; each with axe and the
+  CSP check. `E2E_ONLY=m14b` skips the other milestones' flows. Vitest adds `test/assets.test.tsx` and
+  `test/palette.test.tsx`. *M14-B2* adds a file uploaded in the library while working in a changeset (the asset made
+  there only, named by its file, its file field labelled File, where used empty and then listing the article the
+  changeset points at it), the delete dialog's "Delete this page?" and the palette's close button on a phone.
+- *As built (M15-A)*: `m15aFlow` writes to `artifacts/admin-shots/m15-a/`: the new changeset dialog, the add-entry
+  picker, the schedule dialog with New York's time and the browser's (Oslo), the changeset page (English light, Norwegian
+  dark, phone), the publish dry run and the published page, an agent's changeset with its approval dropped live and
+  published, Request review from a tag's shared draft (the e2e host needs approval for tags:
+  `Aronia__Approvals__Types__0=tag`), and the library and the tree in a changeset with shared-draft-only entries; each
+  checked over the API, with axe and CSP. Its step-ups use Ola's passkey in each new browser context (a virtual
+  authenticator with her credentials). `E2E_ONLY=m15a` skips the other milestones' flows. Vitest adds
+  `test/changesets-m15a.test.tsx`.
+- *As built (M15-B)*: `m15bFlow` writes to `artifacts/admin-shots/m15-b/`.
+  - People: English light and Norwegian dark at desktop width, then phone width. The invite dialog with the email's
+    language, setting Kari's roles with her configured editor role read-only, the refusal to remove Ola's own
+    administrator role, and the disable confirmation with its counts.
+  - Nora, invited in Norwegian, goes the whole way in Norwegian in an English browser: a passkey from her invitation, a
+    changeset, a page made in the tree and edited beside the preview, an upload, and the diff with the file's details
+    in Norwegian. She requests review; Ola approves with a step-up and publishes.
+  - The changeset page after the clean-ups and its fingerprint, and the schedule's zone names.
+  - The keyboard pass with screenshots of the focus, and the reflow screenshots at 320 px.
+  - `e2e-admin.sh` then restarts the host with `Aronia:Approvals:FourEyes` (`fourEyesFlow`). Ola's approval of her
+    own changeset is refused (`authorCannotApprove`, shown on the page). Kari signs in from an invitation with her
+    passkey and approves, and Ola publishes. An agent's changeset is approved by Ola and published.
+  - The axe check runs WCAG 2.2's target size everywhere (strict on these pages). `E2E_ONLY=m15b` skips the other
+    milestones' flows.
+  - Vitest adds `test/people.test.tsx` and cases for the editor's request (resume, leases, keys), the rechecks, the
+    disabled Publish…, the zone names and a file's details in Norwegian.
+- *As built (M16-D)*: Storybook covers every component. `test/story-coverage.test.ts` lists each `.tsx` in `src` that
+  exports a component and fails unless a `*.stories.tsx` in its folder imports it or names it in a
+  `// Covers: a.tsx, b.tsx` line; a short allow-list (the entry points, providers, a hook, the lazy rich-text wrapper and
+  its glyphs, the preview's sizing context) says why each is left out, and the test fails on a stale entry too. Page
+  stories pass a handler as `parameters.fakeHost` (from the fixtures' `changesetHost`, `assetHost`, `peopleHost`,
+  `settingsHost`, `schemaHost`) and `globals.viewport` for a phone; the story test filters happy-dom's "Iframe page
+  loading is disabled" traces. `pnpm --filter @aronia-cms/admin build-storybook` is part of the gate. In the e2e,
+  `sectionsTour` adds to the m16 tour: a changeset's Schedule and Publish dialogs, the schema plan, the media library
+  with an upload, an asset's form, the asset picker, People with the invitation dialog and Connections. `identityShots`
+  moved into the tour as `host-…` (sign-in, recovery, the device page, an invitation, step-up, the email), with dark
+  themes and phone widths. `editorTour` checks that the sheet at 1024 px covers the sidebar.
+- New operations follow the catalog's rules (examples, reasons, write fixtures, OpenAPI, the typed client). Leases join
+  the property suite: `NoteModel` predicts `leasedBy` and, with blocking leases, `draftLeased`.
+
+## New operations and model attributes
+
+What the admin needs that doesn't exist yet. Each is an ordinary catalog operation (the CLI and MCP get it too) or
+model attribute, built in M11.
+
+| What | Purpose |
+|---|---|
+| `[Display]` (types, fields, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
+| `sites.list`, `sites.tree` | The sites, and a site's tree in a layer, drafts included |
+| `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |
+| `entries.find` additions | Sorting, status, locale, `editedBy` and media-type filters; rows with status, locales, last edit and leases |
+| `entries.duplicate`, `entries.diff`, `entries.events` | Duplicate an entry; diff two versions; an entry's events |
+| `drafts.list`, `drafts.discard` | An entry's drafts across layers; discard one |
+| `drafts.lease`, `drafts.releaseLease` | Edit leases ([Edit leases](#edit-leases)) |
+| `changesets.addEntry` `move` | Fork the shared draft into a changeset and discard it, in one transaction |
+| `changesets.list` additions | Kind, owner and author filters; `awaitingMyReview` |
+| `uploads.file` | A blob's file, or a transform within the unsigned policy, for unpublished assets |
+| `access.mine` | The actor's effective permissions ([Permissions in the admin](#permissions-in-the-admin)) |
+| `users.setPreferences`, `users.invite` `language` | The person's language; an invitation's language |
+
+*As built (M11-A)*: the model attributes and labels, `sites.list`, `entries.find`'s additions (without leases;
+[06](06-api.md#finding-entries)), `changesets.list`'s additions ([06](06-api.md#the-operation-catalog): `owner` and
+`author` take `me` or an actor's id; `awaitingMyReview` asks the approve gate's rules, a person the policy lets approve,
+and leaves out changesets the caller wrote to whether four-eyes is on or not), `access.mine`, `users.setPreferences` and
+`users.invite`'s `language`. The CLI's `aronia find` takes `--status`, `--sort`, `--edited-by` and `--media-type`;
+the MCP tools `find_entries` and `list_changesets` take the new inputs (their schemas come from the catalog), and the
+other new operations run through `aronia op` (MCP tools of their own come with the rest of M11).
+
+*As built (M11-A2)*: the list view's pages (one type, by last edit or title, with or without a status and a locale)
+cost the page plus an index range over `entries.find`'s sort keys, and in a changeset's view plus the
+changeset's own entries ([06](06-api.md#finding-entries), [docs/perf/v2.md](../perf/v2.md)); untitled entries sort
+last in both directions; `locale` means a variant there with every status, `scheduled` included.
+
+*As built (M11-C)*: `sites.tree`, `entries.search`, `entries.duplicate`, `entries.diff`, `entries.events`,
+`drafts.list`, `drafts.discard`, `changesets.addEntry`'s `move`, `changesets.list`'s `sort=publishAt` and
+`uploads.file` ([06](06-api.md#the-operation-catalog), [Searching entries and the authoring
+tree](06-api.md#searching-entries-and-the-authoring-tree)). Choices the table leaves open:
+
+- **Duplicating** copies every part as the layer has it into a new entry written as a draft (`entries.create`, then
+  `entries.addLocale` per variant, so the copy is validated like any new entry), never published. A page's slug is the
+  first of `{slug}-copy`, `{slug}-copy-2`, … whose path (the original's path with its last segment replaced) no page
+  holds, published or drafted in the shared drafts or the layer, checked in each locale for a slug that isn't
+  localized. The copy goes right after the original, in a changeset as a recorded place and in the shared drafts as its
+  draft place (M14-A2). The title is copied as it is. A singleton isn't duplicated.
+- **Discarding** writes a checkpoint of each part's draft first (`reason: discard`), because it is the one draft write
+  that loses work: every other write keeps the draft as it stood through the autosave history, and a person who
+  discards by mistake gets it back the way they get any earlier state back, with `entries.restoreVersion`. Agents
+  confirm a discard (it is destructive); people aren't asked twice. `changesets.addEntry`'s `move` writes the same
+  checkpoint of the shared draft it moves.
+- **Events** (`entries.events`): content events for anyone who reads content, the rest with `audit.read` or to the
+  actor who did it ([09](09-security.md#audit)).
+- **`uploads.file`** serves with `content:read` (an asset that isn't published has no public URL), sandboxed and as an
+  attachment for active types, a transform only within the unsigned policy; `@aronia-cms/client/authoring` returns the file
+  as a `Blob` (routes whose success isn't JSON are marked `file` in the generated module).
+- The CLI gained `search`, `tree [site] [--drafts]` (unpublished pages hidden unless `--drafts`), `duplicate` and
+  `discard`; the MCP tools `search` and `diff_versions` come from the catalog.
+- The verifier's M11-B findings: `editedBy` is an index range over the keys' `editor` ([docs/perf/v2.md](../perf/v2.md));
+  agents' changesets have empty titles with the owner's name and client on the wire; actors carry display names;
+  `changesets.list` sorts by publish time; bulk seeds write the find keys (`refresh_entry_find_keys`); a site's or
+  type's refresh of the keys and a writer's refresh at commit exclude each other through an advisory lock; and the
+  admin items above.
+
+*As built (M11-D)*: `drafts.lease` and `drafts.releaseLease`, leases on `entries.get` (`sys.leases`), `entries.find`'s
+rows and `sites.tree`'s pages ([Edit leases](#edit-leases)); `entries.duplicate`'s summary names the `[Unique]` fields it
+leaves empty. With this, everything in the table is built.
+
+## Later
+
+The first cut keeps room for these; none of them is in it.
+
+- **Stega editing.** Editing from the page itself, with field addresses hidden in strings of preview responses
+  ([07](07-frontend.md#visual-editing)). The addresses are the same `entry:locale:path` the overlay and form use, and
+  the preview protocol is versioned, so Stega is a new way to send `aronia:focus`, not a new protocol.
+- **Plugin field editors.** A model names an editor with `[Editor("key")]`; a module or the host registers its script,
+  which the host serves under the admin's CSP and loads into the editor registry. Built-in editors use the same
+  registry, so a plugin is one more entry in it. Plugins are code deployed with the host, never written in the admin.
+- More UI languages, cropping per preset, asset folders, grant limits in the UI, and real-time co-editing on top of
+  patches (a CRDT per rich-text field while a session is open; TipTap's Yjs binding is the likely path; open question 1
+  in [12](12-roadmap.md#open-questions)).

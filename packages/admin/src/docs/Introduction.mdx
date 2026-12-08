@@ -1,0 +1,51 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Introduction" />
+
+# The Aronia admin
+
+The admin (`/admin`) is the editor's whole surface for Aronia: writing, illustrating, translating, reviewing and
+publishing a site's content, and reviewing and approving what agents drafted in their own changesets. It calls the
+Authoring API only and holds no rules of its own: it shows what the core answered. The product brief is
+`packages/admin/PRODUCT.md`, the spec `docs/spec/13-admin.md`.
+
+## The direction: Enamel
+
+Calm, the content leading. A cool off-white ground, white panels with hairline borders (never cards inside
+cards), ink greys, and few colours, each with one job:
+
+- **Violet** for actions, links and focus; the sidebar is blackberry.
+- **Teal** for where edits go: one colour for every changeset; the shared draft is neutral.
+- **Amber** for attention (a conflict to decide, problems before review); red for errors; green for success, sparingly.
+- **Agents** are always named, with a spark beside the name; they get no colour of their own.
+
+Shapes: 6 px corners on controls and fields, 10 px on panels and dialogs, 4 px on chips and tokens; people are round.
+Type: Figtree, bundled with the admin (SIL OFL 1.1), for everything but code. Light and dark themes, AA contrast in
+both. The page's CSP allows no inline script or style: components are styled only by `src/styles.css`, from its tokens.
+
+Use the toolbar to switch the **language** (English, Norsk bokmål: Norwegian runs longer) and the **theme**.
+
+## Adding a story
+
+Every component in `packages/admin` gets stories, in a `*.stories.tsx` file beside it:
+
+```tsx
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Thing } from "./Thing.js";
+
+const meta = { title: "Building blocks/Thing", component: Thing, args: { … } } satisfies Meta<typeof Thing>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Default: Story = {};
+export const Disabled: Story = { args: { isDisabled: true } };
+```
+
+- Show every variant and state (disabled, pending, invalid, empty, long Norwegian text) as its own story.
+- Take the admin's words from the catalog (`useI18n().t(…)`) in a `render` function, so the language switch shows them.
+- A story that calls the Authoring API sets `parameters.fakeHost` to a handler, as the tests do
+  (`testing/fakeHost.tsx`, the fake host both share).
+- `pnpm --filter @aronia-cms/admin test` renders every story in both languages and runs axe on it
+  (`test/stories.test.tsx`): a story with a serious accessibility problem fails the build.
+
+Run Storybook with `pnpm --filter @aronia-cms/admin storybook` (port 6006); `build-storybook` writes `storybook-static/`.

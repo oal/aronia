@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Blobs.S3</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>An S3-compatible blob store for Aronia (Amazon S3, MinIO and other S3-compatible stores) on the AWS SDK: content-addressed blobs and transforms, streamed in and served with range reads.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+</Project>

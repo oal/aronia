@@ -1,0 +1,275 @@
+# 05 Storage
+
+PostgreSQL 18+ is the only required stateful dependency besides a blob store. Aronia's tables live in their own
+schema (`aronia`, configurable), so a host app can keep its own tables beside them. Data access is Npgsql with
+explicit SQL ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)).
+
+## Design rules
+
+1. **Write model and read model are separate.** Versions are the write model, and they are immutable. Published
+   documents and routes are the read model: derived, rebuildable, and shaped for one-lookup reads
+   ([ADR 0013](../adr/0013-projected-published-documents.md)).
+2. **JSONB for field values, real columns for everything the system queries.** Field values live in JSONB.
+   Identity, placement, status, locale, pointers and timestamps are typed columns with foreign keys.
+   `[Filterable]` and `[Sortable]` fields get expression indexes on the read model.
+3. **Integrity in the database where it is cheap:** foreign keys, unique constraints and check constraints. Rules
+   that need the schema or the policy are enforced in the domain core. No business logic in triggers (triggers that silently
+   overwrite values and race are a known trap).
+4. **Ids are UUIDv7** (`uuidv7()`), so they are time-ordered, index-friendly and globally unique across
+   environments.
+5. **Every write commits its events in the same transaction** ([ADR 0010](../adr/0010-event-log-outbox.md)).
+
+## Tables (sketch)
+
+Names and columns are a starting point, not a final DDL.
+
+### Model and sites
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `schema_revisions` | `id`, `hash`, `manifest jsonb`, `applied_at`, `applied_by`, `plan jsonb`, `history jsonb` | History of applied manifests, used by read-time upgrades; `plan` is the applied plan with its steps' classification, actions and analysis; `history` the cumulative key history as of the revision (earlier and pruned keys, keys added again), null for revisions applied before it was recorded (folded from their manifests) |
+| `content_migrations` | `id`, `changeset_id`, `applied_at`, `applied_by` | Content migrations that have run, with the migration changeset each wrote (a published one doesn't run again) |
+| `sites` | `id text`, `config_hash` | A mirror of the code-declared sites, for foreign keys and joins |
+| `locales` | `code`, `fts_config regconfig` | Per-locale text-search configuration. As built (M4-B), applying the schema adds the sites' locales with their language's configuration (`english` for `en`, `norwegian` for `nb`, `simple` when Postgres has none); an operator may change it, and it is kept |
+
+### Content (write model)
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `entries` | `id uuid`, `type text`, `site_id null`, `lifecycle` (`active`, `deleted`), `created_at`, `created_by_actor`, `revision bigint`, `created_in null`, `singleton_key null` | Identity, and the entry's revision sequence: every write to any of its parts (publishes included) takes the next number, so a read combining the invariant part and a variant has one revision. Writers of an entry are serialised by the entry lock (below). `created_in` names the changeset an entry was created in while it exists only there. `singleton_key` is a singleton's key in its site (empty, or a keyed singleton's value), unique per type and site. |
+| `parts` | `(entry_id, locale)` with `locale = ''` for the invariant part; `published_version_id`, `published_at`, `first_published_at`, `revision`, `field_revisions jsonb`, `published_revision`, `published_field_revisions jsonb` | One row per invariant part or variant. `revision` is the revision of the part's authoring view and `field_revisions` the revision at which each field's view last changed. They live on the part, not the draft, so a stale patch is checked against changes made before a publish or a discarded draft; a publish that changes the base under the shared draft (a changeset's) bumps the fields whose view changes. `published_revision` and `published_field_revisions` do the same for the published view, which is what a changeset reads for a part it hasn't forked. |
+| `versions` | `id uuid`, `entry_id`, `locale`, `number`, `kind` (`published`, `checkpoint`), `data jsonb`, `parent_id` (placement), `schema_hash`, `parent_version_ids uuid[]`, `changeset_id null`, `actor`, `created_at`, `reason null` (`save`, `autosave`, `review`; set exactly for checkpoints), `note null` | Immutable. Inserted only. Full snapshots. A checkpoint's `changeset_id` is its draft's layer (null for the shared draft); a published version's is the changeset that published it. `number` is one sequence per part across both kinds. Indexed by `(entry_id, created_at DESC, number DESC, id DESC)` for history, and checkpoints by layer and by age. |
+| `drafts` | `(entry_id, locale, changeset_id)` with `changeset_id` null for the **shared draft** (`UNIQUE NULLS NOT DISTINCT`); `revision bigint`, `data jsonb` (full snapshot), `parent_id` (the drafted tree parent; a tree page's place is its drafted place, below), `changed_fields text[]`, `bases jsonb` (field → the published version it was based on), `conflicts jsonb`, `field_revisions jsonb null`, `updated_by_actor`, `updated_at` | Mutable. `changed_fields` is recomputed against the base on every write. In v1 it lists top-level fields. `conflicts` holds the conflict markers (`field`, `base`, `published`, `theirs`, `mine`, `at`). `field_revisions` is a changeset draft's view revisions (null for the shared draft, whose live on the part). Checkpoints are copied to `versions` (an explicit save, the autosave history; [03](03-content-model.md#history)). |
+| `draft_places` | `entry_id` (cascades with the entry), `parent_id null`, `sort_key text COLLATE "C" null` | *M14-A4*: a tree page's **drafted place** in the shared draft, while it has no placement (never published, unpublished in every locale, or deleted): the parent the shared draft's tree shows it under and its sort key among its siblings there ([03](03-content-model.md#entries)). One row per such page outside changesets, apart from its drafts, so nothing that throws a draft away (an edit undone, `drafts.discard`, a rebase) loses the place ([#drafted-places](#drafted-places)). A changeset's places are its `create` and `move` changes. |
+| `draft_leases` | `(entry_id, locale, changeset_id)` with `changeset_id` null for the shared draft (`UNIQUE NULLS NOT DISTINCT`), `actor`, `session`, `taken_over_from null`, `acquired_at`, `expires_at` | *v2 (M11)*: edit leases for the admin, per part and layer; advisory unless `Aronia:Leases:Blocking` ([13](13-admin.md#edit-leases)). *As built (M11-D)*: `locale` is `''` for a type without variants (its invariant part); `agent` (the holder is the actor and, for an agent, its client: a person's sessions share a lease, an agent acting for them holds its own) and `renewed_at` besides `acquired_at`; both foreign keys cascade; an index on `expires_at`. A row is live while unexpired and its changeset, if any, is open, in review or approved; reads ignore the rest and `retention.expired` removes expired rows |
+| `placements` | `entry_id`, `parent_id`, `sort_key text`, `folder_id`, `tree_path text` | The **published** placement, for subtree queries. `tree_path` is the materialised path of ids from the site's root page (`{root}/{…}/{id}`), prefix-indexed; a move rewrites its subtree's paths. (Plain text rather than `ltree`, so Aronia needs no extension.) Siblings never share a `sort_key` (`placements_sibling_key`, unique on site, parent and key with nulls not distinct, checked at commit; the constraint's introduction gave the ties publishing had left distinct keys in their order): publishing moves a recorded key a sibling took since right after it ([03](03-content-model.md#entries)). |
+| `reference_index` | `from_entry_id`, `from_locale`, `from_version_id null`, `from_changeset_id null`, `draft`, `published`, `field_path`, `to_entry_id`, `kind` (`ref`, `asset`, `link`, `richTextLink`, `component`), `required` | The reference index (named so because `references` is reserved in SQL). Rows for every version, and for each draft's changed fields (its unchanged fields are the published version's). `published` marks the rows of each part's current published version, with a partial index. Paths address components by key (`sections[k:7Hq2].background`). |
+| `changesets` | `id`, `title`, `description`, `kind` (`named`, `agent`, `migration`, `sync` since M10-B), `owner` (actor), `owner_key`, `state`, `publish_at`, `scheduled_by` (the whole actor, scopes included), `content_hash`, `failure jsonb`, `attempts`, `retry_at` (the worker's failed attempts and backoff), `version` (row version for concurrency), `created_at`, `updated_at`, `published_at` | `owner_key` (actor and client) identifies an agent's per-client changeset; a partial unique index allows one open per key, and another counts a key's agent changesets, whose ids are UUIDv5 of the key and that count. `content_hash` is stored when the changeset is scheduled or published. `failure` is the problem of a scheduled publish that failed. A partial index on `(publish_at, id) WHERE state = 'scheduled'` serves the worker. |
+| `changes` | `changeset_id`, `entry_id`, `locale null`, `kind` (`create`, `move`, `unpublish`, `delete`, `restore`), `payload jsonb`, `created_at`, `created_by` | Structural changes, unique per (changeset, entry, kind, locale). A changeset's drafts live in `drafts`. A published changeset keeps its changes as its record; its drafts are consumed. |
+| `changeset_reviews` | `id`, `seq` (identity: the order steps happened in), `changeset_id`, `kind` (`requested`, `approved`, `rejected`, `dropped`), `content_hash`, `actor` (the whole actor), `method` (an approval's step-up: `passkey`, `oidc:{provider}`, `local`), `comment`, `at` | A changeset's review history (M8-B2; it replaced a placeholder `approvals` table). An approval is valid only while `content_hash` is the changeset's, after the last `rejected` or `dropped`, and while its approver can still approve |
+| `changeset_authors` | `(changeset_id, actor_kind, actor_id)`, `agent`, `first_at` | Who wrote to a changeset (four-eyes): recorded when a write ends; an agent's writes count for its user; `agent` once any came through an agent |
+| `schema_approvals` | `plan_hash`, `from_hash`, `to_hash`, `approver` (the whole actor), `method`, `approved_at` | Approved schema plans: outside development destructive steps apply only as one |
+
+### Read model (Query API)
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `published_documents` | `(site_id null, entry_id, locale)`, `type`, `visibility`, `doc jsonb`, `ref_ids uuid[]`, `cache_tags text[]`, `schema_hash`, `published_at`, `etag` (derived from `doc` by SQL, so every rewrite of a document changes it), `parent_id` and `sort_key` (a tree page's placement, null for other entries) | The invariant part and the variant merged, computed fields included, references kept as ids. One row per site and locale where a site-scoped entry is live. **Shared entries have one row per locale, with `site_id` null**, and the site context (fallback chain, `[AllowedIn<…>]`) is applied when read. `published_at` is the document's `sys.publishedAt` (what `publishedAt` sorts and filters on), not when the row was written: a document projected again without its parts publishing (another locale's publish, a schema action) keeps its place in listings. `parent_id` and `sort_key` repeat the page's `placements` row on each of its live documents, so the tree index holds only pages live in a locale (06, [trees](06-api.md#trees)); every writer keeps them in step. The property suite checks it (`Invariants.TreeColumnsSql`, every site and locale) after every step of the route programs (moves, renames, unpublishes, republishes, deletes and restores), and after each case of the stack properties (`TreeProperties`, and `QueryProperties`, whose cases also publish a second locale's variant). |
+| `routes` | `(site_id, locale, path)`, `entry_id`, `kind` (`canonical`, `mount`, `anchor`, `redirect`, `prefixRedirect`, `fallback`), `anchor_route_id null`, `anchor_key null`, `anchor_entry_id null`, `status`, `location null`, `source_entry_id null`, `expires_at` | Unique on canonical routes. Tree pages store full paths. **Anchored routes store a path relative to their anchor** (`anchor_route_id` + `2027/hello`). An anchor is a `mount` row (keyed by `anchor_key`, the singleton field that chooses the mount page, with the page as `entry_id`) or an `anchor` row: a non-resolving prefix taken from a referenced entry (`anchor_key` and `anchor_entry_id`, such as a category). Moving an anchor changes one row and adds one prefix redirect (whose `anchor_route_id` is the anchor). A `redirect` row sends its path to `entry_id`'s current URL (or to `location`); history redirects expire, manual ones carry their `Redirect` entry in `source_entry_id`. Canonical uniqueness is a deferred exclusion constraint, checked at commit, so a publish can swap subtrees row by row. |
+| `draft_documents` | `(layer_id, site_id null, entry_id, locale)`, `tombstone bool`, plus the columns of `published_documents` (`published_at` null for a part never published) | The same shape as published documents, for one **layer**: `layer_id` is the changeset id, or the nil UUID for the shared drafts. Written with every draft write, and reprojected when a publish changes the entry. A tombstone marks an unpublish or delete inside a changeset. |
+| `draft_routes` | `(layer_id, site_id, locale, path)`, `entry_id`, `kind`, `anchor_key`, `anchor_entry_id`, `derived_from` | Draft routes per layer, so preview resolves draft-only paths and draft slug changes: each drafted page's full path in the layer, routes a drafted tree page derives for its descendants (`derived_from`), and the layer's own `mount` rows. Not unique: drafts may collide until a publish validates them. |
+| `search_documents` | `(site_id null, entry_id, locale)`, `type`, `visibility`, `tsv tsvector`, `indexed_at`; `embedding vector null` from v1 | Indexed asynchronously from events (the search indexer, 10): one row per published document, the vector of its title (weight A) and `[Searchable]` fields. As built (M4-B) without `embedding` (pgvector is v1) |
+
+Query API reads are designed to need:
+
+- **resolve:** one index lookup in `routes` (for an anchored route, a longest-prefix match on the anchor, then the
+  rest of the path), then one primary-key lookup in `published_documents`, often a single join;
+- **references:** one `WHERE (site_id, entry_id, locale) = ANY(...)` batch per expansion depth. Depth 1 also
+  supplies every reference stub's title and URL;
+- **listings:** one query on `published_documents`, with expression indexes on filterable fields and keyset
+  pagination.
+
+As built (M4-A), a listing is one statement over `(SELECT * FROM published_documents WHERE site, locale, type) d`
+with the type and field keys inlined (manifest identifiers), so the partial expression indexes and
+`published_documents_listing` apply; with a fallback chain it reads `DISTINCT ON (entry_id)` over the chain's locales
+first, then filters and sorts. Keyset predicates expand to `(k1 after v1) OR (k1 = v1 AND k2 after v2) … OR (… AND id >
+last)` with Postgres's null placement, so index scans serve both directions. A test checks with `EXPLAIN` that the
+listing, sorted and containment filters use their indexes. The engine names its source (`ReadSource`), and storage
+turns it into the relation the SQL reads, which is where a stack's `DISTINCT ON … UNION ALL` (below) goes.
+
+**Preview reads** run the same queries over the published rows plus the stack's layers, taking the highest-priority
+row per entry (the sketch; the built form follows):
+
+```sql
+SELECT DISTINCT ON (site_id, entry_id, locale) …
+FROM (SELECT …, 0 AS priority FROM published_documents …
+      UNION ALL
+      SELECT …, l.priority FROM draft_documents d JOIN unnest($layers) WITH ORDINALITY AS l(id, priority) ON d.layer_id = l.id …) AS rows
+ORDER BY site_id, entry_id, locale, priority DESC
+```
+
+Tombstones win like any other row and are then filtered out. Filtering, sorting and keyset paging apply to the
+result, so a draft that changes a sorted or filtered field moves or appears correctly.
+
+As built (M4-B), `QuerySql.Relation(StackSource)` reads the published documents no layer of the stack has a row for
+(`NOT EXISTS` against `draft_documents`), `UNION ALL` the layers' rows, `DISTINCT ON (site_id, entry_id, locale, type)`
+by layer priority with tombstones dropped after it. The anti-join keeps the published branch on its indexes and sort
+order (a listing on a 100 000-page site doesn't sort the whole site), and conditions on the site, the locale and the
+type reach both branches (the type is in the `DISTINCT ON`; it never changes for an entry). Layer ids are inlined as a
+UUID array literal, so the same relation sits in every statement (listings, reference lookups, trees, singletons,
+routes, search). Canonical routes go through `RouteSql.Effective` the same way: published routes no layer touches,
+plus per (site, locale, entry) the highest layer's draft route, where a layer that has a document of the entry but no
+route for it (a tombstone, a page without a path there) hides the published route. A stack's tree reads its
+layers' rows once per page (each page with a document in the locale: its drafted parent from `sys.parent`, the sort
+key a publish would give it from the moves and creates in its changesets), and the walk merges them with the
+published tree index without the pages the layers have rows of; breadcrumbs walk the same parents. Its routes
+listing merges the same way: published routes no layer touches, and the layers' own, each read in (locale, entry)
+order and limited on its own.
+
+As built (M5-A), where a stack's layers overlap the engine first builds an **overlay** per request (ADR 0013,
+amended): `FindStackOverlapAsync` names the entries with documents in more than one layer and the pages drafted in one
+layer whose parent has a canonical draft route in another; the domain core merges and projects those entries; and the
+merged documents and routes enter the statement as `jsonb_to_recordset(convert_from(decode('<base64 JSON>', 'base64'),
+'UTF8')::jsonb)`. In `Relation` they replace the layers' rows of their keys (those keys are already out of the
+published branch); in `Effective` an overlay route (or a null path, meaning "no path in the stack") wins over every
+other route of its (site, locale, entry). Without overlap the statements are unchanged. An overlay document's
+`sys.updatedAt` is when the drafts and parts it reads last changed (as a layer's own draft document has it), never the
+request's time, so preview reads of an unchanged stack agree and sort by `updatedAt` on when each entry last changed.
+
+### Assets
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `blobs` | `sha256` (lowercase hex), `size`, `media_type` (sniffed), `storage_key`, `width`, `height`, `duration`, `metadata` (the upload's name, `locationStripped`), `created_at`, `created_by` | Content-addressed. Garbage-collected (`blobs.collect`) when no version, draft or conflict marker names it and it is older than the grace period. |
+| `transform_cache` | `blob_sha256`, `params_hash`, `params` (the canonical render), `storage_key`, `media_type`, `size`, `created_at`, `last_used_at`, `pregenerated` (M10-B) | Optional, when transforms aren't delegated to a CDN. Cleaned up by last use (`transforms.cleanup`), except pregenerated AVIF preset renders; removed with its blob. |
+| `transform_queue` (M10-A) | `blob_sha256`, `params_hash`, `params`, `request` (the render), `queued_at`, `attempts`, `preset` (M10-B) | AVIF renders waiting for the background: queued when the AVIF budget was full (the request got WebP) or by `transforms.avif`'s preset sweep, rendered and removed by that job (after three failed attempts, dropped), requests' before the sweep's; at most `Aronia:Media:MaxQueuedTransforms` rows (the sweep fills half). |
+
+### Identity and access
+
+| Table | Notes |
+|---|---|
+| `users`, `user_logins` (OIDC), `passkeys`, `user_secrets` (password hash, TOTP) | A minimal built-in user store |
+| `roles`, `role_permissions`, `grants` (user, role, site, subtree, types, locales) | See [09 Security](09-security.md). As built (M8-A), roles stay in configuration (no `roles` or `role_permissions` table, [09](09-security.md#effective-rights)) and `grants` has `user_id`, `role`, `source` (`assigned`, `provider:{name}`), `created_at`; the grant limits (site, subtree, types, locales) come later. |
+| `clients`, `client_metadata_cache` (CIMD), `authorizations`, `tokens` | The OAuth server (v0 had its own minimal tables, below; `clients` came with M8-B1) |
+| As built (M7) | `users` (`id`: what grants are keyed by, the provider's email or its subject; `email`, `name`, sign-in times) and `user_logins` (`provider`, `subject` → user); `client_metadata_cache` (`client_id`, `document`, `fetched_at`, `expires_at`); `authorizations` (a connection: `user_id`, `client_id`, `client_name`, `scopes`, `audience`, `expires_at`, `revoked_at`; the `issuer` it was made at and `first_party`, decided at authorize time); `authorization_requests` (between `/oauth/authorize` and consent: `binding_hash` of the browser's cookie, `request`, `user_id`, `csrf`, ten minutes); `oauth_grants` (codes and refresh tokens by SHA-256: `kind`, `authorization_id`, `details`, `expires_at`, `used_at`, claimed with one `UPDATE … WHERE used_at IS NULL`). OAuth access tokens are `api_tokens` of kind `oauth` (`details`: `authorization`, `clientId`, `audience`, `userName`). Tokens made with them, or with tokens they made (the CLI sign-in's agent token, preview tokens), carry the same `details.authorization` and name their creator as `details.parent`; both are indexed, and revoking a connection revokes every token with its `authorization`. `retention.expired` deletes expired requests, grants and cached client metadata documents, and OAuth access tokens a day after they expire. In v0 there was no `clients` table: clients were their metadata documents ([ADR 0023](../adr/0023-v0-authorization-server-over-the-token-store.md)); M8-B1 added one for registered clients (below). |
+| As built (M8-A) | `users` gains `invited_at`, `invited_by` and `disabled_at`; `grants` (above); `passkeys` (`credential_id`, `user_id`, `name`, `public_key`, `sign_count`, `transports`, `user_verified`, `backup_eligible`, `backed_up`, `attestation_object`, `client_data_json`, `created_at`, `last_used_at`: what ASP.NET Core Identity's `UserPasskeyInfo` holds); `user_secrets` (`password_hash`, `failed_attempts`, `locked_until`); `user_links` (invitation and recovery links by the SHA-256 of their secret: `kind`, `user_id`, `email`, `expires_at`, `used_at`, claimed with one `UPDATE … WHERE used_at IS NULL AND expires_at > now`); `user_flows` (a browser on an invitation or recovery page: `binding_hash`, `link_hash`, `csrf`, the passkey `ceremony` state); `authorization_requests.ceremony` (a passkey sign-in's state); `user_sessions` (`secret_hash`, `method`, `authenticated_at`, `expires_at`, `revoked_at`); `throttle_hits` (`key`, `at`, counted over a window). A user's rows go with them (`ON DELETE CASCADE`, connections included); `events` are indexed by actor id and payload `user` for the redaction on deletion. `retention.expired` deletes expired flows, sessions and throttle hits, and links a day after they expire. |
+| As built (M11-A) | `users` gains `language` (the person's language for the host's pages and emails, `en` or `nb`, checked in the core; null for none chosen). `entries` gains an index on `(created_at DESC, id DESC)` for `entries.find`'s default order. |
+| As built (M11-A2) | `entry_find_keys` (`entry_id`, `shared`, `locale`, `type`, `site_id`, `lifecycle`, `status`, `title_key`, `default_title_key`, `edited_at`), the sort keys of `entries.find` by last edit and title ([06](06-api.md#finding-entries)), indexed by type, lifecycle, view, locale and status in each sort's order. A row per part an entry not only in a changeset has, in two views: `shared` (as the shared drafts have it: the invariant part, and each variant published or with a shared draft) and not (as published: the invariant part and the published variants), with the part's status there, its title in the part's locale and in the entry's default locale (lower case, 200 characters, null without one) and the entry's last edit. Derived, never written by hand: `refresh_entry_find_keys(ids, types)` (a SQL function, the one definition) writes them from entries, parts, drafts, versions and documents; the content store notes the entries a transaction wrote (their shared drafts, parts, lifecycle, `created_in`, and, under the entry's lock, their documents) and the types a schema action rewrote, and calls it once at commit (a find in the transaction calls it first). `sites` gains `default_locale` and `ordinal` (the code's order; null for a site no longer declared), kept by schema applies, which re-key the entries a change of either affects. `entries_created_in` indexes the entries a changeset made. The property suite derives the keys apart after every step (`Invariants.FindKeysSql`). |
+| As built (M11-C) | `entry_find_keys` gains `editor` (the id of the part's last writer in the view: its shared draft's in the shared view, else its published version's) and `tree_parent` (on the shared invariant row of a tree page without a placement: the parent its shared draft names, the nil UUID at the top), indexed for `entries.find`'s `editedBy` by last edit and for `sites.tree`'s pages that aren't placed; `refresh_entry_find_keys` writes both. `tree_types` lists the content types whose pages sit in a site's tree (kept by schema applies). `draft_search_documents` (`layer_id`: the nil UUID for the shared drafts, else the changeset; `site_id`, `entry_id`, `locale`, `type`, `tsv`, `indexed_at`; GIN on `tsv`) holds the draft documents' search documents, kept by the search indexer beside `search_documents` and pruned when a changeset publishes or is abandoned (`entries.search`). Agent changesets' titles become empty (surfaces name them from their owner and client), and `versions.reason` takes `discard` (the checkpoint `drafts.discard` and `changesets.addEntry`'s `move` write first). A site's or a type's refresh of the keys (schema applies) takes the find-keys advisory lock exclusively and every writer's refresh at commit takes it shared, so neither reads what the other is replacing. *M11-C2*: both at commit, the last lock a transaction takes ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3)): a schema apply holding entry, changeset or row locks never waits for it while a writer that waits for one of those holds it shared. |
+| As built (M11-C2) | `draft_search_documents.entry_id` cascades on delete. Removing an entry a changeset made (`changesets.abandon`, `changesets.removeEntry`, a sync's set-aside) deletes its draft search documents first, and the cascade covers a search indexer that wrote one meanwhile; removing a changeset's content (publishing, abandoning, a plan or sync deleting an empty changeset) deletes the layer's rows with its draft documents, before the indexer prunes them. The property suite runs the indexer after every step and checks the draft search documents equal the draft documents that aren't tombstones. |
+| As built (M11-D) | `draft_leases`, the edit leases (the table above; [13](13-admin.md#edit-leases)). A write to a part reads the live leases once per operation when none is live anywhere (`AnyLeaseAsync`), else once per entry; reads (`entries.get`, `entries.find`, `sites.tree`) read a page's leases in one statement. |
+| As built (M12-A2; M12-B2) | `events_payload_owner` and `events_payload_from`: expression indexes on the id of a payload's actor member (`payload -> 'owner' ->> 'id'`, `payload -> 'from' ->> 'id'`), so deleting a user finds the events whose payload names them ([09](09-security.md#audit)). They are partial to references of kind `user` (`(payload -> '{member}' ->> 'kind') = 'user'`), which the deletion's statement repeats: a variant event's `from` locale, a string, stays out. |
+| As built (M14-A2) | `drafts.sort_key text COLLATE "C"`: a tree page's **draft sort key**, on its shared invariant draft (`locale` ''), written with `parent_id` (`IContentStore.SetDraftPlaceAsync`) by `entries.create`, `entries.move` of a page that isn't placed, and publishing when a page leaves its placement (unpublished, it keeps the key it had); a placed page's draft key is unused. `drafts_tree (parent_id, sort_key) WHERE locale = '' AND changeset_id IS NULL` reads an unplaced page's siblings. `entry_find_keys.tree_key` repeats it beside `tree_parent` (`refresh_entry_find_keys`), and `entry_find_keys_tree` is now `(site_id, tree_parent, tree_key, entry_id)`, so `sites.tree` merges unplaced pages into the placed ones by key. Unplaced pages count as siblings for `after`/`before` and every new key (`Between` over placements and draft keys); publishing takes the draft key as a recorded key through `SiblingPlacer`, and a preview stack reads a layer's own invariant draft key, else the shared one (`StackPlacements`). *M14-A3*: choosing a key takes the parent's placement lock, an advisory lock per site, layer and parent (`IContentStore.LockPlacementAsync`, ADR 0022). *M14-A4*: the key and the parent moved out of the drafts into `draft_places` (below). |
+| As built (M14-A4) | <a id="drafted-places"></a>**Drafted places.** M14-A2 and M14-A3 kept an unplaced page's parent and key on its shared invariant draft, and every path that drops a draft changing nothing (an edit undone or autosave, `drafts.discard`, the rebase after a changeset publishes an invariant change) deleted it with the place: the page fell to the site's top level and, published again, went last. `draft_places` holds the place in a row of its own: written by `entries.create` and `entries.move` in the shared draft, re-keys beside them, `entries.restore` (a key a sibling took), and publishing, which writes the parent and key a page had when it takes the page down (unpublished in its last locale, deleted) or moves or publishes it unplaced (a recorded move's key, a changeset's create's) and removes the row when it places the page (taking the key as a recorded one through `SiblingPlacer`). The row cascades with the entry (purge, a changeset's entry removed); deleting, restoring and abandoning a changeset keep it. It is written through `IContentStore.SetDraftPlaceAsync` and `DeleteDraftPlaceAsync` only; whoever chooses its key takes the parent's placement lock first (publishing writes the key a page already had, under the publish lock). `drafts.sort_key` and `drafts_tree` are gone, and so are the empty invariant drafts that carried a place (`InsertDraftIfAbsentAsync` with them). Readers: the entry loader (`LoadedEntry.SharedPlace`, its `CurrentParent` and `Created`, also through `GetEntryInputsAsync`, read with the placements in one statement), unplaced siblings (`GetDraftChildrenAsync`, `GetLastChildKeyAsync`, `draft_places_children`), `entry_find_keys.tree_parent`/`tree_key` (`refresh_entry_find_keys`, so `sites.tree`), and a preview stack's draft keys (`StackPlacements`). The route programs check every unplaced page has a keyed place under a parent outside changesets, that `sites.tree` shows it there, and that edits undone, discards and changeset publishes keep it (`Invariants.DraftPlacesSql`). |
+| As built (M14-B) | `reference_index_to_page`: a partial index on `(to_entry_id, from_entry_id, from_locale COLLATE "C", draft, coalesce(from_changeset_id, nil), field_path COLLATE "C") WHERE published OR draft`, the keyset `entries.whereUsed` pages incoming references by ([06](06-api.md#where-used)). Draft checkpoints record the part's current tree parent (`versions.parent_id`): for the invariant part the drafted place's parent when the page has no placement, else its placement's (the draft no longer carries one since M14-A4), so a restored checkpoint and the history name where the page was. `entries.find` counts a deleted page's unplaced children from `draft_places` (`CountDraftChildrenAsync`, entries outside changesets that are still active). |
+| As built (M14-B2) | `reference_index.id` (`bigint` identity) ends `reference_index_to_page`'s key, so where-used pages have a total order (two references can agree on everything else). Assets written without a title get their file's name as `sys.title` (the core's title since M14-B2). |
+| As built (M8-A2) | `recovery_requests` (`id`, `email`, `base_url`: the issuer the request came in at, which the link points at, `requested_at`): recovery requests queued for the `users.recovery` job, taken oldest first with `SKIP LOCKED` and removed as they are handled (and by `retention.expired` after a day); `job_runs.trigger` may be `request` (a run queued by a request for work it left). Deleting a user also rewrites `users.invited_by`, `user_links.created_by` and `api_tokens.created_by` that name them, and removes their `throttle_hits` and `recovery_requests` ([09](09-security.md#audit)). |
+| As built (M8-B1) | `clients` (`id`: `dcr_…` or `svc_…`; `kind` `dynamic` or `service`; `name`; `metadata`: what a dynamic client registered, its `redirect_uris`, `grant_types`, `client_uri`, `logo_uri`, `scope`; `secret_hash` and `secret_display` for a service client's `arcs_` secret; `roles` and `scopes` its tokens act with; `created_by`, `secret_rotated_at`, `last_used_at`; `expires_at`: a dynamic client's end, a day after registering until a connection is made, then its longest connection's end, after which the `oauth.registrations` job removes it). `oauth_grants` gains the `device` kind (a device code by its hash, `user_code_hash` unique, no `authorization_id` until approved; `details`: client, scopes, audience, issuer, `interval`, `polledAt`, `state` pending, approved or denied) and `authorization_id` becomes nullable. `authorizations` are indexed by client and user (remembered consent, a client's connections). A service client's access tokens are `api_tokens` of kind `oauth` with no user (`details.clientId`, indexed; `roles` the client's). Personal and OAuth tokens made while their user's row exists name its creation time as `details.userSince`, and stop working when the row is gone or made again. |
+| As built (M9-B1) | `changeset_reviews.voided_at`: an approval voided because the token it was given with was revoked (set in the revoke's transaction, and by `retention.expired` before it removes token rows; [09](09-security.md#approvals)), indexed by the approval's `actor ->> 'tokenId'` while not voided. `retention.expired` keeps a revoked OAuth token's row while a queued or running run, a scheduled changeset, a schema approval or an approval not voided names it. |
+| As built (M8-C) | `api_tokens_session`, an index on a session-bound token's `details.session`, so sign-out (`POST /auth/signout`) ends a session's tokens with it (since M9-A they expire rather than being revoked). Passkeys added and removed from the account page use the `passkeys` table as it is. |
+| As built (M9-B2) | `graphql_documents` (`id`: the lowercase hex SHA-256 of `document`, checked; `document`, `operations`, `registered_at`, `registered_by`, `schema_hash`: the read schema it was registered against; no stored `problem` (validity is checked against the schema served now when a document runs or is listed), registered by `graphql.registerDocuments` and read by id for `GET /graphql?id=` ([06](06-api.md#graphql)); rows never change. `retention.expired` removes a schema approval once another schema is applied (its plan can't run any more), which releases a revoked approver's token row. `changesets.list` for `approved` and `in_review` pages through the stored states (keyset on `updated_at, id`) until it has `limit` that show the asked-for state, reading each page's reviews, authors, drafts and changes in one query each. |
+| As built (M8-B2) | `user_sessions` gains `stepped_up_at` and `step_up_method` (the session's last step-up: a passkey, the provider's multi-factor sign-in, the local developer) and `ceremony` (the step-up page's passkey state, used once); `clients` gains `registered_from` (an IPv4 address or an IPv6 /64, for the per-network cap on unused registrations); `changeset_reviews`, `changeset_authors` and `schema_approvals` (above). A token issued to a first-party session is an `api_tokens` row of kind `oauth` for the Authoring API with `details.session` (ADR 0025). |
+| `api_tokens` | Personal access, service, read and preview tokens: `id`, `kind`, `token_hash` (SHA-256 of the secret, unique), `display` (prefix and first characters), `name`, `user_id`, `client`, `agent`, `scopes`, `roles` (a service token's grants), `site_id`, `details` (a preview token's stack), `created_at`, `created_by`, `expires_at`, `last_used_at`, `revoked_at` |
+
+### Platform
+
+| Table | Notes |
+|---|---|
+| `events` | The append-only event log. `position bigint` (identity), `id`, `type`, `retention` (`draft`, `audit`), `entry_id`, `changeset_id`, `actor jsonb`, `payload jsonb`, `cache_tags text[]`, `at`, `tx_id xid8` (the writing transaction, `pg_current_xact_id()`). Positions are assigned before commit, so consumers read up to the oldest in-flight transaction (`pg_snapshot_xmin`) using `tx_id`. See [10 Platform](10-platform.md#event-log). |
+| `consumers` | Each consumer's cursor in the event log (webhooks, indexers, cache purge, modules): `name`, `tx_id xid8`, `position`. The cursor is a (transaction, position) pair, the order consumers read in ([10 Platform](10-platform.md#event-log)). |
+| `webhooks`, `webhook_deliveries` | Delivery attempts, backoff, responses. As built: `webhooks` (`name` unique, `kind` events or revalidate, `source` api or config, `url`, `events`, `sites`, `types`, `locales`, `headers`, `secret`, `enabled`, `failures`, `disabled_reason`); `webhook_deliveries` (`webhook_id`, `message_id` unique per webhook, `event_id`, `type`, `payload`, `state` pending, sending, succeeded or dead, `attempts`, `next_attempt_at`, `lease_until`, `last_status`, `last_response`, `last_error`, `delivered_at`) |
+| `environment` (M10-B) | One row: `environment_id`, `name`, `kind`, `created_at`, `adopted_at`, `adopted_by`, `adopted_from` | The environment the database belongs to, stamped by the first host and re-stamped by `environment.adopt`; another environment's identity puts a host in restored mode ([11](11-dx-testing.md#environment-sync)). |
+| `sync_sources`, `sync_entries` (M10-B) | `sync_sources`: `name` (a pull's source, or `push:{id}`), `direction`, `source_id`, `source_name`, `source_kind`, `cursor`, `pending_changeset`, `caught_up`, `last_synced_at`, `last_published_at`; `sync_entries`: `(source, entry_id)`, `hash`, `conflict`, `synced_at` | What a target keeps of its sync sources: the cursor in each one's change feed, the sync changeset being written or waiting, and per entry the published state's hash the last sync left (the three-way check's base) and whether it was left as a conflict ([11](11-dx-testing.md#environment-sync)). A blob a pull recorded without its bytes has `metadata.fallthrough` (source, asset, name). |
+| `sync_pending_bases` (M10-C1) | `(source, changeset_id, entry_id)`, `hash` | The hash each entry of a sync changeset in review will have once it publishes, recorded when it goes to review: the bases the next sync takes after a person publishes it ([11](11-dx-testing.md#environment-sync)). |
+| `jobs`, `job_runs` | Postgres-backed jobs (see [10 Platform](10-platform.md#jobs)). As built: `jobs` (`name`, `next_run_at`, `state`: a job's own state between runs since M10-B, such as the AVIF preset sweep's cursor; the declaration lives in code); `job_runs` (`job`, `concurrency_key`, `trigger` schedule, manual or request, `state` queued, running, succeeded or failed, `actor`, `attempts`, `not_before`, `lease_until`, `started_at`, `heartbeat_at`, `finished_at`, `result`, `error`) |
+| `idempotency_keys` | `(actor, key)` → the stored response, kept for 24 h: `operation`, `request_hash`, `result`, `created_at`, `expires_at`; written in the operation's own transaction, so a key runs once |
+| `runs` | Long-running operations: `id`, `operation`, `actor`, `state`, `input`, `checkpoint` (written with each chunk), `progress`, `result`, `problem`, `cancel_requested`, `attempts`, `lease_until`, timestamps |
+| `tree_versions` | `(site_id, locale)`, `version bigint` | Counts the `r:{site}:{locale}` tags the event log has seen (written with the event, in its transaction), so a tree page's `meta.treeVersion` changes whenever its tree may have |
+| `system_keys` | `name`, `value bytea`, `created_at`: secrets the system makes for itself, the same on every replica (the Query API's cursor key when `Aronia:Query:CursorKey` isn't set; M4-B). The first caller to need one makes it; callers racing it all get the key that was made |
+| `data_protection_keys` | `name` (the key element's friendly name), `xml`, `created_at`: the ASP.NET Core Data Protection key ring, read and written by every replica (the v0 gap phase; [09](09-security.md#identity)). Rows are only inserted; Data Protection ignores expired keys. |
+| `confirm_tokens` | `token_hash`, `actor`, `operation`, `input_hash`, `state_hash`, `created_at`, `expires_at`, `used_at`, `result` (the first call's, returned to repeats) | Single use. A real call claims its token with one `UPDATE … WHERE used_at IS NULL RETURNING`, so it runs exactly once across replicas. |
+
+## Transactions and concurrency
+
+- Read operations run in a read-only `REPEATABLE READ` transaction, so a read made of several statements sees one
+  snapshot.
+- A unique violation is mapped to the typed conflict it means (`entryExists`, `routeTaken`, otherwise
+  `concurrentChange`), never a 500.
+- Writes run in `READ COMMITTED` transactions with explicit locks on the entries and changesets they change
+  (advisory locks, see the lock order below). Deadlocks retry automatically with backoff in the operation executor.
+- **The publish lock.** Every operation that changes published state takes one global transaction-scoped advisory
+  lock (`pg_advisory_xact_lock`) before it validates ([ADR 0019](../adr/0019-global-publish-lock.md)). Row locks
+  protect single parts, but not rules that span entries: required references, `[Unique]` and validation against
+  scheduled changesets. Draft writes and plan application don't take the lock.
+- **Optimistic concurrency at the API.**
+  - Writes to a draft take the draft revision the caller last saw (`If-Match` / `baseRevision`). Patches merge
+    when the top-level fields they touch are unchanged since that revision; otherwise they are a `conflict`.
+  - Changesets carry a row version, and approvals bind to `content_hash` (`changeset_reviews`).
+- **Dry runs** execute the real operation in a transaction and roll it back
+  ([06 API](06-api.md#dry-runs)). There is no simulation code path. A simulator that re-implements the rules would be
+  large and would drift from them.
+- **Publishing** holds the publish lock, then locks the affected entries in a stable order (entry id), so it doesn't
+  deadlock with concurrent draft writes. A publish that changes a tree page's path (a slug change or a move) also
+  locks the page's published descendants (their routes and documents are rewritten) before its first write.
+- **Lock order, as built.** Entry and changeset locks are transaction-scoped advisory locks keyed by the id, not
+  row locks: a row lock assigns a transaction id, and event order per entry depends on a transaction getting its id
+  only after the writers it waited for ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)). Every
+  entry lock is taken before the transaction's first write (the store throws otherwise). Changes to published state:
+  the publish lock, then the changeset (exclusive), then the entries in id order, then the writes. Draft writes into a
+  changeset: the changeset (shared, so a schedule or publish of the changeset waits for them, and they wait for it),
+  then the entry. Draft writes to the shared draft lock only the entry. An agent's first write, when it has no open per-client changeset yet, takes an advisory lock on its owner key
+  first (serialising the agent's first writes), looks again, and only then locks the entry and creates the changeset,
+  so a concurrent first write finds the new changeset and locks it in the usual order. The
+  scheduled-publishing worker takes the publish lock, then locks the first due changeset and reads it again.
+- **A user's access (M8-B1).** Every write a user makes through the operation executor first takes a shared advisory
+  lock on the user (before any other lock or write, so it assigns no transaction id), then checks that the token it came
+  with still exists and isn't revoked. `users.delete` takes that lock exclusively before anything else, so it waits for
+  the user's writes in flight and then deletes what they made; the authorization server locks the user's row
+  `FOR KEY SHARE` before issuing a token (a deletion locks it `FOR UPDATE`).
+
+## Indexes worth calling out
+
+- `versions (entry_id, locale, number desc)`, and `versions (changeset_id)`.
+- `reference_index (to_entry_id)` for where-used; a partial index for published versions.
+- `routes (site_id, locale, path)` unique where `kind = 'canonical'` (and full-path); partial indexes on
+  `(site_id, locale, path)` for anchors, prefix redirects, redirects and full-path routes: resolve enumerates the
+  request path's prefixes in code and matches `path = ANY(…)`, so no lookup scans the table. Two reference prefixes of
+  one key can't share a path (`routes_anchor_path`, an exclusion constraint checked at commit).
+- `placements (tree_path text_pattern_ops)` for subtree queries; `(site_id, parent_id, sort_key)` for ordered children,
+  unique (`placements_sibling_key`, deferred to commit: a publish may give a page a key another page of it gives up
+  later in its writes).
+- `published_documents (site_id, locale, parent_id, sort_key, entry_id)` where `sort_key` is set
+  (`published_documents_tree`): the tree's walk, a range of a parent's live children in a locale in
+  order. `routes (site_id, locale, entry_id)` where canonical (`routes_canonical_entry`) serves the routes listing's
+  pages.
+- `routes (anchor_route_id, path)` for routes below an anchor; `(anchor_entry_id)` for a referenced entry's anchors.
+- `published_documents (site_id, type, locale, published_at desc, entry_id)` for default listings; generated
+  expression indexes for `[Filterable]`/`[Sortable]` fields, named after the manifest field so plans can manage
+  them (`aronia_f_{type}_{field}`: btree on `(site_id, locale, doc->'fields'->field)` for scalars, GIN for references
+  and lists, partial on the type).
+- `draft_documents (layer_id, entry_id)`, and `draft_routes (layer_id, site_id, locale, path)`. Layers are small, so
+  preview filters and sorts them without expression indexes.
+- `search_documents USING gin (tsv)`; HNSW on `embedding` when vector search is enabled.
+- Field indexes on scalars are built on `NULLIF(doc->'fields'->'key', 'null'::jsonb)` (M4-B), so a `null` field sorts like a missing one and the listing expressions match the indexes.
+- `events (position)`, `(tx_id, position)` for consumers, plus `(entry_id, position)` for an entry's history.
+
+## Migrations of the system schema
+
+- Plain SQL files embedded in `Aronia.Postgres` (`Migrations/0001_initial.sql`, …), numbered, and applied at startup under an advisory lock. The migrations made while the system was built were squashed into one baseline, `0001_initial.sql`, before the first public release: a fresh database records version 1. From here on migrations are append-only: a change is a new numbered file, never an edit of an applied one. Applied versions are recorded in `system_migrations`. The migrations run with `search_path` set to the Aronia schema, so table names in SQL are unqualified. They are
+  forward-only and each one runs in a transaction. There are no down migrations. Backups are the rollback. An index a
+  migration builds is therefore never `CONCURRENTLY`: it holds writes to its table while it reads it, at startup, before
+  the host serves (one replica in v1). A migration that builds one on a large table (`events`, `versions`) says so in its
+  row above, with what the build reads.
+- Indexes for `[Filterable]` fields are managed by schema plans, not by system migrations. They are created while
+  the plan is applied. Running `CREATE INDEX CONCURRENTLY` outside the plan's transaction, as a tracked job, comes
+  after v1.
+
+## Retention and maintenance
+
+| Data | Default retention |
+|---|---|
+| Published versions | Forever |
+| Draft checkpoints | 90 days (the last checkpoint before each publish is kept as the published version's parent) |
+| Redirects from route history | 3 years (an anchor's prefix redirects too: when nothing is below the anchor any more they become fixed ones to its last path) |
+| Events in the `audit` retention class | Forever (they are the audit trail); payloads of personal data are redacted on user deletion |
+| Events in the `draft` retention class (`entry.draftSaved` and the like) | 90 days, matching draft checkpoints |
+| Webhook deliveries | 30 days |
+| Job runs | 30 days |
+| Idempotency keys | 24 hours |
+
+As built (M6-A), the table is applied by declared, non-destructive jobs ([10 Platform](10-platform.md#jobs)):
+`retention.expired` removes expired idempotency keys and confirm tokens every five minutes (both are useless once
+expired; since M9-B1 it first voids approvals given with revoked tokens, and keeps a revoked OAuth token's row while
+stored work names it); `retention.prune` (daily) removes `draft`-class events after `Aronia:Retention:DraftEvents` (90 days),
+finished webhook deliveries after `Aronia:Retention:WebhookDeliveries` (30 days), finished job runs after
+`Aronia:Retention:JobRuns` (30 days), and redirects from route history once they expire. Draft checkpoints are removed
+by the destructive `versions.prune` (daily) after `Aronia:Retention:DraftCheckpoints` (90 days), except the ones a
+published version names as its parent, a part's newest version, and a layer's newest checkpoint while the layer has a
+draft of the part (two statements: lock the candidates `FOR UPDATE SKIP LOCKED`, then delete those still prunable on a
+fresh snapshot). `blobs.collect` (destructive)
+removes unreferenced blobs and `transforms.cleanup` unused cached transforms. `system.reset` clears content and what is
+derived from it (search documents, consumers' cursors, idempotency keys), not webhooks, jobs or blobs (blobs.collect
+removes those nothing references any more).
+
+Maintenance work runs as **declared** jobs (see [10 Platform](10-platform.md#jobs)), each marked destructive or not.
+None of them runs on a restored database until an operator enables the scheduler for that environment.

@@ -1,0 +1,293 @@
+using System.Text.RegularExpressions;
+using Npgsql;
+using Aronia.Events;
+using Aronia.Storage;
+
+namespace Aronia.Postgres;
+
+/// <summary>Options for the PostgreSQL storage provider.</summary>
+public sealed partial class PostgresStorageOptions
+{
+    /// <summary>The Npgsql connection string.</summary>
+    public string ConnectionString { get; set; } = "";
+
+    /// <summary>The schema Aronia's tables live in, so a host app can keep its own tables beside them.</summary>
+    public string Schema { get; set; } = "aronia";
+
+    /// <summary>
+    /// The most pooled connections this process opens, split between the Query API's reads (most) and operations
+    /// (<see cref="ConnectionSplit"/>). Null: the connection string's <c>Maximum Pool Size</c> when it sets one, else
+    /// <see cref="DefaultMaxConnections"/>, which leaves room under Postgres's default <c>max_connections</c> (100).
+    /// </summary>
+    public int? MaxConnections { get; set; }
+
+    /// <summary>The default budget: 50 connections for reads and 15 for operations (02).</summary>
+    public const int DefaultMaxConnections = 65;
+
+    /// <summary>A budget split for a read-heavy CMS: operations get about a quarter (at least 2), reads the rest (at least 1).</summary>
+    public static (int Operations, int Reads) ConnectionSplit(int total)
+    {
+        var operations = Math.Max(2, (int)Math.Round(total * 3 / 13.0, MidpointRounding.AwayFromZero));
+        return (operations, Math.Max(1, total - operations));
+    }
+
+    /// <summary>The total budget: <see cref="MaxConnections"/>, the connection string's explicit <c>Maximum Pool Size</c>, or the default.</summary>
+    internal int Budget()
+    {
+        if (MaxConnections is { } max)
+        {
+            return max;
+        }
+        var raw = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = ConnectionString };
+        foreach (var keyword in new[] { "Maximum Pool Size", "Max Pool Size", "MaxPoolSize" })
+        {
+            if (raw.TryGetValue(keyword, out var value) && int.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture),
+                    System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var size))
+            {
+                return size;
+            }
+        }
+        return DefaultMaxConnections;
+    }
+
+    internal void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(ConnectionString))
+        {
+            throw new InvalidOperationException("Aronia: the PostgreSQL connection string is empty. Set ConnectionStrings:aronia (or pass it to UsePostgres).");
+        }
+        if (Budget() is var budget and < 3)
+        {
+            var source = MaxConnections is null ? "the connection string's Maximum Pool Size" : "MaxConnections";
+            throw new InvalidOperationException($"Aronia: {source} is {budget}; the connection budget needs at least 3 (2 for operations, 1 for reads).");
+        }
+        if (!SchemaPattern().IsMatch(Schema))
+        {
+            throw new InvalidOperationException($"Aronia: '{Schema}' isn't a valid schema name (lowercase letters, digits and underscores, starting with a letter or underscore).");
+        }
+    }
+
+    [GeneratedRegex("^[a-z_][a-z0-9_]{0,62}$")]
+    private static partial Regex SchemaPattern();
+}
+
+/// <summary>The PostgreSQL storage provider: Npgsql with explicit SQL, no ORM (ADR 0009).</summary>
+public sealed class PostgresStorage : IStorage, IAsyncDisposable
+{
+    private readonly NpgsqlDataSource _dataSource;
+    private readonly NpgsqlDataSource _queryDataSource;
+    private readonly int _operationConnections;
+    private readonly int _readConnections;
+
+    /// <summary>
+    /// Opens the data sources: one for operations, and one for Query API reads whose sessions carry the Query API's
+    /// <c>statement_timeout</c> (<see cref="Aronia.Query.QueryOptions.StatementTimeout"/>), so one slow read can't hold a
+    /// pooled connection for long.
+    /// </summary>
+    public PostgresStorage(PostgresStorageOptions options, Aronia.Query.QueryOptions? query = null)
+    {
+        options.Validate();
+        Options = options;
+        // One budget for both pools, most of it for reads: a burst of reads waits for a pooled connection rather than
+        // making the server refuse connections to everyone, operations and the worker included (02).
+        (_operationConnections, _readConnections) = PostgresStorageOptions.ConnectionSplit(options.Budget());
+        var builder = new NpgsqlDataSourceBuilder(options.ConnectionString);
+        // Unqualified table names in every statement resolve to the Aronia schema.
+        builder.ConnectionStringBuilder.SearchPath = options.Schema;
+        builder.ConnectionStringBuilder.MaxPoolSize = _operationConnections;
+        builder.ConnectionStringBuilder.MinPoolSize = Math.Min(builder.ConnectionStringBuilder.MinPoolSize, _operationConnections);
+        _dataSource = builder.Build();
+        var reads = new NpgsqlDataSourceBuilder(options.ConnectionString);
+        reads.ConnectionStringBuilder.SearchPath = options.Schema;
+        reads.ConnectionStringBuilder.MaxPoolSize = _readConnections;
+        reads.ConnectionStringBuilder.MinPoolSize = Math.Min(reads.ConnectionStringBuilder.MinPoolSize, _readConnections);
+        var timeout = (int)(query?.StatementTimeout ?? Aronia.Query.QueryOptions.DefaultStatementTimeout).TotalMilliseconds;
+        if (timeout > 0)
+        {
+            var existing = reads.ConnectionStringBuilder.Options;
+            reads.ConnectionStringBuilder.Options = (string.IsNullOrWhiteSpace(existing) ? "" : existing + " ") +
+                "-c statement_timeout=" + timeout.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        _queryDataSource = reads.Build();
+        Query = new PostgresQueryStore(_queryDataSource, _dataSource);
+        EventLog = new PostgresEventLog(_dataSource, options.Schema);
+    }
+
+    public PostgresStorageOptions Options { get; }
+
+    public IQueryStore Query { get; }
+
+    public IEventLog EventLog { get; }
+
+    public async ValueTask<ConnectionBudget?> GetConnectionBudgetAsync(CancellationToken cancellationToken)
+    {
+        await using var command = _dataSource.CreateCommand(
+            "SELECT current_setting('max_connections')::int, current_setting('superuser_reserved_connections')::int + coalesce(nullif(current_setting('reserved_connections', true), '')::int, 0)");
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        // The wake-up listener is one connection outside the pools.
+        return new ConnectionBudget(_operationConnections, _readConnections, 1, reader.GetInt32(0), reader.GetInt32(1));
+    }
+
+    public bool IsStatementTimeout(Exception exception) =>
+        exception is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } || exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled };
+
+    public bool IsDataError(Exception exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            // Class 22 (data exception) and 23 (integrity constraint violation).
+            if (ex is PostgresException { SqlState: [ '2', '2' or '3', ..] })
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public bool IsTransient(Exception exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is PostgresException { SqlState: PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure })
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public bool IsUnavailable(Exception exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            switch (ex)
+            {
+                // Class 08 (connection exception), 57P01-57P03 (admin or crash shutdown, can't connect now) and 53300 (too many connections).
+                case PostgresException postgres when postgres.SqlState.StartsWith("08", StringComparison.Ordinal)
+                    || postgres.SqlState is PostgresErrorCodes.AdminShutdown or PostgresErrorCodes.CrashShutdown or PostgresErrorCodes.CannotConnectNow
+                        or PostgresErrorCodes.TooManyConnections:
+                    return true;
+                case PostgresException:
+                    // Any other error the server sent means it answered.
+                    return false;
+                // Npgsql's own failures to connect, read or write (a socket refused or closed, a timeout opening a connection).
+                case NpgsqlException { IsTransient: true }:
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    public ValueTask MigrateAsync(CancellationToken cancellationToken) =>
+        new(Migrator.MigrateAsync(_dataSource, Options.Schema, cancellationToken));
+
+    public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) =>
+        BeginAsync(System.Data.IsolationLevel.ReadCommitted, readOnly: false, cancellationToken);
+
+    public ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) =>
+        BeginAsync(System.Data.IsolationLevel.RepeatableRead, readOnly: true, cancellationToken);
+
+    public ValueTask<IStorageSession> BeginQueryReadAsync(CancellationToken cancellationToken) =>
+        BeginAsync(System.Data.IsolationLevel.RepeatableRead, readOnly: true, cancellationToken, _queryDataSource);
+
+    private async ValueTask<IStorageSession> BeginAsync(System.Data.IsolationLevel isolation, bool readOnly, CancellationToken cancellationToken, NpgsqlDataSource? source = null)
+    {
+        var connection = await (source ?? _dataSource).OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var transaction = await connection.BeginTransactionAsync(isolation, cancellationToken).ConfigureAwait(false);
+            if (readOnly)
+            {
+                await using var command = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            return new PostgresSession(connection, transaction, Options.Schema);
+        }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _queryDataSource.DisposeAsync().ConfigureAwait(false);
+        await _dataSource.DisposeAsync().ConfigureAwait(false);
+    }
+}
+
+internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema) : IStorageSession
+{
+    private bool _completed;
+
+    private readonly PendingWrites _writes = new(connection, transaction);
+
+    public IContentStore Content => _content ??= new PostgresContentStore(connection, transaction, schema, _writes);
+
+    private PostgresContentStore? _content;
+
+    public ISchemaStore Schema => _schema ??= new PostgresSchemaStore(connection, transaction, schema, _writes, () => (PostgresContentStore)Content);
+
+    private PostgresSchemaStore? _schema;
+
+    public IEventStore Events => _events ??= new PostgresEventStore(connection, transaction, _writes);
+
+    private PostgresEventStore? _events;
+
+    public IOperationStore Operations => _operations ??= new PostgresOperationStore(connection, transaction, _writes);
+
+    private PostgresOperationStore? _operations;
+
+    public IPlatformStore Platform => _platform ??= new PostgresPlatformStore(connection, transaction, _writes);
+
+    private PostgresPlatformStore? _platform;
+
+    public IIdentityStore Identity => _identity ??= new PostgresIdentityStore(connection, transaction, schema, _writes);
+
+    private PostgresIdentityStore? _identity;
+
+    public async ValueTask CommitAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (_content is not null)
+            {
+                // The find keys of what the transaction wrote go with its last held-back writes (one batch, then commit).
+                var deferring = _writes.Deferring;
+                _writes.Deferring = true;
+                await _content.RefreshFindKeysAsync(cancellationToken).ConfigureAwait(false);
+                _writes.Deferring = deferring;
+            }
+            await _writes.FlushAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.ExclusionViolation or PostgresErrorCodes.UniqueViolation)
+        {
+            // Route uniqueness is checked at commit (a publish may swap whole subtrees row by row).
+            _completed = true;
+            throw UniqueViolations.ToProblem(ex);
+        }
+        _completed = true;
+    }
+
+    public async ValueTask RollbackAsync(CancellationToken cancellationToken)
+    {
+        if (_completed)
+        {
+            return;
+        }
+        _completed = true;
+        if (transaction.Connection is not null)
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await transaction.DisposeAsync().ConfigureAwait(false);
+        await connection.DisposeAsync().ConfigureAwait(false);
+    }
+}

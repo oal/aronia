@@ -1,0 +1,472 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Content;
+using Aronia.Events;
+using Aronia.Json;
+using Aronia.Operations.Changesets;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+/// <summary>How the history of drafts is kept (<c>Aronia:History</c>; docs/spec/03-content-model.md#history).</summary>
+public sealed class HistoryOptions
+{
+    /// <summary>
+    /// The autosave history's bucket (default 10 minutes): the first write to a draft in a new bucket first copies the
+    /// draft as it stood (the last state of its previous bucket) to a checkpoint, so each bucket a draft was written in
+    /// keeps its final state. <see cref="TimeSpan.Zero"/> turns autosave off.
+    /// </summary>
+    public TimeSpan AutosaveInterval { get; set; } = TimeSpan.FromMinutes(10);
+}
+
+/// <summary>Why a checkpoint was made (<c>versions.reason</c>).</summary>
+public static class CheckpointReasons
+{
+    /// <summary>An explicit save (<c>drafts.checkpoint</c>).</summary>
+    public const string Save = "save";
+
+    /// <summary>The time-bucketed autosave history.</summary>
+    public const string Autosave = "autosave";
+
+    /// <summary>A review request. M8's approvals write it through <see cref="Checkpoints.WriteAsync"/>; v0 has no review requests.</summary>
+    public const string Review = "review";
+
+    /// <summary>
+    /// A draft about to be thrown away (<c>drafts.discard</c>, or moved out of the shared drafts by <c>changesets.addEntry</c>
+    /// with <c>move</c>): the work stays in the history, so entries.restoreVersion can bring it back.
+    /// </summary>
+    public const string Discard = "discard";
+}
+
+/// <summary>
+/// Draft checkpoints: immutable copies of a draft (the shared draft or a changeset's) in <c>versions</c> with kind
+/// <c>checkpoint</c>. They come from explicit saves, from the autosave history (<see cref="AutosaveAsync"/>, called by
+/// every draft write), and later from review requests. A publish names the published draft's last checkpoint as a parent
+/// of the new version, and <c>versions.prune</c> keeps those (docs/spec/05-storage.md#retention-and-maintenance).
+/// </summary>
+internal static class Checkpoints
+{
+    /// <summary>
+    /// Copies a part's draft in its layer, as its view reads now (the draft's changed fields over the published version),
+    /// to a checkpoint. The caller holds the entry's lock (numbers are a per-part sequence). Its parent is the layer's
+    /// previous checkpoint since the layer last published (with the draft's base too when the draft was rebased onto a newer
+    /// publish since), else the draft's base.
+    /// </summary>
+    public static async ValueTask<VersionRow> WriteAsync(OperationContext ctx, PartState part, string reason, string? note, Guid? parentId, ActorRef actor,
+        DateTimeOffset at, CancellationToken ct)
+    {
+        var raw = part.RawCurrent;
+        var data = part.Schema.Carry(part.Schema.Upgrade(raw), raw);
+        var previous = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
+        var layerPublished = previous is null ? 0 : await ctx.Content.GetLastLayerPublishNumberAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
+        IReadOnlyList<Guid> parents = previous is not null && previous.Number > layerPublished
+            ? part.Base is { } rebased && rebased.Number > previous.Number ? [previous.Id, rebased.Id] : [previous.Id]
+            : part.Base is { } b ? [b.Id] : [];
+        var number = await ctx.Content.GetLastVersionNumberAsync(part.Part.EntryId, part.Locale, ct).ConfigureAwait(false) + 1;
+        var version = new VersionRow(ctx.NewId(), part.Part.EntryId, part.Locale, number, VersionRow.Checkpoint, data, part.IsInvariant ? parentId : null, ctx.Schema.Hash,
+            parents, part.Layer, actor, at)
+        {
+            Reason = reason,
+            Note = note,
+        };
+        await ctx.Content.InsertVersionAsync(version, ct).ConfigureAwait(false);
+        return version;
+    }
+
+    /// <summary>
+    /// The autosave history, called before a draft write replaces <paramref name="part"/>'s draft: when the draft was last
+    /// written in an earlier bucket of <see cref="HistoryOptions.AutosaveInterval"/>, its state (with its author and time)
+    /// becomes a checkpoint, unless a checkpoint since then already holds it or it changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// The checkpoint records <paramref name="parentId"/>, the page's parent as the write sees it (the invariant part's),
+    /// not the parent the old draft row names: an unplaced page's place is its drafted place (draft_places), which moves
+    /// without touching its draft.
+    /// </remarks>
+    public static async ValueTask AutosaveAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct)
+    {
+        var interval = ctx.History.AutosaveInterval;
+        if (part.Draft is not { } draft || interval <= TimeSpan.Zero || !part.HasPending)
+        {
+            return;
+        }
+        if (draft.UpdatedAt.UtcTicks / interval.Ticks == ctx.Now.UtcTicks / interval.Ticks)
+        {
+            return;
+        }
+        var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
+        if (latest is not null && latest.CreatedAt >= draft.UpdatedAt)
+        {
+            return;
+        }
+        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A version's values in the part's current shape, read through the key history: keys pruned or renamed away since
+    /// it was written are dropped or read under their current names. Only the fields the version holds are returned
+    /// (<paramref name="defaults"/> fills in the rest with their defaults, as reads do).
+    /// </summary>
+    public static JsonObject ReadFields(OperationContext ctx, global::Aronia.Schema.ContentTypeSchema type, VersionRow version, bool defaults)
+    {
+        var part = type.Part(version.Locale == PartRow.Invariant);
+        var stored = ctx.Schema.History.DropStale(type, version.Data, version.SchemaHash);
+        var upgraded = part.Upgrade(stored);
+        if (defaults)
+        {
+            return upgraded;
+        }
+        var held = new JsonObject();
+        foreach (var field in part.Fields)
+        {
+            if (field.TryRead(stored, out _))
+            {
+                held[field.Key] = upgraded[field.Key]?.DeepClone();
+            }
+        }
+        return held;
+    }
+
+    /// <summary>A version as results show it, its actor named from <paramref name="names"/> (read once for the result).</summary>
+    public static VersionSummary Summary(VersionRow version, IReadOnlyCollection<Guid> current, ActorNames names) =>
+        new(version.Id, version.Number, version.Locale == PartRow.Invariant ? null : version.Locale, version.Kind, version.Reason, version.Note, version.ChangesetId,
+            names.View(version.Actor), version.CreatedAt, version.ParentVersionIds, current.Contains(version.Id));
+
+    /// <summary>Loads a version of an entry: refused as not found when it isn't one of the entry's (or was pruned).</summary>
+    public static async ValueTask<VersionRow> GetAsync(OperationContext ctx, Guid entryId, Guid versionId, CancellationToken ct)
+    {
+        var version = (await ctx.Content.GetVersionsAsync([versionId], ct).ConfigureAwait(false)).FirstOrDefault();
+        if (version is null || version.EntryId != entryId)
+        {
+            throw Fail.NotFound(NotFoundReason.Version, $"The entry '{entryId}' has no version '{versionId}'.",
+                "List its versions (entries.versions); checkpoints are removed after the retention period.");
+        }
+        return version;
+    }
+}
+
+[Operation("drafts.checkpoint", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Save a checkpoint of an entry's draft (the shared draft, or a changeset's): an immutable copy in its history, with an optional note, that entries.restoreVersion can bring back. Checkpoints are kept for the retention period (90 days by default).")]
+[HttpEndpoint("POST", "entries/{entry}/checkpoints", SuccessStatus = 201)]
+[OperationExample("Save the shared draft before a rewrite", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "target": "shared", "note": "Before the rewrite" }""")]
+[OperationExample("Save a changeset's draft", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Draft, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, UsageReason.BadInput)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CheckpointDraft : IOperation<CheckpointResult>, IValidatableOperation
+{
+    public const int MaxNote = 500;
+
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The locale whose variant to save with the invariant part (the entry's default locale when left out).</summary>
+    public string? Locale { get; init; }
+
+    /// <summary>The changeset whose draft to save; without it, the shared draft (or an agent's per-client changeset).</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>"shared"</c> saves the shared draft even for an agent client, whose writes otherwise go to its per-client changeset.</summary>
+    public string? Target { get; init; }
+
+    /// <summary>A note for the history ("Before the rewrite"), up to 500 characters.</summary>
+    public string? Note { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        foreach (var error in WriteTargets.Validate(Target))
+        {
+            yield return error;
+        }
+        if (Note is { Length: > MaxNote })
+        {
+            yield return new ProblemError("/note", "badInput", $"at most {MaxNote} characters");
+        }
+        if (Entry.Version is not null)
+        {
+            yield return new ProblemError("/entry", "badRef", "a draft is saved by the entry's plain id");
+        }
+    }
+}
+
+/// <summary>The checkpoints a save made: one per part of the locale that has a draft in the layer.</summary>
+public sealed record CheckpointResult(Guid Entry, WriteTarget Target, IReadOnlyList<VersionSummary> Versions) : ICreatedResult
+{
+    string ICreatedResult.ResourcePath => $"entries/{Entry}/versions/{Versions[0].Id}";
+}
+
+/// <summary>
+/// One version in an entry's history: a published version or a draft checkpoint (<see cref="Reason"/>: save, autosave or
+/// review), the part it is of (<see cref="Locale"/>, null for the invariant part), the layer (<see cref="Changeset"/>: a
+/// checkpoint's draft's changeset, null for the shared draft; the publishing changeset for a published version), who
+/// made it (with the display name Aronia knows for them now) and when, its parents, and whether it is what the part publishes now (<see cref="Current"/>).
+/// </summary>
+public sealed record VersionSummary(
+    Guid Id,
+    int Number,
+    string? Locale,
+    string Kind,
+    string? Reason,
+    string? Note,
+    Guid? Changeset,
+    ActorView Actor,
+    DateTimeOffset CreatedAt,
+    IReadOnlyList<Guid> Parents,
+    bool Current);
+
+/// <summary>A page of an entry's history, newest first; <see cref="Next"/> is the cursor of the next page, null on the last.</summary>
+public sealed record VersionList(IReadOnlyList<VersionSummary> Items, string? Next);
+
+/// <summary>
+/// A version with its values: the part's fields as the version holds them, read through the key history into the
+/// current schema's shape (fields added since have their defaults), and the drafted or published tree parent it recorded.
+/// </summary>
+public sealed record VersionView(Guid Entry, string Type, VersionSummary Version, Guid? Parent, JsonObject Fields);
+
+internal sealed class CheckpointDraftHandler : IOperationHandler<CheckpointDraft, CheckpointResult>
+{
+    public async ValueTask<CheckpointResult> Handle(CheckpointDraft op, OperationContext ctx, CancellationToken ct)
+    {
+        // A checkpoint copies a draft; it writes no content, so it neither makes its actor an author nor drops an approval.
+        var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id, writes: false).ConfigureAwait(false);
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
+        var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale ?? op.Entry.Locale);
+        var parts = loaded.PartsFor(locale).Where(p => p.Draft is not null).ToList();
+        if (parts.Count == 0)
+        {
+            throw Fail.NotFound(NotFoundReason.Draft,
+                $"The entry '{loaded.Entry.Id}' has no draft {(target.Changeset is { } c ? $"in the changeset '{c.Id}'" : "in the shared draft")}{(locale is null ? "" : $" for '{locale}'")}.",
+                "Change the entry first, or name the changeset (or target \"shared\") that holds its draft.");
+        }
+        var versions = new List<VersionSummary>();
+        var names = await ActorNames.LoadAsync(ctx, [ctx.Actor.Id], ct).ConfigureAwait(false);
+        foreach (var part in parts)
+        {
+            var version = await Checkpoints.WriteAsync(ctx, part, CheckpointReasons.Save, op.Note, loaded.CurrentParent, ctx.Actor.ToRef(), ctx.Now, ct).ConfigureAwait(false);
+            versions.Add(Checkpoints.Summary(version, [], names));
+            ctx.Emit(EventTypes.EntryCheckpointSaved, loaded.Entry.Id, target.Layer,
+                new CheckpointSavedPayload(part.IsInvariant ? null : part.Locale, version.Id, version.Number, version.Reason!, version.Note), AroniaJson.Context.CheckpointSavedPayload);
+        }
+        return new CheckpointResult(loaded.Entry.Id, target.ToResult(), versions);
+    }
+}
+
+[McpTool("get_history", Title = "Entry history", Description = "List an entry's history, newest first: published versions and draft checkpoints (explicit saves and the autosave history), with who made each and when. Read one with get_version; put one back into a draft with restore_version.")]
+[Operation("entries.versions", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "List an entry's history, newest first: its published versions (kept forever) and draft checkpoints (explicit saves, the autosave history; kept for the retention period), each with its part, layer, actor, time and parents. Read one with entries.getVersion.")]
+[HttpEndpoint("GET", "entries/{entry}/versions")]
+[OperationExample("Everything, newest first", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationExample("The en variant's published versions", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "kind": "published" }""")]
+[OperationExample("A changeset's checkpoints", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(NotFoundReason.Entry, UsageReason.BadInput)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ListVersions : IOperation<VersionList>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>Only one part's versions: <c>invariant</c>, or a locale for that variant. All parts when left out.</summary>
+    public string? Locale { get; init; }
+
+    /// <summary><c>published</c> or <c>checkpoint</c>; both when left out.</summary>
+    public string? Kind { get; init; }
+
+    /// <summary>Only the checkpoints of this changeset's drafts.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary>How many per page: 1 to 100, default 20.</summary>
+    [System.ComponentModel.DataAnnotations.Range(1, 100)]
+    public int? Limit { get; init; }
+
+    /// <summary>The <c>next</c> of the previous page.</summary>
+    public string? Cursor { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (Kind is not (null or VersionRow.Published or VersionRow.Checkpoint))
+        {
+            yield return new ProblemError("/kind", "badInput", "'kind' must be \"published\" or \"checkpoint\"");
+        }
+        if (Limit is < 1 or > 100)
+        {
+            yield return new ProblemError("/limit", "badInput", "between 1 and 100");
+        }
+    }
+}
+
+internal sealed class ListVersionsHandler : IOperationHandler<ListVersions, VersionList>
+{
+    public async ValueTask<VersionList> Handle(ListVersions op, OperationContext ctx, CancellationToken ct)
+    {
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
+        string? part = null;
+        if (op.Locale is { } locale)
+        {
+            part = locale == "invariant" ? PartRow.Invariant : EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, locale) ?? PartRow.Invariant;
+        }
+        var limit = op.Limit ?? 20;
+        var rows = await ctx.Content.ListVersionsAsync(loaded.Entry.Id, part, op.Kind, op.Changeset, DecodeCursor(op.Cursor), limit + 1, ct).ConfigureAwait(false);
+        var current = loaded.AllParts.Select(p => p.Part.PublishedVersionId).OfType<Guid>().ToHashSet();
+        var page = rows.Take(limit).ToList();
+        var names = await ActorNames.LoadAsync(ctx, page.Select(v => v.Actor.Id), ct).ConfigureAwait(false);
+        var items = page.Select(v => Checkpoints.Summary(v, current, names)).ToList();
+        return new VersionList(items, rows.Count > limit ? EncodeCursor(rows[limit - 1]) : null);
+    }
+
+    private static string EncodeCursor(VersionRow row) =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes($"{row.CreatedAt.UtcTicks.ToString(CultureInfo.InvariantCulture)}:{row.Number.ToString(CultureInfo.InvariantCulture)}:{row.Id}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static (DateTimeOffset, int, Guid)? DecodeCursor(string? cursor)
+    {
+        if (cursor is null)
+        {
+            return null;
+        }
+        try
+        {
+            var base64 = cursor.Replace('-', '+').Replace('_', '/');
+            var text = Encoding.UTF8.GetString(Convert.FromBase64String(base64.PadRight(base64.Length + (4 - base64.Length % 4) % 4, '=')));
+            var parts = text.Split(':');
+            return (new DateTimeOffset(long.Parse(parts[0], CultureInfo.InvariantCulture), TimeSpan.Zero), int.Parse(parts[1], CultureInfo.InvariantCulture), Guid.Parse(parts[2]));
+        }
+        catch (Exception ex) when (ex is FormatException or IndexOutOfRangeException or ArgumentOutOfRangeException or OverflowException)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "'cursor' isn't a cursor this operation gave out.", "Pass the 'next' of the previous page, unchanged.",
+                [new ProblemError("/cursor", "badInput", "not a cursor from entries.versions")]);
+        }
+    }
+}
+
+[McpTool("get_version", Title = "Read a version", Description = "Read one version from an entry's history (get_history): a published version or a draft checkpoint, with its fields in the current schema's shape.")]
+[Operation("entries.getVersion", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "Read one version of an entry (published or a checkpoint): the part's fields as it holds them, read through the key history into the current schema's shape.")]
+[HttpEndpoint("GET", "entries/{entry}/versions/{version}")]
+[OperationExample("Read a checkpoint", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "version": "0195f3c4-7d8e-7f90-8a1b-2c3d4e5f6a70" }""")]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Version)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetVersion : IOperation<VersionView>
+{
+    public required EntryRef Entry { get; init; }
+
+    public required Guid Version { get; init; }
+}
+
+internal sealed class GetVersionHandler : IOperationHandler<GetVersion, VersionView>
+{
+    public async ValueTask<VersionView> Handle(GetVersion op, OperationContext ctx, CancellationToken ct)
+    {
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true).ConfigureAwait(false);
+        var version = await Checkpoints.GetAsync(ctx, loaded.Entry.Id, op.Version, ct).ConfigureAwait(false);
+        var current = loaded.AllParts.Select(p => p.Part.PublishedVersionId).OfType<Guid>().ToHashSet();
+        var names = await ActorNames.LoadAsync(ctx, [version.Actor.Id], ct).ConfigureAwait(false);
+        return new VersionView(loaded.Entry.Id, loaded.Type.Key, Checkpoints.Summary(version, current, names), version.ParentId,
+            Checkpoints.ReadFields(ctx, loaded.Type, version, defaults: true));
+    }
+}
+
+[McpTool("restore_version", Title = "Restore a version", Description = "Write an earlier version's values (from get_history) into a draft: your per-client changeset unless you name a changeset or target shared. Nothing is published or changed in place; review the draft and publish it as usual. fields restores only those fields.")]
+[Operation("entries.restoreVersion", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Restore an earlier version (published or a checkpoint) into a draft (the shared draft or a changeset's): its values are written as a patch through the normal write path (forking, field permissions, validation, conflicts), never in place. Fields the version doesn't have, and placement, stay as they are.")]
+[HttpEndpoint("POST", "entries/{entry}/versions/{version}/restore")]
+[OperationExample("Restore a version into the shared draft", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "version": "0195f3c4-7d8e-7f90-8a1b-2c3d4e5f6a70", "target": "shared" }""")]
+[OperationExample("Restore two fields into a changeset", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "version": "0195f3c4-7d8e-7f90-8a1b-2c3d4e5f6a70", "fields": ["heading", "summary"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Version, NotFoundReason.Changeset, UsageReason.UnknownField, UsageReason.BadRef, ValidationReason.FieldInvalid, ConflictReason.RevisionMismatch,
+    ConflictReason.FieldConflict, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RestoreVersion : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The version to restore (from entries.versions).</summary>
+    public required Guid Version { get; init; }
+
+    /// <summary>Only these top-level fields of the version's part; every field it holds when left out.</summary>
+    public IReadOnlyList<string>? Fields { get; init; }
+
+    /// <summary>The draft revision the caller last saw, checked like a patch's.</summary>
+    public long? BaseRevision { get; init; }
+
+    /// <summary>Restore into this changeset's draft (forking the part when it has none).</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>"shared"</c> writes the shared draft even for an agent client, whose writes otherwise go to its per-client changeset.</summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        foreach (var error in WriteTargets.Validate(Target))
+        {
+            yield return error;
+        }
+        if (Entry.Version is not null)
+        {
+            yield return new ProblemError("/entry", "badRef", "name the version in 'version' and the entry by its plain id");
+        }
+        if (Fields is { Count: 0 })
+        {
+            yield return new ProblemError("/fields", "badInput", "name at least one field, or leave 'fields' out");
+        }
+    }
+}
+
+internal sealed class RestoreVersionHandler : IOperationHandler<RestoreVersion, EntryWriteResult>
+{
+    public async ValueTask<EntryWriteResult> Handle(RestoreVersion op, OperationContext ctx, CancellationToken ct)
+    {
+        // Versions are immutable and an entry's type never changes, so both are read before the write takes its locks.
+        var head = await ctx.Content.GetEntryAsync(op.Entry.Id, ct).ConfigureAwait(false);
+        var type = head is null ? null : ctx.Schema.FindType(head.Type);
+        if (head is null || type is null)
+        {
+            throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{op.Entry.Id}'.");
+        }
+        var version = await Checkpoints.GetAsync(ctx, head.Id, op.Version, ct).ConfigureAwait(false);
+        var invariant = version.Locale == PartRow.Invariant;
+        var part = type.Part(invariant);
+        var held = Checkpoints.ReadFields(ctx, type, version, defaults: false);
+
+        var set = new JsonObject();
+        if (op.Fields is { } fields)
+        {
+            foreach (var key in fields.Distinct(StringComparer.Ordinal))
+            {
+                if (part.FindField(key) is null)
+                {
+                    throw Fail.Usage(UsageReason.UnknownField,
+                        type.FindField(key) is not null
+                            ? $"'{key}' isn't in this version: it is of the {(invariant ? "invariant part" : $"'{version.Locale}' variant")}, and '{key}' belongs to the {(invariant ? "variants" : "invariant part")}."
+                            : $"'{type.Key}' has no field '{key}'.",
+                        $"The version's fields are: {string.Join(", ", part.Fields.Select(f => f.Key))}.",
+                        [new ProblemError("/fields", "unknownField", key)]);
+                }
+                if (held.TryGetPropertyValue(key, out var value))
+                {
+                    set[key] = value?.DeepClone();
+                }
+            }
+        }
+        else
+        {
+            foreach (var (key, value) in held)
+            {
+                set[key] = value?.DeepClone();
+            }
+        }
+        if (type.SingletonKey is { } singletonKey)
+        {
+            // The key names the singleton in its site and never changes.
+            set.Remove(singletonKey);
+        }
+
+        var update = new UpdateEntry
+        {
+            Entry = op.Entry,
+            Locale = invariant ? null : version.Locale,
+            Set = set,
+            BaseRevision = op.BaseRevision,
+            Changeset = op.Changeset,
+            Target = op.Target,
+        };
+        return await UpdateEntryHandler.ApplyAsync(update, ctx, ct, exactRevision: false).ConfigureAwait(false);
+    }
+}

@@ -1,0 +1,937 @@
+namespace Aronia.PropertyTests;
+
+/// <summary>
+/// The oracle: an in-memory model of the rules in docs/spec/03-content-model.md for the test model's shared, localized
+/// <c>note</c> entries. Each entry has an invariant part (<c>tagline</c>, the component list <c>sections</c>) and
+/// variants in <c>en</c> and <c>nb</c> (<c>heading</c>, required, and <c>summary</c>). The model covers the shared draft,
+/// changesets (forking, field-level merge, conflict markers, abandoning), publishing order, required fields, unpublish
+/// (drafts stay based on the last published version), delete and restore, and scheduled changesets as future published
+/// state (<c>breaksScheduled</c>, failing when due). Every operation is "validate, then apply": it returns the problem
+/// reason Aronia must refuse with, or null. It knows nothing about storage; the runner checks Aronia agrees with it.
+/// </summary>
+public sealed class NoteModel
+{
+    public static readonly string[] Locales = ["en", "nb"];
+
+    /// <summary>The parts: 0 is the invariant part, 1 and 2 the en and nb variants.</summary>
+    public static readonly string[] PartLocales = ["", "en", "nb"];
+
+    public static readonly string[] InvariantFields = ["tagline", "sections"];
+    public static readonly string[] VariantFields = ["heading", "summary"];
+
+    public static string[] FieldsOf(int part) => part == 0 ? InvariantFields : VariantFields;
+
+    public static int PartOf(string field) => InvariantFields.Contains(field) ? 0 : -1;
+
+    private static Dictionary<string, string?> Defaults(int part) => part == 0
+        ? new(StringComparer.Ordinal) { ["tagline"] = "Welcome", ["sections"] = "" }
+        : new(StringComparer.Ordinal) { ["heading"] = null, ["summary"] = null };
+
+    public sealed class Draft
+    {
+        public Dictionary<string, string?> Changed { get; } = new(StringComparer.Ordinal);
+
+        public HashSet<string> Conflicts { get; } = new(StringComparer.Ordinal);
+
+        public Draft Clone()
+        {
+            var copy = new Draft();
+            foreach (var (k, v) in Changed)
+            {
+                copy.Changed[k] = v;
+            }
+            copy.Conflicts.UnionWith(Conflicts);
+            return copy;
+        }
+    }
+
+    public sealed class Part
+    {
+        public bool Exists { get; set; }
+
+        public Dictionary<string, string?>? Published { get; set; }
+
+        /// <summary>For an unpublished part, the version it was last published as: what its drafts are based on.</summary>
+        public Dictionary<string, string?>? LastPublished { get; set; }
+
+        public Draft? Shared { get; set; }
+
+        public Dictionary<int, Draft> Changesets { get; } = [];
+
+        /// <summary>The values of every version the part was published as, oldest first (what a restore may bring back).</summary>
+        public List<Dictionary<string, string?>> History { get; } = [];
+
+        public Part Clone()
+        {
+            var copy = new Part
+            {
+                Exists = Exists,
+                Published = Published is null ? null : new(Published, StringComparer.Ordinal),
+                LastPublished = LastPublished is null ? null : new(LastPublished, StringComparer.Ordinal),
+                Shared = Shared?.Clone(),
+            };
+            copy.History.AddRange(History.Select(h => new Dictionary<string, string?>(h, StringComparer.Ordinal)));
+            foreach (var (c, d) in Changesets)
+            {
+                copy.Changesets[c] = d.Clone();
+            }
+            return copy;
+        }
+    }
+
+    public sealed class Entry
+    {
+        public Part[] Parts { get; init; } = [new(), new(), new()];
+
+        public bool Deleted { get; set; }
+
+        /// <summary>The changesets that record the entry's restore: they may draft it while it is deleted, and publishing one restores it.</summary>
+        public HashSet<int> RestoredIn { get; } = [];
+
+        /// <summary>The changesets that record the entry's delete: they can't draft it, and publishing one deletes it.</summary>
+        public HashSet<int> DeletedIn { get; } = [];
+
+        public Entry Clone()
+        {
+            var copy = new Entry { Parts = [.. Parts.Select(p => p.Clone())], Deleted = Deleted };
+            copy.RestoredIn.UnionWith(RestoredIn);
+            copy.DeletedIn.UnionWith(DeletedIn);
+            return copy;
+        }
+    }
+
+    public enum SlotState
+    {
+        Open,
+        Scheduled,
+        Failed,
+    }
+
+    public sealed class Slot
+    {
+        private SlotState _state;
+
+        /// <summary>Any change of state (published, abandoned, scheduled, failed) ends a review: an open changeset again isn't in review.</summary>
+        public SlotState State
+        {
+            get => _state;
+            set
+            {
+                _state = value;
+                InReview = false;
+            }
+        }
+
+        /// <summary>In review (<c>in_review</c> on the server): asking again changes nothing and validates nothing.</summary>
+        public bool InReview { get; set; }
+
+        /// <summary>The order scheduled changesets come due in.</summary>
+        public int Due { get; set; }
+    }
+
+    public NoteModel(int entries, int changesets, IReadOnlyList<int> idOrder)
+    {
+        Entries = [.. Enumerable.Range(0, entries).Select(_ => new Entry())];
+        Slots = [.. Enumerable.Range(0, changesets).Select(_ => new Slot())];
+        IdOrder = idOrder;
+        foreach (var entry in Entries)
+        {
+            // Created in en with heading "Start", then published: the invariant part and the en variant.
+            entry.Parts[0].Exists = true;
+            entry.Parts[0].Published = Defaults(0);
+            entry.Parts[1].Exists = true;
+            entry.Parts[1].Published = new(StringComparer.Ordinal) { ["heading"] = "Start", ["summary"] = null };
+            entry.Parts[0].History.Add(new(entry.Parts[0].Published!, StringComparer.Ordinal));
+            entry.Parts[1].History.Add(new(entry.Parts[1].Published!, StringComparer.Ordinal));
+        }
+    }
+
+    private NoteModel(Entry[] entries, Slot[] slots, IReadOnlyList<int> idOrder, int nextDue, bool blocking, Dictionary<LeaseKey, Lease> leases)
+    {
+        Entries = entries;
+        Slots = slots;
+        IdOrder = idOrder;
+        _nextDue = nextDue;
+        Blocking = blocking;
+        Leases = leases;
+    }
+
+    // Edit leases (docs/spec/13-admin.md#edit-leases). Actor 0 is the writer (every write command is its); actor 1 is
+    // another editor, who only takes, renews, takes over and releases leases on a variant (part 1 or 2) in a layer.
+
+    /// <summary>The actor every write command runs as.</summary>
+    public const int Writer = 0;
+
+    /// <summary>A lease's part and layer: a variant (1: en, 2: nb) in the shared draft (Slot null) or a changeset.</summary>
+    public readonly record struct LeaseKey(int Entry, int Part, int? Slot);
+
+    /// <summary>A lease: who holds it, and whom they took it from (kept while they renew it).</summary>
+    public sealed record Lease(int Holder, int? From);
+
+    /// <summary>
+    /// The leases taken and not released (or lapsed: the clock moves in jumps longer than a lease lasts, which clear
+    /// them all). One on a changeset counts only while the changeset is writable (open, or in review): scheduled, it
+    /// is back when unscheduled; published or abandoned, the slot's next changeset has none.
+    /// </summary>
+    public Dictionary<LeaseKey, Lease> Leases { get; } = [];
+
+    /// <summary>Whether leases block (<c>Aronia:Leases:Blocking</c>): a write to a part another holds is refused with <c>draftLeased</c>.</summary>
+    public bool Blocking { get; init; }
+
+    /// <summary>The parts a write saved or discarded, by layer, while <see cref="Write"/> traces one.</summary>
+    private List<LeaseKey>? _writes;
+
+    private void Wrote(int entry, int part, int? slot) => _writes?.Add(new LeaseKey(entry, part, slot));
+
+    private bool Live(LeaseKey key) => key.Slot is not { } c || Slots[c].State == SlotState.Open;
+
+    /// <summary>Whether a write to a part in a layer meets a lease another holds: on that variant, or any on the entry in the layer for the invariant part.</summary>
+    private bool LeasedByOther(LeaseKey write) => Leases.Any(l =>
+        l.Value.Holder != Writer && Live(l.Key) && l.Key.Entry == write.Entry && l.Key.Slot == write.Slot && (write.Part == 0 || l.Key.Part == write.Part));
+
+    /// <summary>
+    /// A write command by the writer: what it is refused with (<c>draftLeased</c> when leases block and it would write
+    /// to a part another holds), and whether its result carries a <c>leasedBy</c> warning.
+    /// </summary>
+    public string? Write(Func<NoteModel, string?> write, out bool leasedBy)
+    {
+        var trial = Clone();
+        trial._writes = [];
+        var reason = write(trial);
+        leasedBy = reason is null && trial._writes.Any(LeasedByOther);
+        if (leasedBy && Blocking)
+        {
+            leasedBy = false;
+            return "draftLeased";
+        }
+        return write(this);
+    }
+
+    /// <summary>drafts.lease: what it is refused with, or whether the actor holds it now, who does, and whether it was taken from the actor.</summary>
+    public string? TakeLease(int actor, int? slot, int entry, int part, bool takeOver, out (bool Held, int Holder, bool TakenOver) result)
+    {
+        result = default;
+        if (slot is { } c && Slots[c].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        var key = new LeaseKey(entry, part, slot);
+        if (!Leases.TryGetValue(key, out var lease) || lease.Holder == actor)
+        {
+            // Renewing keeps a takeover's note.
+            Leases[key] = new Lease(actor, lease?.From);
+            result = (true, actor, false);
+        }
+        else if (takeOver)
+        {
+            Leases[key] = new Lease(actor, lease.Holder);
+            result = (true, actor, false);
+        }
+        else
+        {
+            result = (false, lease.Holder, lease.From == actor);
+        }
+        return null;
+    }
+
+    /// <summary>drafts.releaseLease: only the holder's lease goes (in any state of its changeset).</summary>
+    public string? ReleaseLease(int actor, int? slot, int entry, int part, out bool released)
+    {
+        released = false;
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        var key = new LeaseKey(entry, part, slot);
+        if (Leases.TryGetValue(key, out var lease) && lease.Holder == actor)
+        {
+            Leases.Remove(key);
+            released = true;
+        }
+        return null;
+    }
+
+    /// <summary>The clock moved past every lease's lifetime.</summary>
+    public void LapseLeases() => Leases.Clear();
+
+    private void DropLeases(int slot)
+    {
+        foreach (var key in Leases.Keys.Where(k => k.Slot == slot).ToList())
+        {
+            Leases.Remove(key);
+        }
+    }
+
+    public Entry[] Entries { get; }
+
+    public Slot[] Slots { get; }
+
+    /// <summary>The entry indexes in id order: the order a changeset publish checks entries in.</summary>
+    public IReadOnlyList<int> IdOrder { get; }
+
+    private int _nextDue;
+
+    public NoteModel Clone() =>
+        new([.. Entries.Select(e => e.Clone())], [.. Slots.Select(s => new Slot { State = s.State, Due = s.Due, InReview = s.InReview })], IdOrder, _nextDue, Blocking,
+            new Dictionary<LeaseKey, Lease>(Leases));
+
+    /// <summary>Whether a layer finds the entry: it isn't deleted, or the layer is a changeset that records its restore.</summary>
+    private bool Visible(int entry, int? slot) => !Entries[entry].Deleted || (slot is { } c && Entries[entry].RestoredIn.Contains(c));
+
+    /// <summary>Whether a layer's view of the entry can be read (the runner's comparison).</summary>
+    public bool VisibleIn(int entry, int? slot) => Visible(entry, slot);
+
+    private static Dictionary<string, string?> BaseOf(Part part, int index) => part.Published ?? part.LastPublished ?? Defaults(index);
+
+    /// <summary>A part's view in a layer (null for the shared drafts): the layer's draft over its base.</summary>
+    public Dictionary<string, string?> View(int entry, int part, int? slot)
+    {
+        var p = Entries[entry].Parts[part];
+        var view = new Dictionary<string, string?>(BaseOf(p, part), StringComparer.Ordinal);
+        var draft = slot is { } c ? p.Changesets.GetValueOrDefault(c) : p.Shared;
+        foreach (var (f, v) in draft?.Changed ?? [])
+        {
+            view[f] = v;
+        }
+        return view;
+    }
+
+    /// <summary>The published values of an entry in a locale, or null when it isn't live there.</summary>
+    public Dictionary<string, string?>? PublishedIn(int entry, int part)
+    {
+        var e = Entries[entry];
+        if (e.Deleted || e.Parts[0].Published is null || e.Parts[part].Published is null)
+        {
+            return null;
+        }
+        var values = new Dictionary<string, string?>(e.Parts[0].Published!, StringComparer.Ordinal);
+        foreach (var (k, v) in e.Parts[part].Published!)
+        {
+            values[k] = v;
+        }
+        return values;
+    }
+
+    // Draft writes.
+
+    public string? Set(int? slot, int entry, int part, string field, string? value)
+    {
+        if (slot is { } c && Slots[c].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        var e = Entries[entry];
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        if (slot is { } deleting && e.DeletedIn.Contains(deleting))
+        {
+            // A changeset can't both draft a part and take it down.
+            return "badInput";
+        }
+        var p = e.Parts[part];
+        var baseValues = BaseOf(p, part);
+        Draft? fork = null;
+        if (slot is { } forking && !p.Changesets.ContainsKey(forking))
+        {
+            // A part not published now forks from the shared draft; a published one from the published version.
+            fork = p.Published is null && p.Shared is not null ? p.Shared.Clone() : new Draft();
+        }
+        var view = View(entry, part, slot);
+        foreach (var (f, v) in fork?.Changed ?? [])
+        {
+            view[f] = v;
+        }
+        if (view[field] == value)
+        {
+            // An unchanged write saves nothing, not even the fork.
+            return null;
+        }
+        Wrote(entry, part, slot);
+        p.Exists = true;
+        Draft draft;
+        if (slot is { } s)
+        {
+            draft = fork ?? p.Changesets[s];
+            p.Changesets[s] = draft;
+        }
+        else
+        {
+            draft = p.Shared ??= new Draft();
+        }
+        if (baseValues[field] == value)
+        {
+            draft.Changed.Remove(field);
+            draft.Conflicts.Remove(field);
+        }
+        else
+        {
+            draft.Changed[field] = value;
+        }
+        if (slot is null && draft.Changed.Count == 0 && p.Published is not null)
+        {
+            p.Shared = null;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// entries.restoreVersion: an earlier version's values written into a layer as one patch of the part's fields, which
+    /// is the same as setting them one after another (each set forks, merges and drops identical values the same way).
+    /// </summary>
+    public string? RestoreVersion(int? slot, int entry, int part, IReadOnlyDictionary<string, string?> values)
+    {
+        foreach (var field in FieldsOf(part))
+        {
+            if (Set(slot, entry, part, field, values[field]) is { } reason)
+            {
+                return reason;
+            }
+        }
+        return null;
+    }
+
+    public string? Resolve(int? slot, int entry, int part, bool mine)
+    {
+        if (slot is { } c && Slots[c].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        var p = Entries[entry].Parts[part];
+        var draft = slot is { } s ? p.Changesets[s] : p.Shared!;
+        Wrote(entry, part, slot);
+        foreach (var field in draft.Conflicts.ToList())
+        {
+            draft.Conflicts.Remove(field);
+            if (!mine)
+            {
+                draft.Changed.Remove(field);
+            }
+        }
+        if (slot is null && draft.Changed.Count == 0 && p.Published is not null)
+        {
+            p.Shared = null;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// drafts.discard: the layer's draft of one part (<paramref name="part"/>) or of every part with something to lose
+    /// (changed fields or conflicts; in a changeset, any draft of a published part). A part the entry doesn't have is
+    /// <c>badInput</c>; nothing to discard is <c>draft</c>. A changeset's draft goes; the shared draft of a published part
+    /// goes, an unpublished part's is emptied (it stays an unpublished part without changes). Published state doesn't change.
+    /// </summary>
+    public string? Discard(int? slot, int entry, int? part)
+    {
+        if (slot is { } c && Slots[c].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        var e = Entries[entry];
+        if (part is { } named && !e.Parts[named].Exists)
+        {
+            return "badInput";
+        }
+        var parts = (part is { } one ? [one] : Enumerable.Range(0, 3)).Where(i =>
+        {
+            var p = e.Parts[i];
+            var draft = slot is { } s ? p.Changesets.GetValueOrDefault(s) : p.Shared;
+            return draft is not null && (draft.Changed.Count > 0 || draft.Conflicts.Count > 0 || (slot is not null && p.Published is not null));
+        }).ToList();
+        if (parts.Count == 0)
+        {
+            return "draft";
+        }
+        foreach (var i in parts)
+        {
+            Wrote(entry, i, slot);
+            var p = e.Parts[i];
+            if (slot is { } s)
+            {
+                p.Changesets.Remove(s);
+            }
+            else
+            {
+                p.Shared = p.Published is null ? new Draft() : null;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// changesets.addEntry with move: every part that is published or drafted (shared, or in the changeset) and that the
+    /// changeset doesn't draft yet forks from the shared draft (its changes and conflicts) into the changeset, and the
+    /// shared draft is discarded as <see cref="Discard"/> does. A changeset that records the entry's delete can't draft it.
+    /// </summary>
+    /// <summary>A throwaway entry made in a changeset: only an open one takes it, and nothing the model tracks changes.</summary>
+    public string? CreateIn(int slot) => Slots[slot].State != SlotState.Open ? "changesetNotOpen" : null;
+
+    public string? MoveIn(int slot, int entry)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        var e = Entries[entry];
+        var parts = Enumerable.Range(0, 3).Where(i => e.Parts[i].Published is not null || e.Parts[i].Shared is not null || e.Parts[i].Changesets.ContainsKey(slot)).ToList();
+        if (parts.Count > 0 && e.DeletedIn.Contains(slot))
+        {
+            return "badInput";
+        }
+        foreach (var i in parts)
+        {
+            var p = e.Parts[i];
+            if (p.Changesets.ContainsKey(slot))
+            {
+                continue;
+            }
+            p.Changesets[slot] = p.Shared?.Clone() ?? new Draft();
+            Wrote(entry, i, slot);
+            if (p.Shared is not null)
+            {
+                Wrote(entry, i, null);
+                p.Shared = p.Published is null ? new Draft() : null;
+            }
+        }
+        return null;
+    }
+
+    // Changes to published state.
+
+    private static bool Pending(Part part, Draft? draft) => draft is not null && (draft.Changed.Count > 0 || part.Published is null);
+
+    /// <summary>Validates publishing these drafts of one entry: the problem's reason, or null.</summary>
+    private static string? Validate(Entry entry, bool deleted, IReadOnlyList<(int Part, Draft Draft)> publish, Func<int, Dictionary<string, string?>> view)
+    {
+        if (publish.Count == 0)
+        {
+            return null;
+        }
+        if (deleted)
+        {
+            return "entryDeleted";
+        }
+        if (publish.Any(p => p.Draft.Conflicts.Count > 0))
+        {
+            return "fieldConflict";
+        }
+        if (publish.Any(p => p.Part > 0) && entry.Parts[0].Published is null && publish.All(p => p.Part != 0))
+        {
+            return "invariantNotPublished";
+        }
+        if (publish.Any(p => p.Part > 0 && string.IsNullOrEmpty(view(p.Part)["heading"])))
+        {
+            return "requiredMissing";
+        }
+        return null;
+    }
+
+    /// <summary>Publishes drafts of an entry and rebases the part's other drafts onto the new version.</summary>
+    private void Apply(int entry, IReadOnlyList<(int Part, Draft Draft)> publish, int? slot)
+    {
+        var e = Entries[entry];
+        foreach (var (index, draft) in publish)
+        {
+            var p = e.Parts[index];
+            var oldBase = BaseOf(p, index);
+            var newBase = new Dictionary<string, string?>(oldBase, StringComparer.Ordinal);
+            foreach (var (f, v) in draft.Changed)
+            {
+                newBase[f] = v;
+            }
+            p.Published = newBase;
+            p.LastPublished = null;
+            p.History.Add(new(newBase, StringComparer.Ordinal));
+            if (slot is null)
+            {
+                p.Shared = null;
+            }
+            else
+            {
+                p.Changesets.Remove(slot.Value);
+            }
+            var others = new List<(int? Slot, Draft Draft)>();
+            if (slot is not null && p.Shared is not null)
+            {
+                others.Add((null, p.Shared));
+            }
+            others.AddRange(p.Changesets.Select(d => ((int?)d.Key, d.Value)));
+            foreach (var (other, d) in others)
+            {
+                foreach (var field in d.Changed.Keys.ToList())
+                {
+                    if (d.Changed[field] == newBase[field])
+                    {
+                        d.Changed.Remove(field);
+                        d.Conflicts.Remove(field);
+                    }
+                    else if (oldBase[field] != newBase[field])
+                    {
+                        d.Conflicts.Add(field);
+                    }
+                }
+                if (other is null && d.Changed.Count == 0)
+                {
+                    p.Shared = null;
+                }
+            }
+        }
+    }
+
+    private List<(int Part, Draft Draft)> SharedPending(int entry) =>
+        [.. Enumerable.Range(0, 3).Select(i => (i, Entries[entry].Parts[i])).Where(x => Pending(x.Item2, x.Item2.Shared)).Select(x => (x.i, x.Item2.Shared!))];
+
+    private List<(int Part, Draft Draft)> ChangesetPending(int entry, int slot) =>
+        [.. Enumerable.Range(0, 3).Select(i => (i, Entries[entry].Parts[i])).Where(x => Pending(x.Item2, x.Item2.Changesets.GetValueOrDefault(slot)))
+            .Select(x => (x.i, x.Item2.Changesets[slot]))];
+
+    /// <summary>Validates publishing a changeset now, over this model: the first problem in entry id order, or null.</summary>
+    public string? ValidateChangeset(int slot)
+    {
+        foreach (var entry in IdOrder)
+        {
+            // A changeset that records the entry's restore publishes its drafts with the restore.
+            var deleted = Entries[entry].Deleted && !Entries[entry].RestoredIn.Contains(slot);
+            if (Validate(Entries[entry], deleted, ChangesetPending(entry, slot), p => View(entry, p, slot)) is { } problem)
+            {
+                return problem;
+            }
+        }
+        return null;
+    }
+
+    private void ApplyChangeset(int slot)
+    {
+        foreach (var entry in IdOrder)
+        {
+            var e = Entries[entry];
+            var restore = e.RestoredIn.Contains(slot);
+            if (e.DeletedIn.Contains(slot))
+            {
+                // A delete takes every published part down (the changeset has no drafts of the entry); a restore
+                // recorded beside it, of an entry deleted meanwhile, wins: restored, with nothing published.
+                if (!e.Deleted)
+                {
+                    TakeDown(entry, delete: true);
+                }
+                else if (restore)
+                {
+                    e.Deleted = false;
+                }
+            }
+            else
+            {
+                if (restore)
+                {
+                    e.Deleted = false;
+                }
+                Apply(entry, ChangesetPending(entry, slot), slot);
+            }
+            foreach (var part in e.Parts)
+            {
+                part.Changesets.Remove(slot);
+            }
+            e.RestoredIn.Remove(slot);
+            e.DeletedIn.Remove(slot);
+        }
+        DropLeases(slot);
+        Slots[slot].State = SlotState.Open;
+    }
+
+    private IEnumerable<int> ScheduledInOrder() =>
+        Enumerable.Range(0, Slots.Length).Where(s => Slots[s].State == SlotState.Scheduled).OrderBy(s => Slots[s].Due);
+
+    /// <summary>
+    /// Refuses a change that would break a scheduled changeset: each, in due order, validated with the change
+    /// (<paramref name="with"/>) and without it. One failing only with the change is broken by it.
+    /// </summary>
+    private static string? Guard(IEnumerable<int> scheduled, NoteModel with, NoteModel without)
+    {
+        foreach (var slot in scheduled)
+        {
+            var problem = with.ValidateChangeset(slot);
+            var before = without.ValidateChangeset(slot);
+            if (problem is not null && before is null)
+            {
+                return "breaksScheduled";
+            }
+            if (problem is null)
+            {
+                with.ApplyChangeset(slot);
+            }
+            if (before is null)
+            {
+                without.ApplyChangeset(slot);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Runs a change to published state: validates it, checks the scheduled changesets, then applies it here.</summary>
+    private string? Change(Func<NoteModel, string?> validate, Action<NoteModel> apply, IEnumerable<int>? scheduled = null)
+    {
+        if (validate(this) is { } problem)
+        {
+            return problem;
+        }
+        var with = Clone();
+        apply(with);
+        if (Guard(scheduled ?? [.. ScheduledInOrder()], with, Clone()) is { } broken)
+        {
+            return broken;
+        }
+        apply(this);
+        return null;
+    }
+
+    public string? PublishEntry(int entry) =>
+        Entries[entry].Deleted ? "entry" : Change(m => Validate(m.Entries[entry], m.Entries[entry].Deleted, m.SharedPending(entry), p => m.View(entry, p, null)), m => m.Apply(entry, m.SharedPending(entry), null));
+
+    public string? PublishChangeset(int slot) =>
+        Slots[slot].State != SlotState.Open ? "changesetNotOpen"
+        : Change(m => m.ValidateChangeset(slot), m => m.ApplyChangeset(slot), [.. ScheduledInOrder().Where(s => s != slot)]);
+
+    private void TakeDown(int entry, bool delete)
+    {
+        var e = Entries[entry];
+        foreach (var part in e.Parts.Where(p => p.Published is not null))
+        {
+            part.LastPublished = part.Published;
+            part.Published = null;
+            part.Shared ??= new Draft();
+        }
+        if (delete)
+        {
+            e.Deleted = true;
+        }
+    }
+
+    public string? Unpublish(int entry) => Entries[entry].Deleted ? "entry" : Change(_ => null, m => m.TakeDown(entry, delete: false));
+
+    public string? Delete(int entry) => Entries[entry].Deleted ? "entry" : Change(_ => null, m => m.TakeDown(entry, delete: true));
+
+    public string? Restore(int entry)
+    {
+        Entries[entry].Deleted = false;
+        return null;
+    }
+
+    /// <summary>
+    /// entries.delete into a changeset: recorded, and applied when the changeset publishes. Refused (<c>badInput</c>)
+    /// while the changeset drafts the entry; a deleted entry isn't found unless the changeset records its restore.
+    /// </summary>
+    public string? DeleteIn(int slot, int entry)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        var e = Entries[entry];
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        if (e.Parts.Any(p => p.Changesets.ContainsKey(slot)))
+        {
+            return "badInput";
+        }
+        e.DeletedIn.Add(slot);
+        return null;
+    }
+
+    /// <summary>
+    /// entries.restore into a changeset: only of a deleted entry (<c>badInput</c> otherwise). The changeset may then draft
+    /// it (its first draft of a part copies the part's leftover shared draft, as forking an unpublished part does);
+    /// publishing it restores the entry and publishes those drafts; abandoning it leaves the entry deleted.
+    /// </summary>
+    public string? RestoreIn(int slot, int entry)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (!Entries[entry].Deleted)
+        {
+            return "badInput";
+        }
+        Entries[entry].RestoredIn.Add(slot);
+        return null;
+    }
+
+    public string? Abandon(int slot)
+    {
+        if (Slots[slot].State == SlotState.Scheduled)
+        {
+            return "changesetNotOpen";
+        }
+        foreach (var part in Entries.SelectMany(e => e.Parts))
+        {
+            part.Changesets.Remove(slot);
+        }
+        foreach (var entry in Entries)
+        {
+            entry.RestoredIn.Remove(slot);
+            entry.DeletedIn.Remove(slot);
+        }
+        DropLeases(slot);
+        Slots[slot].State = SlotState.Open;
+        return null;
+    }
+
+    /// <summary>
+    /// A review request: only for an open changeset; validated as publishing it now would be (on a copy: nothing changes),
+    /// then in review. Asking again while it is in review changes nothing.
+    /// </summary>
+    public string? RequestReview(int slot)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (Slots[slot].InReview)
+        {
+            return null;
+        }
+        if (Clone().PublishChangeset(slot) is { } problem)
+        {
+            return problem;
+        }
+        Slots[slot].InReview = true;
+        return null;
+    }
+
+    /// <summary>The future state before a new scheduled changeset (it comes due last): every valid one applied in order.</summary>
+    public string? Schedule(int slot)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        var future = Clone();
+        foreach (var earlier in ScheduledInOrder())
+        {
+            if (future.ValidateChangeset(earlier) is null)
+            {
+                future.ApplyChangeset(earlier);
+            }
+        }
+        if (future.ValidateChangeset(slot) is { } problem)
+        {
+            return problem;
+        }
+        Slots[slot].State = SlotState.Scheduled;
+        Slots[slot].Due = ++_nextDue;
+        return null;
+    }
+
+    public string? Unschedule(int slot)
+    {
+        var state = Slots[slot].State;
+        if (state == SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        if (state == SlotState.Scheduled)
+        {
+            // Taking it out of the future mustn't break a later one that relies on it.
+            var before = Clone();
+            var earlier = ScheduledInOrder().TakeWhile(s => s != slot).ToList();
+            foreach (var e in earlier)
+            {
+                if (before.ValidateChangeset(e) is null)
+                {
+                    before.ApplyChangeset(e);
+                }
+            }
+            var withIt = before.Clone();
+            if (withIt.ValidateChangeset(slot) is null)
+            {
+                withIt.ApplyChangeset(slot);
+            }
+            if (Guard([.. ScheduledInOrder().SkipWhile(s => s != slot).Skip(1)], before, withIt) is { } broken)
+            {
+                return broken;
+            }
+        }
+        Slots[slot].State = SlotState.Open;
+        return null;
+    }
+
+    /// <summary>The worker: every due changeset, in order, validated again and published, or failed.</summary>
+    public void Tick()
+    {
+        while (TickOne())
+        {
+        }
+    }
+
+    /// <summary>
+    /// The worker's step for one due changeset (it publishes each in a transaction of its own, so other writes can
+    /// come between two): publishes the first scheduled changeset, or marks it failed. False when none is scheduled.
+    /// </summary>
+    public bool TickOne()
+    {
+        if (ScheduledInOrder().FirstOrDefault(-1) is not (>= 0 and var slot))
+        {
+            return false;
+        }
+        if (ValidateChangeset(slot) is null)
+        {
+            ApplyChangeset(slot);
+        }
+        else
+        {
+            Slots[slot].State = SlotState.Failed;
+        }
+        return true;
+    }
+
+    /// <summary>The whole state as text: two models with equal fingerprints predict the same from here on.</summary>
+    public string Fingerprint()
+    {
+        var sb = new System.Text.StringBuilder();
+        static string Values(Dictionary<string, string?>? values) =>
+            values is null ? "-" : string.Join(",", values.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={p.Value ?? "~"}"));
+        static string DraftText(Draft? d) => d is null ? "-" : Values(d.Changed) + "!" + string.Join(",", d.Conflicts.Order(StringComparer.Ordinal));
+        foreach (var entry in Entries)
+        {
+            sb.Append(entry.Deleted ? 'D' : 'A').Append('r').Append(string.Join(",", entry.RestoredIn.Order())).Append('d').Append(string.Join(",", entry.DeletedIn.Order()));
+            foreach (var part in entry.Parts)
+            {
+                sb.Append('|').Append(part.Exists).Append(';').Append(string.Join("/", part.History.Select(Values))).Append(';').Append(Values(part.Published)).Append(';').Append(Values(part.LastPublished))
+                    .Append(';').Append(DraftText(part.Shared));
+                foreach (var (c, d) in part.Changesets.OrderBy(p => p.Key))
+                {
+                    sb.Append(';').Append(c).Append(':').Append(DraftText(d));
+                }
+            }
+            sb.Append('\n');
+        }
+        foreach (var slot in Slots)
+        {
+            sb.Append(slot.State).Append('@').Append(slot.State == SlotState.Scheduled ? slot.Due : 0).Append(' ');
+        }
+        foreach (var (key, lease) in Leases.OrderBy(l => (l.Key.Entry, l.Key.Part, l.Key.Slot ?? -1)))
+        {
+            sb.Append(key).Append('=').Append(lease).Append(' ');
+        }
+        return sb.ToString();
+    }
+}

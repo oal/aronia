@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aronia admin · Enamel v3</title>
+<style>
+/* Prototype only. Enamel v2: the teal rail and calm panels of v1, plus the signature move: every changeset has a
+   colour that follows your edits (the frame, the tree, the fields), and agents' work has one visible look.
+   No inline styles (the admin's CSP), fonts served from ./fonts. */
+@font-face{font-family:"Figtree";font-style:normal;font-weight:300 900;font-display:swap;src:url("fonts/figtree-latin-ext.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Figtree";font-style:normal;font-weight:300 900;font-display:swap;src:url("fonts/figtree-latin.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+:root{
+  color-scheme:light;
+  --ground:#f4f4f1; --panel:#ffffff; --panel-2:#f8f8f6; --hover:#eff0ec;
+  --ink:#1d2422; --ink-2:#4f5955; --ink-3:#5f6864; --line:#e2e4de; --line-2:#ecede9; --control:#858d89;
+  --rail:#0f4c4a; --rail-2:#17605d; --rail-ink:#ffffff; --rail-dim:#c4dbd8; --rail-focus:#ffffff;
+  --teal:#0f6b66; --teal-hover:#0b5753; --teal-soft:#e1efed; --teal-ink:#0b4f4b; --on-teal:#ffffff;
+  --brand:#e8603c;
+  --attn:#8f5200; --attn-soft:#fdf0d9; --attn-line:#e9c27e;
+  /* changeset colours: the shared draft is neutral; each changeset gets one */
+  --c-shared:#5f6864; --c-shared-soft:#eceeea;
+  --c-april:#4a55c9; --c-april-soft:#eaecfb; --c-april-ink:#343fa8;
+  --c-agent:#7a46c2; --c-agent-soft:#f2ebfb; --c-agent-ink:#5f319f;
+  --person:#1f6aa6;
+  --shadow:0 1px 2px rgb(29 36 34/.06),0 1px 1px rgb(29 36 34/.03);
+  --shadow-2:0 2px 6px rgb(29 36 34/.06),0 8px 24px rgb(29 36 34/.06);
+  --shadow-3:0 12px 40px rgb(29 36 34/.18),0 2px 8px rgb(29 36 34/.08);
+  --r:10px; --r-sm:6px; --canvas:#e8e9e5;
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --ground:#131716; --panel:#1b201f; --panel-2:#202625; --hover:#252c2b;
+  --ink:#ecefed; --ink-2:#bcc4c0; --ink-3:#a3aca8; --line:#2d3432; --line-2:#262c2b; --control:#76807c;
+  --rail:#0c2e2d; --rail-2:#15433f; --rail-ink:#ecf5f4; --rail-dim:#a6c6c2; --rail-focus:#ffffff;
+  --teal:#5cc2b9; --teal-hover:#7bd2ca; --teal-soft:#15302d; --teal-ink:#9fe0d9; --on-teal:#06201e;
+  --attn:#f2bd62; --attn-soft:#31260f; --attn-line:#6a4d18;
+  --c-shared:#a3aca8; --c-shared-soft:#232928;
+  --c-april:#9aa3ff; --c-april-soft:#22264a; --c-april-ink:#b9bfff;
+  --c-agent:#c4a2f4; --c-agent-soft:#2c2240; --c-agent-ink:#d6bdf8;
+  --person:#7fb8e6;
+  --shadow:0 1px 2px rgb(0 0 0/.3); --shadow-2:0 8px 24px rgb(0 0 0/.35); --shadow-3:0 16px 48px rgb(0 0 0/.55); --canvas:#101312;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark;
+  --ground:#131716; --panel:#1b201f; --panel-2:#202625; --hover:#252c2b;
+  --ink:#ecefed; --ink-2:#bcc4c0; --ink-3:#a3aca8; --line:#2d3432; --line-2:#262c2b; --control:#76807c;
+  --rail:#0c2e2d; --rail-2:#15433f; --rail-ink:#ecf5f4; --rail-dim:#a6c6c2; --rail-focus:#ffffff;
+  --teal:#5cc2b9; --teal-hover:#7bd2ca; --teal-soft:#15302d; --teal-ink:#9fe0d9; --on-teal:#06201e;
+  --attn:#f2bd62; --attn-soft:#31260f; --attn-line:#6a4d18;
+  --c-shared:#a3aca8; --c-shared-soft:#232928;
+  --c-april:#9aa3ff; --c-april-soft:#22264a; --c-april-ink:#b9bfff;
+  --c-agent:#c4a2f4; --c-agent-soft:#2c2240; --c-agent-ink:#d6bdf8;
+  --person:#7fb8e6;
+  --shadow:0 1px 2px rgb(0 0 0/.3); --shadow-2:0 8px 24px rgb(0 0 0/.35); --shadow-3:0 16px 48px rgb(0 0 0/.55); --canvas:#101312;
+}}
+/* where your edits go: the layer sets the frame colour */
+body[data-layer="april"]{--cs:var(--c-april);--cs-soft:var(--c-april-soft);--cs-ink:var(--c-april-ink)}
+body[data-layer="shared"]{--cs:var(--c-shared);--cs-soft:var(--c-shared-soft);--cs-ink:var(--ink)}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html{scrollbar-color:var(--control) transparent}
+body{font:16px/1.55 Figtree,system-ui,sans-serif;color:var(--ink);background:var(--ground);-webkit-font-smoothing:antialiased;min-height:100vh}
+::selection{background:var(--c-april-soft);color:var(--ink)}
+:focus-visible{outline:3px solid var(--teal);outline-offset:2px;border-radius:6px}
+.rail :focus-visible{outline-color:var(--rail-focus)}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:inherit;text-underline-offset:3px}
+ul{list-style:none}
+svg.i{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+svg.i.s{width:16px;height:16px}
+svg.i.m{width:18px;height:18px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.num{font-variant-numeric:tabular-nums}
+.spacer{flex:1}
+
+.app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}
+.app > div{min-width:0}
+
+/* ---------- Rail ---------- */
+.rail{background:var(--rail);color:var(--rail-ink);padding:20px 14px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}
+.mark{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;letter-spacing:-.01em;padding:4px 10px 18px;text-decoration:none}
+.mark i{width:24px;height:24px;border-radius:50%;background:var(--rail-ink);position:relative;flex:none}
+.mark i::after{content:"";position:absolute;width:9px;height:9px;border-radius:50%;background:var(--brand);right:-1px;bottom:-1px;box-shadow:0 0 0 3px var(--rail)}
+.sitepick{display:flex;align-items:center;gap:10px;margin:0 0 14px;padding:10px 12px;border-radius:var(--r-sm);background:#ffffff14;border:0;color:var(--rail-ink);text-align:left}
+.sitepick span{flex:1;font-weight:600;font-size:15px}
+.sitepick small{display:block;font-weight:400;font-size:13px;color:var(--rail-dim)}
+.rail a.nav{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:8px;text-decoration:none;color:var(--rail-dim);font-weight:500;font-size:15.5px}
+.rail a.nav:hover{color:var(--rail-ink);background:#ffffff10}
+.rail a.nav[aria-current]{background:var(--rail-2);color:var(--rail-ink);font-weight:600}
+.rail a.nav .badge{margin-left:auto;font-size:12.5px;font-weight:700;background:#ffffff26;color:var(--rail-ink);border-radius:99px;padding:1px 8px}
+.account{margin-top:auto;position:relative}
+.me{width:100%;display:flex;align-items:center;gap:10px;padding:10px;border-radius:var(--r-sm);font-size:14.5px;background:none;border:0;color:var(--rail-ink);text-align:left}
+.me:hover{background:#ffffff10}
+.me small{display:block;color:var(--rail-dim);font-size:13px}
+.me .txt{flex:1}
+.menu{position:absolute;left:0;right:0;bottom:calc(100% + 6px);background:var(--panel);color:var(--ink);border-radius:var(--r-sm);box-shadow:var(--shadow-3);padding:6px;display:none;border:1px solid var(--line)}
+.menu[data-open]{display:block}
+.menu button,.menu a{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border-radius:8px;border:0;background:none;text-decoration:none;font-size:14.5px;text-align:left}
+.menu button:hover,.menu a:hover{background:var(--hover)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+
+/* people: round, a single initial, never the locale chips' shape */
+.av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:#f6d7a7;color:#4a3410;flex:none}
+.av.sm{width:26px;height:26px;font-size:12px}
+.av.nora{background:#cfe4f6;color:#123a55}
+.av.ola{background:#d6ecd2;color:#24461f}
+
+/* agents: one look everywhere, a spark mark in the agent colour, always named */
+.agent{display:inline-flex;align-items:center;gap:6px;color:var(--c-agent-ink);font-weight:600}
+.agent .spark{width:22px;height:22px;border-radius:5px;display:grid;place-items:center;background:var(--c-agent-soft);color:var(--c-agent)}
+.agent .spark svg{width:14px;height:14px;fill:currentColor;stroke:none}
+
+/* ---------- Top line: the frame ---------- */
+.topline{display:flex;align-items:center;gap:12px;padding:12px 32px;border-bottom:1px solid var(--line);background:var(--ground);position:sticky;top:0;z-index:5;box-shadow:inset 0 3px 0 var(--cs)}
+body[data-layer="april"] .topline{background:color-mix(in srgb,var(--cs-soft) 70%,var(--ground))}
+.crumbs{display:flex;align-items:center;gap:8px;font-size:14.5px;color:var(--ink-2);min-width:0}
+.crumbs a{text-decoration:none}.crumbs a:hover{color:var(--ink);text-decoration:underline}
+.crumbs .sep{color:var(--control)}
+.crumbs b{color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pagesbtn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-size:14px;font-weight:600}
+.pagesbtn:hover{background:var(--hover)}
+.sib{display:inline-flex;gap:2px;margin-left:6px}
+.sib a{display:inline-flex;align-items:center;gap:4px;height:34px;padding:0 8px;border-radius:8px;text-decoration:none;color:var(--ink-2);font-size:13.5px}
+.sib a:hover{background:var(--hover);color:var(--ink)}
+.working{display:flex;align-items:center;gap:10px;height:38px;padding:0 10px 0 12px;border-radius:var(--r-sm);border:0;background:var(--cs);color:#fff;font-size:14.5px;white-space:nowrap}
+:root[data-theme="dark"] .working{color:#11142e}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .working{color:#11142e}}
+body[data-layer="shared"] .working{background:var(--panel);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.working small{font-size:13px;opacity:.85}
+.working b{font-weight:700}
+.search{display:flex;align-items:center;gap:10px;height:38px;width:220px;padding:0 12px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--panel);color:var(--ink-2);font-size:14.5px}
+.search kbd{margin-left:auto;font:600 12px Figtree;color:var(--ink-2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+
+/* ---------- Buttons ---------- */
+.btn{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 14px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--panel);font-weight:600;font-size:15px;box-shadow:var(--shadow);white-space:nowrap;text-decoration:none}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--teal);border-color:var(--teal);color:var(--on-teal)}
+.btn.pri:hover{background:var(--teal-hover)}
+.btn.quiet{border-color:transparent;background:transparent;box-shadow:none;color:var(--ink-2)}
+.btn.quiet:hover{background:var(--hover);color:var(--ink)}
+.btn.sm{height:34px;padding:0 12px;font-size:14px}
+.select{appearance:none;height:34px;border:1px solid var(--control);border-radius:8px;background:var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6864' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center/16px;padding:0 32px 0 10px;font-size:14.5px}
+.select:hover{border-color:var(--ink-2)}
+
+.screen{display:none}.screen.on{display:block}
+
+/* ---------- Content: the tree ---------- */
+.wrap{max-width:1120px;padding:32px 32px 64px}
+.head{display:flex;align-items:flex-end;gap:16px;margin-bottom:22px;flex-wrap:wrap}
+.head h1{font-size:30px;font-weight:700;letter-spacing:-.015em;line-height:1.15}
+.head p{color:var(--ink-2);margin-top:4px;max-width:74ch}
+.head p b{color:var(--cs-ink);font-weight:600}
+.head .acts{margin-left:auto}
+.tabs{display:flex;gap:4px;margin-bottom:14px;align-items:center;flex-wrap:wrap}
+.tabs a{text-decoration:none;padding:7px 12px;border-radius:var(--r-sm);font-size:14.5px;font-weight:500;color:var(--ink-2)}
+.tabs a:hover{background:var(--hover);color:var(--ink)}
+.tabs a[aria-current]{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:var(--shadow)}
+.tabs label{display:flex;align-items:center;gap:8px;font-size:14.5px;color:var(--ink-2);margin-left:auto}
+.tabs input{accent-color:var(--teal);width:16px;height:16px}
+.card{background:var(--panel);border-radius:var(--r);box-shadow:var(--shadow-2);border:1px solid var(--line-2)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 88px 132px 250px 40px;gap:12px;align-items:center}
+.treehead{padding:12px 16px 8px 64px;font-size:13px;font-weight:600;color:var(--ink-2)}
+.tree{padding:4px 8px 8px}
+.tree ul ul .row{padding-left:calc(12px + 28px)}
+.tree ul ul ul .row{padding-left:calc(12px + 56px)}
+.row{min-height:52px;padding:6px 8px 6px 12px;border-radius:var(--r-sm)}
+.row:hover{background:var(--hover)}
+.row .name{display:flex;align-items:center;gap:10px;min-width:0}
+.tw{width:26px;height:26px;display:grid;place-items:center;border-radius:6px;color:var(--ink-2);flex:none;border:0;background:none}
+.tw:hover{background:var(--line)}
+.tw.none{visibility:hidden}
+.pi{width:30px;height:30px;border-radius:6px;display:grid;place-items:center;background:var(--panel-2);border:1px solid var(--line);color:var(--ink-2);flex:none}
+.pi.dashed{border-style:dashed;background:none}
+.row .t{font-weight:600;font-size:15.5px;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row .t:hover{text-decoration:underline}
+.row .ty{font-size:13.5px;color:var(--ink-2);white-space:nowrap;opacity:0;transition:opacity .15s}
+.row:hover .ty,.row:focus-within .ty{opacity:1}
+.row .more-link{font-weight:500;color:var(--ink-2)}
+.locs{display:flex;gap:4px}
+.locs abbr{text-decoration:none;font-size:12px;font-weight:700;letter-spacing:.03em;padding:2px 6px;border-radius:5px;background:var(--panel-2);border:1px solid var(--line);color:var(--ink-2)}
+.locs abbr.miss{border-style:dashed;background:transparent}
+.live{display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--ink-2);white-space:nowrap}
+.live svg{color:var(--teal);stroke-width:2.4}
+.live i{width:8px;height:8px;border-radius:50%}
+.live.off i{background:transparent;border:1.5px solid var(--ink-3)}
+.pend{display:flex;align-items:center;gap:8px;min-width:0;font-size:14px;white-space:nowrap}
+.tok{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 8px 0 7px;border-radius:4px;font-weight:600;font-size:13.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-decoration:none}
+.tok i{width:8px;height:8px;border-radius:50%;flex:none}
+.tok.april{background:var(--c-april-soft);color:var(--c-april-ink)}.tok.april i{background:var(--c-april)}
+.tok.shared{background:var(--c-shared-soft);color:var(--ink-2)}.tok.shared i{background:var(--c-shared)}
+.tok.agent{background:var(--c-agent-soft);color:var(--c-agent-ink);padding-left:4px}
+.tok.agent .spark{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;color:var(--c-agent)}
+.tok.agent .spark svg{width:13px;height:13px;fill:currentColor;stroke:none}
+.tok.attn{background:var(--attn-soft);color:var(--attn);box-shadow:inset 0 0 0 1px var(--attn-line)}
+.tok.attn:hover{text-decoration:underline}
+.kebab{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;color:var(--ink-2);border:0;background:none}
+.kebab:hover{background:var(--line)}
+.foot{margin-top:16px;font-size:14px;color:var(--ink-2)}
+
+/* ---------- Editor (v3): a white entry header, then one of two layouts ---------- */
+.ehead{background:var(--panel);border-bottom:1px solid var(--line);padding:16px 32px 14px}
+.erow{display:flex;align-items:center;gap:16px}
+.headline{flex:1;min-width:0;font-size:28px;font-weight:700;letter-spacing:-.015em;line-height:1.25;border:1px solid transparent;border-radius:var(--r-sm);background:transparent;padding:2px 8px;margin-left:-9px}
+.headline:hover{border-color:var(--line)}
+.headline:focus{outline:0;border-color:var(--teal);box-shadow:0 0 0 4px var(--teal-soft)}
+.erow .acts{display:flex;align-items:center;gap:8px;flex:none}
+.saved{display:inline-flex;align-items:center;gap:5px;color:var(--ink-2);font-size:14px;margin-right:4px}
+.saved svg{color:var(--teal)}
+.esub{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;margin-top:6px;font-size:14px;color:var(--ink-2)}
+.esub .dot{width:3px;height:3px;border-radius:50%;background:var(--control)}
+.lang{appearance:none;border:0;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6864' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 0 center/14px;padding:2px 18px 2px 0;font-size:14px;color:var(--ink);font-weight:600;field-sizing:content;width:auto}
+.esub .link{border:0;background:none;color:var(--ink-2);font-size:14px;display:inline-flex;align-items:center;gap:5px;padding:2px 0}
+.esub .link:hover{color:var(--ink);text-decoration:underline}
+.todo{margin-left:auto;display:inline-flex;align-items:center;gap:6px;color:var(--attn);font-weight:600;font-size:14px;text-decoration:none}
+.todo:hover{text-decoration:underline}
+.todo[hidden]{display:none}
+.pvbtn{display:none}
+
+/* shared form pieces */
+.notice{display:flex;align-items:center;gap:10px;padding:10px 0 14px;font-size:14.5px;color:var(--ink-2);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.notice b{color:var(--ink);font-weight:600}
+.notice a{margin-left:auto;font-weight:600;color:var(--c-agent-ink);white-space:nowrap}
+.f{padding-top:20px}
+.flab{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;font-weight:600;font-size:15px;flex-wrap:wrap}
+.flab .opt{font-weight:400;color:var(--ink-2);font-size:13.5px}
+.changed{display:inline-flex;align-items:center;gap:6px;font-weight:500;font-size:13px;color:var(--cs-ink)}
+.changed i{width:7px;height:7px;border-radius:50%;background:var(--cs)}
+.help{font-size:13.5px;color:var(--ink-2);margin-top:7px}
+.slug{display:flex;align-items:center;height:44px;border:1px solid var(--control);border-radius:var(--r-sm);overflow:hidden;background:var(--panel)}
+.slug span{padding:0 2px 0 12px;color:var(--ink-2)}
+.slug input{border:0;height:100%;flex:1;min-width:0;background:transparent;font-size:16px;padding-right:12px}
+.slug input:focus{outline:0}
+.slug:focus-within{border-color:var(--teal);box-shadow:0 0 0 4px var(--teal-soft)}
+.conf{border:1px solid var(--attn-line);border-radius:var(--r-sm);overflow:hidden;scroll-margin-top:120px}
+.conf .q{padding:10px 14px;font-size:14.5px;background:var(--attn-soft)}
+.conf .q b{color:var(--attn)}
+.conf .two{display:grid;grid-template-columns:1fr 1fr}
+.conf .side{padding:12px 14px 14px;font-size:15px;background:var(--panel)}
+.conf .side + .side{border-left:1px solid var(--line)}
+.conf .who{font-size:13px;font-weight:600;color:var(--ink-2);margin-bottom:4px;display:flex;align-items:center;gap:6px}
+.conf .who i{width:7px;height:7px;border-radius:50%}
+.conf .who i.a{background:var(--c-april)}.conf .who i.s{background:var(--c-shared)}
+.conf .side .btn{margin-top:10px}
+.conf.done{border-color:var(--line)}
+.conf.done .q{background:var(--panel-2)}
+.conf.done .two{display:none}
+.conf.done .q b{color:var(--teal-ink)}
+.asset{display:flex;align-items:center;gap:14px;border:1px solid var(--line);border-radius:var(--r-sm);padding:8px}
+.asset .ph{width:96px;height:64px;border-radius:4px;background:linear-gradient(160deg,#a9c48c,#4a6e45);flex:none}
+.asset .txt{font-size:14px;color:var(--ink-2);min-width:0}
+.asset .txt b{display:block;color:var(--ink);font-weight:600;font-size:15px}
+.asset .btn{margin-left:auto}
+.lease{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-weight:400;font-size:13.5px;color:var(--ink-2)}
+.rt{border:1px solid var(--control);border-radius:var(--r-sm);overflow:hidden;background:var(--panel)}
+.rtbar{display:flex;align-items:center;gap:2px;padding:4px 6px;border-bottom:1px solid var(--line);background:var(--panel-2);flex-wrap:wrap}
+.rtbar .select{margin-right:6px;height:32px}
+.rtbar button{width:34px;height:32px;border:0;background:transparent;border-radius:4px;display:grid;place-items:center;color:var(--ink-2)}
+.rtbar button:hover{background:var(--hover);color:var(--ink)}
+.rtbar .div{width:1px;height:20px;background:var(--line);margin:0 4px}
+.rtbar .ins{width:auto;padding:0 10px;display:flex;gap:6px;font-size:14px;font-weight:600}
+.rtbody{padding:16px 18px;font-size:16.5px;line-height:1.65;max-width:68ch}
+.rtbody .h{font-size:20px;font-weight:700;margin:16px 0 6px;letter-spacing:-.01em}
+.rtbody p + p{margin-top:10px}
+.rtbody .comp{margin:16px 0 4px;border:1px solid var(--line);background:var(--panel-2);border-radius:var(--r-sm);padding:10px 12px;font-size:14.5px;display:flex;gap:12px;align-items:center;color:var(--ink-2)}
+.rtbody .comp b{color:var(--ink);font-weight:600}
+.caret{display:inline-block;width:2px;height:1.15em;background:var(--person);vertical-align:-3px;position:relative;margin-left:1px}
+.caret::after{content:"Nora";position:absolute;left:-1px;top:-21px;font:700 12px Figtree;background:#1f6aa6;color:#fff;padding:1px 6px;border-radius:4px 4px 4px 0;white-space:nowrap}
+
+/* the preview: the site rendered at a real width (1280, 768 or 390) and scaled to fit */
+.canvas{background:var(--canvas);display:flex;flex-direction:column;min-width:0}
+.cbar{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.cbar b{font-weight:600;font-size:14.5px}
+.cbar .tok{height:24px;font-size:12.5px}
+.cbar .scale{font-size:13px;color:var(--ink-2)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden;background:var(--panel-2)}
+.seg button{border:0;background:none;height:32px;padding:0 10px;display:flex;align-items:center;gap:6px;font-size:13.5px;color:var(--ink-2)}
+.seg button + button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--panel);color:var(--ink);font-weight:600}
+.ib{width:34px;height:34px;border-radius:var(--r-sm);border:0;background:transparent;display:grid;place-items:center;color:var(--ink-2)}
+.ib:hover{background:var(--hover);color:var(--ink)}
+.stage{flex:1;overflow:auto;padding:20px}
+.vp{margin:0 auto;position:relative;overflow:hidden;border-radius:4px;box-shadow:0 1px 2px rgb(0 0 0/.08),0 8px 30px rgb(0 0 0/.10)}
+.site{width:1280px;background:#fff;color:#1d1d1d;transform-origin:0 0;position:absolute;left:0;top:0}
+.site .snav{display:flex;align-items:center;gap:28px;padding:22px 56px;font:600 15px Georgia,serif;border-bottom:1px solid #eee}
+.site .snav b{font-size:21px;margin-right:auto}
+.site .shero{height:380px;background:linear-gradient(160deg,#a9c48c,#4a6e45)}
+.site .sbody{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:56px;padding:48px 56px 64px;max-width:1280px}
+.site .sh{font:700 46px/1.08 Georgia,serif;letter-spacing:-.01em}
+.site .slede{font:22px/1.45 Georgia,serif;color:#444;margin:14px 0 20px;padding:2px 6px;margin-left:-6px;border-radius:3px}
+.site .slede.hl{box-shadow:0 0 0 3px #1f6aa6}
+.site p{font:18px/1.65 Georgia,serif;color:#333;max-width:66ch}
+.site p + p{margin-top:14px}
+.site .ssub{font:700 24px Georgia,serif;margin:28px 0 8px}
+.site aside{border:1px solid #e3e3e3;padding:22px;align-self:start;font:16px/1.5 Georgia,serif}
+.site aside b{display:block;font-size:19px;margin-bottom:8px}
+.site[data-device="tablet"]{width:768px}
+.site[data-device="tablet"] .snav,.site[data-device="tablet"] .sbody{padding-left:32px;padding-right:32px}
+.site[data-device="tablet"] .sbody{grid-template-columns:1fr;gap:28px}
+.site[data-device="phone"]{width:390px}
+.site[data-device="phone"] .snav{padding:16px 18px}.site[data-device="phone"] .snav span{display:none}
+.site[data-device="phone"] .shero{height:220px}
+.site[data-device="phone"] .sbody{grid-template-columns:1fr;gap:22px;padding:24px 18px 40px}
+.site[data-device="phone"] .sh{font-size:32px}
+.site[data-device="phone"] .slede{font-size:19px}
+
+/* Layout A, "Canvas": the page leads, the form is an inspector on the right, the rail folds to icons */
+@media (min-width:1181px){
+body[data-layout="canvas"][data-s="editor"] .app{grid-template-columns:76px minmax(0,1fr)}
+body[data-layout="canvas"][data-s="editor"] .rail{padding:16px 10px;align-items:center}
+body[data-layout="canvas"][data-s="editor"] .rail .mark{font-size:0;gap:0;padding:4px 0 18px}
+body[data-layout="canvas"][data-s="editor"] .rail .sitepick,
+body[data-layout="canvas"][data-s="editor"] .rail a.nav span,
+body[data-layout="canvas"][data-s="editor"] .me .txt,
+body[data-layout="canvas"][data-s="editor"] .me > svg{display:none}
+body[data-layout="canvas"][data-s="editor"] .rail a.nav{padding:11px;position:relative}
+body[data-layout="canvas"][data-s="editor"] .rail a.nav .badge{position:absolute;top:2px;right:0;margin:0;font-size:11px;padding:0 5px}
+body[data-layout="canvas"][data-s="editor"] .menu{left:0;right:auto;width:220px}
+}
+body[data-layout="canvas"] .ebody{display:grid;grid-template-columns:minmax(0,1fr) 460px;height:calc(100vh - 65px - var(--ehead,100px))}
+body[data-layout="canvas"] .inspector{background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:4px 24px 40px}
+body[data-layout="canvas"] .conf .two{grid-template-columns:1fr}
+body[data-layout="canvas"] .conf .side + .side{border-left:0;border-top:1px solid var(--line)}
+
+/* Layout B, "Writing desk": the form leads in a centred column; the preview opens as a wide sheet */
+body[data-layout="desk"] .ebody{display:block}
+body[data-layout="desk"] .inspector{max-width:780px;margin:0 auto;padding:8px 32px 64px}
+body[data-layout="desk"] .pvbtn{display:inline-flex}
+body[data-layout="desk"] .canvas{position:fixed;top:0;bottom:0;right:0;width:min(1120px,calc(100vw - 140px));z-index:21;box-shadow:var(--shadow-3);transform:translateX(24px);opacity:0;pointer-events:none;transition:transform .24s cubic-bezier(.16,1,.3,1),opacity .18s}
+body[data-layout="desk"][data-drawer="preview"] .canvas{transform:none;opacity:1;pointer-events:auto}
+.cclose{display:none}
+body[data-layout="desk"] .cclose{display:grid}
+
+/* drawers: the page tree beside the editor, and the preview on narrower screens */
+.scrim{position:fixed;inset:0;background:rgb(16 22 20/.35);z-index:20;display:none}
+.drawer{position:fixed;top:0;bottom:0;left:248px;width:340px;background:var(--panel);z-index:21;box-shadow:var(--shadow-3);transform:translateX(-12px);opacity:0;pointer-events:none;transition:transform .22s cubic-bezier(.16,1,.3,1),opacity .18s;display:flex;flex-direction:column}
+body[data-drawer="pages"] .drawer.pages,body[data-drawer="preview"] .drawer.preview{transform:none;opacity:1;pointer-events:auto}
+body[data-drawer] .scrim{display:block}
+.drawer header{display:flex;align-items:center;gap:8px;padding:14px 14px 10px 18px;border-bottom:1px solid var(--line)}
+.drawer header b{font-size:16px}
+.drawer .dl{overflow:auto;padding:8px}
+.drawer .dl a{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;text-decoration:none;font-size:15px}
+.drawer .dl a:hover{background:var(--hover)}
+.drawer .dl a[aria-current]{background:var(--cs-soft);font-weight:600}
+.drawer .dl .d1{padding-left:34px}
+.drawer .dl .d2{padding-left:58px}
+.drawer .dl i{width:8px;height:8px;border-radius:50%;margin-left:auto;flex:none}
+.drawer .dl i.a{background:var(--c-april)}.drawer .dl i.g{background:var(--c-agent)}.drawer .dl i.w{background:var(--attn)}
+.drawer.preview{left:auto;right:0;width:min(520px,100vw);transform:translateX(12px)}
+.drawer.preview .frame{height:auto;flex:1;margin:12px;min-height:0}
+
+@media (max-width:1180px){
+  body[data-layout] .ebody{display:block;height:auto}
+  body[data-layout] .inspector{max-width:780px;margin:0 auto;padding:8px 24px 48px;border-left:0;background:transparent}
+  body[data-layout] .pvbtn{display:inline-flex}
+  body[data-layout] .canvas{position:fixed;top:0;bottom:0;right:0;width:min(1120px,100vw);z-index:21;box-shadow:var(--shadow-3);transform:translateX(24px);opacity:0;pointer-events:none;transition:transform .24s cubic-bezier(.16,1,.3,1),opacity .18s}
+  body[data-layout][data-drawer="preview"] .canvas{transform:none;opacity:1;pointer-events:auto}
+  body[data-layout] .cclose{display:grid}
+  .cols{grid-template-columns:minmax(0,1fr) 88px 120px 200px 40px}
+  .erow{flex-wrap:wrap}.headline{flex:1 1 360px}.search kbd{white-space:nowrap}
+}
+@media (max-width:980px){.cols{grid-template-columns:minmax(0,1fr) 120px 200px 40px}.cols .locs,.treehead .lc{display:none}.sib{display:none}}
+@media (max-width:820px){
+  .app{grid-template-columns:1fr}
+  body{padding-bottom:72px}
+  .rail{position:fixed;top:auto;bottom:0;left:0;right:0;height:auto;flex-direction:row;padding:6px 8px;gap:0;z-index:15;justify-content:space-around}
+  .rail .mark,.rail .sitepick,.account,.rail a.nav.extra{display:none}
+  .rail a.nav{flex-direction:column;gap:2px;padding:6px 8px;font-size:12px;min-width:64px;align-items:center}
+  .rail a.nav .badge{position:absolute;margin:0 0 0 22px;font-size:11px;padding:0 6px}
+  .rail a.nav{position:relative}
+  .topline{padding:10px 14px;flex-wrap:wrap;gap:8px}
+  .topline .search{width:auto}.search span,.search kbd{display:none}
+  .crumbs{order:3;width:100%}
+  .working{flex:1;min-width:0;justify-content:space-between}
+  .working b{overflow:hidden;text-overflow:ellipsis}
+  .wrap,.ed{padding:18px 14px 40px}
+  .treehead{display:none}
+  .cols{grid-template-columns:minmax(0,1fr) 40px;row-gap:4px}
+  .row .name{grid-column:1}
+  .row .live,.row .pend{grid-column:1;padding-left:44px}
+  .row .kebab{grid-column:2;grid-row:1}
+  .tree ul ul .row,.tree ul ul ul .row{padding-left:12px}
+  .row .ty{display:none}
+  .pi{display:none}
+  .row .live,.row .pend{padding-left:36px}
+  .row .live:not(.off){display:none}
+  .sheet{padding:4px 16px 20px}
+  .conf .two{grid-template-columns:1fr}
+  .conf .side + .side{border-left:0;border-top:1px solid var(--attn-line)}
+  .asset{flex-wrap:wrap}.asset .btn{margin-left:0}
+  .ehead{padding:12px 14px}.erow{flex-wrap:wrap}.erow .acts{width:100%;flex-wrap:wrap}.headline{font-size:24px}
+  body[data-layout] .inspector{padding:8px 14px 40px}
+  .todo{margin-left:0;width:100%}
+  .cbar{flex-wrap:wrap}.cbar .scale{display:none}
+  .drawer{left:0;width:min(340px,88vw)}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.proto{position:fixed;right:16px;bottom:16px;z-index:30;display:flex;gap:4px;background:var(--ink);color:var(--panel);padding:5px;border-radius:99px;box-shadow:var(--shadow-2);font-size:13.5px;align-items:center}
+.proto span{padding:0 8px;opacity:.75}
+.proto a,.proto button{color:inherit;text-decoration:none;padding:6px 12px;border-radius:99px;border:0;background:none;font-size:13.5px}
+.proto a.on{background:var(--panel);color:var(--ink)}
+@media (max-width:820px){.proto{bottom:84px;right:8px}.proto span{display:none}}
+</style>
+</head>
+<body data-layer="april" data-layout="canvas">
+<svg width="0" height="0" class="sr" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-pages" viewBox="0 0 24 24"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m3 17 5-5 4 4 3-3 6 6"/></symbol>
+  <symbol id="i-stack" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5c2 .6 3.2 2.4 3.5 5.5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/></symbol>
+  <symbol id="i-desk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-tablet" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6L20 9"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l-5-5 5-5M5 12h11"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-b" viewBox="0 0 24 24"><path d="M7 4h6a4 4 0 0 1 0 8H7zM7 12h7a4 4 0 0 1 0 8H7z"/></symbol>
+  <symbol id="i-it" viewBox="0 0 24 24"><path d="M10 4h8M6 20h8M14 4l-4 16"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/></symbol>
+  <symbol id="i-ul" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol id="i-quote" viewBox="0 0 24 24"><path d="M5 18c3-1 4-3 4-6H5V6h6v6c0 4-2 7-6 8zM14 18c3-1 4-3 4-6h-4V6h6v6c0 4-2 7-6 8z"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-news" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 2c.6 4.6 2.9 7.2 8 8-5.1.8-7.4 3.4-8 8-.6-4.6-2.9-7.2-8-8 5.1-.8 7.4-3.4 8-8zM19 15c.3 2 1.2 3 3 3.3-1.8.3-2.7 1.3-3 3.2-.3-1.9-1.2-2.9-3-3.2 1.8-.3 2.7-1.3 3-3.3z"/></symbol>
+  <symbol id="i-tree" viewBox="0 0 24 24"><path d="M5 4v14h5M5 9h5"/><rect x="12" y="6" width="8" height="5" rx="1"/><rect x="12" y="15" width="8" height="5" rx="1"/></symbol>
+</svg>
+
+<div class="app">
+  <nav class="rail" aria-label="Sections">
+    <a class="mark" href="#tree"><i aria-hidden="true"></i>Aronia</a>
+    <button class="sitepick" aria-label="Switch site"><span>Riverside Library<small>example.com</small></span><svg class="i m"><use href="#i-chev"/></svg></button>
+    <a class="nav" href="#home"><svg class="i"><use href="#i-home"/></svg><span>Home</span></a>
+    <a class="nav" href="#tree" aria-current="page"><svg class="i"><use href="#i-pages"/></svg><span>Content</span></a>
+    <a class="nav" href="#assets"><svg class="i"><use href="#i-img"/></svg><span>Assets</span></a>
+    <a class="nav" href="#changesets"><svg class="i"><use href="#i-stack"/></svg><span>Changesets</span><b class="badge num" aria-label="2 waiting for your review">2</b></a>
+    <a class="nav extra" href="#people"><svg class="i"><use href="#i-people"/></svg><span>People</span></a>
+    <a class="nav extra" href="#settings"><svg class="i"><use href="#i-gear"/></svg><span>Settings</span></a>
+    <div class="account">
+      <div class="menu" id="acct-menu" role="menu">
+        <a href="#settings" role="menuitem"><svg class="i m"><use href="#i-gear"/></svg>Your settings</a>
+        <button role="menuitem" data-theme-toggle><svg class="i m"><use href="#i-moon"/></svg>Dark mode</button>
+        <hr>
+        <a href="#" role="menuitem"><svg class="i m"><use href="#i-out"/></svg>Sign out</a>
+      </div>
+      <button class="me" aria-haspopup="menu" aria-expanded="false" aria-controls="acct-menu" id="acct"><span class="av">K</span><span class="txt">Kari Nilsen<small>Editor</small></span><svg class="i s"><use href="#i-up"/></svg></button>
+    </div>
+  </nav>
+
+  <div>
+    <div class="topline">
+      <nav class="crumbs" aria-label="Breadcrumb" id="crumbs"></nav>
+      <span class="spacer"></span>
+      <button class="working" id="working" title="Change where your edits go"><small>Edits go to</small><b id="layername">April programme</b><svg class="i s"><use href="#i-chev"/></svg></button>
+      <button class="search"><svg class="i m"><use href="#i-search"/></svg><span>Search</span><kbd>Ctrl K</kbd></button>
+    </div>
+
+    <!-- ===== CONTENT ===== -->
+    <main class="screen on" id="screen-tree">
+      <div class="wrap">
+        <div class="head">
+          <div><h1>Content</h1><p id="treeintro">Your site’s pages as they’ll be when <b>April programme</b> is published. 3 pages change in it.</p></div>
+          <div class="acts"><button class="btn pri"><svg class="i"><use href="#i-plus"/></svg>New page</button></div>
+        </div>
+        <div class="tabs">
+          <a href="#tree" aria-current="page">Page tree</a><a href="#">Articles</a><a href="#">News</a><a href="#">Authors</a><a href="#">Tags</a><a href="#">Menus</a>
+          <label><input type="checkbox">Show deleted</label>
+        </div>
+        <section class="card" aria-label="Page tree">
+          <div class="treehead cols" aria-hidden="true"><span>Page</span><span class="lc">Languages</span><span>On the site</span><span>Waiting to publish</span><span></span></div>
+          <div class="tree">
+          <ul>
+            <li>
+              <div class="row cols"><span class="name"><button class="tw" aria-expanded="true" aria-label="Collapse Home"><svg class="i s"><use href="#i-chev"/></svg></button><span class="pi"><svg class="i m"><use href="#i-home"/></svg></span><a class="t" href="#editor">Home</a><span class="ty">Landing page</span></span>
+                <span class="locs"><abbr title="English">EN</abbr><abbr title="Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"></span><button class="kebab" aria-label="Actions for Home"><svg class="i"><use href="#i-more"/></svg></button></div>
+              <ul>
+                <li><div class="row cols"><span class="name"><button class="tw" aria-expanded="false" aria-label="Expand About us"><svg class="i s"><use href="#i-right"/></svg></button><span class="pi"><svg class="i m"><use href="#i-pages"/></svg></span><a class="t" href="#editor">About us</a><span class="ty">Landing page</span></span>
+                  <span class="locs"><abbr title="English">EN</abbr><abbr title="Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"><a class="tok agent" href="#editor"><span class="spark"><svg><use href="#i-spark"/></svg></span>Claude: 2 pages drafted</a></span><button class="kebab" aria-label="Actions for About us"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+                <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi"><svg class="i m"><use href="#i-pages"/></svg></span><a class="t" href="#editor">Opening hours</a><span class="ty">Landing page</span></span>
+                  <span class="locs"><abbr title="English">EN</abbr><abbr class="miss" title="Not translated to Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"></span><button class="kebab" aria-label="Actions for Opening hours"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+                <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi"><svg class="i m"><use href="#i-cal"/></svg></span><a class="t" href="#editor">Garden talk in April</a><span class="ty">Landing page</span></span>
+                  <span class="locs"><abbr title="English">EN</abbr><abbr title="Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"><a class="tok april" href="#editor"><i></i>April programme: edited</a><span class="av sm nora" title="Nora Berg is editing">N</span></span><button class="kebab" aria-label="Actions for Garden talk in April"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+                <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi"><svg class="i m"><use href="#i-pages"/></svg></span><a class="t" href="#editor">Volunteer with us</a><span class="ty">Landing page</span></span>
+                  <span class="locs"><abbr title="English">EN</abbr><abbr title="Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"><span class="tok shared"><i></i>Shared draft: edited</span></span><button class="kebab" aria-label="Actions for Volunteer with us"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+                <li>
+                  <div class="row cols"><span class="name"><button class="tw" aria-expanded="true" aria-label="Collapse News"><svg class="i s"><use href="#i-chev"/></svg></button><span class="pi"><svg class="i m"><use href="#i-news"/></svg></span><a class="t" href="#editor">News</a><span class="ty">24 news pages</span></span>
+                    <span class="locs"><abbr title="English">EN</abbr><abbr title="Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"></span><button class="kebab" aria-label="Actions for News"><svg class="i"><use href="#i-more"/></svg></button></div>
+                  <ul>
+                    <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi"><svg class="i m"><use href="#i-news"/></svg></span><a class="t" href="#editor">Spring opening hours</a><span class="ty">News page</span></span>
+                      <span class="locs"><abbr title="English">EN</abbr></span><span class="live off"><i></i>Not on the site</span><span class="pend"><span class="tok april"><i></i>April programme: new</span></span><button class="kebab" aria-label="Actions for Spring opening hours"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+                    <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi"><svg class="i m"><use href="#i-news"/></svg></span><a class="t" href="#editor">New reading room opens</a><span class="ty">News page</span></span>
+                      <span class="locs"><abbr title="English">EN</abbr><abbr title="Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"></span><button class="kebab" aria-label="Actions for New reading room opens"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+                    <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi dashed"><svg class="i m"><use href="#i-more"/></svg></span><a class="t more-link" href="#">22 more news pages</a></span></div></li>
+                  </ul>
+                </li>
+                <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi"><svg class="i m"><use href="#i-cal"/></svg></span><a class="t" href="#editor">Events</a><span class="ty">Landing page</span></span>
+                  <span class="locs"><abbr title="English">EN</abbr><abbr title="Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"><a class="tok attn" href="#editor">Decide: summary changed twice</a></span><button class="kebab" aria-label="Actions for Events"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+                <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi dashed"><svg class="i m"><use href="#i-pages"/></svg></span><a class="t" href="#editor">Board members</a><span class="ty">Landing page</span></span>
+                  <span class="locs"><abbr title="English">EN</abbr></span><span class="live off"><i></i>Not on the site</span><span class="pend"><a class="tok agent" href="#editor"><span class="spark"><svg><use href="#i-spark"/></svg></span>Claude: new</a></span><button class="kebab" aria-label="Actions for Board members"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+                <li><div class="row cols"><span class="name"><span class="tw none"></span><span class="pi"><svg class="i m"><use href="#i-pages"/></svg></span><a class="t" href="#editor">Contact</a><span class="ty">Landing page</span></span>
+                  <span class="locs"><abbr title="English">EN</abbr><abbr title="Norsk bokmål">NB</abbr></span><span class="live" title="Live on the site"><svg class="i s"><use href="#i-check"/></svg><span class="sr">Live</span></span><span class="pend"></span><button class="kebab" aria-label="Actions for Contact"><svg class="i"><use href="#i-more"/></svg></button></div></li>
+              </ul>
+            </li>
+          </ul>
+          </div>
+        </section>
+        <p class="foot">Drag pages to reorder them, or use Alt + arrow keys. Enter opens a page.</p>
+      </div>
+    </main>
+
+    <!-- ===== EDITOR ===== -->
+    <main class="screen" id="screen-editor">
+      <header class="ehead" id="ehead">
+        <div class="erow">
+          <label class="sr" for="title">Title</label>
+          <input class="headline" id="title" value="Garden talk in April">
+          <div class="acts">
+            <span class="saved"><svg class="i s"><use href="#i-check"/></svg>Saved</span>
+            <button class="btn quiet sm pvbtn" data-open="preview"><svg class="i s"><use href="#i-eye"/></svg>Preview</button>
+            <button class="btn quiet sm"><svg class="i s"><use href="#i-history"/></svg>History</button>
+            <button class="btn pri"><svg class="i m"><use href="#i-send"/></svg>Send for review</button>
+          </div>
+        </div>
+        <div class="esub">
+          <span class="tok april"><i></i>April programme: edited</span>
+          <span>Landing page</span><span class="dot"></span>
+          <select class="lang" aria-label="Language"><option>English</option><option>Norsk bokmål</option></select>
+          <button class="link"><svg class="i s"><use href="#i-globe"/></svg>Translate</button>
+          <a class="todo" id="todo" href="#summary"><svg class="i s"><use href="#i-down"/></svg>1 thing to decide before review</a>
+        </div>
+      </header>
+      <div class="ebody">
+        <section class="canvas" aria-label="Preview">
+          <div class="cbar"><b>Preview</b><span class="tok april"><i></i>April programme</span><span class="spacer"></span>
+            <div class="seg" role="group" aria-label="Preview width">
+              <button aria-pressed="true" data-device="desktop"><svg class="i s"><use href="#i-desk"/></svg>Desktop</button>
+              <button aria-pressed="false" data-device="tablet"><svg class="i s"><use href="#i-tablet"/></svg>Tablet</button>
+              <button aria-pressed="false" data-device="phone"><svg class="i s"><use href="#i-phone"/></svg>Phone</button>
+            </div>
+            <span class="scale num" id="scale">1280 px</span>
+            <button class="ib" aria-label="Reload"><svg class="i m"><use href="#i-refresh"/></svg></button>
+            <button class="ib" aria-label="Open in a new tab"><svg class="i m"><use href="#i-ext"/></svg></button>
+            <button class="ib cclose" data-close aria-label="Close preview"><svg class="i m"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="stage" id="stage"><div class="vp" id="vp">
+            <div class="site" id="site" data-device="desktop">
+              <div class="snav"><b>Riverside Library</b><span>Visit</span><span>Events</span><span>News</span><span>About</span></div>
+              <div class="shero" role="img" aria-label="Seedlings on a windowsill"></div>
+              <div class="sbody">
+                <div><p class="sh">Garden talk in April</p><p class="slede hl">Pruning, seeds and spring onions. Bring your questions!</p>
+                  <p>Join our gardeners in the reading room on Saturday 12 April for an hour on what to sow, prune and plant now that the light is back.</p>
+                  <p class="ssub">What we’ll cover</p><p>Pruning fruit bushes before the buds break, starting tomatoes and chillies indoors, and which onions to set out first.</p></div>
+                <aside><b>Event details</b>Saturday 12 April<br>11:00–12:00<br>Reading room, 2nd floor</aside>
+              </div>
+            </div>
+          </div></div>
+        </section>
+        <section class="inspector" aria-label="Fields">
+          <div class="notice"><span class="agent"><span class="spark"><svg><use href="#i-spark"/></svg></span>Claude</span><span>also changed this page, in <b>Claude’s changeset</b>.</span><a href="#">Compare</a></div>
+          <div class="f">
+            <div class="flab"><label for="slug">Address</label></div>
+            <div class="slug"><span>example.com/</span><input id="slug" value="garden-talk-in-april"></div>
+            <p class="help">Follows the title until you change it.</p>
+          </div>
+          <div class="f" id="summary">
+            <div class="flab">Summary <span class="changed"><i></i>Changed in April programme</span></div>
+            <div class="conf" id="conf" role="group" aria-labelledby="confq">
+              <p class="q" id="confq"><b>Ola changed this too.</b> Pick the text to keep; you can edit it afterwards.</p>
+              <div class="two">
+                <div class="side"><div class="who"><i class="a"></i>Yours, in April programme</div>Pruning, seeds and spring onions. Bring your questions!<br><button class="btn sm" data-pick="mine">Keep mine</button></div>
+                <div class="side"><div class="who"><i class="s"></i>Ola’s, in the shared draft · 06:48</div>Pruning, seed swaps and spring onions. Bring a cutting and your questions!<br><button class="btn sm" data-pick="theirs">Use Ola’s</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="f">
+            <div class="flab">Hero image <span class="opt">Optional</span></div>
+            <div class="asset"><span class="ph" role="img" aria-label="Seedlings on a windowsill"></span><div class="txt"><b>Seedlings on a windowsill</b>2400 × 1600 · used on 3 pages</div><button class="btn sm">Change</button></div>
+          </div>
+          <div class="f">
+            <div class="flab">Body <span class="changed"><i></i>Changed in April programme</span><span class="lease"><span class="av sm nora">N</span>Nora is writing here too</span></div>
+            <div class="rt">
+              <div class="rtbar">
+                <select class="select" aria-label="Text style"><option>Paragraph</option><option>Heading</option><option>Subheading</option></select>
+                <button aria-label="Bold"><svg class="i m"><use href="#i-b"/></svg></button>
+                <button aria-label="Italic"><svg class="i m"><use href="#i-it"/></svg></button>
+                <button aria-label="Link"><svg class="i m"><use href="#i-link"/></svg></button>
+                <span class="div"></span>
+                <button aria-label="Bulleted list"><svg class="i m"><use href="#i-ul"/></svg></button>
+                <button aria-label="Quote"><svg class="i m"><use href="#i-quote"/></svg></button>
+                <span class="div"></span>
+                <button class="ins"><svg class="i s"><use href="#i-plus"/></svg>Insert</button>
+              </div>
+              <div class="rtbody" role="textbox" aria-multiline="true" aria-label="Body">
+                <p>Join our gardeners in the reading room on Saturday 12 April for an hour on what to sow, prune and plant now that the light is back.</p>
+                <p class="h">What we’ll cover</p>
+                <p>Pruning fruit bushes before the buds break, starting tomatoes and chillies indoors, and which onions to set out first.<span class="caret" aria-hidden="true"></span></p>
+                <div class="comp"><svg class="i"><use href="#i-cal"/></svg><span><b>Event details</b> · Saturday 12 April, 11:00–12:00 · Reading room, 2nd floor</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <main class="screen" id="screen-other"><div class="wrap"><p>This prototype shows the page tree and the entry editor. <a href="#tree">Back to Content</a></p></div></main>
+  </div>
+</div>
+
+<div class="scrim" data-close></div>
+<aside class="drawer pages" aria-label="Pages">
+  <header><svg class="i m"><use href="#i-tree"/></svg><b>Pages</b><span class="spacer"></span><button class="ib" data-close aria-label="Close pages"><svg class="i m"><use href="#i-x"/></svg></button></header>
+  <nav class="dl">
+    <a href="#editor">Home</a>
+    <a class="d1" href="#editor">About us<i class="g" title="Claude has changes"></i></a>
+    <a class="d1" href="#editor">Opening hours</a>
+    <a class="d1" href="#editor" aria-current="page">Garden talk in April<i class="a" title="Changed in April programme"></i></a>
+    <a class="d1" href="#editor">Volunteer with us</a>
+    <a class="d1" href="#editor">News</a>
+    <a class="d2" href="#editor">Spring opening hours<i class="a"></i></a>
+    <a class="d2" href="#editor">New reading room opens</a>
+    <a class="d1" href="#editor">Events<i class="w" title="Needs a decision"></i></a>
+    <a class="d1" href="#editor">Board members<i class="g"></i></a>
+    <a class="d1" href="#editor">Contact</a>
+  </nav>
+</aside>
+
+<nav class="proto" aria-label="Prototype"><span>Enamel v3</span><a href="#tree" data-s="tree">Content</a><a href="#editor" data-s="editor">Editor</a><button id="layoutswap">Layout: Canvas</button><button id="layerswap">Shared draft</button><button data-theme-toggle>Dark</button></nav>
+
+<script>
+(function(){
+  var body=document.body, crumbs=document.getElementById('crumbs');
+  function setCrumbs(id){
+    crumbs.innerHTML=id==='editor'
+      ?'<button class="pagesbtn" data-open="pages"><svg class="i s"><use href="#i-tree"/></svg>Pages</button><a href="#tree">Content</a><span class="sep">/</span><a href="#tree">Home</a><span class="sep">/</span><b>Garden talk in April</b><span class="sib"><a href="#editor" aria-label="Previous page: Opening hours" title="Previous: Opening hours"><svg class="i s"><use href="#i-left"/></svg></a><a href="#editor" aria-label="Next page: Volunteer with us" title="Next: Volunteer with us"><svg class="i s"><use href="#i-right"/></svg></a></span>'
+      :'<b>Content</b>';
+  }
+  var show=function(){
+    var h=(location.hash||'#tree').slice(1);
+    if(h==='summary'){return}
+    var id=(h==='editor')?'editor':((h==='tree'||h==='')?'tree':'other');
+    body.dataset.s=id; delete body.dataset.drawer;
+    document.querySelectorAll('.screen').forEach(function(s){s.classList.toggle('on',s.id==='screen-'+id)});
+    document.querySelectorAll('.proto a').forEach(function(a){a.classList.toggle('on',a.dataset.s===id)});
+    setCrumbs(id); window.scrollTo(0,0);
+  };
+  addEventListener('hashchange',function(){show()}); show();
+  document.addEventListener('click',function(e){
+    var o=e.target.closest('[data-open]'); if(o){body.dataset.drawer=o.dataset.open;return}
+    if(e.target.closest('[data-close]')){delete body.dataset.drawer;return}
+    if(e.target.closest('[data-theme-toggle]')){var r=document.documentElement,cur=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=cur==='dark'?'light':'dark';return}
+    var p=e.target.closest('[data-pick]'); if(p){
+      var c=document.getElementById('conf'); c.classList.add('done');
+      c.querySelector('.q').innerHTML='<b>Decided.</b> '+(p.dataset.pick==='mine'?'Your text is kept.':'Ola’s text is used.')+' <a href="#summary" id="undo">Undo</a>';
+      document.getElementById('todo').hidden=true; return}
+    if(e.target.id==='undo'){e.preventDefault();location.reload();return}
+  });
+  addEventListener('keydown',function(e){if(e.key==='Escape')delete body.dataset.drawer});
+  var acct=document.getElementById('acct'), menu=document.getElementById('acct-menu');
+  acct.addEventListener('click',function(){var open=!menu.hasAttribute('data-open');menu.toggleAttribute('data-open',open);acct.setAttribute('aria-expanded',open)});
+  document.getElementById('layerswap').addEventListener('click',function(){
+    var shared=body.dataset.layer==='april'; body.dataset.layer=shared?'shared':'april';
+    document.getElementById('layername').textContent=shared?'the shared draft':'April programme';
+    this.textContent=shared?'April programme':'Shared draft';
+    document.getElementById('treeintro').innerHTML=shared?'Your site’s pages in the <b>shared draft</b>. Edits here go live when someone publishes them.':'Your site’s pages as they’ll be when <b>April programme</b> is published. 3 pages change in it.';
+  });
+
+  var site=document.getElementById('site'), vp=document.getElementById('vp'), stage=document.getElementById('stage'), scaleEl=document.getElementById('scale');
+  var widths={desktop:1280,tablet:768,phone:390};
+  function fit(){
+    var w=widths[site.dataset.device], avail=stage.clientWidth-40; if(avail<=0)return;
+    var k=Math.min(1,avail/w);
+    site.style.transform='scale('+k+')';
+    vp.style.width=(w*k)+'px'; vp.style.height=(site.offsetHeight*k)+'px';
+    scaleEl.textContent=w+' px'+(k<1?' · shown at '+Math.round(k*100)+'%':'');
+    var eh=document.getElementById('ehead'); document.body.style.setProperty('--ehead',eh.offsetHeight+'px');
+  }
+  new ResizeObserver(fit).observe(stage); addEventListener('resize',fit);
+  document.querySelectorAll('.seg [data-device]').forEach(function(b){b.addEventListener('click',function(){
+    site.dataset.device=b.dataset.device;
+    document.querySelectorAll('.seg [data-device]').forEach(function(x){x.setAttribute('aria-pressed',x===b)}); fit();
+  })});
+  document.getElementById('layoutswap').addEventListener('click',function(){
+    var c=body.dataset.layout==='canvas'; body.dataset.layout=c?'desk':'canvas'; delete body.dataset.drawer;
+    this.textContent='Layout: '+(c?'Writing desk':'Canvas'); setTimeout(fit,30); setTimeout(fit,300);
+  });
+  var _show=show; show=function(){_show(); setTimeout(fit,0)}; 
+  document.addEventListener('click',function(e){ if(e.target.closest('[data-open="preview"]')) setTimeout(fit,30) });
+  if(new URLSearchParams(location.search).get('layout')==='desk'){document.getElementById('layoutswap').click()}
+  if(new URLSearchParams(location.search).get('pv')==='open'){body.dataset.drawer='preview';setTimeout(fit,50)}
+  fit();
+})();
+</script>
+</body>
+</html>

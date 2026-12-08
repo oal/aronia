@@ -1,0 +1,67 @@
+namespace Aronia.Content;
+
+/// <summary>Builds and normalises route paths.</summary>
+public static class RoutePaths
+{
+    /// <summary>
+    /// The path of a tree page: the site's root page sits at the locale prefix (<c>/</c> or <c>/en</c>), and every
+    /// other page appends its slug to its parent's path.
+    /// </summary>
+    public static string TreePath(SiteDefinition site, string locale, string? parentPath, string slug)
+    {
+        if (parentPath is null)
+        {
+            var prefix = site.PathPrefix(locale);
+            return prefix.Length == 0 ? "/" : prefix;
+        }
+        return parentPath == "/" ? "/" + slug : parentPath + "/" + slug;
+    }
+
+    /// <summary>
+    /// Normalises a requested path: a leading slash, no trailing slash (except the root), no empty, <c>.</c> or
+    /// <c>..</c> segments. Returns null for a path that can never match a route.
+    /// </summary>
+    public static string? Normalize(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return null;
+        }
+        var trimmed = path.Split('?', '#')[0];
+        if (!trimmed.StartsWith('/'))
+        {
+            trimmed = "/" + trimmed;
+        }
+        if (trimmed.Length > 1)
+        {
+            trimmed = trimmed.TrimEnd('/');
+        }
+        if (trimmed.Length > 2048)
+        {
+            return null;
+        }
+        foreach (var segment in trimmed.Split('/').Skip(1))
+        {
+            if (trimmed != "/" && (segment.Length == 0 || segment == "." || segment == ".."))
+            {
+                return null;
+            }
+        }
+        return trimmed;
+    }
+
+    /// <summary>
+    /// The paths an anchor or a prefix redirect must have to cover <paramref name="path"/>: <c>/</c> and every proper
+    /// prefix ending at a segment boundary (<c>/a/b/c</c> gives <c>/</c>, <c>/a</c>, <c>/a/b</c>). Matching these with
+    /// <c>path = ANY(…)</c> lets the lookup use an index instead of testing every stored prefix.
+    /// </summary>
+    public static string[] Prefixes(string path)
+    {
+        var result = new List<string> { "/" };
+        for (var i = path.IndexOf('/', 1); i > 0; i = path.IndexOf('/', i + 1))
+        {
+            result.Add(path[..i]);
+        }
+        return [.. result];
+    }
+}

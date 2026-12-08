@@ -1,0 +1,340 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Events;
+using Aronia.Json;
+using Aronia.Operations.Changesets;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+/// <summary>
+/// Replaces one part's fields whole: every field of the part takes the given value or its default. It is a patch of
+/// every field of the part, so it follows the same rules (forking, conflicts, references), but needs the exact current
+/// revision. Computed values in the input are ignored, so sending back what <c>entries.get</c> returned changes nothing.
+/// </summary>
+internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryWriteResult>
+{
+    public async ValueTask<EntryWriteResult> Handle(ReplacePart op, OperationContext ctx, CancellationToken ct)
+    {
+        if (op.Entry.Version is not null)
+        {
+            throw Fail.Usage(UsageReason.BadRef, "A version can only be read.", "Write to the entry's plain id.");
+        }
+        // The type never changes, so it can be read before the write takes its locks.
+        var head = await ctx.Content.GetEntryAsync(op.Entry.Id, ct).ConfigureAwait(false);
+        var type = head is null ? null : ctx.Schema.FindType(head.Type);
+        if (head is null || type is null)
+        {
+            throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{op.Entry.Id}'.");
+        }
+        var invariant = op.Locale == "invariant";
+        if (!invariant && !type.HasVariants)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"'{type.Key}' has no localized fields, so its only part is 'invariant'.", "Use parts/invariant.");
+        }
+        var part = type.Part(invariant);
+        var set = new JsonObject();
+        foreach (var (key, _) in op.Fields)
+        {
+            if (part.FindField(key) is null && !type.Computed.Any(c => c.Key == key))
+            {
+                var elsewhere = type.FindField(key) is not null;
+                throw Fail.Usage(UsageReason.UnknownField,
+                    elsewhere ? $"'{key}' isn't in the {(invariant ? "invariant part" : "variant")}; it belongs to the {(invariant ? "variants" : "invariant part")}."
+                        : $"'{type.Key}' has no field '{key}'.",
+                    $"The part's fields are: {string.Join(", ", part.Fields.Select(f => f.Key))}.",
+                    [new ProblemError("/fields/" + key, "unknownField", $"Not a field of this part")]);
+            }
+        }
+        foreach (var field in part.Fields)
+        {
+            set[field.Key] = op.Fields.TryGetPropertyValue(field.Key, out var value) ? value?.DeepClone() : field.CreateDefault();
+        }
+        var update = new UpdateEntry
+        {
+            Entry = op.Entry,
+            Locale = invariant ? null : op.Locale,
+            Set = set,
+            BaseRevision = op.BaseRevision,
+            Changeset = op.Changeset,
+            Target = op.Target,
+        };
+        return await UpdateEntryHandler.ApplyAsync(update, ctx, ct, exactRevision: true).ConfigureAwait(false);
+    }
+}
+
+internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryWriteResult>
+{
+    /// <summary>
+    /// A patch that names a locale but sets only invariant fields changes them for every locale: often a translation
+    /// written to a type (or fields) that isn't localized, which overwrites the default locale's text.
+    /// </summary>
+    internal static IEnumerable<WriteWarning> InvariantOnly(ContentTypeSchema type, UpdateEntry op)
+    {
+        if ((op.Locale ?? op.Entry.Locale) is not { } locale || op.Set is not { Count: > 0 } set)
+        {
+            yield break;
+        }
+        var keys = set.Select(p => p.Key.Split('.', '[')[0]).Distinct(StringComparer.Ordinal).ToList();
+        var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+        if (keys.Any(localized.Contains))
+        {
+            yield break;
+        }
+        yield return new WriteWarning("invariantFields", null,
+            $"The locale '{locale}' was given, but {string.Join(", ", keys.Select(k => $"'{k}'"))} {(keys.Count == 1 ? "is" : "are")} invariant: the value is the same in every locale" +
+            (localized.Count == 0 ? $", since '{type.Key}' has no localized fields." : "."));
+    }
+
+    public ValueTask<EntryWriteResult> Handle(UpdateEntry op, OperationContext ctx, CancellationToken ct) => ApplyAsync(op, ctx, ct, exactRevision: false);
+
+    /// <summary>
+    /// Applies a patch. With <paramref name="exactRevision"/> (a full replacement), the base revision must be the
+    /// current one.
+    /// </summary>
+    internal static async ValueTask<EntryWriteResult> ApplyAsync(UpdateEntry op, OperationContext ctx, CancellationToken ct, bool exactRevision)
+    {
+        // The changeset (locked for sharing) before the entry: the lock order every write into a changeset uses.
+        var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
+        var type = loaded.Type;
+        var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, type, op.Locale ?? op.Entry.Locale);
+        if (exactRevision && op.BaseRevision != loaded.Revision(locale))
+        {
+            throw Fail.Conflict(ConflictReason.RevisionMismatch,
+                $"Replacing a part needs the current revision, {loaded.Revision(locale)}, not {op.BaseRevision}.",
+                "Read the entry again and send its sys.revision as baseRevision (or If-Match).",
+                extensions: new JsonObject { ["revision"] = loaded.Revision(locale) });
+        }
+
+        // Writing into a changeset forks the parts the patch touches, from the published version (or, for a part never
+        // published, from the shared draft), unless the changeset already has them.
+        var working = loaded;
+        long? revision = null;
+        if (target.Changeset is { } changeset)
+        {
+            var touched = TouchedParts(loaded, locale, op);
+            var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+            if (NewVariant(loaded, locale, op))
+            {
+                // A variant the write creates is drafted too: not in a changeset that deletes or unpublishes the entry.
+                Forking.EnsureNotTakenDown(new PartState(type.Variant, new PartRow(loaded.Entry.Id, locale!, null, null, null, 0, [], ctx.Now, ctx.Now), null, null), changes);
+            }
+            if (touched.Any(p => p.Draft is null))
+            {
+                revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+                working = Forking.ForkForWrite(ctx, loaded, touched, changes, revision.Value);
+            }
+            else
+            {
+                foreach (var part in touched)
+                {
+                    Forking.EnsureNotTakenDown(part, changes);
+                }
+            }
+        }
+        var current = working.CurrentFields(locale);
+
+        var set = FieldOps.Apply(type, current, op.Set, op.Ops, op.Unset);
+        var outcome = await EntryWrites.PatchAsync(ctx, working, current, set, op.Unset, ct).ConfigureAwait(false);
+        CheckBaseRevision(op, loaded, locale, current, outcome);
+        if (outcome.ChangedFields.Contains("parent"))
+        {
+            await EntryWrites.CheckTermParentAsync(ctx, type, loaded.Entry.Id, outcome.Snapshot, ct).ConfigureAwait(false);
+        }
+        if (type.SingletonKey is { } singletonKey && outcome.ChangedFields.Contains(singletonKey))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"'{singletonKey}' names this {type.Key} within its site, so it is set when the entry is created and doesn't change.",
+                $"Create another {type.Key} with the new '{singletonKey}' instead.", [new ProblemError("/fields/" + singletonKey, "badInput", "Set when created")]);
+        }
+
+        if (outcome.Changes.Count == 0)
+        {
+            var drafts = loaded.PartsFor(locale).Where(p => p.Draft is not null).ToList();
+            return new EntryWriteResult
+            {
+                Entry = await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct).ConfigureAwait(false),
+                Target = target.ToResult(),
+                Draft = drafts.Count == 0 ? null : DraftInfo(drafts, drafts.Max(d => d.Draft!.Revision)),
+                Changes = [],
+                Warnings = EntryLoader.Warnings(ctx, type, current),
+                Links = new WriteLinks(null, null, null),
+                Undo = null,
+                Unchanged = true,
+                DryRun = ctx.DryRun,
+            };
+        }
+
+        revision ??= await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        var after = working;
+        foreach (var schema in new[] { type.Invariant, type.Variant })
+        {
+            var fields = outcome.ChangedFields.Where(f => schema.FindField(f) is not null).ToList();
+            var part = schema.IsInvariant ? working.Invariant : working.Variant(locale);
+            var forkChanged = part is { Draft: not null } && loaded.AllParts.FirstOrDefault(p => p.Locale == part.Locale)?.Draft is null
+                ? schema.ChangedFields(part.CurrentFields, loaded.AllParts.First(p => p.Locale == part.Locale).CurrentFields)
+                : [];
+            if (fields.Count == 0 && forkChanged.Count == 0)
+            {
+                continue;
+            }
+
+            // Writing a locale the entry has no variant in yet creates the variant.
+            if (part is null)
+            {
+                var row = new PartRow(loaded.Entry.Id, locale!, null, null, null, 0, [], ctx.Now, ctx.Now);
+                await ctx.Content.InsertPartAsync(row, ct).ConfigureAwait(false);
+                ctx.Emit(EventTypes.EntryVariantCreated, loaded.Entry.Id, target.Layer, new VariantCreatedPayload(locale!, null), AroniaJson.Context.VariantCreatedPayload);
+                part = new PartState(schema, row, null, null) { Layer = target.Layer };
+                if (target.Layer is not null)
+                {
+                    part = Forking.Fork(ctx, part, null, revision.Value, out _);
+                }
+            }
+
+            var saved = part;
+            if (target.Layer is null)
+            {
+                // The part keeps the shared view's field revisions even when its draft goes away, so a stale patch is
+                // still checked against this change.
+                var bumped = ViewRevisions.Bump(part.Part, fields, revision.Value, ctx.Now);
+                await ctx.Content.UpdatePartAsync(bumped, ct).ConfigureAwait(false);
+                saved = part with { Part = bumped };
+            }
+            var draft = await EntryWrites.SaveDraftAsync(ctx, saved, outcome.Snapshot, working.CurrentParent, revision.Value, ct, fields.Concat(forkChanged)).ConfigureAwait(false);
+            saved = saved with { Draft = draft };
+            after = after.WithPart(saved);
+            EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision.Value, draft?.ChangedFields ?? [], fields);
+        }
+
+        var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        await DraftProjection.ProjectLayerAsync(ctx, after, entryChanges, ct).ConfigureAwait(false);
+
+        var remaining = after.PartsFor(locale).Where(p => p.Draft is not null).ToList();
+        return new EntryWriteResult
+        {
+            Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false),
+            Target = target.ToResult(),
+            Draft = remaining.Count == 0 ? null : DraftInfo(remaining, revision.Value),
+            Changes = outcome.Changes,
+            Warnings = [.. EntryLoader.Warnings(ctx, type, outcome.Snapshot), .. outcome.Notes, .. InvariantOnly(type, op)],
+            Links = new WriteLinks(null, null, null),
+            Undo = Undo(loaded.Entry.Id, locale, current, outcome, revision.Value, target),
+            Unchanged = false,
+            DryRun = ctx.DryRun,
+        };
+    }
+
+    /// <summary>The draft summary of a write: the changed fields and conflict markers of the parts read.</summary>
+    internal static DraftInfo DraftInfo(IReadOnlyList<PartState> drafts, long revision)
+    {
+        var conflicts = new JsonArray();
+        foreach (var part in drafts)
+        {
+            foreach (var marker in part.Draft!.Conflicts.OfType<JsonObject>())
+            {
+                var copy = (JsonObject)marker.DeepClone();
+                copy["locale"] = part.IsInvariant ? null : part.Locale;
+                conflicts.Add((JsonNode)copy);
+            }
+        }
+        return new DraftInfo(revision, [.. drafts.SelectMany(d => d.Draft!.ChangedFields)], conflicts);
+    }
+
+    /// <summary>The parts a patch writes to: the invariant part for invariant fields, the locale's variant for localized ones.</summary>
+    private static List<global::Aronia.Schema.FieldSchema> TouchedFields(LoadedEntry loaded, UpdateEntry op) =>
+        [.. (op.Set?.Select(p => p.Key) ?? []).Concat(op.Unset ?? []).Concat(op.Ops?.Select(o => o.Path) ?? []).Select(EntryWrites.TopField)
+            .Select(f => loaded.Type.FindField(f)).OfType<global::Aronia.Schema.FieldSchema>()];
+
+    /// <summary>Whether the patch writes localized fields in a locale the entry has no variant in yet (the write creates it).</summary>
+    private static bool NewVariant(LoadedEntry loaded, string? locale, UpdateEntry op) =>
+        loaded.Type.HasVariants && locale is not null && loaded.Variant(locale) is null && TouchedFields(loaded, op).Any(f => f.Localized);
+
+    private static List<PartState> TouchedParts(LoadedEntry loaded, string? locale, UpdateEntry op)
+    {
+        var fields = TouchedFields(loaded, op);
+        var parts = new List<PartState>();
+        if (fields.Any(f => !f.Localized || !loaded.Type.HasVariants))
+        {
+            parts.Add(loaded.Invariant);
+        }
+        if (loaded.Type.HasVariants && fields.Any(f => f.Localized) && loaded.Variant(locale) is { } variant)
+        {
+            parts.Add(variant);
+        }
+        return parts;
+    }
+
+    /// <summary>
+    /// A patch applies when the draft moved on since the caller's revision, as long as none of the top-level fields it
+    /// changes changed since then. Identical values are never a conflict. A component list counts as one field.
+    /// </summary>
+    private static void CheckBaseRevision(UpdateEntry op, LoadedEntry loaded, string? locale, JsonObject current, PatchOutcome outcome)
+    {
+        if (op.BaseRevision is not { } baseRevision)
+        {
+            return;
+        }
+        var revision = loaded.Revision(locale);
+        if (baseRevision > revision)
+        {
+            throw Fail.Conflict(ConflictReason.RevisionMismatch,
+                $"The base revision {baseRevision} is newer than the entry's revision {revision}.",
+                "Read the entry again and send its sys.revision as baseRevision.");
+        }
+
+        var conflicts = outcome.ChangedFields.Where(f => loaded.FieldRevision(f, locale) > baseRevision).ToList();
+        if (conflicts.Count == 0)
+        {
+            return;
+        }
+
+        var details = new JsonArray();
+        foreach (var field in conflicts)
+        {
+            details.Add((JsonNode)new JsonObject
+            {
+                ["field"] = field,
+                ["current"] = current[field]?.DeepClone(),
+                ["yours"] = outcome.Snapshot[field]?.DeepClone(),
+            });
+        }
+        throw Fail.Conflict(ConflictReason.FieldConflict,
+            $"{string.Join(", ", conflicts.Select(c => $"'{c}'"))} changed since revision {baseRevision.ToString(CultureInfo.InvariantCulture)}.",
+            "Read the entry again, decide which values to keep, and send the patch with the new revision.",
+            [.. conflicts.Select(c => new ProblemError("/set/" + c, "fieldConflict", $"'{c}' changed since revision {baseRevision}"))],
+            new JsonObject { ["fields"] = details, ["revision"] = revision });
+    }
+
+    /// <summary>An update that sets the changed top-level fields back to what they were.</summary>
+    private static UndoCall Undo(Guid entryId, string? locale, JsonObject before, PatchOutcome outcome, long revision, ResolvedTarget target)
+    {
+        var set = new JsonObject();
+        foreach (var field in outcome.ChangedFields)
+        {
+            set[field] = before[field]?.DeepClone();
+        }
+        var input = new JsonObject
+        {
+            ["entry"] = entryId.ToString(),
+            ["set"] = set,
+            ["baseRevision"] = revision,
+        };
+        if (locale is not null)
+        {
+            input["locale"] = locale;
+        }
+        if (target.Changeset is { } changeset)
+        {
+            input["changeset"] = changeset.Id.ToString();
+        }
+        else
+        {
+            input["target"] = "shared";
+        }
+        return new UndoCall("entries.update", input);
+    }
+}

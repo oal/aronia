@@ -1,0 +1,104 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
+import { ScratchForm, formHost, type Scratch } from "../../testing/editorStory.js";
+import { ago, inHours, people } from "../../testing/fixtures.js";
+import { StoryRouter } from "../../testing/StoryRouter.js";
+import { useI18n } from "../i18n/i18n.js";
+import { EntryPanel, ProblemsPanel, type Check, type FoundProblem } from "./EntryEditor.js";
+import type { Lease } from "./lease.js";
+import { TabBar, tabIds, type TabItem } from "./preview/layout.js";
+
+const scratch: Scratch = {
+  fields: [
+    { key: "title", kind: "text", label: "Title", required: true, localized: true },
+    { key: "summary", kind: "text", label: "Summary", multiLine: true, nullable: true, localized: true },
+    { key: "place", kind: "text", label: "Place", nullable: true, localized: true },
+  ],
+  values: { title: "Garden talk in April", summary: "Bring your questions about spring planting.", place: null },
+  localized: true,
+};
+
+const problems: FoundProblem[] = [
+  { error: { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: "", locale: "en" }, path: "summary", field: "summary", locale: "en" },
+  { error: { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: "", locale: "nb" }, path: null, field: "place", locale: "nb" },
+];
+
+type Tab = "fields" | "problems" | "details";
+
+interface Props {
+  tab: Tab;
+  check: "idle" | "running" | "none" | "found";
+  others?: boolean;
+}
+
+const claude: Lease = { locale: "en", layer: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) } as Lease;
+
+function Inspector({ tab: initial, check: state, others = false }: Props) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const [tab, setTab] = useState<Tab>(initial);
+  const check: Check = state === "idle" ? { state: "idle" } : state === "running" ? { state: "running" } : { state: "done", problems: state === "found" ? problems : [], other: null };
+  const tabs: readonly TabItem<Tab>[] = [
+    { id: "fields", label: t("editor.tab.fields"), icon: "pencil" },
+    { id: "problems", label: t("problems.title"), icon: "alert", count: state === "found" ? i18n.number(problems.length) : null },
+    { id: "details", label: t("editor.details"), icon: "info" },
+  ];
+  const panel = (id: Tab) => ({ id: tabIds("story-inspector", id).panel, role: "tabpanel", "aria-labelledby": tabIds("story-inspector", id).tab, hidden: tab !== id });
+  return (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={scratch}>
+        {({ session, model, type, target }) => (
+          <aside className="editor-inspector story-inspector">
+            <TabBar label={t("editor.inspector")} prefix="story-inspector" tabs={tabs} selected={tab} onSelect={setTab} className="inspector-tabs" />
+            <div className="inspector-panel" {...panel("fields")}>
+              <p className="muted">{t("editor.tab.fields")}</p>
+            </div>
+            <div className="inspector-panel" {...panel("problems")}>
+              <ProblemsPanel check={check} model={model} type={type} onGo={() => setTab("fields")} onCheck={() => undefined} />
+            </div>
+            <div className="inspector-panel" {...panel("details")}>
+              <EntryPanel
+                entry={session.sys}
+                target={target}
+                statuses={[
+                  { locale: "en", status: "changed" },
+                  { locale: "nb", status: "published" },
+                ]}
+                others={others ? [claude] : []}
+              />
+            </div>
+          </aside>
+        )}
+      </ScratchForm>
+    </StoryRouter>
+  );
+}
+
+/**
+ * The editor's inspector (the form's column): Fields, Problems with the count the last check found, and Details, as
+ * WAI-ARIA tabs (arrow keys, Home and End) whose panels stay mounted while hidden.
+ */
+const meta = {
+  title: "Editor/Inspector",
+  component: Inspector,
+  args: { tab: "problems", check: "found" },
+  parameters: { layout: "padded", fakeHost: formHost(scratch) },
+} satisfies Meta<typeof Inspector>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** The problems panel after a check: each problem, its field and locale, Go to field. */
+export const ProblemsFound: Story = {};
+
+/** Before any check: what Check for problems does. */
+export const ProblemsIdle: Story = { args: { check: "idle" } };
+
+/** A check running. */
+export const ProblemsRunning: Story = { args: { check: "running" } };
+
+/** Nothing to fix. */
+export const NoProblems: Story = { args: { check: "none" } };
+
+/** Details: the variants, who has it open, the last edit, when it was published, its address. */
+export const Details: Story = { args: { tab: "details", check: "idle", others: true } };

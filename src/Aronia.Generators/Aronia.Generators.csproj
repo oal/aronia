@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- Not packed on its own: Aronia.Abstractions packs it under analyzers/. -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The GraphQL schema writer, shared with Aronia.GraphQL (one writer for aronia.graphql and the host's schema). -->
+    <Compile Include="../Aronia.GraphQL/Sdl/*.cs" Link="Sdl/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <!-- AnalyzerReleases.Shipped.md and .Unshipped.md (release tracking) are added as AdditionalFiles by
+       Microsoft.CodeAnalysis.Analyzers itself; listing them here too made dotnet watch warn "Duplicate source file". -->
+</Project>

@@ -1,0 +1,596 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Content;
+using Aronia.Cli.Host;
+using Aronia.Cli.Manifest;
+
+namespace Aronia.Cli.Plans;
+
+/// <summary>
+/// <c>aronia export --into plan.yaml</c> (docs/spec/08-agents.md#plans): the environment's entries written back into a
+/// plan written with keys (a seed), so edits made elsewhere (the CLI, MCP, the admin) flow back into it. Each exported
+/// entry's steps are written again from what it is now, in the plan's style: its create step keeps the plan's key,
+/// references to the plan's entries are <c>{ $key }</c>, an asset the plan names with <c>$asset</c> keeps that value, and
+/// rich text is Markdown when it reads back as the same document (into the plan's own text file where the step named
+/// one, inline otherwise; JSON when Markdown can't say it). Fields at their default are left out unless the plan set
+/// them. A new entry gets a key from its slug or title (and its id, which isn't the key's); a plan entry the
+/// environment no longer has is removed (only when everything is exported). Steps keep their place; new ones go at the
+/// end, and siblings' create steps swap places so their order is the tree's. A YAML plan's steps whose content didn't
+/// change are written back as they were (their comments, flow style and quoting; <see cref="PlanText"/>), a changed step
+/// is written again under the comments before it, and a text file is written only when what it says changed.
+/// </summary>
+internal static class PlanMerge
+{
+    /// <summary>
+    /// The merged plan, the keys it added and removed, the text files it wrote, and whether comments inside it were
+    /// dropped; <see cref="Text"/> is the YAML plan's new text when its steps' text could be kept (else null: write the
+    /// header and the plan).
+    /// </summary>
+    internal sealed record Result(JsonObject Plan, string Header, List<string> Added, List<string> Removed, List<string> Texts, bool DroppedComments, string? Text);
+
+    public static async Task<Result> MergeAsync(Connection connection, CliContext context, string planPath, IReadOnlyList<string> refs, IReadOnlyList<string> types,
+        string? site, bool withRefs, CancellationToken ct)
+    {
+        var (original, full, text) = PlanFile.ReadRaw(context, planPath);
+        var folder = Path.GetDirectoryName(full)!;
+        var display = context.Display(full);
+        if (!Guid.TryParse((string?)original["namespace"], out var ns))
+        {
+            throw new CliProblemException(new CliProblem("usage", "badPlan", $"{display} has no namespace, so its keys name no ids to export into.",
+                Hint: "Give the plan a namespace (a UUID), or export with --out into a new folder."));
+        }
+        var steps = (original["steps"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+
+        // The plan's keys: each create step's entry is its id, or UUIDv5(namespace, key).
+        var explicitIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var step in steps.Where(s => s.ContainsKey("create") && (string?)s["key"] is not null && (string?)s["id"] is not null))
+        {
+            explicitIds.TryAdd((string)step["key"]!, ((string)step["id"]!).ToLowerInvariant());
+        }
+        string IdOfKey(string key) => explicitIds.TryGetValue(key, out var id) ? id : DeterministicIds.Create(ns, key).ToString();
+        string? EntryOf(JsonObject step) => step.ContainsKey("create")
+            ? (string?)step["id"] is { } id ? id.ToLowerInvariant() : (string?)step["key"] is { } key ? IdOfKey(key) : null
+            : Target(step["set"]);
+        string? Target(JsonNode? target) => target switch
+        {
+            JsonObject o when (string?)o["$key"] is { } key => IdOfKey(key),
+            JsonObject o when (string?)o["id"] is { } id => id.ToLowerInvariant(),
+            JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>().ToLowerInvariant(),
+            _ => null,
+        };
+        var keyOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var originals = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+        var originalSets = new Dictionary<(string, string), JsonObject>();
+        foreach (var step in steps)
+        {
+            var entry = EntryOf(step);
+            if (step.ContainsKey("create") && entry is not null)
+            {
+                originals.TryAdd(entry, step);
+                if ((string?)step["key"] is { } key)
+                {
+                    keys.Add(key);
+                    keyOf.TryAdd(entry, key);
+                }
+            }
+            else if (step.ContainsKey("set") && entry is not null && (string?)step["locale"] is { } locale)
+            {
+                originalSets.TryAdd((entry, locale), step);
+            }
+        }
+
+        // The asset entries the plan's $asset values make (UUIDv5(namespace, "asset:<sha256>")): kept as written.
+        var assets = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in Walk(original["steps"]).OfType<JsonObject>())
+        {
+            if (value["$asset"] is JsonValue file && file.GetValueKind() == JsonValueKind.String && file.GetValue<string>() is { Length: > 1 } reference && reference[0] == '@')
+            {
+                foreach (var sha in await ShasAsync(connection, PlanFile.ResolveReference(reference, folder, display), ct).ConfigureAwait(false))
+                {
+                    assets.TryAdd(DeterministicIds.Create(ns, "asset:" + sha).ToString(), value);
+                }
+            }
+        }
+
+        // The Markdown files the plan's steps name: by entry, step (create, or a set step's locale) and field.
+        var texts = new Dictionary<(string, string, string), string>();
+        foreach (var step in steps)
+        {
+            if (EntryOf(step) is not { } entry || step["fields"] is not JsonObject fields)
+            {
+                continue;
+            }
+            var name = step.ContainsKey("create") ? "create" : "set:" + (string?)step["locale"];
+            foreach (var (field, value) in fields)
+            {
+                if (value is JsonObject { Count: 1 } markdown && markdown["$markdown"] is JsonValue file && file.GetValueKind() == JsonValueKind.String
+                    && PlanFile.IsFileReference(file.GetValue<string>()))
+                {
+                    texts[(entry, name, field)] = file.GetValue<string>();
+                }
+            }
+        }
+
+        var export = await PlanExport.CollectAsync(connection, refs, types, site, withRefs, folder, assets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase), ct).ConfigureAwait(false);
+        var everything = refs.Count == 0 && types.Count == 0 && site is null;
+        var exported = export.Entries.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // New entries get a key from their slug or title.
+        var added = new List<string>();
+        // An entry the plan creates by id without a key stays so.
+        foreach (var id in export.Order.Where(id => !keyOf.ContainsKey(id) && !originals.ContainsKey(id)))
+        {
+            var key = NewKey(export.Entries[id], id, keys);
+            keys.Add(key);
+            keyOf[id] = key;
+            added.Add(key);
+        }
+
+        // Each exported entry's steps, written again.
+        var written = new List<string>();
+        var units = new Dictionary<string, List<JsonObject>>(StringComparer.OrdinalIgnoreCase);
+        JsonNode? Map(JsonNode? node) => node switch
+        {
+            JsonValue v when export.ReferenceNodes.Contains(v) && v.GetValue<string>() is var id =>
+                assets.TryGetValue(id, out var asset) ? asset.DeepClone() : keyOf.TryGetValue(id, out var key) ? new JsonObject { ["$key"] = key } : id,
+            JsonObject o => new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Map(p.Value)))),
+            JsonArray a => new JsonArray([.. a.Select(Map)]),
+            _ => node?.DeepClone(),
+        };
+        JsonObject FieldsOf(string id, PlanExport.Exported entry, JsonObject fields, JsonObject? before, string name, JsonObject? createFields)
+        {
+            var result = new JsonObject();
+            var order = (before ?? []).Select(p => p.Key).Where(fields.ContainsKey).Concat(fields.Select(p => p.Key).Where(k => before?.ContainsKey(k) != true));
+            foreach (var key in order.ToList())
+            {
+                var value = fields[key];
+                var field = entry.Type.Fields.FirstOrDefault(f => f.Key == key);
+                if (before?.ContainsKey(key) != true && IsDefault(field, value) && (createFields is null || IsDefault(field, createFields[key])))
+                {
+                    continue;
+                }
+                if (field?.Kind == "richText" && value is JsonObject doc && (string?)doc["type"] == "doc" && ToMarkdown(doc, export.Schema) is { } markdown)
+                {
+                    if (texts.TryGetValue((id, name, key), out var file))
+                    {
+                        // A file that already says the same (another table separator, say) is left as it is.
+                        var path = PlanFile.ResolveReference(file, folder, display);
+                        if (!File.Exists(path) || !ReadsAs(File.ReadAllText(path), doc, export.Schema))
+                        {
+                            File.WriteAllText(path, markdown + "\n", new UTF8Encoding(false));
+                            written.Add(file[1..]);
+                        }
+                        result[key] = new JsonObject { ["$markdown"] = file };
+                    }
+                    else
+                    {
+                        result[key] = new JsonObject { ["$markdown"] = markdown };
+                    }
+                    continue;
+                }
+                result[key] = Shape(Map(value), before?[key]);
+            }
+            return result;
+        }
+        foreach (var id in export.Order)
+        {
+            var entry = export.Entries[id];
+            var create = entry.Steps[0];
+            var key = keyOf.GetValueOrDefault(id);
+            var before = originals.GetValueOrDefault(id);
+            var step = new JsonObject { ["create"] = create["create"]!.DeepClone() };
+            if (key is not null)
+            {
+                step["key"] = key;
+            }
+            if (key is null || !string.Equals(DeterministicIds.Create(ns, key).ToString(), id, StringComparison.OrdinalIgnoreCase))
+            {
+                step["id"] = before?["id"]?.DeepClone() ?? id;
+            }
+            if (create["site"] is { } entrySite)
+            {
+                step["site"] = entrySite.DeepClone();
+            }
+            if ((string?)create["parent"] is { } parent)
+            {
+                step["parent"] = keyOf.TryGetValue(parent, out var parentKey) ? new JsonObject { ["$key"] = parentKey } : before?["parent"]?.DeepClone() ?? parent;
+            }
+            if (create["locale"] is { } locale && (before is null || before.ContainsKey("locale")))
+            {
+                step["locale"] = locale.DeepClone();
+            }
+            if (before?["mode"] is { } mode)
+            {
+                step["mode"] = mode.DeepClone();
+            }
+            var createFields = (JsonObject)create["fields"]!;
+            step["fields"] = FieldsOf(id, entry, createFields, before?["fields"] as JsonObject, "create", null);
+            var unit = new List<JsonObject> { step };
+            foreach (var set in entry.Steps.Skip(1))
+            {
+                var setLocale = (string)set["locale"]!;
+                var beforeSet = originalSets.GetValueOrDefault((id, setLocale));
+                unit.Add(new JsonObject
+                {
+                    // The plan's own way of naming the entry, when it had a set step for this locale.
+                    ["set"] = beforeSet?["set"]?.DeepClone() ?? (key is null ? JsonValue.Create(id) : new JsonObject { ["$key"] = key }),
+                    ["locale"] = setLocale,
+                    ["fields"] = FieldsOf(id, entry, (JsonObject)set["fields"]!, beforeSet?["fields"] as JsonObject, "set:" + setLocale, createFields),
+                });
+            }
+            units[id] = unit;
+        }
+
+        // The steps: each in its place, an exported entry's create step standing for its new steps and its old set steps
+        // gone, a plan entry the environment no longer has removed (when everything is exported), new entries at the end.
+        var removed = new List<string>();
+        var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (everything)
+        {
+            foreach (var (id, step) in originals.Where(o => !exported.Contains(o.Key)))
+            {
+                gone.Add(id);
+                removed.Add((string?)step["key"] ?? id);
+            }
+        }
+        var sequence = new List<object>();
+        var placed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var step in steps)
+        {
+            var entry = EntryOf(step);
+            if (step.ContainsKey("create") && entry is not null && exported.Contains(entry))
+            {
+                if (placed.Add(entry))
+                {
+                    sequence.Add(entry);
+                }
+            }
+            else if (entry is not null && (step.ContainsKey("create") || step.ContainsKey("set")) && (exported.Contains(entry) || gone.Contains(entry)))
+            {
+                // Written again with its entry, or its entry is gone.
+            }
+            else
+            {
+                sequence.Add(step);
+            }
+        }
+        sequence.AddRange(export.Order.Where(placed.Add));
+
+        // Siblings in the tree's order: their create steps swap places (a plan places the pages it creates in step order).
+        foreach (var group in export.Order.Where(id => export.Entries[id].Tree).GroupBy(id => export.Entries[id].Parent ?? "root:" + export.Entries[id].Site, StringComparer.OrdinalIgnoreCase))
+        {
+            var members = group.ToList();
+            if (members.Count < 2)
+            {
+                continue;
+            }
+            var first = export.Entries[members[0]];
+            var tree = await PlanExport.TreeOrderAsync(connection, first.Parent, first.Site, members, ct).ConfigureAwait(false);
+            var slots = sequence.Select((item, index) => (item, index)).Where(p => p.item is string id && members.Contains(id, StringComparer.OrdinalIgnoreCase)).Select(p => p.index).ToList();
+            for (var i = 0; i < slots.Count; i++)
+            {
+                sequence[slots[i]] = tree[i];
+            }
+        }
+
+        // Each step with the original step it stands for: an entry's create step and its set steps by locale.
+        var index = new Dictionary<JsonObject, int>(ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < steps.Count; i++)
+        {
+            index[steps[i]] = i;
+        }
+        int? IndexOf(JsonObject? step) => step is not null && index.TryGetValue(step, out var i) ? i : null;
+        // A step that says what the plan's step said (the read shape's nulls, defaults and empty sys aside, inline Markdown
+        // that reads as the document) is the plan's step.
+        (JsonObject, int?) Settle(JsonObject step, int? original) =>
+            original is { } m && Equivalent(step, steps[m], export.Schema, folder, display) ? (steps[m], m) : (step, original);
+        var final = sequence.SelectMany(item => item is string id
+            ? units[id].Select(s => Settle(s, s.ContainsKey("create") ? IndexOf(originals.GetValueOrDefault(id))
+                : IndexOf(originalSets.GetValueOrDefault((id, (string)s["locale"]!)))))
+            : [((JsonObject)item, IndexOf((JsonObject)item))]).ToList();
+
+        var plan = new JsonObject();
+        foreach (var (key, value) in original)
+        {
+            plan[key] = key == "steps" ? new JsonArray([.. final.Select(s => (JsonNode)s.Item1.DeepClone())]) : value?.DeepClone();
+        }
+        var (header, dropped) = Header(text);
+        string? merged = null;
+        if (original["steps"] is JsonArray all && all.Count == steps.Count && PlanText.Split(text, all, display) is { } planText)
+        {
+            merged = planText.Write(final, out dropped);
+        }
+        return new Result(plan, header, added, removed, written, dropped, merged);
+    }
+
+    /// <summary>The file's leading comment lines (kept), and whether it has comments after them (which aren't).</summary>
+    private static (string Header, bool Dropped) Header(string text)
+    {
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var header = new StringBuilder();
+        var i = 0;
+        for (; i < lines.Length && (lines[i].TrimStart().StartsWith('#') || lines[i].Trim().Length == 0); i++)
+        {
+            if (lines[i].TrimStart().StartsWith('#'))
+            {
+                header.Append(lines[i]).Append('\n');
+            }
+        }
+        return (header.ToString(), lines.Skip(i).Any(l => l.TrimStart().StartsWith('#')));
+    }
+
+    private static IEnumerable<JsonNode> Walk(JsonNode? node)
+    {
+        var pending = new Stack<JsonNode?>([node]);
+        while (pending.TryPop(out var current))
+        {
+            switch (current)
+            {
+                case JsonObject o:
+                    yield return o;
+                    foreach (var (_, child) in o)
+                    {
+                        pending.Push(child);
+                    }
+                    break;
+                case JsonArray a:
+                    foreach (var child in a)
+                    {
+                        pending.Push(child);
+                    }
+                    break;
+            }
+        }
+    }
+
+    /// <summary>A local file's SHA-256, and the one the host stored it as when it changed the bytes (a location stripped).</summary>
+    private static async Task<List<string>> ShasAsync(Connection connection, string path, CancellationToken ct)
+    {
+        string sha;
+        await using (var file = File.OpenRead(path))
+        {
+            sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
+        }
+        var shas = new List<string> { sha };
+        try
+        {
+            await connection.SignInAsync(ct).ConfigureAwait(false);
+            var found = await connection.Client.SendAsync(HttpMethod.Get, HostClient.AuthoringBase + "uploads/" + sha, null, null, ct).ConfigureAwait(false);
+            if ((string?)found.Json?["sha256"] is { } stored && stored != sha)
+            {
+                shas.Add(stored);
+            }
+        }
+        catch (CliProblemException e) when (e.Problem.Code == "not_found")
+        {
+            // The host hasn't seen the file.
+        }
+        return shas;
+    }
+
+    private static bool IsDefault(ManifestField? field, JsonNode? value)
+    {
+        if (field is null)
+        {
+            return false;
+        }
+        var fallback = field.Default is { } d && d.ValueKind != JsonValueKind.Null ? JsonNode.Parse(d.GetRawText()) : null;
+        return JsonNode.DeepEquals(value, fallback);
+    }
+
+    /// <summary>A new entry's key: its type and its slug or title (<c>article-spring-launch</c>), unique in the plan.</summary>
+    private static string NewKey(PlanExport.Exported entry, string id, HashSet<string> taken)
+    {
+        var fields = entry.Steps[0]["fields"] as JsonObject;
+        var basis = Text(fields?["slug"]) ?? (entry.Type.TitleField is { } title ? Text(fields?[title]) : null);
+        var slug = new StringBuilder();
+        foreach (var ch in (basis ?? "").ToLowerInvariant())
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                slug.Append(ch);
+            }
+            else if (slug.Length > 0 && slug[^1] != '-')
+            {
+                slug.Append('-');
+            }
+        }
+        var name = slug.ToString().Trim('-');
+        name = name.Length == 0 ? id[..8] : name.Length > 40 ? name[..40].TrimEnd('-') : name;
+        var key = $"{entry.Type.Key}-{name}";
+        for (var n = 2; taken.Contains(key); n++)
+        {
+            key = $"{entry.Type.Key}-{name}-{n}";
+        }
+        return key;
+    }
+
+    private static string? Text(JsonNode? node) => node is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
+
+    /// <summary>
+    /// A rich-text document as Markdown when it reads back as the same document (internal links as <c>aronia:</c> refs, a
+    /// directive's body in its component type's first rich-text field), else null.
+    /// </summary>
+    internal static string? ToMarkdown(JsonObject doc, SchemaManifest schema)
+    {
+        string markdown;
+        try
+        {
+            markdown = MarkdownWriter.Write(doc, new MarkdownWriteOptions { InternalLinksAsRefs = true });
+        }
+        catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            return null;
+        }
+        return ReadsAs(markdown, doc, schema) ? markdown : null;
+    }
+
+    /// <summary>
+    /// Whether a written-again value says what the plan's value said: objects compared by key with a missing key, null,
+    /// false, "" and an empty list or object (or one of only those, as a component's <c>{ sys: { ref: null } }</c>) all
+    /// the same, lists item by item, and the plan's <c>$markdown</c> (inline, or a file) equal to a document it reads as.
+    /// </summary>
+    internal static bool Equivalent(JsonNode? written, JsonNode? plan, SchemaManifest schema, string folder, string display)
+    {
+        if (IsEmpty(written) && IsEmpty(plan))
+        {
+            return true;
+        }
+        switch (written, plan)
+        {
+            case (JsonObject doc, JsonObject { Count: 1 } markdown) when (string?)doc["type"] == "doc" && Text(markdown["$markdown"]) is { } source:
+                if (PlanFile.IsFileReference(source))
+                {
+                    var path = PlanFile.ResolveReference(source, folder, display);
+                    return File.Exists(path) && ReadsAs(File.ReadAllText(path), doc, schema);
+                }
+                return ReadsAs(source, doc, schema);
+            case (JsonObject a, JsonObject b):
+                return a.Select(p => p.Key).Union(b.Select(p => p.Key)).All(key => Equivalent(a[key], b[key], schema, folder, display));
+            case (JsonArray a, JsonArray b):
+                return a.Count == b.Count && a.Zip(b).All(p => Equivalent(p.First, p.Second, schema, folder, display));
+            default:
+                return JsonNode.DeepEquals(written, plan);
+        }
+    }
+
+    /// <summary>
+    /// A value written again in the plan's shape: an object's keys in the plan's order (a component's <c>type</c> and
+    /// <c>key</c> first when the plan has none), the empty ones (null, false, "", <c>[]</c>, <c>{}</c>, a component's
+    /// <c>sys: { ref: null }</c>) left out unless the plan wrote them, list items matched by key, else by position.
+    /// </summary>
+    private static JsonNode? Shape(JsonNode? node, JsonNode? before)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+            {
+                var plan = before as JsonObject;
+                var order = (plan ?? []).Select(p => p.Key).Where(obj.ContainsKey)
+                    .Concat(new[] { "type", "key" }.Where(k => plan is null && obj.ContainsKey(k)))
+                    .Concat(obj.Select(p => p.Key)).Distinct(StringComparer.Ordinal);
+                var result = new JsonObject();
+                foreach (var key in order.ToList())
+                {
+                    if (plan?.ContainsKey(key) != true && IsEmpty(obj[key]))
+                    {
+                        continue;
+                    }
+                    result[key] = Shape(obj[key], plan?[key]);
+                }
+                return result;
+            }
+            case JsonArray array:
+            {
+                var plan = before as JsonArray ?? [];
+                return new JsonArray([.. array.Select((item, i) =>
+                {
+                    var match = item is JsonObject itemObject && Text(itemObject["key"]) is { } key ? plan.FirstOrDefault(p => p is JsonObject o && Text(o["key"]) == key)
+                        : i < plan.Count ? plan[i] : null;
+                    return Shape(item, match);
+                })]);
+            }
+            default:
+                return node?.DeepClone();
+        }
+    }
+
+    private static bool IsEmpty(JsonNode? node) => node switch
+    {
+        null => true,
+        JsonValue v => v.GetValueKind() is JsonValueKind.False or JsonValueKind.Null || (v.GetValueKind() == JsonValueKind.String && v.GetValue<string>().Length == 0),
+        JsonArray a => a.Count == 0,
+        JsonObject o => o.All(p => IsEmpty(p.Value)),
+        _ => false,
+    };
+
+    /// <summary>Whether Markdown reads back as the document (nothing it can't express, the same nodes).</summary>
+    internal static bool ReadsAs(string markdown, JsonObject doc, SchemaManifest schema)
+    {
+        MarkdownResult parsed;
+        try
+        {
+            parsed = Markdown.ToRichText(markdown);
+        }
+        catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            return false;
+        }
+        if (parsed.Unsupported.Count > 0)
+        {
+            return false;
+        }
+        foreach (var node in (parsed.Document["content"] as JsonArray ?? []).OfType<JsonObject>().Where(n => (string?)n["type"] == "component"))
+        {
+            var attrs = (JsonObject)node["attrs"]!;
+            if (attrs["body"] is not { } body)
+            {
+                continue;
+            }
+            var type = schema.Types.FirstOrDefault(t => t.Key == (string?)attrs["componentType"]);
+            if (type?.Fields.FirstOrDefault(f => f.Kind == "richText") is not { } target || attrs["fields"] is not JsonObject fields || fields.ContainsKey(target.Key))
+            {
+                return false;
+            }
+            attrs.Remove("body");
+            fields[target.Key] = body;
+        }
+        // A directive without a key keeps the key of the component in its place when it's written (03), so it says the same.
+        if (parsed.Document["content"] is JsonArray blocks && doc["content"] is JsonArray current)
+        {
+            for (var i = 0; i < blocks.Count && i < current.Count; i++)
+            {
+                if (blocks[i]?["attrs"] is JsonObject attrs && (string?)blocks[i]!["type"] == "component" && !attrs.ContainsKey("key")
+                    && current[i] is JsonObject { } other && (string?)other["type"] == "component" && other["attrs"] is JsonObject otherAttrs
+                    && (string?)otherAttrs["componentType"] == (string?)attrs["componentType"])
+                {
+                    attrs["key"] = otherAttrs["key"]?.DeepClone();
+                }
+            }
+        }
+        return JsonNode.DeepEquals(Canonical(doc), Canonical(parsed.Document));
+    }
+
+    /// <summary>A document with each internal link's reference as its id, for comparing a read document with a parsed one.</summary>
+    private static JsonNode? Canonical(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject o when (string?)o["type"] == "link" && o["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal":
+            {
+                var reference = attrs["ref"] is JsonObject r ? (string?)r["id"] : (string?)attrs["ref"];
+                var copy = new JsonObject(attrs.Select(p => KeyValuePair.Create(p.Key, p.Key == "ref" ? JsonValue.Create(reference?.ToLowerInvariant()) : p.Value?.DeepClone())));
+                return new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, p.Key == "attrs" ? copy : p.Value?.DeepClone())));
+            }
+            case JsonObject o:
+                return new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Canonical(p.Value))));
+            case JsonArray a:
+                return new JsonArray([.. a.Select(Canonical)]);
+            default:
+                return node?.DeepClone();
+        }
+    }
+}
+
+/// <summary>UUIDv5 ids from a namespace and a name, as the host's <c>Aronia.Plans.DeterministicId</c> derives a plan's ids.</summary>
+internal static class DeterministicIds
+{
+    public static Guid Create(Guid ns, string name)
+    {
+        Span<byte> nsBytes = stackalloc byte[16];
+        ns.TryWriteBytes(nsBytes, bigEndian: true, out _);
+        var nameBytes = Encoding.UTF8.GetBytes(name);
+        var buffer = new byte[16 + nameBytes.Length];
+        nsBytes.CopyTo(buffer);
+        nameBytes.CopyTo(buffer, 16);
+#pragma warning disable CA5350 // SHA-1 is what version 5 UUIDs are defined with; it isn't used for security here.
+        var hash = SHA1.HashData(buffer);
+#pragma warning restore CA5350
+        hash[6] = (byte)((hash[6] & 0x0F) | 0x50);
+        hash[8] = (byte)((hash[8] & 0x3F) | 0x80);
+        return new Guid(hash.AsSpan(0, 16), bigEndian: true);
+    }
+}

@@ -1,0 +1,943 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json.Nodes;
+using CsCheck;
+using Npgsql;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.PropertyTests;
+
+/// <summary>A step of a generated program over a small tree of pages and a collection mounted under one of them.</summary>
+public abstract record RouteCommand;
+
+/// <summary>Creates a page under page <c>Parent</c> (or the root when there is none yet) with a slug, and publishes it.</summary>
+public sealed record AddPage(int Parent, int Slug) : RouteCommand;
+
+/// <summary>Changes a page's slug and publishes it (now, or in a changeset published right after).</summary>
+public sealed record Rename(int Page, int Slug, bool InChangeset) : RouteCommand;
+
+/// <summary>entries.move: a new parent (now, or recorded in a changeset published right after).</summary>
+public sealed record MovePage(int Page, int Parent, bool InChangeset) : RouteCommand;
+
+/// <summary>Unpublishes a page (refused while it has live children or mounted stories).</summary>
+public sealed record UnpublishPage(int Page) : RouteCommand;
+
+/// <summary>Publishes the page again.</summary>
+public sealed record RepublishPage(int Page) : RouteCommand;
+
+/// <summary>
+/// Deletes a page (now, or recorded in a changeset published right after; refused while it has live children, mounted
+/// stories or the settings' reference).
+/// </summary>
+public sealed record DeletePage(int Page, bool InChangeset) : RouteCommand;
+
+/// <summary>Restores a deleted page (now, or recorded in a changeset published right after) and publishes it again.</summary>
+public sealed record RestorePage(int Page, bool InChangeset) : RouteCommand;
+
+/// <summary>Points the site settings' news page (the stories' mount) at a page.</summary>
+public sealed record Mount(int Page) : RouteCommand;
+
+/// <summary>Creates and publishes a story below the mount.</summary>
+public sealed record AddStory(int Slug) : RouteCommand;
+
+/// <summary>Creates a page that isn't published under a page, after a sibling when <c>After</c> names a page (else last).</summary>
+public sealed record AddDraftPage(int Parent, int Slug, int After) : RouteCommand;
+
+/// <summary>Moves a page right before or after another (published or not), now or in a changeset published right after.</summary>
+public sealed record PlacePage(int Page, int Next, bool Before, bool InChangeset) : RouteCommand;
+
+/// <summary>Creates and publishes a localized article (en) under a page: its invariant part stays published when its last locale is unpublished.</summary>
+public sealed record AddArticle(int Parent, int Slug) : RouteCommand;
+
+/// <summary>Unpublishes a page's en variant (a typed refusal for a page without variants): an article leaves the live tree but keeps its place.</summary>
+public sealed record UnpublishLocale(int Page) : RouteCommand;
+
+/// <summary>
+/// Changes a page's invariant field in the shared draft and sets it back: the draft changes nothing again (an edit
+/// undone, as autosave sees it), so a published part's shared draft goes; the page's place stays (M14-A4). With
+/// <c>TakeDown</c>, its last locale is unpublished first; so for the next two.
+/// </summary>
+public sealed record RevertEdit(int Page, bool TakeDown) : RouteCommand;
+
+/// <summary>Changes a page's invariant field in the shared draft, then discards the shared draft (drafts.discard); the page's place stays.</summary>
+public sealed record DiscardEdit(int Page, bool TakeDown) : RouteCommand;
+
+/// <summary>
+/// A changeset changes a page's invariant field and publishes: the shared draft is rebased after it (an empty one goes);
+/// an unplaced page keeps its place, and a never-published page is placed where the shared draft's tree showed it.
+/// </summary>
+public sealed record ChangesetEdit(int Page, bool TakeDown) : RouteCommand;
+
+/// <summary>Generators for route programs.</summary>
+public static class RoutePrograms
+{
+    /// <summary>A small slug pool, so collisions, swaps and returns to an old path all happen.</summary>
+    public static readonly string[] Slugs = ["a", "b", "c", "news"];
+
+    private static readonly Gen<int> Page = Gen.Int[0, 6];
+    private static readonly Gen<int> Slug = Gen.Int[0, Slugs.Length - 1];
+
+    public static readonly Gen<RouteCommand> Command = Gen.Frequency(
+        (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddPage(p, s))),
+        (4, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
+        (4, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
+        (1, Page.Select(p => (RouteCommand)new UnpublishPage(p))),
+        (1, Page.Select(p => (RouteCommand)new RepublishPage(p))),
+        (1, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new DeletePage(p, c))),
+        (1, Gen.Select(Page, Gen.Bool, (p, c) => (RouteCommand)new RestorePage(p, c))),
+        (2, Page.Select(p => (RouteCommand)new Mount(p))),
+        (2, Slug.Select(s => (RouteCommand)new AddStory(s))),
+        (3, Gen.Select(Page, Slug, Gen.Int[-1, 6], (p, s, a) => (RouteCommand)new AddDraftPage(p, s, a))),
+        (4, Gen.Select(Page, Page, Gen.Bool, Gen.Bool, (p, n, b, c) => (RouteCommand)new PlacePage(p, n, b, c))),
+        (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
+        (2, Page.Select(p => (RouteCommand)new UnpublishLocale(p))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new RevertEdit(p, d))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new DiscardEdit(p, d))),
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new ChangesetEdit(p, d))));
+
+    public static readonly Gen<RouteCommand[]> Program = Command.Array[1, 16];
+
+    /// <summary>Rounds of two to four commands that run at the same time.</summary>
+    public static readonly Gen<RouteCommand[][]> Rounds = Command.Array[2, 4].Array[1, 6];
+}
+
+/// <summary>
+/// Random programs of page creation (published, or as drafts placed among their siblings), renames, moves (now and in
+/// changesets; to a parent, or before or after a sibling, published or not), unpublishes, deletes and restores (now and
+/// in changesets), publishes (a page that wasn't placed takes the place the shared draft's tree showed) and mount
+/// changes never break
+/// the route invariants: canonical paths are unique, every live page has exactly one canonical route per live locale
+/// and it is the path its pattern gives (its parent's path and its slug, or its mount's path, year and slug), resolve
+/// finds every live page at its path, and every redirect leads to a live page's current URL (or reports it gone).
+/// </summary>
+public sealed class RouteProperties
+{
+    private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? Math.Max(5, n / 2) : 12;
+
+    [Fact]
+    public async Task Moves_renames_and_mounts_keep_routes_unique_canonical_and_resolvable()
+    {
+        await RoutePrograms.Program.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>());
+                await new RouteRunner(host).RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+}
+
+/// <summary>Runs a route program against a host of its own and checks the invariants after every step.</summary>
+public sealed class RouteRunner(AroniaTestHost host)
+{
+    private readonly List<Guid> _pages = [];
+    private Guid? _settings;
+
+    // Rounds run commands at once: a publish's siblings may move while it runs, so its place isn't compared there.
+    private bool _concurrent;
+
+    public async Task RunAsync(IReadOnlyList<RouteCommand> program)
+    {
+        await CreateAuthorAsync();
+        var root = await CreatePageAsync("home", null);
+        _pages.Add(root!.Value);
+        await CheckAsync();
+        for (var step = 0; step < program.Count; step++)
+        {
+            try
+            {
+                await ExecuteAsync(program[step]);
+                await CheckAsync();
+            }
+            catch (Exception ex) when (ex is not PropertyFailure)
+            {
+                throw new PropertyFailure($"Step {step} ({program[step]}) failed: {ex.Message}", ex);
+            }
+        }
+    }
+
+    private readonly Lock _gate = new();
+
+    private readonly List<Guid> _articles = [];
+
+    /// <summary>An article the program made (null before the first): the pages whose last locale a take-down unpublishes.</summary>
+    private Guid? Article(int index)
+    {
+        lock (_gate)
+        {
+            return _articles.Count == 0 ? null : _articles[index % _articles.Count];
+        }
+    }
+
+    private Guid Page(int index)
+    {
+        lock (_gate)
+        {
+            return _pages[index % _pages.Count];
+        }
+    }
+
+    /// <summary>
+    /// Runs rounds of commands, each round's commands at the same time, and checks the invariants after every round:
+    /// concurrent moves, renames, publishes and mount changes are serialised by the publish lock and never break them.
+    /// </summary>
+    public async Task RunConcurrentAsync(IReadOnlyList<RouteCommand[]> rounds)
+    {
+        _concurrent = true;
+        await CreateAuthorAsync();
+        var root = await CreatePageAsync("home", null);
+        _pages.Add(root!.Value);
+        for (var round = 0; round < rounds.Count; round++)
+        {
+            try
+            {
+                await Task.WhenAll(rounds[round].Select(c => ExecuteAsync(c)));
+                await CheckAsync();
+            }
+            catch (Exception ex) when (ex is not PropertyFailure)
+            {
+                throw new PropertyFailure($"Round {round} ({string.Join("; ", rounds[round].Select(c => c.ToString()))}) failed: {ex.Message}", ex);
+            }
+        }
+    }
+
+    private async Task ExecuteAsync(RouteCommand command)
+    {
+        switch (command)
+        {
+            case AddPage(var parent, var slug):
+                if (await CreatePageAsync(RoutePrograms.Slugs[slug], Page(parent)) is { } created)
+                {
+                    lock (_gate)
+                    {
+                        _pages.Add(created);
+                    }
+                }
+                break;
+            case Rename(var page, var slug, var inChangeset):
+            {
+                Guid? changeset = inChangeset ? await ChangesetAsync() : null;
+                var body = new JsonObject { ["set"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug] } };
+                body[changeset is null ? "target" : "changeset"] = changeset?.ToString() ?? "shared";
+                if (await SendAsync(HttpMethod.Patch, $"entries/{Page(page)}", body) is (HttpStatusCode.OK, _))
+                {
+                    await AllowedAsync(changeset is null ? $"entries/{Page(page)}/publish" : $"changesets/{changeset}/publish");
+                }
+                break;
+            }
+            case MovePage(var page, var parent, var inChangeset):
+            {
+                Guid? changeset = inChangeset ? await ChangesetAsync() : null;
+                var body = new JsonObject { ["parent"] = Page(parent).ToString() };
+                if (changeset is not null)
+                {
+                    body["changeset"] = changeset.ToString();
+                }
+                if (await MoveAsync(Page(page), body) && changeset is not null)
+                {
+                    await AllowedAsync($"changesets/{changeset}/publish");
+                }
+                break;
+            }
+            case AddDraftPage(var parent, var slug, var after):
+            {
+                var body = new JsonObject
+                {
+                    ["type"] = "landingPage", ["site"] = "main", ["target"] = "shared", ["parent"] = Page(parent).ToString(),
+                    ["fields"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Draft", ["publishedOn"] = "2027-03-01" },
+                };
+                if (after >= 0)
+                {
+                    body["after"] = Page(after).ToString();
+                }
+                var (status, json) = await SendAsync(HttpMethod.Post, "entries", body);
+                if (status == HttpStatusCode.Created)
+                {
+                    lock (_gate)
+                    {
+                        _pages.Add(Guid.Parse((string)json!["entry"]!["id"]!));
+                    }
+                }
+                else
+                {
+                    // Under a deleted page, or after a page that isn't a sibling: a typed refusal.
+                    Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"creating a draft page answered {(int)status}: {json}");
+                }
+                break;
+            }
+            case PlacePage(var page, var next, var before, var inChangeset):
+            {
+                Guid? changeset = inChangeset ? await ChangesetAsync() : null;
+                var body = new JsonObject { [before ? "before" : "after"] = Page(next).ToString() };
+                if (changeset is not null)
+                {
+                    body["changeset"] = changeset.ToString();
+                }
+                if (await MoveAsync(Page(page), body) && changeset is not null)
+                {
+                    await AllowedAsync($"changesets/{changeset}/publish");
+                }
+                break;
+            }
+            case AddArticle(var parent, var slug):
+                if (await CreateArticleAsync(RoutePrograms.Slugs[slug], Page(parent)) is { } article)
+                {
+                    lock (_gate)
+                    {
+                        _pages.Add(article);
+                        _articles.Add(article);
+                    }
+                }
+                break;
+            case UnpublishLocale(var page):
+                await UnpublishLocaleAsync(Page(page));
+                break;
+            case RevertEdit(var page, var takeDown):
+            {
+                var id = takeDown ? Article(page) ?? Page(page) : Page(page);
+                await TakeDownAsync(id, takeDown);
+                await KeepsPlaceAsync(id, async () =>
+                {
+                    if (await PublishedOnAsync(id) is not { } original || !await PatchAsync(id, null, "2027-04-02"))
+                    {
+                        return false;
+                    }
+                    return await PatchAsync(id, null, original);
+                });
+                break;
+            }
+            case DiscardEdit(var page, var takeDown):
+            {
+                var id = takeDown ? Article(page) ?? Page(page) : Page(page);
+                await TakeDownAsync(id, takeDown);
+                await KeepsPlaceAsync(id, async () => await PatchAsync(id, null, "2027-04-03") && await ConfirmedAsync($"entries/{id}/drafts/discard", new JsonObject()));
+                break;
+            }
+            case ChangesetEdit(var page, var takeDown):
+            {
+                var id = takeDown ? Article(page) ?? Page(page) : Page(page);
+                await TakeDownAsync(id, takeDown);
+                await KeepsPlaceAsync(id, async () =>
+                {
+                    var changeset = await ChangesetAsync();
+                    return await PatchAsync(id, changeset, "2027-04-04") && await AllowedAsync($"changesets/{changeset}/publish");
+                });
+                break;
+            }
+            case UnpublishPage(var page):
+                await AllowedAsync($"entries/{Page(page)}/unpublish");
+                break;
+            case RepublishPage(var page):
+                await PublishInPlaceAsync(Page(page));
+                break;
+            case DeletePage(var page, var inChangeset):
+                await StructuralAsync($"entries/{Page(page)}/delete", inChangeset);
+                break;
+            case RestorePage(var page, var inChangeset):
+                // A restored page stays unpublished until it is published again, at a place its siblings leave free.
+                if (await StructuralAsync($"entries/{Page(page)}/restore", inChangeset))
+                {
+                    await AllowedAsync($"entries/{Page(page)}/publish");
+                }
+                break;
+            case Mount(var page):
+                if (_settings is null)
+                {
+                    var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+                    {
+                        ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = Page(page).ToString() },
+                    });
+                    if (status == HttpStatusCode.Conflict)
+                    {
+                        // A concurrent Mount created it first.
+                        var (_, found) = await SendAsync(HttpMethod.Get, "singletons/settings?site=main", null);
+                        _settings ??= Guid.Parse((string)found!["id"]!);
+                        break;
+                    }
+                    if (status == HttpStatusCode.UnprocessableEntity && json?["code"] is not null)
+                    {
+                        // The page is deleted: a typed refusal.
+                        break;
+                    }
+                    Expect(status == HttpStatusCode.Created, $"creating the settings: {json}");
+                    _settings = Guid.Parse((string)json!["entry"]!["id"]!);
+                }
+                else
+                {
+                    await SendAsync(HttpMethod.Patch, $"entries/{_settings}", new JsonObject { ["set"] = new JsonObject { ["newsPage"] = Page(page).ToString() } });
+                }
+                await AllowedAsync($"entries/{_settings}/publish");
+                break;
+            case AddStory(var slug):
+            {
+                var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+                {
+                    ["type"] = "story", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Story", ["publishedOn"] = "2027-03-01" },
+                });
+                Expect(status == HttpStatusCode.Created, $"creating a story: {json}");
+                await AllowedAsync($"entries/{json!["entry"]!["id"]}/publish");
+                break;
+            }
+        }
+    }
+
+    private async Task<Guid?> CreatePageAsync(string slug, Guid? parent)
+    {
+        var body = new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = "Page " + slug, ["publishedOn"] = "2027-03-01" },
+        };
+        if (parent is not null)
+        {
+            body["parent"] = parent.ToString();
+        }
+        var (status, json) = await SendAsync(HttpMethod.Post, "entries", body);
+        if (parent is not null && (int)status is >= 400 and < 500 && json?["code"] is not null)
+        {
+            // Under a deleted page: a typed refusal.
+            return null;
+        }
+        Expect(status == HttpStatusCode.Created, $"creating a page: {json}");
+        var id = Guid.Parse((string)json!["entry"]!["id"]!);
+        return await AllowedAsync($"entries/{id}/publish") ? id : null;
+    }
+
+    private Guid? _author;
+
+    /// <summary>
+    /// The articles' author, made once before the program (a concurrent round's articles would each make one, and the
+    /// second "Kari" would be refused as not unique).
+    /// </summary>
+    private async Task CreateAuthorAsync()
+    {
+        var (made, author) = await SendAsync(HttpMethod.Post, "entries", new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari" } });
+        Expect(made == HttpStatusCode.Created, $"creating an author: {author}");
+        var id = Guid.Parse((string)author!["entry"]!["id"]!);
+        Expect(await AllowedAsync($"entries/{id}/publish"), "publishing the author");
+        _author = id;
+    }
+
+    /// <summary>An article in en under a page, published; null where the parent refuses it (deleted, or not live).</summary>
+    private async Task<Guid?> CreateArticleAsync(string slug, Guid parent)
+    {
+        var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+        {
+            ["type"] = "article", ["site"] = "main", ["target"] = "shared", ["locale"] = "en", ["parent"] = parent.ToString(),
+            ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = "Article " + slug, ["publishedOn"] = "2027-03-01", ["author"] = _author.ToString() },
+        });
+        if ((int)status is >= 400 and < 500 && json?["code"] is not null)
+        {
+            return null;
+        }
+        Expect(status == HttpStatusCode.Created, $"creating an article: {json}");
+        var created = Guid.Parse((string)json!["entry"]!["id"]!);
+        return await AllowedAsync($"entries/{created}/publish") ? created : null;
+    }
+
+    /// <summary>
+    /// Unpublishes a page's en variant: a localized page leaves the live tree and stays where the shared draft's tree
+    /// showed it, under its parent (M14-A2: its invariant draft carries the place although its invariant part stays published).
+    /// </summary>
+    private async Task UnpublishLocaleAsync(Guid page)
+    {
+        Guid? parent;
+        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand("SELECT parent_id FROM aronia.placements WHERE entry_id = $1", connection);
+            command.Parameters.Add(new NpgsqlParameter { Value = page });
+            parent = await command.ExecuteScalarAsync() is Guid p ? p : null;
+        }
+        var shown = await TreeChildrenAsync(parent);
+        if (!await AllowedAsync($"entries/{page}/unpublish", new JsonObject { ["locales"] = new JsonArray("en") }) || _concurrent || !shown.Contains(page))
+        {
+            return;
+        }
+        var after = await TreeChildrenAsync(parent);
+        Expect(after.SequenceEqual(shown),
+            $"Unpublishing {page}'s last locale showed its siblings as [{string.Join(", ", after)}], before [{string.Join(", ", shown)}].");
+    }
+
+    /// <summary>
+    /// A move, confirmed with its dry run's token when it moves a published page now (M14-A2); true when it took effect.
+    /// </summary>
+    private async Task<bool> MoveAsync(Guid page, JsonObject body)
+    {
+        var (dryStatus, dry, token) = await SendWithTokenAsync($"entries/{page}/move?dryRun=true", (JsonObject)body.DeepClone(), null);
+        if (dryStatus != HttpStatusCode.OK)
+        {
+            Expect((int)dryStatus is >= 400 and < 500 && dry?["code"] is not null, $"moving {page} (dry run) answered {(int)dryStatus}: {dry}");
+            return false;
+        }
+        var (status, json, _) = await SendWithTokenAsync($"entries/{page}/move", body, token);
+        if (status == HttpStatusCode.OK)
+        {
+            return true;
+        }
+        // A concurrent round can change what the dry run saw.
+        Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"moving {page} answered {(int)status}: {json}");
+        return false;
+    }
+
+    /// <summary>
+    /// Publishes a page; one that wasn't placed takes the place the shared draft's tree showed it in among the pages
+    /// that are placed (its draft key, moved on past a placed sibling holding it, which the tree orders it after).
+    /// </summary>
+    private Task PublishInPlaceAsync(Guid page) => KeepsPlaceAsync(page, () => AllowedAsync($"entries/{page}/publish"));
+
+    /// <summary>
+    /// Runs a write on a page that isn't placed and checks that it kept its place (M14-A4): when the write left it
+    /// unplaced, the shared draft's tree shows the same children under its drafted parent; when it placed the page, the
+    /// placed children are in the order that tree showed (its draft key, moved on past a placed sibling holding it).
+    /// A page under a deleted parent, which the tree hides (and <c>sites.tree</c> has no such root), keeps its drafted
+    /// place row as it was while the write leaves it unplaced. Placed pages, deleted pages under a live parent and
+    /// concurrent rounds only run the write.
+    /// </summary>
+    private async Task KeepsPlaceAsync(Guid page, Func<Task<bool>> write)
+    {
+        DraftPlace? place;
+        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        {
+            await connection.OpenAsync();
+            place = await DraftPlaceAsync(connection, page);
+        }
+        if (place is { ParentLive: false })
+        {
+            if (!await write() || _concurrent)
+            {
+                return;
+            }
+            await using var connection = new NpgsqlConnection(host.ConnectionString);
+            await connection.OpenAsync();
+            if (!await PlacedAsync(connection, page))
+            {
+                var now = await DraftPlaceAsync(connection, page);
+                Expect(now == place,
+                    $"A write on {page}, unplaced under the deleted page {place.Parent}, changed its drafted place from ({place.Parent}, {place.Key}) to {(now is null ? "none" : $"({now.Parent}, {now.Key})")}.");
+            }
+            return;
+        }
+        var shown = place is null || _concurrent ? [] : await TreeChildrenAsync(place.Parent);
+        if (!await write() || place is null || _concurrent || !shown.Contains(page))
+        {
+            return;
+        }
+        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        {
+            await connection.OpenAsync();
+            if (!await PlacedAsync(connection, page))
+            {
+                var after = await TreeChildrenAsync(place.Parent);
+                Expect(after.SequenceEqual(shown),
+                    $"A write on {page}, which isn't placed, showed its siblings as [{string.Join(", ", after)}], before [{string.Join(", ", shown)}].");
+                return;
+            }
+            var children = await PlacementChildrenAsync(connection, place.Parent);
+            var expected = shown.Where(children.Contains).ToList();
+            Expect(expected.SequenceEqual(children),
+                $"Publishing {page} placed its siblings as [{string.Join(", ", children)}], but the shared draft's tree showed [{string.Join(", ", expected)}].");
+        }
+    }
+
+    private sealed record DraftPlace(Guid? Parent, string? Key, bool ParentLive);
+
+    /// <summary>
+    /// A page's drafted place (null when it is placed or has none): its parent, its sort key, and whether the parent is
+    /// live (a deleted parent hides the page from the tree, and <c>sites.tree</c> has no such root).
+    /// </summary>
+    private static async Task<DraftPlace?> DraftPlaceAsync(NpgsqlConnection connection, Guid page)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT dp.parent_id, dp.sort_key,
+                   dp.parent_id IS NULL OR EXISTS (SELECT 1 FROM aronia.entries pe WHERE pe.id = dp.parent_id AND pe.lifecycle = 'active')
+            FROM aronia.draft_places dp
+            WHERE dp.entry_id = $1 AND NOT EXISTS (SELECT 1 FROM aronia.placements p WHERE p.entry_id = dp.entry_id)
+            """, connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = page });
+        await using var reader = await command.ExecuteReaderAsync();
+        return await reader.ReadAsync()
+            ? new DraftPlace(reader.IsDBNull(0) ? null : reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetBoolean(2))
+            : null;
+    }
+
+    /// <summary>
+    /// With <paramref name="takeDown"/>, unpublishes the page's last locale first (an article leaves its placement while its
+    /// invariant part stays published, the case whose empty shared draft every drop path deleted with the place).
+    /// </summary>
+    private async Task TakeDownAsync(Guid page, bool takeDown)
+    {
+        if (takeDown)
+        {
+            await UnpublishLocaleAsync(page);
+        }
+    }
+
+    /// <summary>A page's publishedOn in the shared draft (null when it can't be read: deleted, say).</summary>
+    private async Task<string?> PublishedOnAsync(Guid page)
+    {
+        var (status, json) = await SendAsync(HttpMethod.Get, $"entries/{page}", null);
+        return status == HttpStatusCode.OK ? (string?)json?["fields"]?["publishedOn"] : null;
+    }
+
+    /// <summary>Sets a page's publishedOn (an invariant field) in the shared draft or a changeset; true when it took effect.</summary>
+    private async Task<bool> PatchAsync(Guid page, Guid? changeset, string? publishedOn)
+    {
+        var body = new JsonObject { ["set"] = new JsonObject { ["publishedOn"] = publishedOn } };
+        body[changeset is null ? "target" : "changeset"] = changeset?.ToString() ?? "shared";
+        var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{page}", body);
+        if (status == HttpStatusCode.OK)
+        {
+            return true;
+        }
+        Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"changing {page}'s publishedOn answered {(int)status}: {json}");
+        return false;
+    }
+
+    /// <summary>A write confirmed with its dry run's token; true when it took effect (a typed refusal is allowed).</summary>
+    private async Task<bool> ConfirmedAsync(string path, JsonObject body)
+    {
+        var (dryStatus, dry, token) = await SendWithTokenAsync(path + "?dryRun=true", (JsonObject)body.DeepClone(), null);
+        if (dryStatus != HttpStatusCode.OK)
+        {
+            Expect((int)dryStatus is >= 400 and < 500 && dry?["code"] is not null, $"{path} (dry run) answered {(int)dryStatus}: {dry}");
+            return false;
+        }
+        var (status, json, _) = await SendWithTokenAsync(path, body, token);
+        Expect(status == HttpStatusCode.OK || ((int)status is >= 400 and < 500 && json?["code"] is not null), $"{path} answered {(int)status}: {json}");
+        return status == HttpStatusCode.OK;
+    }
+
+    /// <summary>The children of a page (null: the top level) in the shared draft's tree, published or not.</summary>
+    private async Task<List<Guid>> TreeChildrenAsync(Guid? parent)
+    {
+        var (status, json) = await SendAsync(HttpMethod.Get, parent is null ? "sites/main/tree?depth=0&limit=200" : $"sites/main/tree?root={parent}&depth=1&limit=200", null);
+        Expect(status == HttpStatusCode.OK, $"sites.tree answered {(int)status}: {json}");
+        return [.. json!["items"]!.AsArray().Where(i => (int)i!["depth"]! == (parent is null ? 0 : 1)).Select(i => Guid.Parse((string)i!["id"]!))];
+    }
+
+    private static async Task<bool> PlacedAsync(NpgsqlConnection connection, Guid page)
+    {
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM aronia.placements WHERE entry_id = $1", connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = page });
+        return (long)(await command.ExecuteScalarAsync())! > 0;
+    }
+
+    private static async Task<List<Guid>> PlacementChildrenAsync(NpgsqlConnection connection, Guid? parent)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT entry_id FROM aronia.placements WHERE site_id = 'main' AND parent_id IS NOT DISTINCT FROM $1 ORDER BY sort_key", connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = (object?)parent ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid });
+        var ids = new List<Guid>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            ids.Add(reader.GetGuid(0));
+        }
+        return ids;
+    }
+
+    private async Task<(HttpStatusCode Status, JsonNode? Json, string? Token)> SendWithTokenAsync(string path, JsonObject body, string? token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, new MediaTypeHeaderValue("application/json")),
+        };
+        if (token is not null)
+        {
+            request.Headers.Add("Aronia-Confirm-Token", token);
+        }
+        using var response = await host.Authoring.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text),
+            response.Headers.TryGetValues("Aronia-Confirm-Token", out var values) ? values.Single() : null);
+    }
+
+    /// <summary>A delete or restore, now or recorded in a changeset published right after; true when it took effect.</summary>
+    private async Task<bool> StructuralAsync(string path, bool inChangeset)
+    {
+        if (!inChangeset)
+        {
+            return await AllowedAsync(path);
+        }
+        var changeset = await ChangesetAsync();
+        return await AllowedAsync(path, new JsonObject { ["changeset"] = changeset.ToString() }) && await AllowedAsync($"changesets/{changeset}/publish");
+    }
+
+    private async Task<Guid> ChangesetAsync()
+    {
+        var (status, json) = await SendAsync(HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Routes" });
+        Expect(status == HttpStatusCode.Created, $"creating a changeset: {json}");
+        return Guid.Parse((string)json!["id"]!);
+    }
+
+    /// <summary>Runs a write; a typed refusal (4xx with a problem) is an allowed outcome, anything else fails.</summary>
+    private async Task<bool> AllowedAsync(string path, JsonObject? body = null)
+    {
+        var (status, json) = await SendAsync(HttpMethod.Post, path, body);
+        if (status == HttpStatusCode.OK)
+        {
+            return true;
+        }
+        Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"{path} answered {(int)status}: {json}");
+        return false;
+    }
+
+    private async Task<(HttpStatusCode Status, JsonNode? Json)> SendAsync(HttpMethod method, string path, JsonObject? body)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null)
+        {
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
+        }
+        using var response = await host.Authoring.SendAsync(request);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text));
+    }
+
+    private static void Expect(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new PropertyFailure(message);
+        }
+    }
+
+    private static async Task<Guid[]> AllEntriesAsync(NpgsqlConnection connection)
+    {
+        var ids = new List<Guid>();
+        await using var command = new NpgsqlCommand("SELECT id FROM aronia.entries", connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            ids.Add(reader.GetGuid(0));
+        }
+        return [.. ids];
+    }
+
+    /// <summary>The route invariants, from storage and through resolve.</summary>
+    private async Task CheckAsync()
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync();
+
+        // The tree index follows the placements: every published document's parent and sort key are its placement's.
+        await using (var command = new NpgsqlCommand(Invariants.TreeColumnsSql, connection))
+        {
+            var stale = (long)(await command.ExecuteScalarAsync())!;
+            Expect(stale == 0, $"{stale} published documents have a parent or sort key that isn't their placement's.");
+        }
+        // Every tree page without a placement has a drafted place with a key, under a parent that exists in the shared
+        // draft's view (M14-A2, M14-A4: whatever happened to its drafts), and only those pages have one.
+        await using (var command = new NpgsqlCommand(Invariants.DraftPlacesSql, connection))
+        {
+            await using var reader = await command.ExecuteReaderAsync();
+            var broken = new List<string>();
+            while (await reader.ReadAsync())
+            {
+                broken.Add($"{reader.GetGuid(0)}: {reader.GetString(1)}");
+            }
+            Expect(broken.Count == 0, $"Drafted places are wrong: {string.Join("; ", broken)}.");
+        }
+        // The shared draft's tree shows every live unplaced page under its drafted parent (not at the top level).
+        foreach (var (page, parent) in await UnplacedAsync(connection))
+        {
+            Expect((await TreeChildrenAsync(parent)).Contains(page), $"sites.tree doesn't show {page}, which isn't placed, under its drafted parent {parent?.ToString() ?? "(top)"}.");
+        }
+        // The shared draft's tree keeps the placed pages in their placements' order, its unplaced pages among them.
+        foreach (var parent in await TreeParentsAsync(connection))
+        {
+            var placed = await PlacementChildrenAsync(connection, parent);
+            var shown = (await TreeChildrenAsync(parent)).Where(placed.Contains).ToList();
+            Expect(shown.SequenceEqual(placed), $"sites.tree shows the placed children of {parent} as [{string.Join(", ", shown)}], their placements [{string.Join(", ", placed)}].");
+        }
+        // entries.find's sort keys follow renames, moves, unpublishes, deletes and restores.
+        await using (var command = new NpgsqlCommand(Invariants.FindKeysSql, connection))
+        {
+            command.Parameters.Add(new NpgsqlParameter { Value = await AllEntriesAsync(connection) });
+            var stale = (long)(await command.ExecuteScalarAsync())!;
+            Expect(stale == 0, $"{stale} find key rows differ from what they derive from.");
+        }
+
+        // Every canonical route with its full path, and every live page (a published document) with its slug.
+        var routes = new List<(Guid Entry, string Path, string? AnchorKey)>();
+        await using (var command = new NpgsqlCommand(
+            """
+            SELECT r.entry_id, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END, r.anchor_key
+            FROM aronia.routes r LEFT JOIN aronia.routes a ON a.id = r.anchor_route_id
+            WHERE r.kind = 'canonical' AND r.site_id = 'main' AND r.locale = 'en'
+            """, connection))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                routes.Add((reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+            }
+        }
+        var live = new Dictionary<Guid, (string Type, string Slug)>();
+        await using (var command = new NpgsqlCommand(
+            "SELECT entry_id, type, doc->'fields'->>'slug' FROM aronia.published_documents WHERE site_id = 'main' AND locale = 'en' AND type IN ('landingPage', 'article', 'story')", connection))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                live[reader.GetGuid(0)] = (reader.GetString(1), reader.GetString(2));
+            }
+        }
+        var placements = new Dictionary<Guid, (Guid? Parent, string TreePath)>();
+        await using (var command = new NpgsqlCommand("SELECT entry_id, parent_id, tree_path FROM aronia.placements WHERE site_id = 'main'", connection))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                placements[reader.GetGuid(0)] = (reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetString(2));
+            }
+        }
+
+        // Unique canonical paths, also across anchors.
+        foreach (var group in routes.GroupBy(r => r.Path).Where(g => g.Count() > 1))
+        {
+            throw new PropertyFailure($"'{group.Key}' is canonical for {string.Join(", ", group.Select(r => r.Entry))}.");
+        }
+        // Exactly one canonical route per live page, and none for a page that isn't live.
+        foreach (var (entry, _) in live)
+        {
+            Expect(routes.Count(r => r.Entry == entry) == 1, $"The live page {entry} has {routes.Count(r => r.Entry == entry)} canonical routes.");
+        }
+        foreach (var route in routes)
+        {
+            Expect(live.ContainsKey(route.Entry), $"The route '{route.Path}' belongs to {route.Entry}, which isn't live.");
+        }
+        var paths = routes.ToDictionary(r => r.Entry, r => r.Path);
+
+        // The path is the one the pattern gives.
+        foreach (var (entry, (type, slug)) in live)
+        {
+            string expected;
+            if (type is "landingPage" or "article")
+            {
+                Expect(placements.TryGetValue(entry, out var placement), $"The live page {entry} has no placement.");
+                if (placement.Parent is { } parent)
+                {
+                    Expect(paths.ContainsKey(parent) && placements.ContainsKey(parent), $"The parent {parent} of the live page {entry} isn't live.");
+                    expected = (paths[parent] == "/" ? "" : paths[parent]) + "/" + slug;
+                    Expect(placement.TreePath == placements[parent].TreePath + "/" + entry, $"The tree path of {entry} doesn't extend its parent's.");
+                }
+                else
+                {
+                    expected = "/";
+                    Expect(placement.TreePath == entry.ToString(), $"The root {entry} has the tree path {placement.TreePath}.");
+                }
+            }
+            else
+            {
+                var mountPage = await NewsPageAsync(connection);
+                Expect(mountPage is { } m && paths.ContainsKey(m), $"The live story {entry} has no live mount page.");
+                expected = (paths[mountPage!.Value] == "/" ? "" : paths[mountPage.Value]) + "/2027/" + slug;
+            }
+            Expect(paths[entry] == expected, $"The page {entry} is at '{paths[entry]}', but its pattern gives '{expected}'.");
+        }
+
+        // Resolve finds every live page at its path, and every redirect leads to a live page's URL or reports it gone.
+        foreach (var (entry, path) in paths)
+        {
+            var resolved = await ResolveAsync(path);
+            Expect(resolved.Status == HttpStatusCode.OK && (string?)resolved.Json?["entry"]?["id"] == entry.ToString(),
+                $"Resolving '{path}' didn't give {entry}: {resolved.Json}");
+        }
+        var redirects = new List<string>();
+        await using (var command = new NpgsqlCommand(
+            "SELECT DISTINCT path FROM aronia.routes WHERE kind IN ('redirect', 'prefixRedirect') AND site_id = 'main' AND locale = 'en'", connection))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                redirects.Add(reader.GetString(0));
+            }
+        }
+        foreach (var path in redirects)
+        {
+            var resolved = await ResolveAsync(path);
+            if (resolved.Status == HttpStatusCode.NotFound)
+            {
+                continue;
+            }
+            Expect(resolved.Status == HttpStatusCode.OK, $"Resolving the redirect '{path}' answered {(int)resolved.Status}.");
+            if ((string?)resolved.Json?["kind"] == "entry")
+            {
+                continue;
+            }
+            // Follow the redirect: it leads to a live page (possibly through the redirects of later moves) or to a miss,
+            // never in a loop.
+            var seen = new HashSet<string>(StringComparer.Ordinal) { path };
+            var location = (string)resolved.Json!["location"]!;
+            for (var hop = 0; ; hop++)
+            {
+                Expect(seen.Add(location) && hop < 6, $"The redirect '{path}' loops through '{location}'.");
+                var target = await ResolveAsync(location);
+                Expect(target.Status is HttpStatusCode.OK or HttpStatusCode.NotFound, $"The redirect '{path}' leads to '{location}', which answered {(int)target.Status}.");
+                if (target.Status == HttpStatusCode.NotFound || (string?)target.Json?["kind"] == "entry")
+                {
+                    break;
+                }
+                location = (string)target.Json!["location"]!;
+            }
+        }
+    }
+
+    /// <summary>The active tree pages without a placement whose drafted parent is active (or the top level), with that parent.</summary>
+    private static async Task<List<(Guid Page, Guid? Parent)>> UnplacedAsync(NpgsqlConnection connection)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT dp.entry_id, dp.parent_id FROM aronia.draft_places dp JOIN aronia.entries e ON e.id = dp.entry_id
+            WHERE e.lifecycle = 'active' AND e.site_id = 'main' AND NOT EXISTS (SELECT 1 FROM aronia.placements p WHERE p.entry_id = dp.entry_id)
+              AND (dp.parent_id IS NULL OR EXISTS (SELECT 1 FROM aronia.entries pe WHERE pe.id = dp.parent_id AND pe.lifecycle = 'active'))
+            """, connection);
+        var rows = new List<(Guid, Guid?)>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            rows.Add((reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1)));
+        }
+        return rows;
+    }
+
+    /// <summary>The live tree pages that have placed children (and null for the top level when it has any).</summary>
+    private static async Task<List<Guid?>> TreeParentsAsync(NpgsqlConnection connection)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT DISTINCT p.parent_id FROM aronia.placements p JOIN aronia.entries e ON e.id = p.entry_id WHERE p.site_id = 'main' AND e.lifecycle = 'active'", connection);
+        var parents = new List<Guid?>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            parents.Add(reader.IsDBNull(0) ? null : reader.GetGuid(0));
+        }
+        return parents;
+    }
+
+    private async Task<Guid?> NewsPageAsync(NpgsqlConnection connection)
+    {
+        if (_settings is null)
+        {
+            return null;
+        }
+        await using var command = new NpgsqlCommand(
+            "SELECT doc->'fields'->'newsPage'->>'id' FROM aronia.published_documents WHERE entry_id = $1 AND site_id = 'main'", connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = _settings.Value });
+        return await command.ExecuteScalarAsync() is string id ? Guid.Parse(id) : null;
+    }
+
+    private async Task<(HttpStatusCode Status, JsonNode? Json)> ResolveAsync(string path)
+    {
+        using var response = await host.Query.GetAsync($"sites/main/resolve?path={Uri.EscapeDataString(path)}");
+        var text = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text));
+    }
+}

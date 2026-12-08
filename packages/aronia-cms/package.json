@@ -1,0 +1,32 @@
+{
+  "name": "aronia-cms",
+  "version": "0.1.0",
+  "description": "The aronia CLI for JS projects (npx aronia-cms): a launcher for the native single-file binary of your platform, installed as one of its optional dependencies (@aronia-cms/cli-<os>-<cpu>).",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oal/aronia.git",
+    "directory": "packages/aronia-cms"
+  },
+  "type": "module",
+  "bin": {
+    "aronia": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/platform.d.ts",
+      "default": "./dist/platform.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run"
+  }
+}

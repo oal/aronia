@@ -1,0 +1,372 @@
+using System.Text.Json.Nodes;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Content;
+
+/// <summary>
+/// Checks the references a write contains against storage, in one batch: every target exists, isn't deleted and has a
+/// type the field allows. It fills in each stored reference's <c>type</c>, so a value sent back with or without one
+/// stores the same.
+/// </summary>
+public static class ReferenceResolver
+{
+    /// <param name="layer">
+    /// The changeset written to, whose created entries can be referenced; entries created in other changesets don't
+    /// exist yet as far as the write is concerned.
+    /// </param>
+    /// <param name="siteId">
+    /// The site of the entry written to, or null for a shared entry. A site-scoped entry may point to entries of its own
+    /// site and to shared entries. A shared entry is served in every site, so it may point to a site-scoped entry only
+    /// with an optional reference or a link (null where that site isn't the one read), never a required one.
+    /// </param>
+    public static async ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, CancellationToken ct, Guid? layer = null, string? siteId = null)
+    {
+        if (pending.Count == 0)
+        {
+            return;
+        }
+        var ids = pending.Select(p => Guid.Parse((string)p.Node["id"]!)).Distinct().ToList();
+        var heads = await store.GetEntryHeadsAsync(ids, ct).ConfigureAwait(false);
+        foreach (var reference in pending)
+        {
+            var id = Guid.Parse((string)reference.Node["id"]!);
+            if (heads.TryGetValue(id, out var created) && created.CreatedIn is { } createdIn && createdIn != layer)
+            {
+                throw Invalid(reference, $"points to '{id}', which exists only in another changeset", "Publish that changeset first, or create the entry in this one.");
+            }
+            if (!heads.TryGetValue(id, out var head) || head.Lifecycle != "active")
+            {
+                throw Invalid(reference, head is null
+                    ? $"points to '{id}', which doesn't exist"
+                    : $"points to '{id}', which is deleted", "Point it to an existing entry, or restore the target first.");
+            }
+            if (reference.AllowedTypes is { } allowed && !allowed.Contains(head.Type))
+            {
+                throw Invalid(reference, reference.Kind == ReferenceKind.Component
+                    ? $"refers to '{id}' as a shared '{allowed[0]}', but it is a '{head.Type}'"
+                    : $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{head.Type}'");
+            }
+            if (head.SiteId is { } targetSite && targetSite != siteId && (siteId is not null || reference.Required))
+            {
+                var message = siteId is not null
+                    ? $"points to '{id}' in the site '{targetSite}', but the entry belongs to the site '{siteId}'"
+                    : $"is required, so it can't point to '{id}' in the site '{targetSite}' from a shared entry, which every site serves";
+                throw Fail.Validation(ValidationReason.CrossSite, "A reference crosses sites", $"'{reference.FieldKey}' {message}.",
+                    siteId is not null ? "Point it to an entry of the same site, or to a shared entry." : "Point it to a shared entry, or make the field optional.",
+                    [new ProblemError(reference.Pointer, "crossSite", $"'{reference.FieldKey}' {message}")]);
+            }
+            if ((string?)reference.Node["type"] is { } given && given != head.Type)
+            {
+                throw Invalid(reference, $"says '{id}' is a '{given}', but it is a '{head.Type}'", "Leave out 'type'; it is filled in from the target.");
+            }
+            reference.Node["type"] = head.Type;
+        }
+    }
+
+    private static ProblemException Invalid(PendingReference reference, string message, string? hint = null)
+    {
+        if (reference.Source is { } source)
+        {
+            message += $" ({source})";
+        }
+        return Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid", $"'{reference.FieldKey}' {message}.", hint,
+            [new ProblemError(reference.Pointer, "fieldInvalid", $"'{reference.FieldKey}' {message}")]);
+    }
+}
+
+/// <summary>
+/// What a read knows about a referenced entry in the locale it reads: its type, its title and URL, whether it is live
+/// (has a published document in the locale's fallback chain), and its published fields (for shared components and
+/// asset stubs).
+/// </summary>
+public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string? Url, bool Live, JsonObject? Fields);
+
+/// <summary>How references are returned.</summary>
+/// <param name="DropNotLive">
+/// Published reads: an optional reference to an entry that isn't live is <c>null</c> (and left out of lists). Authoring
+/// reads keep every reference, with a null URL.
+/// </param>
+/// <param name="Assets">Builds asset stubs' URLs (null: no URLs).</param>
+public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = null);
+
+/// <summary>
+/// Turns stored references into their wire form when a value is read: reference stubs (<c>{ id, type, sys: { title,
+/// url } }</c>), asset stubs, resolved links (<c>url</c>), rich-text links with their target's current URL, and shared
+/// components with the shared entry's fields. Embedded components get <c>sys.ref: null</c>. Loading is batched per
+/// nesting level, so a value costs one lookup per level of shared components.
+/// </summary>
+public static class ReferenceExpander
+{
+    private const int MaxRounds = ValueNormalizer.MaxComponentDepth + 1;
+
+    public delegate ValueTask<IReadOnlyDictionary<Guid, ReferencedEntry>> Loader(IReadOnlyCollection<Guid> ids, CancellationToken ct);
+
+    /// <summary>Expands every reference in <paramref name="values"/> in place.</summary>
+    public static ValueTask ExpandAsync(ContentSchema schema, IFieldSet set, JsonObject values, Loader load, ExpandOptions options, CancellationToken ct) =>
+        ExpandAllAsync(schema, [(set, values)], load, options, ct);
+
+    /// <summary>
+    /// Expands every reference in several values at once (the items of a listing, the entries of one expansion depth):
+    /// each round loads what all of them still need in one call, so a page costs one lookup per level of shared
+    /// components, not one per item.
+    /// </summary>
+    public static async ValueTask ExpandAllAsync(ContentSchema schema, IReadOnlyList<(IFieldSet Set, JsonObject Values)> targets, Loader load, ExpandOptions options, CancellationToken ct)
+    {
+        var known = new Dictionary<Guid, ReferencedEntry>();
+        for (var round = 0; round < MaxRounds; round++)
+        {
+            var wanted = targets.SelectMany(t => Unexpanded(schema, t.Set, t.Values)).Where(id => !known.ContainsKey(id)).ToHashSet();
+            if (wanted.Count > 0)
+            {
+                var loaded = await load(wanted, ct).ConfigureAwait(false);
+                foreach (var id in wanted)
+                {
+                    // An id storage doesn't know is returned as an unresolvable reference, never left in stored form.
+                    known[id] = loaded.TryGetValue(id, out var entry) ? entry : new ReferencedEntry(id, "", null, null, false, null);
+                }
+            }
+            var changed = false;
+            foreach (var (set, values) in targets)
+            {
+                changed |= Replace(schema, set, values, known, options);
+            }
+            if (!changed && wanted.Count == 0)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>The ids of references not yet expanded.</summary>
+    private static IEnumerable<Guid> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        foreach (var site in ValueWalker.Fields(schema, set, values))
+        {
+            switch (site.Field.Kind)
+            {
+                case FieldKind.Ref or FieldKind.Asset when IsStored(site.Value):
+                    yield return Id(site.Value!);
+                    break;
+                case FieldKind.Refs when site.Value is JsonArray items:
+                    foreach (var item in items.Where(IsStored))
+                    {
+                        yield return Id(item!);
+                    }
+                    break;
+                case FieldKind.Link when site.Value is JsonObject { } link && (string?)link["kind"] == "internal" && IsStored(link["ref"]):
+                    yield return Id(link["ref"]!);
+                    break;
+                case FieldKind.RichText when site.Value is JsonObject doc:
+                    foreach (var (node, _) in ValueWalker.RichTextLinks(doc, ""))
+                    {
+                        if (IsStored(node))
+                        {
+                            yield return Id(node);
+                        }
+                    }
+                    foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                    {
+                        if (attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys"))
+                        {
+                            yield return Guid.Parse(sharedNode.GetValue<string>());
+                        }
+                    }
+                    break;
+                case FieldKind.Component when site.Value is JsonObject item && item["ref"] is JsonValue shared:
+                    yield return Guid.Parse(shared.GetValue<string>());
+                    break;
+                case FieldKind.Components when site.Value is JsonArray items:
+                    foreach (var item in items.OfType<JsonObject>())
+                    {
+                        if (item["ref"] is JsonValue sharedItem)
+                        {
+                            yield return Guid.Parse(sharedItem.GetValue<string>());
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    /// <summary>Replaces what can be replaced with what is known. Returns whether anything changed.</summary>
+    private static bool Replace(ContentSchema schema, IFieldSet set, JsonObject values, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)
+    {
+        var changed = false;
+        foreach (var site in ValueWalker.Fields(schema, set, values))
+        {
+            var key = site.Field.Key;
+            switch (site.Field.Kind)
+            {
+                case FieldKind.Ref or FieldKind.Asset when IsStored(site.Value) && known.TryGetValue(Id(site.Value!), out var target):
+                    site.Parent[key] = !target.Live && options.DropNotLive ? null : Stub(target, site.Field.Kind == FieldKind.Asset, site.Value, options.Assets);
+                    changed = true;
+                    break;
+                case FieldKind.Refs when site.Value is JsonArray items && items.Any(IsStored):
+                {
+                    var result = new JsonArray();
+                    foreach (var item in items)
+                    {
+                        if (IsStored(item) && known.TryGetValue(Id(item!), out var entry))
+                        {
+                            if (entry.Live || !options.DropNotLive)
+                            {
+                                result.Add((JsonNode)Stub(entry, false, item));
+                            }
+                        }
+                        else
+                        {
+                            result.Add(item?.DeepClone());
+                        }
+                    }
+                    site.Parent[key] = result;
+                    changed = true;
+                    break;
+                }
+                case FieldKind.Link when site.Value is JsonObject link:
+                    if ((string?)link["kind"] == "external" && !link.ContainsKey("url"))
+                    {
+                        site.Parent[key] = new JsonObject { ["kind"] = "external", ["href"] = link["href"]?.DeepClone(), ["url"] = link["href"]?.DeepClone() };
+                        changed = true;
+                    }
+                    else if ((string?)link["kind"] == "internal" && IsStored(link["ref"]) && known.TryGetValue(Id(link["ref"]!), out var linked))
+                    {
+                        site.Parent[key] = !linked.Live && options.DropNotLive ? null : new JsonObject
+                        {
+                            ["kind"] = "internal",
+                            ["ref"] = Stub(linked, false, link["ref"]),
+                            ["anchor"] = link["anchor"]?.DeepClone(),
+                            ["query"] = link["query"]?.DeepClone(),
+                            ["url"] = linked.Url is { } url ? url + ((string?)link["query"] is { } q ? "?" + q : "") + ((string?)link["anchor"] is { } a ? "#" + a : "") : null,
+                        };
+                        changed = true;
+                    }
+                    break;
+                case FieldKind.RichText when site.Value is JsonObject doc:
+                    foreach (var (node, _) in ValueWalker.RichTextLinks(doc, "").ToList())
+                    {
+                        if (IsStored(node) && known.TryGetValue(Id(node), out var richTarget))
+                        {
+                            node["sys"] = new JsonObject { ["title"] = richTarget.Title, ["url"] = richTarget.Live ? richTarget.Url : null };
+                            changed = true;
+                        }
+                    }
+                    // A shared component node gets its entry's fields (or leaves the document when it isn't live).
+                    if (doc["content"] is JsonArray blocks)
+                    {
+                        for (var i = blocks.Count - 1; i >= 0; i--)
+                        {
+                            if (blocks[i] is JsonObject { } block && (string?)block["type"] == "component" && block["attrs"] is JsonObject attrs &&
+                                attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys") && known.TryGetValue(Guid.Parse(sharedNode.GetValue<string>()), out var component))
+                            {
+                                if (!component.Live && options.DropNotLive)
+                                {
+                                    blocks.RemoveAt(i);
+                                }
+                                else
+                                {
+                                    var componentType = schema.FindType((string?)attrs["componentType"] ?? "");
+                                    attrs["fields"] = component.Fields is null ? null : componentType?.Upgrade(component.Fields) ?? (JsonObject)component.Fields.DeepClone();
+                                    attrs["sys"] = new JsonObject { ["ref"] = component.Id.ToString() };
+                                }
+                                changed = true;
+                            }
+                        }
+                    }
+                    break;
+                case FieldKind.Component when site.Value is JsonObject item && NeedsExpansion(item):
+                    if (item["ref"] is JsonValue waiting && !known.ContainsKey(Guid.Parse(waiting.GetValue<string>())))
+                    {
+                        break;
+                    }
+                    site.Parent[key] = ExpandComponent(schema, item, known, options);
+                    changed = true;
+                    break;
+                case FieldKind.Components when site.Value is JsonArray items && items.OfType<JsonObject>().Any(NeedsExpansion):
+                {
+                    var result = new JsonArray();
+                    foreach (var item in items.OfType<JsonObject>())
+                    {
+                        if (!NeedsExpansion(item))
+                        {
+                            result.Add(item.DeepClone());
+                        }
+                        else if (item["ref"] is JsonValue pending && !known.ContainsKey(Guid.Parse(pending.GetValue<string>())))
+                        {
+                            result.Add(item.DeepClone());
+                        }
+                        else if (ExpandComponent(schema, item, known, options) is { } expanded)
+                        {
+                            result.Add((JsonNode)expanded);
+                        }
+                    }
+                    site.Parent[key] = result;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private static bool NeedsExpansion(JsonObject item) => !item.ContainsKey("sys");
+
+    /// <summary>An embedded component with <c>sys.ref: null</c>, or a shared one resolved to its entry's fields.</summary>
+    private static JsonObject? ExpandComponent(ContentSchema schema, JsonObject item, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options)
+    {
+        if (item["ref"] is not JsonValue shared)
+        {
+            return new JsonObject
+            {
+                ["key"] = item["key"]?.DeepClone(),
+                ["type"] = item["type"]?.DeepClone(),
+                ["sys"] = new JsonObject { ["ref"] = null },
+                ["fields"] = item["fields"]?.DeepClone() ?? new JsonObject(),
+            };
+        }
+        var id = Guid.Parse(shared.GetValue<string>());
+        var entry = known[id];
+        if (!entry.Live && options.DropNotLive)
+        {
+            return null;
+        }
+        var type = schema.FindType((string)item["type"]!);
+        return new JsonObject
+        {
+            ["key"] = item["key"]?.DeepClone(),
+            ["type"] = item["type"]?.DeepClone(),
+            ["sys"] = new JsonObject { ["ref"] = id.ToString() },
+            ["fields"] = entry.Fields is null ? null : type?.Upgrade(entry.Fields) ?? (JsonObject)entry.Fields.DeepClone(),
+        };
+    }
+
+    /// <summary>A reference stub: enough to render a link. An asset stub adds what an image needs.</summary>
+    private static JsonObject Stub(ReferencedEntry entry, bool asset, JsonNode? stored, Media.IAssetUrls? assets = null)
+    {
+        var stub = new JsonObject
+        {
+            ["id"] = entry.Id.ToString(),
+            ["type"] = entry.Type.Length > 0 ? entry.Type : stored?["type"]?.DeepClone(),
+            ["sys"] = new JsonObject { ["title"] = entry.Title, ["url"] = entry.Live ? entry.Url : null },
+        };
+        if (asset)
+        {
+            // What rendering the file needs, from the asset's published blob value (null until it has one).
+            var blob = entry.Live ? entry.Fields?["blob"] as JsonObject : null;
+            stub["url"] = blob is null ? null : assets?.File(entry.Id, blob);
+            stub["mediaType"] = blob?["mediaType"]?.DeepClone();
+            stub["width"] = blob?["width"]?.DeepClone();
+            stub["height"] = blob?["height"]?.DeepClone();
+            stub["alt"] = entry.Fields?["alt"] is JsonValue alt ? alt.DeepClone() : null;
+            stub["focalPoint"] = blob?["focalPoint"]?.DeepClone();
+            // A ThumbHash placeholder is computed from the blob in v1.
+            stub["placeholder"] = null;
+        }
+        return stub;
+    }
+
+    private static bool IsStored(JsonNode? node) => node is JsonObject obj && obj.ContainsKey("id") && !obj.ContainsKey("sys");
+
+    private static Guid Id(JsonNode node) => Guid.Parse((string)node["id"]!);
+}

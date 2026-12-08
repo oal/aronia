@@ -1,0 +1,56 @@
+using CsCheck;
+using Aronia.Testing;
+
+[assembly: AssemblyFixture(typeof(Aronia.PropertyTests.SharedPostgres))]
+
+namespace Aronia.PropertyTests;
+
+/// <summary>Stops the shared Postgres container when the test run ends.</summary>
+public sealed class SharedPostgres : IAsyncDisposable
+{
+    public async ValueTask DisposeAsync() => await AroniaPostgres.DisposeSharedAsync();
+}
+
+/// <summary>
+/// Random programs of shared-draft and changeset writes (in two locales, with component lists and nulls), publishes,
+/// conflict resolutions, abandons, unpublishes, deletes, restores and scheduled changesets agree with the model, and
+/// never break the storage invariants. Set <c>ARONIA_PROPERTY_ITERATIONS</c> for a
+/// longer run, and <c>ARONIA_PROPERTY_SEED</c> to replay a failure (CsCheck prints the seed).
+/// </summary>
+public sealed class DraftsAndChangesetsProperties
+{
+    private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? n : 25;
+
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_follow_the_field_level_merge_rules()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+
+        await Programs.Program.SampleAsync(
+            async program => await runner.RunAsync(program),
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
+    /// The same programs on a host whose edit leases block (<c>Aronia:Leases:Blocking</c>): every write to a part the
+    /// other editor holds is refused with <c>draftLeased</c> and changes nothing (the advisory run above checks the
+    /// <c>leasedBy</c> warnings instead).
+    /// </summary>
+    [Fact]
+    public async Task Blocking_edit_leases_refuse_the_writes_they_would_warn()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true);
+
+        await Programs.Program.SampleAsync(
+            async program => await runner.RunAsync(program),
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+}

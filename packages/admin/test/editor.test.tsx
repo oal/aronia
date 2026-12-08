@@ -1,0 +1,581 @@
+// The entry editor against the fake host: the generated form, autosave as patches, conflicts, leases, problems and
+// nested lists. The editor holds no rules; these check what it sends and how it shows what the host answers.
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
+
+const BASE = "/api/authoring/v1";
+const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
+const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
+
+const manifest: Json = {
+  types: [
+    {
+      key: "article",
+      name: "Article",
+      label: "Article",
+      kind: "page",
+      localized: true,
+      titleField: "heading",
+      fields: [
+        { key: "slug", kind: "slug", builtIn: true, required: true, localized: true, nullable: false },
+        { key: "heading", kind: "text", label: "Heading", description: "Shown at the top.", required: true, localized: true, constraints: { maxLength: 120 } },
+        { key: "summary", kind: "text", label: "Summary", localized: true, nullable: true, multiLine: true },
+        { key: "body", kind: "richText", label: "Text", localized: true },
+        { key: "publishedOn", kind: "date", label: "Published on", group: "Details", required: true },
+        { key: "kind", kind: "enum", enum: "ArticleKind", label: "Kind", group: "Details", default: "story" },
+        { key: "author", kind: "ref", targets: ["author"], label: "Author", group: "Details", nullable: true },
+        { key: "internalNote", kind: "text", hidden: true },
+        { key: "sections", kind: "components", components: ["hero", "quote"], label: "Sections", localized: true, default: [] },
+        { key: "seo", kind: "object", object: "SeoMeta", label: "Search engines", group: "SEO", localized: true },
+      ],
+      computed: [{ key: "readingTime", kind: "number", label: "Reading time" }],
+    },
+    { key: "author", kind: "entry", name: "Author", titleField: "name", fields: [{ key: "name", kind: "text", required: true }] },
+    { key: "hero", kind: "component", name: "Hero", label: "Hero", titleField: "headline", fields: [{ key: "headline", kind: "text", label: "Headline", required: true }] },
+    { key: "quote", kind: "component", name: "Quote", label: "Quote", fields: [{ key: "text", kind: "text", label: "Quotation", multiLine: true }] },
+  ],
+  objects: [{ name: "SeoMeta", fields: [{ key: "title", kind: "text", label: "Title", nullable: true, constraints: { maxLength: 60 } }] }],
+  enums: [{ name: "ArticleKind", values: ["story", "guide", "opinion"], labels: { story: "Story", guide: "Guide", opinion: "Opinion" } }],
+  labels: { nb: { article: "Artikkel", "article.heading": "Overskrift", "group:Details": "Detaljer", "ArticleKind.guide": "Veiledning" } },
+};
+
+const startFields = (): { [key: string]: Json } => ({
+  slug: "hello",
+  heading: "Hello",
+  summary: null,
+  body: { type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "paragraph", content: [{ type: "text", text: "Some text." }] }] },
+  publishedOn: "2026-11-01",
+  kind: "story",
+  author: null,
+  internalNote: "secret",
+  sections: [{ key: "a1", type: "hero", sys: { ref: null }, fields: { headline: "Welcome" } }],
+  seo: { title: "Old title" },
+  readingTime: 3,
+});
+
+const editorOperations = ["access.mine", "entries.find", "entries.get", "entries.search", "entries.update", "entries.create", "drafts.lease", "drafts.checkpoint", "schema.get", "sites.list", "uploads.create"];
+
+const kari = { kind: "user", id: "kari@example.com", client: null };
+
+function entryBody(fields: { [key: string]: Json }, revision: number, sys: { [key: string]: Json } = {}): Json {
+  return {
+    id: ID,
+    type: "article",
+    locale: "en",
+    sys: {
+      site: "main",
+      version: null,
+      revision,
+      status: "changed",
+      title: typeof fields["heading"] === "string" ? fields["heading"] : null,
+      url: "/hello",
+      locales: ["en", "nb"],
+      createdAt: "2026-11-01T08:00:00Z",
+      updatedAt: "2026-11-29T09:00:00Z",
+      publishedAt: "2026-11-02T08:00:00Z",
+      firstPublishedAt: "2026-11-02T08:00:00Z",
+      parent: null,
+      leases: [],
+      ...sys,
+    },
+    fields,
+  };
+}
+
+const leaseOf = (actor: Json, name: string): Json => ({ locale: "en", layer: null, actor, name, since: "2026-11-29T09:00:00Z", expiresAt: "2026-11-29T09:02:00Z" });
+const mine = { kind: "user", id: "ola@example.com", client: null };
+
+interface Options {
+  /** Answers entries.update (after recording it); default: applies the patch's `set` to the fields. */
+  update?: (call: Call, n: number) => Answer | Promise<Answer>;
+  /** Answers drafts.lease; default: held by Ola. */
+  lease?: (call: Call) => Answer;
+  /** What entries.get answers (for re-reads). */
+  read?: () => Json;
+  more?: Handler;
+  access?: { [key: string]: Json };
+}
+
+function host(options: Options = {}) {
+  let fields = startFields();
+  let revision = 3;
+  let updates = 0;
+  return fakeHost(async (call) => {
+    const more = await options.more?.(call);
+    if (more) return more;
+    const path = pathOf(call);
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf(options.access ?? { operations: [...editorOperations] }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: options.read ? options.read() : entryBody(fields, revision) };
+    if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
+      updates++;
+      if (options.update) {
+        const answer = await options.update(call, updates);
+        if (answer) return answer;
+      }
+      const body = call.body as { set?: { [key: string]: Json } };
+      fields = { ...fields, ...(body.set ?? {}) };
+      revision++;
+      return { status: 200, body: { entry: entryBody(fields, revision), warnings: [] } };
+    }
+    if (path === `${BASE}/entries/${ID}/leases`) {
+      return options.lease?.(call) ?? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: leaseOf(mine, "Ola Nordmann"), takenOver: false, renewAfter: 30 } };
+    }
+    if (path === `${BASE}/entries/${ID}/leases/release`) return { status: 200, body: { released: true } };
+    if (path === `${BASE}/entries/${ID}/events`) return { status: 200, body: { items: [], next: null } };
+    return undefined;
+  });
+}
+
+const updates = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ID}`);
+
+async function open(fake: ReturnType<typeof fakeHost>, path = `/admin/entries/${ID}?locale=en`, languages?: string[]) {
+  renderAt(path, fake, languages ? { browserLanguages: languages } : {});
+  return screen.findByRole("textbox", { name: /Heading|Overskrift/ });
+}
+
+describe("the entry editor's form", () => {
+  it("is generated from the model: labels, groups, hints, shared and read-only fields, nothing hidden", async () => {
+    const fake = host();
+    const heading = await open(fake);
+    expect(heading).toHaveProperty("value", "Hello");
+    expect(screen.getByRole("heading", { level: 1, name: "Hello" })).toBeTruthy();
+    // Sections by group, in the order of each group's first field.
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(titles.slice(0, 3)).toEqual(["Content", "Details", "SEO"]);
+    expect(screen.getByText("At most 120 characters")).toBeTruthy();
+    // Invariant fields of a localized type say they are shared.
+    // A shared field shows a globe (its words for screen readers), a required one an asterisk; a legend explains both.
+    const publishedOn = screen.getByLabelText("Published on");
+    const publishedRow = publishedOn.closest("[data-path]") as HTMLElement;
+    expect(within(publishedRow).getByTestId("field-shared").getAttribute("title")).toBe("Shared by all languages");
+    expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain("Shared by all languages");
+    expect(screen.getByRole("textbox", { name: "Heading" }).getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain("Required");
+    expect(within(screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).getByText("*")).toBeTruthy();
+    expect(document.querySelector(".form-legend")?.textContent).toBe("* Required Shared by all languages");
+    expect(screen.queryByText("Optional")).toBeNull();
+    // In the site's first language, focusing a shared field adds nothing.
+    expect(publishedRow.querySelector(".field-shared-hint")).toBeNull();
+    expect(screen.queryByText("secret")).toBeNull();
+    // Computed and rich text are shown, not edited.
+    expect(screen.getByLabelText("Reading time")).toHaveProperty("readOnly", true);
+    expect(screen.getByText("Some text.")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Story" })).toHaveProperty("checked", true);
+    expect(screen.getByRole("textbox", { name: "Headline" })).toHaveProperty("value", "Welcome");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Old title");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("shows the model's labels in Norwegian", async () => {
+    const fake = host();
+    await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
+    expect(screen.getByRole("heading", { level: 2, name: "Detaljer" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Veiledning" })).toBeTruthy();
+    expect(screen.getAllByText("Felles for alle språk", { selector: ".field-shared .visually-hidden" }).length).toBeGreaterThan(0);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says on a shared field that a change reaches every language when editing a language other than the site's first", async () => {
+    const fake = host({ read: () => ({ ...(entryBody(startFields(), 3) as { [key: string]: Json }), locale: "nb" }) });
+    await open(fake, `/admin/entries/${ID}?locale=nb`);
+    const publishedOn = screen.getByLabelText("Published on");
+    const row = publishedOn.closest("[data-path]") as HTMLElement;
+    // Once the site's languages are read (its first is English).
+    await waitFor(() => expect(row.querySelector(".field-shared-hint")?.textContent).toBe("Shared by all languages: a change here changes every language."));
+    expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(
+      "Shared by all languages: a change here changes every language.",
+    );
+    // Only shared fields carry it.
+    expect((screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).querySelector(".field-shared-hint")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("names a referenced entry that isn't published by its draft title (stubs carry published titles only)", async () => {
+    const AUTHOR = "01a24817-08d9-7964-bd5d-d2bfa23f89f6";
+    const fields = { ...startFields(), author: { id: AUTHOR, type: "author", sys: { title: null, url: null } } };
+    const fake = host({
+      read: () => entryBody(fields, 3),
+      more: (call) =>
+        pathOf(call) === `${BASE}/entries/${AUTHOR}`
+          ? { status: 200, body: { ...(entryBody({ name: "Ingrid Berg" }, 1, { title: "Ingrid Berg", site: null }) as object), id: AUTHOR, type: "author", locale: null } }
+          : undefined,
+    });
+    await open(fake);
+    expect(await screen.findByText("Ingrid Berg", { selector: ".ref-title" })).toBeTruthy();
+    // The author type isn't localized: read without a locale.
+    const read = fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${AUTHOR}`)!;
+    expect(read.path).not.toContain("locale=");
+  });
+
+  it("makes the fields the actor can't change read-only", async () => {
+    const fake = host({ access: { sites: [{ site: "main", types: [{ type: "article", permissions: [], publishDirectly: true, publishApproval: null, readOnlyFields: ["heading"] }] }], operations: editorOperations } });
+    const heading = await open(fake);
+    await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
+    expect(screen.getByText("You can't change this field")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Summary" })).toHaveProperty("readOnly", false);
+  });
+});
+
+describe("autosave", () => {
+  it("writes a typed change about a second later as a patch of its path, with the revision and an idempotency key", async () => {
+    const fake = host();
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "Hello there" } });
+    expect(screen.getByTestId("save-state").dataset["state"]).toBe("saving");
+    await waitFor(() => expect(updates(fake)).toHaveLength(1), { timeout: 3000 });
+    const [call] = updates(fake);
+    expect(call!.body).toEqual({ locale: "en", target: "shared", set: { heading: "Hello there" }, baseRevision: 3 });
+    expect(call!.idempotencyKey).toMatch(/[0-9a-f-]{36}/);
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("saved"));
+  });
+
+  it("writes at once on blur, and nested values by their path", async () => {
+    const fake = host();
+    await open(fake);
+    const title = screen.getByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "New title" } });
+    const headline = screen.getByRole("textbox", { name: "Headline" });
+    fireEvent.change(headline, { target: { value: "Hi" } });
+    fireEvent.blur(headline);
+    await waitFor(() => expect(updates(fake)).toHaveLength(1));
+    expect(updates(fake)[0]!.body).toMatchObject({ set: { "seo.title": "New title", "sections[k:a1].headline": "Hi" } });
+  });
+
+  it("follows the title with the slug while the entry is new and the slug wasn't changed by hand", async () => {
+    const fields = { ...startFields(), slug: "hello" };
+    const fake = host({ read: () => entryBody(fields, 3, { firstPublishedAt: null, publishedAt: null, status: "unpublished" }) });
+    const heading = await open(fake);
+    expect(screen.getByText("Made from the title until you change it.")).toBeTruthy();
+    fireEvent.change(heading, { target: { value: "Blåbær på søndag" } });
+    fireEvent.blur(heading);
+    await waitFor(() => expect(updates(fake)).toHaveLength(1));
+    expect(updates(fake)[0]!.body).toMatchObject({ set: { heading: "Blåbær på søndag", slug: "blab-r-pa-s-ndag" } });
+  });
+
+  it("says Not saved when the connection fails, and Try again sends the same batch with the same key", async () => {
+    const fake = host({ update: (_call, n) => (n === 1 ? { status: 503, body: { code: "unavailable", title: "Unavailable", status: 503 } } : undefined) });
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "Again" } });
+    fireEvent.blur(heading);
+    await screen.findByText("Not saved");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
+    await waitFor(() => expect(updates(fake)).toHaveLength(2));
+    const [first, second] = updates(fake);
+    expect(second!.idempotencyKey).toBe(first!.idempotencyKey);
+    expect(second!.body).toEqual(first!.body);
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("saved"));
+  });
+});
+
+const conflict: Answer = { status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "fieldConflict", detail: "A field changed.", errors: [] } };
+
+describe("conflicts", () => {
+  it("sends the patch again when its paths still hold what it was based on", async () => {
+    let reads = 0;
+    const read = { ...startFields(), summary: "Kari's summary" };
+    const fake = host({
+      update: (_call, n) => (n === 1 ? conflict : undefined),
+      read: () => (reads++ === 0 ? entryBody(startFields(), 3) : entryBody(read, 9)),
+    });
+    await open(fake);
+    const title = screen.getByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "My title" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(updates(fake)).toHaveLength(2));
+    expect(updates(fake)[1]!.body).toMatchObject({ set: { "seo.title": "My title" }, baseRevision: 9 });
+    expect(screen.queryByTestId("field-conflict")).toBeNull();
+  });
+
+  it("shows both values on the field when someone else changed it, and Keep yours writes yours again", async () => {
+    const theirs = { ...startFields(), heading: "Kari's heading" };
+    let reads = 0;
+    const fake = host({
+      update: (_call, n) => (n === 1 ? conflict : undefined),
+      read: () => (reads++ === 0 ? entryBody(startFields(), 3) : entryBody(theirs, 9)),
+      more: (call) =>
+        pathOf(call) === `${BASE}/entries/${ID}/events`
+          ? { status: 200, body: { items: [{ id: "e1", type: "entry.draftSaved", changeset: null, actor: { ...kari, name: "Kari Nordmann" }, at: "2026-11-29T09:01:00Z", payload: { fields: ["heading"] } }], next: null } }
+          : undefined,
+    });
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "My heading" } });
+    fireEvent.blur(heading);
+    const box = await screen.findByTestId("field-conflict");
+    expect(within(box).getByText("Kari Nordmann changed this while you were editing.")).toBeTruthy();
+    expect(within(box).getByText("Kari's heading")).toBeTruthy();
+    expect(within(box).getByText("My heading")).toBeTruthy();
+    expect(updates(fake)).toHaveLength(1);
+    fireEvent.click(within(box).getByRole("button", { name: "Keep yours" }));
+    fireEvent.blur(heading);
+    await waitFor(() => expect(updates(fake)).toHaveLength(2));
+    expect(updates(fake)[1]!.body).toMatchObject({ set: { heading: "My heading" }, baseRevision: 9 });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("Take theirs drops yours and shows the saved value", async () => {
+    const theirs = { ...startFields(), heading: "Kari's heading" };
+    let reads = 0;
+    const fake = host({ update: (_call, n) => (n === 1 ? conflict : undefined), read: () => (reads++ === 0 ? entryBody(startFields(), 3) : entryBody(theirs, 9)) });
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "My heading" } });
+    fireEvent.blur(heading);
+    const box = await screen.findByTestId("field-conflict");
+    expect(within(box).getByText("Someone else changed this while you were editing.")).toBeTruthy();
+    fireEvent.click(within(box).getByRole("button", { name: "Take theirs" }));
+    await waitFor(() => expect(screen.queryByTestId("field-conflict")).toBeNull());
+    expect(heading).toHaveProperty("value", "Kari's heading");
+    expect(updates(fake)).toHaveLength(1);
+  });
+});
+
+describe("edit leases", () => {
+  it("someone else's lease: the form is read-only, says who, and Take over takes it", async () => {
+    const fake = host({
+      lease: (call) =>
+        (call.body as { takeOver?: boolean }).takeOver
+          ? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: leaseOf(mine, "Ola Nordmann"), takenOver: false, renewAfter: 30 } }
+          : { status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: false, renewAfter: 30 } },
+    });
+    const heading = await open(fake);
+    const notice = await screen.findByTestId("lease-other");
+    expect(within(notice).getByText("Kari Nordmann is editing this")).toBeTruthy();
+    expect(heading).toHaveProperty("readOnly", true);
+    expect(await axeViolations()).toEqual([]);
+    await act(async () => fireEvent.click(within(notice).getByRole("button", { name: "Take over" })));
+    await waitFor(() => expect(screen.queryByTestId("lease-other")).toBeNull());
+    expect(heading).toHaveProperty("readOnly", false);
+    const takes = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`);
+    expect(takes.at(-1)!.body).toEqual({ locale: "en", target: "shared", takeOver: true });
+  });
+
+  it("taken over: read-only until taken back", async () => {
+    const fake = host({ lease: () => ({ status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: true, renewAfter: 30 } }) });
+    const heading = await open(fake);
+    const notice = await screen.findByTestId("lease-taken");
+    expect(within(notice).getByText("Kari Nordmann took over editing")).toBeTruthy();
+    expect(within(notice).getByRole("button", { name: "Take back" })).toBeTruthy();
+    expect(heading).toHaveProperty("readOnly", true);
+  });
+
+  it("releases the lease when the form closes", async () => {
+    const fake = host();
+    await open(fake);
+    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`)).toBe(true));
+    cleanup();
+    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases/release`)).toBe(true));
+  });
+
+  it("names the others who have it open", async () => {
+    const fake = host({ read: () => entryBody(startFields(), 3, { leases: [leaseOf(mine, "Ola Nordmann"), leaseOf({ kind: "user", id: "kari@example.com", client: "claude" }, "Kari Nordmann")] }) });
+    await open(fake);
+    expect(screen.getByTestId("editor-others").textContent).toContain("Kari Nordmann (through an agent)");
+    expect(screen.getByTestId("open-now").textContent).toBe("Kari Nordmann (through an agent)");
+  });
+});
+
+describe("the problems panel", () => {
+  it("runs the publish dry run and lists each problem, on its field and linked to it", async () => {
+    const fake = host({
+      more: (call) =>
+        pathOf(call) === `${BASE}/entries/${ID}/publish`
+          ? {
+              status: 422,
+              body: {
+                type: "about:blank",
+                title: "Not valid",
+                status: 422,
+                code: "validation",
+                reason: "invalidContent",
+                errors: [
+                  { pointer: "/fields/sections/0/fields/headline", code: "requiredMissing", message: "'headline' is required to publish", entry: ID, locale: "en" },
+                  { pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID, locale: "nb" },
+                  { pointer: "/fields/name", code: "requiredMissing", message: "Another entry's problem", entry: "0195f3b0-0000-7000-8000-000000000000" },
+                ],
+              },
+            }
+          : undefined,
+    });
+    await open(fake);
+    // Check for problems is in the header's "…" menu (and on the Problems tab): it opens the Problems tab.
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
+    const panel = await screen.findByTestId("problems-panel");
+    expect(screen.getByRole("tab", { name: /Problems/ }).getAttribute("aria-selected")).toBe("true");
+    await within(panel).findByText("'headline' is required to publish");
+    expect(within(panel).queryByText("Another entry's problem")).toBeNull();
+    expect(within(panel).getByText("Norwegian Bokmål")).toBeTruthy();
+    expect(fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${ID}/publish`)!.path).toContain("dryRun=true");
+    // On its field, in this locale only.
+    const row = document.querySelector('[data-path="sections[k:a1].headline"]') as HTMLElement;
+    expect(within(row).getByText("'headline' is required to publish")).toBeTruthy();
+    expect(document.querySelector('[data-path="heading"] .field-problem')).toBeNull();
+    // The header counts them, a link back to the Problems tab from the form.
+    fireEvent.click(screen.getByRole("tab", { name: "Fields" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 problems to fix" }));
+    expect(screen.getByRole("tab", { name: /Problems/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(within(panel).getAllByRole("button", { name: "Go to field" })[0]!);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Headline" })));
+    expect(screen.getByRole("tab", { name: "Fields" }).getAttribute("aria-selected")).toBe("true");
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("component lists", () => {
+  it("adds from the allowed types, moves and removes items as list operations by key", async () => {
+    const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
+    await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "Add a component" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
+    const quotation = await screen.findByRole("textbox", { name: "Quotation" });
+    fireEvent.change(quotation, { target: { value: "To be." } });
+    fireEvent.click(screen.getByRole("button", { name: "Move Quote: To be. up" }));
+    expect(await screen.findByText("Quote: To be. moved to position 1 of 2.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Hero: Welcome" }));
+    fireEvent.blur(quotation);
+    // The timer may have sent the first operations already: what matters is every one, in order.
+    type Op = { op: string; key?: string; value?: { key: string; type: string; fields: Json } };
+    const allOps = () => updates(fake).flatMap((c) => (c.body as { ops?: Op[] }).ops ?? []);
+    await waitFor(() => expect(allOps().some((o) => o.op === "remove")).toBe(true));
+    const body = { ops: allOps() };
+    const inserted = body.ops[0]!;
+    expect(inserted).toMatchObject({ op: "insert", path: "sections", after: "a1", value: { type: "quote", fields: { text: "To be." } } });
+    expect(inserted.value!.key).toMatch(/^[A-Za-z0-9]{8}$/);
+    expect(body.ops.slice(1)).toEqual([
+      { op: "move", path: "sections", key: inserted.value!.key, before: "a1" },
+      { op: "remove", path: "sections", key: "a1" },
+    ]);
+  });
+
+  it("collapses an item from its header", async () => {
+    const fake = host();
+    await open(fake);
+    const toggle = screen.getByRole("button", { name: "Collapse Hero: Welcome" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Expand Hero: Welcome" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("textbox", { name: "Headline" })).toBeNull();
+  });
+
+  it("collapses and expands every item at once, from a control shown once a list has two", async () => {
+    const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
+    await open(fake);
+    expect(screen.queryByRole("button", { name: "Collapse all" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add a component" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
+    await screen.findByRole("textbox", { name: "Quotation" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.queryByRole("textbox", { name: "Headline" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Quotation" })).toBeNull();
+    expect(await screen.findByText("All 2 items collapsed.")).toBeTruthy();
+
+    // One item opened by hand: the control still expands the rest.
+    fireEvent.click(screen.getByRole("button", { name: "Expand Hero: Welcome" }));
+    expect(screen.getByRole("textbox", { name: "Headline" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(screen.getByRole("textbox", { name: "Headline" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Quotation" })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("saving alongside someone else (M12-A2)", () => {
+  it("doesn't overwrite a field someone saved while a batch was out: what was typed meanwhile is a conflict", async () => {
+    let answer: (a: Answer) => void = () => {};
+    const kariFields = { ...startFields(), heading: "Ola's heading", summary: "Kari's summary" };
+    const fake = host({
+      update: (_call, n) => (n === 1 ? new Promise<Answer>((resolve) => (answer = resolve)) : undefined),
+    });
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "Ola's heading" } });
+    fireEvent.blur(heading);
+    await waitFor(() => expect(updates(fake)).toHaveLength(1));
+    // While the batch is out, Ola types the summary, and Kari saves the summary.
+    const summary = screen.getByRole("textbox", { name: "Summary" });
+    fireEvent.change(summary, { target: { value: "Ola's summary" } });
+    await act(async () => answer({ status: 200, body: { entry: entryBody(kariFields, 5), warnings: [] } }));
+    const box = await screen.findByTestId("field-conflict");
+    expect(within(box).getByText("Kari's summary")).toBeTruthy();
+    expect(within(box).getByText("Ola's summary")).toBeTruthy();
+    fireEvent.blur(summary);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(updates(fake)).toHaveLength(1);
+  });
+
+  it("keeps a refused value in its field with what the core said, saves the rest, and Discard shows the saved value", async () => {
+    const fake = host({
+      update: (_call, n) =>
+        n === 1
+          ? { status: 422, body: { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "fieldInvalid", detail: "A value isn't valid.", errors: [{ pointer: "/set/seo.title", code: "fieldInvalid", message: "At most 60 characters." }] } }
+          : undefined,
+    });
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "Fine" } });
+    const title = screen.getByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "x".repeat(70) } });
+    fireEvent.blur(title);
+    const refused = await screen.findByTestId("field-refused");
+    expect(refused.closest("[data-path]")!.getAttribute("data-path")).toBe("seo.title");
+    expect(within(refused).getByText("At most 60 characters.")).toBeTruthy();
+    expect(title).toHaveProperty("value", "x".repeat(70));
+    await waitFor(() => expect(updates(fake)).toHaveLength(2));
+    expect(updates(fake)[1]!.body).toMatchObject({ set: { heading: "Fine" } });
+    expect((updates(fake)[1]!.body as { set: object }).set).not.toHaveProperty("seo.title");
+    expect(screen.getByTestId("save-state").dataset["state"]).toBe("attention");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(refused).getByRole("button", { name: "Discard yours" }));
+    await waitFor(() => expect(screen.queryByTestId("field-refused")).toBeNull());
+    expect(title).toHaveProperty("value", "Old title");
+  });
+
+  it("holds the whole batch when the refusal names no field (a closed changeset), and says so", async () => {
+    const closed: Answer = { status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The changeset takes no writes.", errors: [] } };
+    const fake = host({ update: () => closed });
+    const heading = await open(fake);
+    fireEvent.change(heading, { target: { value: "Typed" } });
+    fireEvent.blur(heading);
+    const notice = await screen.findByTestId("unsaved-changes");
+    expect(within(notice).getByText(/The changeset takes no writes\./)).toBeTruthy();
+    expect(heading).toHaveProperty("value", "Typed");
+    expect(updates(fake)).toHaveLength(1);
+  });
+
+  it("reads the draft again after Take over", async () => {
+    let taken = false;
+    const fake = host({
+      lease: (call) => {
+        if ((call.body as { takeOver?: boolean }).takeOver) taken = true;
+        return taken
+          ? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: leaseOf(mine, "Ola Nordmann"), takenOver: false, renewAfter: 30 } }
+          : { status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: false, renewAfter: 30 } };
+      },
+      read: () => entryBody(taken ? { ...startFields(), heading: "Kari's last words" } : startFields(), taken ? 8 : 3),
+    });
+    const heading = await open(fake);
+    const notice = await screen.findByTestId("lease-other");
+    await act(async () => fireEvent.click(within(notice).getByRole("button", { name: "Take over" })));
+    await waitFor(() => expect(heading).toHaveProperty("value", "Kari's last words"));
+  });
+});
+
+describe("removing a list item", () => {
+  it("moves focus to the next item, the previous one, or the Add button", async () => {
+    // The save stays out, so the form shows only what was typed.
+    const fake = host({ update: () => new Promise<Answer>(() => {}) });
+    await open(fake);
+    fireEvent.click(screen.getByRole("button", { name: "Add a component" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
+    await screen.findByRole("textbox", { name: "Quotation" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Hero: Welcome" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Collapse Quote/ })));
+    fireEvent.click(screen.getByRole("button", { name: /^Remove Quote/ }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add a component" })));
+  });
+});

@@ -1,0 +1,106 @@
+// The entry editor's arrangement (docs/spec/13-admin.md#layout): the Canvas layout on a wide screen (the preview the
+// main area, the form an inspector column on the right), else the narrow arrangement (the form a centred column, the
+// preview a sheet over the page), and the tab bars the inspector uses: one tab stop, the arrow keys, Home and End move
+// along it and select (the WAI-ARIA tabs pattern), each panel kept in the page while another shows (`hidden`), so the
+// form keeps what is typed.
+import { useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { Icon, type IconName } from "../../components/icons.js";
+
+/** Whether a media query matches, following changes. */
+export function useMediaQuery(query: string): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      if (typeof window.matchMedia !== "function") return () => {};
+      const list = window.matchMedia(query);
+      list.addEventListener("change", onChange);
+      return () => list.removeEventListener("change", onChange);
+    },
+    () => (typeof window.matchMedia === "function" ? window.matchMedia(query).matches : false),
+    () => false,
+  );
+}
+
+/** The width from which the editor uses the Canvas layout. */
+export const CANVAS_MIN_WIDTH = 1180;
+export const CANVAS_QUERY = `(min-width: ${CANVAS_MIN_WIDTH}px)`;
+
+/**
+ * How the editor arranges the form and the preview: `canvas` (wide, with a preview, not translating: the preview the
+ * main area, the form the inspector beside it), `narrow` (the form centred, the preview a sheet it opens), or `plain`
+ * (no preview to show: the form centred alone). Translation mode needs two columns of form, so it is never `canvas`.
+ */
+export type Arrangement = "canvas" | "narrow" | "plain";
+
+export function editorArrangement({ preview, wide, translating }: { preview: boolean; wide: boolean; translating: boolean }): Arrangement {
+  if (!preview) return "plain";
+  return wide && !translating ? "canvas" : "narrow";
+}
+
+export interface TabItem<T extends string> {
+  id: T;
+  label: string;
+  icon?: IconName;
+  /** A count beside the label (problems). */
+  count?: string | null;
+}
+
+/** The id of a tab and of the panel it controls. */
+export const tabIds = (prefix: string, id: string) => ({ tab: `${prefix}-tab-${id}`, panel: `${prefix}-panel-${id}` });
+
+export function TabBar<T extends string>({
+  label,
+  prefix,
+  tabs,
+  selected,
+  onSelect,
+  end,
+  className,
+}: {
+  label: string;
+  prefix: string;
+  tabs: readonly TabItem<T>[];
+  selected: T;
+  onSelect: (id: T) => void;
+  end?: ReactNode;
+  className?: string;
+}) {
+  const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = tabs.length - 1;
+    const to = event.key === "ArrowRight" ? (index === last ? 0 : index + 1) : event.key === "ArrowLeft" ? (index === 0 ? last : index - 1) : event.key === "Home" ? 0 : event.key === "End" ? last : null;
+    if (to === null) return;
+    event.preventDefault();
+    const next = tabs[to]!;
+    onSelect(next.id);
+    document.getElementById(tabIds(prefix, next.id).tab)?.focus();
+  };
+  return (
+    <div className={`split-tabs${className ? ` ${className}` : ""}`}>
+      <div className="split-tablist" role="tablist" aria-label={label}>
+        {tabs.map((tab, index) => {
+          const ids = tabIds(prefix, tab.id);
+          const isSelected = tab.id === selected;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              id={ids.tab}
+              className="split-tab"
+              aria-selected={isSelected}
+              aria-controls={ids.panel}
+              tabIndex={isSelected ? 0 : -1}
+              data-testid={`${prefix}-tab-${tab.id}`}
+              onClick={() => onSelect(tab.id)}
+              onKeyDown={(e) => move(e, index)}
+            >
+              {tab.icon ? <Icon name={tab.icon} /> : null}
+              <span>{tab.label}</span>
+              {tab.count ? <span className="panel-count">{tab.count}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+      {end ? <div className="split-tabs-end">{end}</div> : null}
+    </div>
+  );
+}

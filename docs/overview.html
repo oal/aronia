@@ -1,0 +1,1117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aronia Blueprint</title>
+<meta name="description" content="A visual overview of the proposed Aronia CMS architecture: .NET + PostgreSQL, typed end to end, agent-native.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one reading column of figure-led sections; each section = claim, diagram, a few facts. */
+:root {
+  --bg: var(--background, #f4f6fa);
+  --surface: #ffffff;
+  --fg: #151a27;
+  --muted: #5b6478;
+  --line: #d6dbe6;
+  --line-strong: #9aa3b6;
+  --accent: #3b4fd8;      /* write path, Aronia itself */
+  --accent-soft: #e9ecfd;
+  --live: #11805b;        /* published, read path */
+  --live-soft: #e2f3eb;
+  --draft: #a85d06;       /* drafts */
+  --draft-soft: #fcf0df;
+  --agent: #7d3fe0;       /* changesets, agents */
+  --agent-soft: #f1e9fe;
+  --danger: #c0392f;
+  --danger-soft: #fbe9e7;
+  --code-bg: #eef1f7;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", var(--font-sans, ui-sans-serif), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", var(--font-mono-t3, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: var(--background, #0f121a);
+    --surface: #171c27;
+    --fg: #e6e9f2;
+    --muted: #9aa3b9;
+    --line: #2a3142;
+    --line-strong: #4d5770;
+    --accent: #8d9cff;
+    --accent-soft: #1f2547;
+    --live: #4ec99b;
+    --live-soft: #13302a;
+    --draft: #f0a648;
+    --draft-soft: #35260f;
+    --agent: #b98cff;
+    --agent-soft: #2b1f47;
+    --danger: #ff8a7e;
+    --danger-soft: #3d1c1a;
+    --code-bg: #1c2230;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: var(--background, #0f121a);
+  --surface: #171c27; --fg: #e6e9f2; --muted: #9aa3b9; --line: #2a3142; --line-strong: #4d5770;
+  --accent: #8d9cff; --accent-soft: #1f2547; --live: #4ec99b; --live-soft: #13302a;
+  --draft: #f0a648; --draft-soft: #35260f; --agent: #b98cff; --agent-soft: #2b1f47;
+  --danger: #ff8a7e; --danger-soft: #3d1c1a; --code-bg: #1c2230;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1120px; margin: 0 auto; padding-block: 40px 80px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 4.5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: clamp(1.4rem, 2.6vw, 1.9rem); font-weight: 600; letter-spacing: -0.01em; }
+h3 { font-size: 1.05rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.eyebrow { font: 600 0.72rem/1 var(--font-body); letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+
+/* Hero */
+.hero { display: grid; gap: 18px; padding-bottom: 28px; border-bottom: 1px solid var(--line); }
+.hero .lede { font-size: 1.08rem; color: var(--muted); max-width: 72ch; }
+.stack { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); white-space: nowrap; }
+.pill b { font-weight: 600; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+/* Nav */
+nav.toc { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+nav.toc ul { list-style: none; margin: 0; padding: 10px 0; display: flex; gap: 6px 16px; overflow-x: auto; scrollbar-width: thin; }
+nav.toc a { font-size: 0.82rem; color: var(--muted); text-decoration: none; white-space: nowrap; }
+nav.toc a:hover { color: var(--fg); }
+
+/* Decisions grid */
+.decisions { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin-top: 8px; }
+.decision { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; min-width: 0; }
+.decision .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.decision .v { font-weight: 600; font-size: 0.95rem; }
+.decision .why { font-size: 0.82rem; color: var(--muted); }
+
+/* Sections */
+section { padding-top: 56px; display: grid; gap: 16px; scroll-margin-top: 56px; }
+section > header { display: grid; gap: 8px; }
+section > header p { color: var(--muted); }
+
+figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 14px 10px; }
+.fig-scroll { overflow-x: auto; }
+figure svg { display: block; width: 100%; height: auto; min-width: 760px; }
+figcaption { font-size: 0.84rem; color: var(--muted); padding: 10px 4px 2px; max-width: 90ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--muted); padding: 8px 4px 0; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 18px; height: 0; border-top: 2.5px solid; display: inline-block; }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.fact { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 12px; display: grid; gap: 4px; min-width: 0; }
+.fact h3 { font-size: 0.95rem; }
+.fact p { font-size: 0.88rem; color: var(--muted); }
+.fact.a { border-color: var(--accent); } .fact.l { border-color: var(--live); } .fact.d { border-color: var(--draft); } .fact.g { border-color: var(--agent); } .fact.x { border-color: var(--danger); }
+
+/* Code pair */
+.codepair { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.code { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 0; display: flex; flex-direction: column; }
+.code .cap { font-size: 0.75rem; color: var(--muted); padding: 8px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+.code pre { margin: 0; padding: 12px 14px; overflow-x: auto; font: 12.5px/1.55 var(--font-mono); background: var(--code-bg); flex: 1; }
+.c-k { color: var(--accent); } .c-s { color: var(--live); } .c-c { color: var(--muted); } .c-t { color: var(--agent); }
+
+/* Steps (real sequences only) */
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; counter-reset: step; }
+.step { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.step::before { counter-increment: step; content: counter(step); font: 600 0.75rem/1 var(--font-mono); color: var(--accent); }
+.step h3 { font-size: 0.92rem; }
+.step p { font-size: 0.84rem; color: var(--muted); }
+
+/* Two columns compare */
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.panel h3 { display: flex; align-items: center; gap: 8px; }
+.panel ul { margin: 0; padding-left: 1.1em; display: grid; gap: 5px; font-size: 0.88rem; }
+.panel ul li::marker { color: var(--line-strong); }
+.panel .note { font-size: 0.82rem; color: var(--muted); }
+.formula { font: 500 0.95rem/1.4 var(--font-mono); background: var(--code-bg); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: nowrap; }
+
+/* Tables */
+.tbl-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem; }
+th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+
+/* Packages */
+.pkgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.pkglist { display: grid; gap: 6px; }
+.pkg { display: grid; grid-template-columns: minmax(0, 13.5em) minmax(0, 1fr); gap: 10px; font-size: 0.84rem; align-items: baseline; }
+.pkg code { background: none; padding: 0; color: var(--fg); font-weight: 500; overflow-wrap: anywhere; }
+.pkg span { color: var(--muted); }
+
+/* Storage */
+.stores { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.store { border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; align-content: start; border: 1px solid; min-width: 0; }
+.store h3 { font-size: 0.95rem; }
+.store .sub { font-size: 0.8rem; color: var(--muted); }
+.store .tables { display: flex; flex-wrap: wrap; gap: 5px; }
+.store .tables code { font-size: 0.75rem; background: var(--surface); border: 1px solid var(--line); }
+.store.w { border-color: var(--accent); background: var(--accent-soft); }
+.store.r { border-color: var(--live); background: var(--live-soft); }
+.store.p { border-color: var(--line-strong); background: var(--surface); }
+.store.i { border-color: var(--agent); background: var(--agent-soft); }
+
+/* Roadmap */
+.road { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.ms { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.ms .id { font: 600 0.75rem/1 var(--font-mono); color: var(--accent); }
+.ms h3 { font-size: 0.92rem; }
+.ms p { font-size: 0.8rem; color: var(--muted); }
+.ms.now { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* Lessons */
+.lessons { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.tag { font: 600 0.68rem/1 var(--font-body); letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 7px; border-radius: 5px; }
+.tag.keep { color: var(--live); background: var(--live-soft); }
+.tag.drop { color: var(--danger); background: var(--danger-soft); }
+.lesson-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; font-size: 0.86rem; align-items: baseline; }
+.lesson-row .src { grid-column: 2; font-size: 0.76rem; color: var(--muted); }
+
+footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 0.82rem; color: var(--muted); display: grid; gap: 6px; }
+
+/* SVG styling (kept outside the SVGs so both themes apply) */
+svg text { font-family: var(--font-body); }
+.box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.2; }
+.box-a { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.3; }
+.box-l { fill: var(--live-soft); stroke: var(--live); stroke-width: 1.3; }
+.box-d { fill: var(--draft-soft); stroke: var(--draft); stroke-width: 1.3; }
+.box-g { fill: var(--agent-soft); stroke: var(--agent); stroke-width: 1.3; }
+.box-x { fill: var(--danger-soft); stroke: var(--danger); stroke-width: 1.3; }
+.box-dash { stroke-dasharray: 5 4; }
+.ghost { fill: none; stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 4; }
+.frame { fill: none; stroke: var(--line-strong); stroke-width: 1.2; stroke-dasharray: 7 5; }
+.frame-solid { fill: var(--bg); stroke: var(--line-strong); stroke-width: 1.2; }
+.t { fill: var(--fg); font-size: 13px; font-weight: 600; }
+.t-sm { fill: var(--fg); font-size: 12px; font-weight: 600; }
+.s { fill: var(--muted); font-size: 11px; }
+.m { fill: var(--fg); font-family: var(--font-mono) !important; font-size: 11px; }
+.m-muted { fill: var(--muted); font-family: var(--font-mono) !important; font-size: 11px; }
+.lbl { fill: var(--muted); font-size: 11px; }
+.lbl-a { fill: var(--accent); font-size: 11px; font-weight: 500; }
+.lbl-l { fill: var(--live); font-size: 11px; font-weight: 500; }
+.lbl-x { fill: var(--danger); font-size: 11px; font-weight: 500; }
+.frame-lbl { fill: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.e { fill: none; stroke: var(--line-strong); stroke-width: 1.4; }
+.e-a { fill: none; stroke: var(--accent); stroke-width: 1.7; }
+.e-l { fill: none; stroke: var(--live); stroke-width: 1.7; }
+.e-x { fill: none; stroke: var(--danger); stroke-width: 1.5; }
+.e-dash { stroke-dasharray: 5 4; }
+.life { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 4; }
+.mk { fill: var(--line-strong); } .mk-a { fill: var(--accent); } .mk-l { fill: var(--live); } .mk-x { fill: var(--danger); }
+
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+</head>
+<body>
+<!-- Shared arrowheads for every diagram -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk"/></marker>
+    <marker id="ah-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-a"/></marker>
+    <marker id="ah-l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-l"/></marker>
+    <marker id="ah-x" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="mk-x"/></marker>
+  </defs>
+</svg>
+
+<div class="wrap">
+
+<header class="hero">
+  <span class="eyebrow">Specification overview</span>
+  <h1>Aronia blueprint</h1>
+  <p class="lede">A headless CMS you host in your own ASP.NET Core app. Content types are C# code. Postgres is the only
+  stateful dependency besides blob storage. Websites render with any SSR framework from a separate, cacheable Query
+  API (REST, plus read-only GraphQL from v1). Agents get the same operations as people, through a CLI and an MCP server.</p>
+  <p class="lede">It is built in three cuts. <b>v0</b> is a dogfood cut with no production promise: the complete content
+  model with thin surfaces. <b>v1</b> is the production cut. <b>v2</b> is the admin cut: the editor's surface at <code>/admin</code>.</p>
+  <div class="stack" aria-label="Technology">
+    <span class="pill"><b>.NET 10</b> ASP.NET Core</span>
+    <span class="pill"><b>PostgreSQL 18</b> JSONB · FTS · pgvector</span>
+    <span class="pill"><b>TypeScript SDK</b> generated types</span>
+    <span class="pill"><b>TanStack · Astro · Nuxt · SvelteKit · Next</b></span>
+    <span class="pill"><b>CLI + MCP</b> agent-native</span>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Sections">
+  <ul>
+    <li><a href="#decisions">Decisions</a></li>
+    <li><a href="#system">System map</a></li>
+    <li><a href="#types">Types end to end</a></li>
+    <li><a href="#model">Content model</a></li>
+    <li><a href="#drafts">Drafts &amp; publishing</a></li>
+    <li><a href="#routing">Routing</a></li>
+    <li><a href="#query">Querying &amp; caching</a></li>
+    <li><a href="#preview">Preview</a></li>
+    <li><a href="#operations">Operation catalog</a></li>
+    <li><a href="#agents">Agents &amp; safety</a></li>
+    <li><a href="#storage">Storage</a></li>
+    <li><a href="#packages">Packages</a></li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#lessons">Choices</a></li>
+  </ul>
+</nav>
+
+<!-- ───────────────────────── Decisions ───────────────────────── -->
+<section id="decisions">
+  <header>
+    <span class="eyebrow">At a glance</span>
+    <h2>The decisions everything else follows from</h2>
+  </header>
+  <div class="decisions">
+    <div class="decision"><span class="k">Content types</span><span class="v">C# code in git</span><span class="why">A committed schema manifest. Migrations are planned diffs.</span></div>
+    <div class="decision"><span class="k">Shape</span><span class="v">A library in your host</span><span class="why"><code>AddAronia()</code> + <code>MapAronia()</code>, plus a <code>dotnet new</code> template</span></div>
+    <div class="decision"><span class="k">Locales</span><span class="v">Per-locale variants</span><span class="why">Plus an invariant part for shared fields, each published independently</span></div>
+    <div class="decision"><span class="k">Drafts</span><span class="v">Shared draft + changesets</span><span class="why">Drafts are field patches. Publishing applies exactly what changed.</span></div>
+    <div class="decision"><span class="k">APIs</span><span class="v">Query API ≠ Authoring API</span><span class="why">The Query API is published-only, cacheable and tagged. Previewing needs a token.</span></div>
+    <div class="decision"><span class="k">Query style</span><span class="v">REST (+ GraphQL from v1), one engine</span><span class="why">The same plan, SQL, visibility check and cache tags for both. GraphQL is read-only and ships in v1.</span></div>
+    <div class="decision"><span class="k">One definition</span><span class="v">Operation catalog</span><span class="why">HTTP, OpenAPI, CLI, MCP and SDK are all generated from it</span></div>
+    <div class="decision"><span class="k">Rich text</span><span class="v">ProseMirror-shaped JSON</span><span class="why">Under a schema Aronia owns and validates. Components inside. No raw HTML.</span></div>
+    <div class="decision"><span class="k">Routing</span><span class="v">Typed route patterns</span><span class="why">Tree pages, and other routes stored relative to an anchor, materialised on the server</span></div>
+    <div class="decision"><span class="k">Events</span><span class="v">Transactional event log</span><span class="why">Webhooks, cache purge, search, audit and sync all read from it</span></div>
+    <div class="decision"><span class="k">Identity</span><span class="v">Passkeys + OIDC + OAuth 2.1</span><span class="why">Its own authorization server over the token store (not OpenIddict, ADR 0023) for the CLI and MCP</span></div>
+    <div class="decision"><span class="k">Tenancy</span><span class="v">Multi-site, one tenant</span><span class="why">Many sites share users, types and media</span></div>
+    <div class="decision"><span class="k">Publishing concurrency</span><span class="v">One global publish lock</span><span class="why">Serialises every change to published state, so rules that span entries hold</span></div>
+    <div class="decision"><span class="k">Large plans</span><span class="v">Applied in chunks</span><span class="why">Written into their changeset as a resumable run. The publish is the atomic step.</span></div>
+    <div class="decision"><span class="k">Schema changes</span><span class="v">Expand/contract for consumers</span><span class="why">Deprecated aliases for renames, retired fields served until pruned</span></div>
+    <div class="decision"><span class="k">Admin</span><span class="v">React + TanStack</span><span class="why">A static bundle the host serves, on the Authoring API only, reusing the front-end packages</span></div>
+  </div>
+</section>
+
+<!-- ───────────────────────── System map ───────────────────────── -->
+<section id="system">
+  <header>
+    <span class="eyebrow">Architecture</span>
+    <h2>One host, two paths through it</h2>
+    <p>Writes from every client go through one executor into the domain core. Reads from websites skip the core and hit
+    a read model that was precomputed when content was published.</p>
+  </header>
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 548" role="img" aria-label="System map: clients on the left call the Query API, Authoring API or MCP endpoint inside the host. All writes pass through the operation executor and domain core into PostgreSQL's write model and event log in one transaction. Delivery reads go straight to the read model. Workers follow the event log and purge caches.">
+      <!-- clients -->
+      <rect class="box-l" x="20" y="46" width="180" height="52" rx="8"/>
+      <text class="t" x="34" y="68">SSR front end</text><text class="s" x="34" y="85">TanStack, Astro, Nuxt…</text>
+      <rect class="box" x="20" y="150" width="180" height="44" rx="8"/>
+      <text class="t" x="34" y="168">CLI</text><text class="s" x="34" y="184">people + coding agents</text>
+      <rect class="box" x="20" y="206" width="180" height="44" rx="8"/>
+      <text class="t" x="34" y="224">CI &amp; scripts</text><text class="s" x="34" y="240">service tokens, PATs</text>
+      <rect class="box box-dash" x="20" y="262" width="180" height="44" rx="8"/>
+      <text class="t" x="34" y="280">Admin</text><text class="s" x="34" y="296">v2, same API</text>
+      <rect class="box-g" x="20" y="340" width="180" height="52" rx="8"/>
+      <text class="t" x="34" y="362">MCP hosts</text><text class="s" x="34" y="379">Claude, ChatGPT, …</text>
+      <rect class="box" x="20" y="470" width="180" height="52" rx="8"/>
+      <text class="t" x="34" y="492">CDN / framework cache</text><text class="s" x="34" y="509">caches pages by tag</text>
+
+      <!-- host frame -->
+      <rect class="frame" x="226" y="16" width="644" height="520" rx="12"/>
+      <text class="frame-lbl" x="244" y="36">Your ASP.NET Core host · Aronia packages</text>
+
+      <!-- surfaces -->
+      <rect class="box-l" x="256" y="46" width="170" height="64" rx="8"/>
+      <text class="t" x="270" y="68">Query API</text><text class="s" x="270" y="85">REST · read-only</text><text class="s" x="270" y="100">+ GraphQL from v1</text>
+      <rect class="box-a" x="256" y="150" width="170" height="156" rx="8"/>
+      <text class="t" x="270" y="172">Authoring API</text>
+      <text class="s" x="270" y="190">drafts · changesets · schema</text>
+      <text class="s" x="270" y="206">REST · OpenAPI 3.1</text>
+      <text class="s" x="270" y="222">dry runs · idempotency keys</text>
+      <rect class="box-g" x="256" y="340" width="170" height="52" rx="8"/>
+      <text class="t" x="270" y="362">MCP endpoint</text><text class="s" x="270" y="379">OAuth · ~20 tools</text>
+      <rect class="box" x="256" y="416" width="170" height="52" rx="8"/>
+      <text class="t" x="270" y="438">OAuth 2.1 server</text><text class="s" x="270" y="455">tokens for every client</text>
+
+      <!-- core -->
+      <rect class="box-a" x="480" y="196" width="200" height="64" rx="8"/>
+      <text class="t" x="494" y="220">Operation executor</text><text class="s" x="494" y="238">authz · tx · dry run · events</text>
+      <rect class="box-a" x="480" y="300" width="200" height="96" rx="8"/>
+      <text class="t" x="494" y="324">Domain core</text>
+      <text class="s" x="494" y="344">entries · drafts · changesets</text>
+      <text class="s" x="494" y="360">schema · policies · validation</text>
+      <text class="s" x="494" y="376">the only place rules live</text>
+
+      <rect class="box" x="480" y="452" width="370" height="64" rx="8"/>
+      <text class="t" x="494" y="474">Workers</text>
+      <text class="s" x="494" y="491">event dispatch · webhooks · scheduled publishing</text>
+      <text class="s" x="494" y="506">jobs · search indexing · cache purge</text>
+
+      <!-- postgres -->
+      <rect class="frame-solid" x="900" y="30" width="180" height="400" rx="12"/>
+      <text class="frame-lbl" x="916" y="50">PostgreSQL 18</text>
+      <rect class="box-l" x="912" y="62" width="156" height="76" rx="8"/>
+      <text class="t" x="924" y="84">Read model</text><text class="s" x="924" y="102">published + draft docs</text><text class="s" x="924" y="118">routes · search</text>
+      <rect class="box-a" x="912" y="176" width="156" height="132" rx="8"/>
+      <text class="t" x="924" y="198">Write model</text>
+      <text class="s" x="924" y="218">entries · versions</text>
+      <text class="s" x="924" y="234">drafts · changesets</text>
+      <text class="s" x="924" y="250">reference index</text>
+      <text class="s" x="924" y="266">users · grants</text>
+      <rect class="box" x="912" y="330" width="156" height="80" rx="8"/>
+      <text class="t" x="924" y="352">Event log</text><text class="s" x="924" y="370">outbox · audit</text><text class="s" x="924" y="386">change feed</text>
+      <rect class="box" x="900" y="470" width="180" height="52" rx="8"/>
+      <text class="t" x="914" y="492">Blob store</text><text class="s" x="914" y="509">file system · S3 · Azure</text>
+
+      <!-- read path -->
+      <line class="e-l" x1="200" y1="72" x2="254" y2="72" marker-end="url(#ah-l)"/>
+      <line class="e-l" x1="426" y1="72" x2="910" y2="72" marker-end="url(#ah-l)"/>
+      <text class="lbl-l" x="668" y="64" text-anchor="middle">1 lookup + 1 batch per reference level · drafts only with a preview token</text>
+
+      <!-- write path -->
+      <line class="e-a" x1="200" y1="172" x2="254" y2="172" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="200" y1="228" x2="254" y2="228" marker-end="url(#ah-a)"/>
+      <line class="e-a e-dash" x1="200" y1="284" x2="254" y2="284" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="200" y1="366" x2="254" y2="366" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="426" y1="228" x2="478" y2="228" marker-end="url(#ah-a)"/>
+      <polyline class="e-a" points="426,366 452,366 452,250 478,250" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="580" y1="260" x2="580" y2="298" marker-end="url(#ah-a)"/>
+      <text class="lbl-a" x="588" y="284">runs</text>
+      <polyline class="e-a" points="680,320 800,320 800,280 910,280" marker-end="url(#ah-a)"/>
+      <text class="lbl-a" x="808" y="272">writes, one tx</text>
+      <line class="e-a" x1="680" y1="372" x2="910" y2="372" marker-end="url(#ah-a)"/>
+      <text class="lbl-a" x="700" y="364">appends events (same tx)</text>
+
+      <!-- derived -->
+      <line class="e" x1="990" y1="176" x2="990" y2="140" marker-end="url(#ah)"/>
+      <text class="lbl" x="998" y="162">projected</text>
+      <polyline class="e" points="990,410 990,436 866,436 866,470 852,470" marker-end="url(#ah)"/>
+      <text class="lbl" x="874" y="458">follows the log</text>
+      <line class="e" x1="480" y1="496" x2="202" y2="496" marker-end="url(#ah)"/>
+      <text class="lbl" x="340" y="488" text-anchor="middle">purges cache tags (webhooks)</text>
+    </svg>
+    </div>
+    <div class="legend">
+      <span><i class="swatch" style="border-color:var(--live)"></i>Read path (websites)</span>
+      <span><i class="swatch" style="border-color:var(--accent)"></i>Write path (every client)</span>
+      <span><i class="swatch" style="border-color:var(--line-strong)"></i>Derived / asynchronous</span>
+    </div>
+    <figcaption>The MCP endpoint calls the same operations as the Authoring API, so agents get the same rules. A publish takes
+    the one global publish lock, then writes versions, routes, published and affected draft documents, and events in one
+    transaction. Workers pick events up afterwards and tell CDNs and
+    frameworks exactly which cache tags to purge.</figcaption>
+  </figure>
+  <div class="facts">
+    <div class="fact a"><h3>One process, scale out</h3><p>The web and worker roles run in the same container by default. Workers claim rows with <code>SKIP LOCKED</code> and wake on <code>LISTEN/NOTIFY</code>.</p></div>
+    <div class="fact l"><h3>The hot path is short</h3><p>A page resolve is one indexed lookup (route plus document, often one join). References add one batched lookup per level, and one level covers every reference stub.</p></div>
+    <div class="fact"><h3>No extra infrastructure</h3><p>Postgres plus a blob store. No Redis, no message broker, no search cluster.</p></div>
+  </div>
+</section>
+
+<!-- ───────────────────────── Types end to end ───────────────────────── -->
+<section id="types">
+  <header>
+    <span class="eyebrow">Developer experience</span>
+    <h2>Types flow from a C# record to a front-end component</h2>
+    <p>The committed manifest is the language-neutral contract. Codegen reads the file, so it never needs a running server.</p>
+  </header>
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 214" role="img" aria-label="Type pipeline: C# content types go through a source generator into a committed schema manifest, which codegen turns into TypeScript types used by the typed client and framework components. The manifest also produces OpenAPI, JSON Schema, MCP resources and the skill, and schema plans against the database.">
+      <rect class="box-a" x="20" y="30" width="150" height="64" rx="8"/>
+      <text class="t" x="34" y="56">C# content types</text><text class="s" x="34" y="74">records in git</text>
+      <rect class="box" x="204" y="30" width="150" height="64" rx="8"/>
+      <text class="t" x="218" y="56">Source generator</text><text class="s" x="218" y="74">+ analyzers ARN0001…</text>
+      <rect class="box-a" x="388" y="30" width="150" height="64" rx="8"/>
+      <text class="t" x="402" y="56">aronia.schema.json</text><text class="s" x="402" y="74">committed manifest</text>
+      <rect class="box" x="572" y="30" width="150" height="64" rx="8"/>
+      <text class="t" x="586" y="56">aronia codegen</text><text class="s" x="586" y="74">CLI, file or URL</text>
+      <rect class="box-l" x="756" y="30" width="150" height="64" rx="8"/>
+      <text class="t" x="770" y="56">aronia.gen.ts</text><text class="s" x="770" y="74">unions, no unknown</text>
+      <rect class="box-l" x="940" y="30" width="140" height="64" rx="8"/>
+      <text class="t" x="954" y="56">Typed queries</text><text class="s" x="954" y="74">+ components</text>
+      <line class="e-a" x1="170" y1="62" x2="202" y2="62" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="354" y1="62" x2="386" y2="62" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="538" y1="62" x2="570" y2="62" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="722" y1="62" x2="754" y2="62" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="906" y1="62" x2="938" y2="62" marker-end="url(#ah-a)"/>
+      <!-- branches -->
+      <line class="e" x1="463" y1="94" x2="463" y2="122"/>
+      <line class="e" x1="190" y1="122" x2="910" y2="122"/>
+      <line class="e" x1="190" y1="122" x2="190" y2="148" marker-end="url(#ah)"/>
+      <line class="e" x1="430" y1="122" x2="430" y2="148" marker-end="url(#ah)"/>
+      <line class="e" x1="670" y1="122" x2="670" y2="148" marker-end="url(#ah)"/>
+      <line class="e" x1="910" y1="122" x2="910" y2="148" marker-end="url(#ah)"/>
+      <text class="lbl" x="472" y="114">also generates</text>
+      <rect class="box" x="100" y="150" width="180" height="48" rx="8"/>
+      <text class="t-sm" x="114" y="170">Schema plan</text><text class="s" x="114" y="187">diff vs. database = migration</text>
+      <rect class="box" x="340" y="150" width="180" height="48" rx="8"/>
+      <text class="t-sm" x="354" y="170">OpenAPI + GraphQL SDL</text><text class="s" x="354" y="187">diffed in CI · SDL from v1</text>
+      <rect class="box" x="580" y="150" width="180" height="48" rx="8"/>
+      <text class="t-sm" x="594" y="170">JSON Schema per type</text><text class="s" x="594" y="187">for agents and validators</text>
+      <rect class="box-g" x="820" y="150" width="180" height="48" rx="8"/>
+      <text class="t-sm" x="834" y="170">MCP resources + skill</text><text class="s" x="834" y="187">agents know the model</text>
+    </svg>
+    </div>
+    <figcaption>The build fails when the committed manifest is stale. Required fields come from C# nullability, so
+    published TS types are only optional where the C# property is nullable.</figcaption>
+  </figure>
+  <div class="codepair">
+    <div class="code">
+      <div class="cap"><span>Example.Model/Article.cs</span><span>you write this</span></div>
+<pre><span class="c-k">[Page</span>(<span class="c-s">"article"</span>), <span class="c-k">Localized]</span>
+<span class="c-k">public sealed partial record</span> <span class="c-t">Article</span> : IPage&lt;<span class="c-t">Article</span>&gt;
+{
+    <span class="c-k">public static</span> RoutePattern&lt;<span class="c-t">Article</span>&gt; Route { get; } =
+        RoutePattern.For&lt;<span class="c-t">Article</span>&gt;()
+            .MountedAt&lt;<span class="c-t">SiteSettings</span>&gt;(s =&gt; s.NewsPage)
+            .Segment(a =&gt; a.PublishedOn, <span class="c-s">"yyyy"</span>).Slug();
+
+    [Title] <span class="c-k">public required string</span> Heading { get; init; }
+    <span class="c-k">public string?</span> Summary { get; init; }      <span class="c-c">// optional</span>
+    <span class="c-k">public</span> RichText Body { get; init; } = RichText.Empty;
+    [Invariant] <span class="c-k">public</span> Ref&lt;<span class="c-t">Author</span>&gt;? Author { get; init; }
+    <span class="c-k">public</span> Components&lt;<span class="c-t">ISection</span>&gt; Sections { get; init; } = [];
+    [Invariant, Filterable, Sortable]
+    <span class="c-k">public required</span> DateOnly PublishedOn { get; init; }
+}</pre>
+    </div>
+    <div class="code">
+      <div class="cap"><span>web/src/routes/news.tsx</span><span>generated types, inferred result</span></div>
+<pre><span class="c-k">const</span> res = <span class="c-k">await</span> cms.entries(<span class="c-s">"article"</span>, {
+  where:  { publishedOn: { gte: <span class="c-s">"2027-01-01"</span> } }, <span class="c-c">// only [Filterable]</span>
+  sort:   [<span class="c-s">"-publishedOn"</span>],
+  select: { heading: <span class="c-k">true</span>, author: { name: <span class="c-k">true</span> } },
+});
+<span class="c-c">// res.items[0].fields.heading      → string</span>
+<span class="c-c">// res.items[0].fields.author       → { …, fields: { name: string } } | null</span>
+<span class="c-c">// section.type === "hero" narrows  → Hero</span>
+<span class="c-c">// res.meta.cacheTags                → ["l:main:article:en", "e:0195…"]</span></pre>
+    </div>
+  </div>
+  <div class="facts">
+    <div class="fact a"><h3>Renames keep an alias</h3><p>Front ends deploy on their own schedule. While <code>[RenamedFrom]</code> stays in the code, the old key is served as a deprecated alias, and codegen marks it <code>@deprecated</code>.</p></div>
+    <div class="fact a"><h3>Retired isn't gone</h3><p>A retired field stays readable and deprecated until <code>aronia schema prune</code>. Kind changes are add, migrate, then retire.</p></div>
+    <div class="fact x"><h3>Plans say what breaks</h3><p>Each plan step is <code>consumerSafe</code> or <code>consumerBreaking</code>, and policy can require approval for breaking ones. Responses carry a <code>Aronia-Schema</code> manifest hash.</p></div>
+  </div>
+</section>
+
+<!-- ───────────────────────── Content model ───────────────────────── -->
+<section id="model">
+  <header>
+    <span class="eyebrow">Content model</span>
+    <h2>An entry is split into parts, and each part has its own lifecycle</h2>
+    <p>Shared fields live in the invariant part, and each locale has a variant. Every part has a published version, at
+    most one shared draft, and any number of forked changeset drafts.</p>
+  </header>
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 306" role="img" aria-label="An entry with an invariant part and two variants, en and nb. Each part shows its published version, shared draft and changeset drafts. The nb variant has no published version yet, so references to the entry fall back to en.">
+      <rect class="box-a" x="350" y="14" width="400" height="56" rx="8"/>
+      <text class="t" x="550" y="38" text-anchor="middle">Entry · type article</text>
+      <text class="s" x="550" y="56" text-anchor="middle">one UUIDv7 id everywhere · type fixed at creation</text>
+      <line class="e" x1="550" y1="70" x2="550" y2="94"/>
+      <line class="e" x1="190" y1="94" x2="910" y2="94"/>
+      <line class="e" x1="190" y1="94" x2="190" y2="118" marker-end="url(#ah)"/>
+      <line class="e" x1="550" y1="94" x2="550" y2="118" marker-end="url(#ah)"/>
+      <line class="e" x1="910" y1="94" x2="910" y2="118" marker-end="url(#ah)"/>
+
+      <!-- invariant -->
+      <rect class="box" x="40" y="120" width="300" height="176" rx="10"/>
+      <text class="t" x="56" y="142">Invariant part</text><text class="s" x="56" y="158">fields shared by all locales, placement</text>
+      <rect class="box-l" x="56" y="168" width="268" height="36" rx="6"/>
+      <text class="t-sm" x="68" y="183">Published version v7</text><text class="s" x="68" y="197">immutable</text>
+      <rect class="box-d" x="56" y="210" width="268" height="36" rx="6"/>
+      <text class="t-sm" x="68" y="225">Shared draft</text><text class="s" x="68" y="239">rev 12 · the team edits this</text>
+      <rect class="box-g" x="56" y="252" width="268" height="36" rx="6"/>
+      <text class="t-sm" x="68" y="267">Changeset drafts</text><text class="s" x="68" y="281">“Spring campaign”</text>
+
+      <!-- en -->
+      <rect class="box" x="400" y="120" width="300" height="176" rx="10"/>
+      <text class="t" x="416" y="142">Variant · en</text><text class="s" x="416" y="158">localized fields, slug</text>
+      <rect class="box-l" x="416" y="168" width="268" height="36" rx="6"/>
+      <text class="t-sm" x="428" y="183">Published version v9</text><text class="s" x="428" y="197">served at /en/news/2027/hello</text>
+      <rect class="box-d" x="416" y="210" width="268" height="36" rx="6"/>
+      <text class="t-sm" x="428" y="225">Shared draft</text><text class="s" x="428" y="239">rev 4 · heading changed</text>
+      <rect class="box-g" x="416" y="252" width="268" height="36" rx="6"/>
+      <text class="t-sm" x="428" y="267">Changeset drafts</text><text class="s" x="428" y="281">“Spring campaign” · “Claude’s changes”</text>
+
+      <!-- nb -->
+      <rect class="box" x="760" y="120" width="300" height="176" rx="10"/>
+      <text class="t" x="776" y="142">Variant · nb</text><text class="s" x="776" y="158">localized fields, slug</text>
+      <rect class="box box-dash" x="776" y="168" width="268" height="36" rx="6"/>
+      <text class="t-sm" x="788" y="183">No published version yet</text><text class="s" x="788" y="197">no /nb route · references fall back to en</text>
+      <rect class="box-d" x="776" y="210" width="268" height="36" rx="6"/>
+      <text class="t-sm" x="788" y="225">Shared draft</text><text class="s" x="788" y="239">rev 3 · translation in progress</text>
+      <rect class="ghost" x="776" y="252" width="268" height="36" rx="6"/>
+      <text class="s" x="788" y="274">no changeset drafts</text>
+    </svg>
+    </div>
+    <figcaption>An entry is live in a locale when its invariant part and that locale's variant are both published. Publishing
+    order is checked when the publish is validated, so a missing invariant publish shows up when a changeset is scheduled,
+    not when it comes due.</figcaption>
+  </figure>
+  <div class="facts">
+    <div class="fact a"><h3>Components</h3><p>Typed fragments embedded in an entry, each with a stable <code>key</code>. A standalone component type can also be shared as its own entry, and is returned in the same shape.</p></div>
+    <div class="fact a"><h3>References</h3><p><code>Ref&lt;T&gt;</code>, <code>Refs&lt;T&gt;</code> and <code>Link</code> are indexed on every save. A required reference always resolves in published content.</p></div>
+    <div class="fact a"><h3>Assets</h3><p>Assets are entries with a content-addressed blob. The alt text is localized, and the file and focal point are invariant.</p></div>
+    <div class="fact a"><h3>Sites</h3><p>Sites are declared in code: locales, fallback chains, URL strategy. Host names come from per-environment configuration. Shared entries are projected once per locale, and the site context is applied when they are read.</p></div>
+  </div>
+</section>
+
+<!-- ───────────────────────── Drafts & publishing ───────────────────────── -->
+<section id="drafts">
+  <header>
+    <span class="eyebrow">Drafts &amp; publishing</span>
+    <h2>A draft stores only the fields it changed, and publishing applies only those</h2>
+    <p>A draft records which fields it changed and is read on top of whatever is published now. Changes published
+    elsewhere flow into every draft that didn't touch the same field. A field changed on both sides gets a conflict
+    marker.</p>
+  </header>
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 306" role="img" aria-label="Field patch example. Published v7 has four fields. The shared draft changes only heading. A Spring changeset changes heading and hero. Publishing the shared draft produces v8 with the new heading only. In the Spring changeset, hero merges cleanly while heading gets a conflict marker.">
+      <text class="t" x="240" y="30" text-anchor="middle">Published v7</text><text class="s" x="240" y="46" text-anchor="middle">what the Query API serves</text>
+      <text class="t" x="480" y="30" text-anchor="middle">Shared draft (patch)</text><text class="s" x="480" y="46" text-anchor="middle">edited by the team</text>
+      <text class="t" x="720" y="30" text-anchor="middle">Changeset “Spring” (patch)</text><text class="s" x="720" y="46" text-anchor="middle">forked in March</text>
+      <text class="t" x="960" y="30" text-anchor="middle">Published v8</text><text class="s" x="960" y="46" text-anchor="middle">after publishing the shared draft</text>
+
+      <text class="m-muted" x="20" y="96">heading</text>
+      <text class="m-muted" x="20" y="144">summary</text>
+      <text class="m-muted" x="20" y="192">hero</text>
+      <text class="m-muted" x="20" y="240">sections</text>
+
+      <!-- v7 -->
+      <rect class="box" x="130" y="72" width="220" height="40" rx="6"/><text class="m" x="144" y="96">"Hello"</text>
+      <rect class="box" x="130" y="120" width="220" height="40" rx="6"/><text class="m" x="144" y="144">"An old summary"</text>
+      <rect class="box" x="130" y="168" width="220" height="40" rx="6"/><text class="m" x="144" y="192">aurora.jpg</text>
+      <rect class="box" x="130" y="216" width="220" height="40" rx="6"/><text class="m" x="144" y="240">[hero, faq]</text>
+
+      <!-- shared draft -->
+      <rect class="box-d" x="370" y="72" width="220" height="40" rx="6"/><text class="m" x="384" y="96">"Hello, world"</text>
+      <rect class="ghost" x="370" y="120" width="220" height="40" rx="6"/><text class="s" x="384" y="144">reads through</text>
+      <rect class="ghost" x="370" y="168" width="220" height="40" rx="6"/><text class="s" x="384" y="192">reads through</text>
+      <rect class="ghost" x="370" y="216" width="220" height="40" rx="6"/><text class="s" x="384" y="240">reads through</text>
+
+      <!-- spring changeset -->
+      <rect class="box-x" x="610" y="72" width="220" height="40" rx="6"/><text class="m" x="624" y="90">"Spring!"</text><text class="lbl-x" x="624" y="105">conflict marker after v8</text>
+      <rect class="ghost" x="610" y="120" width="220" height="40" rx="6"/><text class="s" x="624" y="144">reads through</text>
+      <rect class="box-g" x="610" y="168" width="220" height="40" rx="6"/><text class="m" x="624" y="186">tulips.jpg</text><text class="s" x="624" y="201">merges cleanly</text>
+      <rect class="ghost" x="610" y="216" width="220" height="40" rx="6"/><text class="s" x="624" y="240">reads through</text>
+
+      <!-- v8 -->
+      <rect class="box-l" x="850" y="72" width="220" height="40" rx="6"/><text class="m" x="864" y="96">"Hello, world"</text>
+      <rect class="box" x="850" y="120" width="220" height="40" rx="6"/><text class="m" x="864" y="144">"An old summary"</text>
+      <rect class="box" x="850" y="168" width="220" height="40" rx="6"/><text class="m" x="864" y="192">aurora.jpg</text>
+      <rect class="box" x="850" y="216" width="220" height="40" rx="6"/><text class="m" x="864" y="240">[hero, faq]</text>
+
+      <polyline class="e-l" points="480,258 480,280 960,280 960,260" marker-end="url(#ah-l)"/>
+      <text class="lbl-l" x="720" y="298" text-anchor="middle">publish entry → applies the changed field only; nobody's other edits ride along</text>
+    </svg>
+    </div>
+    <figcaption>v0 and v1 merge at the level of top-level fields, and a component list counts as one field. Merging inside lists
+    by component key comes later without breaking the API. Components are always addressed by key
+    (<code>sections[k:7Hq2]</code>), never by position.</figcaption>
+  </figure>
+
+  <div class="compare">
+    <div class="panel">
+      <h3><span class="dot" style="background:var(--draft)"></span>Shared draft: the everyday flow</h3>
+      <ul>
+        <li>One draft per part that the whole team sees, as in Sanity, Contentful, Storyblok, Payload, WordPress and Umbraco.</li>
+        <li><code>entries.publish(id)</code> publishes it after validation.</li>
+        <li>The admin (v2) shows who is editing through short edit leases (built in the core in M11-D: others' writes, agents' included, get a <code>leasedBy</code> warning, or <code>draftLeased</code> where leases block; the admin's form takes them since M12-A and turns read-only under someone else's, with Take over). Live co-editing can be added later.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3><span class="dot" style="background:var(--agent)"></span>Changesets: planned and reviewable work</h3>
+      <ul>
+        <li>Forked drafts plus structural changes (create, move, unpublish, delete), published atomically or on a schedule.</li>
+        <li>Unlike Sanity's and Contentful's release versions, forks don't go stale. Unrelated published changes flow in.</li>
+        <li>Agents, plans, content migrations and tests use changesets by default.</li>
+      </ul>
+    </div>
+  </div>
+
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 224" role="img" aria-label="Changeset lifecycle: open, in review, approved, scheduled, publishing, published. Open can publish directly if policy allows. In review can be rejected back to open. Approved can be abandoned. Publishing can fail and roll back; a failed changeset keeps its drafts and can be reopened.">
+      <rect class="box-g" x="20" y="80" width="130" height="44" rx="22"/><text class="t-sm" x="85" y="106" text-anchor="middle">open</text>
+      <rect class="box" x="200" y="80" width="130" height="44" rx="22"/><text class="t-sm" x="265" y="106" text-anchor="middle">in review</text>
+      <rect class="box" x="380" y="80" width="130" height="44" rx="22"/><text class="t-sm" x="445" y="106" text-anchor="middle">approved</text>
+      <rect class="box" x="560" y="80" width="130" height="44" rx="22"/><text class="t-sm" x="625" y="106" text-anchor="middle">scheduled</text>
+      <rect class="box-a" x="740" y="80" width="130" height="44" rx="22"/><text class="t-sm" x="805" y="106" text-anchor="middle">publishing</text>
+      <rect class="box-l" x="920" y="80" width="150" height="44" rx="22"/><text class="t-sm" x="995" y="106" text-anchor="middle">published</text>
+      <line class="e" x1="150" y1="102" x2="198" y2="102" marker-end="url(#ah)"/><text class="lbl" x="175" y="72" text-anchor="middle">review</text>
+      <line class="e" x1="330" y1="102" x2="378" y2="102" marker-end="url(#ah)"/><text class="lbl" x="355" y="72" text-anchor="middle">approve</text>
+      <line class="e" x1="510" y1="102" x2="558" y2="102" marker-end="url(#ah)"/><text class="lbl" x="535" y="72" text-anchor="middle">schedule</text>
+      <line class="e" x1="690" y1="102" x2="738" y2="102" marker-end="url(#ah)"/><text class="lbl" x="715" y="72" text-anchor="middle">due</text>
+      <line class="e-l" x1="870" y1="102" x2="918" y2="102" marker-end="url(#ah-l)"/><text class="lbl-l" x="895" y="72" text-anchor="middle">commit</text>
+      <polyline class="e e-dash" points="85,80 85,40 805,40 805,78" marker-end="url(#ah)"/>
+      <text class="lbl" x="445" y="32" text-anchor="middle">publish now, if the environment's policy doesn't require approval</text>
+      <polyline class="e" points="265,124 265,152 85,152 85,126" marker-end="url(#ah)"/><text class="lbl" x="175" y="168" text-anchor="middle">reject</text>
+      <line class="e" x1="445" y1="124" x2="445" y2="168" marker-end="url(#ah)"/><text class="lbl" x="453" y="150">abandon</text>
+      <rect class="ghost" x="380" y="170" width="130" height="40" rx="20"/><text class="s" x="445" y="194" text-anchor="middle">abandoned</text>
+      <line class="e-x" x1="805" y1="124" x2="805" y2="168" marker-end="url(#ah-x)"/><text class="lbl-x" x="813" y="150">rolls back</text>
+      <rect class="box-x" x="740" y="170" width="130" height="40" rx="20"/><text class="t-sm" x="805" y="194" text-anchor="middle">failed</text>
+      <text class="lbl" x="882" y="187">keeps its drafts</text><text class="lbl" x="882" y="202">reopen → open</text>
+    </svg>
+    </div>
+    <figcaption>Approval binds to a hash of the changeset's contents, and editing afterwards drops it. v0 has no
+    approvals, so a changeset goes from open straight to scheduled or publishing; since M8-B2 a review request moves it
+    to in review, a person approves it after a passkey (or provider multi-factor) step-up in a session on the host's
+    pages, and the environment policy can require that approval before publishing (agents in production, by default). Publishing is one transaction covering
+    versions, routes, published and draft documents, the reference index and events. Scheduling is state handled by an
+    always-on worker, not a job that can be switched off.</figcaption>
+  </figure>
+  <div class="facts">
+    <div class="fact a"><h3>One publish lock</h3><p>Every publish, unpublish, delete and restore, scheduled ones included, takes one global lock before it validates. Two publishes can't each pass and together break a rule that spans entries. Draft writes don't take it.</p></div>
+    <div class="fact g"><h3>Scheduled = future published state</h3><p>Validating a publish, unpublish or delete also checks the scheduled changesets it affects, including one it would give a conflict marker. Breaking one is refused with <code>breaksScheduled</code>, and the fix offers to unschedule it or include the change.</p></div>
+    <div class="fact x"><h3>What can still fail</h3><p>Only what validation can't prevent: a schema change, the scheduling actor losing their rights, a database constraint. The changeset moves to <code>failed</code>, emits <code>changeset.failed</code> and keeps its drafts.</p></div>
+  </div>
+</section>
+
+<!-- ───────────────────────── Routing ───────────────────────── -->
+<section id="routing">
+  <header>
+    <span class="eyebrow">Routing</span>
+    <h2>Route patterns in code, routes materialised from published state</h2>
+    <p>This follows Craft, Prismic, Drupal and WordPress. Tree pages follow their parent. Every other route is stored
+    relative to an <b>anchor</b>: a mount page that editors choose, or a prefix taken from a referenced entry such as a
+    category. The server owns both directions, URL → entry and entry → URL.</p>
+  </header>
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 280" role="img" aria-label="Three route patterns (tree page, collection anchored at a mount page chosen in site settings, product anchored at a prefix taken from its referenced category) are computed at publish into a routes table holding canonical paths, anchors and redirects. Resolve returns an entry, a redirect, or a 404.">
+      <rect class="box-a" x="20" y="24" width="340" height="66" rx="8"/>
+      <text class="t-sm" x="34" y="44">landingPage · tree page</text><text class="m" x="34" y="64">.Parent().Slug()</text><text class="s" x="34" y="81">URL follows its place in the tree</text>
+      <rect class="box-a" x="20" y="106" width="340" height="66" rx="8"/>
+      <text class="t-sm" x="34" y="126">article · collection</text><text class="m" x="34" y="146">.MountedAt(s =&gt; s.NewsPage)…Slug()</text><text class="s" x="34" y="163">anchor: the mount page</text>
+      <rect class="box-a" x="20" y="188" width="340" height="66" rx="8"/>
+      <text class="t-sm" x="34" y="208">product · from a reference</text><text class="m" x="34" y="228">.Literal("products").Segment(p =&gt; p.Category…)</text><text class="s" x="34" y="245">anchor: products/{category.slug}</text>
+
+      <rect class="box" x="410" y="24" width="330" height="230" rx="10"/>
+      <text class="t" x="426" y="46">routes</text><text class="s" x="478" y="46">published state only · unique per site + locale</text>
+      <text class="m" x="426" y="74">/en/about/team</text><text class="m-muted" x="730" y="74" text-anchor="end">landingPage</text>
+      <text class="m" x="426" y="98">/nb/om-oss/team</text><text class="m-muted" x="730" y="98" text-anchor="end">landingPage</text>
+      <text class="m" x="426" y="122">/en/news/2027/hello</text><text class="m-muted" x="730" y="122" text-anchor="end">article</text>
+      <text class="m" x="426" y="146">/en/blog/*</text><text class="m-muted" x="730" y="146" text-anchor="end">prefix 301 → /en/news/*</text>
+      <text class="m" x="426" y="170">/en/products/bikes</text><text class="m-muted" x="730" y="170" text-anchor="end">anchor (category)</text>
+      <text class="m" x="426" y="194">/en/products/bikes/roadster</text><text class="m-muted" x="730" y="194" text-anchor="end">product</text>
+      <text class="s" x="426" y="222">moving the news page or renaming a category:</text>
+      <text class="s" x="426" y="238">one anchor row changes + one prefix redirect</text>
+
+      <rect class="box-l" x="790" y="24" width="290" height="66" rx="8"/>
+      <text class="m" x="804" y="48">{ kind: "entry" }</text><text class="s" x="804" y="68">typed entry + sys.url + alternates</text>
+      <rect class="box" x="790" y="106" width="290" height="66" rx="8"/>
+      <text class="m" x="804" y="130">{ kind: "redirect" }</text><text class="s" x="804" y="150">front end returns the 301</text>
+      <rect class="box-x" x="790" y="188" width="290" height="66" rx="8"/>
+      <text class="m" x="804" y="212">404 problem</text><text class="s" x="804" y="232">no route (or gone) for that path and locale</text>
+
+      <line class="e-a" x1="360" y1="57" x2="408" y2="57" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="360" y1="139" x2="408" y2="139" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="360" y1="221" x2="408" y2="221" marker-end="url(#ah-a)"/>
+      <text class="lbl-a" x="384" y="18" text-anchor="middle">at publish</text>
+      <line class="e-l" x1="740" y1="57" x2="788" y2="57" marker-end="url(#ah-l)"/>
+      <line class="e" x1="740" y1="139" x2="788" y2="139" marker-end="url(#ah)"/>
+      <line class="e-x" x1="740" y1="221" x2="788" y2="221" marker-end="url(#ah-x)"/>
+      <text class="lbl" x="764" y="18" text-anchor="middle">resolve</text>
+    </svg>
+    </div>
+    <figcaption>Tree pages store full paths, and a publish recomputes the entry and its subtree. Anchored routes store
+    the rest of the path after their anchor, so moving a mount page with 50,000 articles under it, or renaming a
+    category, is a single-row change plus one prefix redirect. A pattern has at most one anchor (<code>ARN0009</code>).
+    Each preview layer keeps its own draft routes, and preview resolves through the stack's layers first.</figcaption>
+  </figure>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>Fallback-routing mode (per site)</th><th><code>/nb/x</code> when only <code>en</code> is live</th><th>When to use</th></tr></thead>
+      <tbody>
+        <tr><td><b>none</b> (default)</td><td>404. Links and alternates point to the <code>en</code> URL.</td><td>Umbraco's behaviour, and Google's guidance: untranslated duplicates shouldn't compete.</td></tr>
+        <tr><td><b>redirect</b></td><td>302 to the <code>en</code> URL</td><td>Old <code>nb</code> links exist</td></tr>
+        <tr><td><b>canonical</b></td><td>Serves <code>en</code> content with <code>nb</code> chrome and <code>rel=canonical</code> to <code>en</code>. Not in the sitemap or hreflang.</td><td>Template-only localization</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ───────────────────────── Query ───────────────────────── -->
+<section id="query">
+  <header>
+    <span class="eyebrow">Querying &amp; caching</span>
+    <h2>A page render is a few indexed reads. A publish purges exactly the affected cache tags.</h2>
+  </header>
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 424" role="img" aria-label="Sequence: a visitor requests a page from the CDN; on a miss the SSR front end calls resolve on the Query API, which reads the route and document from Postgres and batches references, one query per level. The response carries cache tags that the front end sets on the page. Later, a publish makes the workers send a webhook with tags to the front end's revalidate endpoint, which purges those tags at the CDN.">
+      <rect class="box" x="15" y="14" width="150" height="36" rx="8"/><text class="t-sm" x="90" y="37" text-anchor="middle">Visitor</text>
+      <rect class="box" x="195" y="14" width="150" height="36" rx="8"/><text class="t-sm" x="270" y="37" text-anchor="middle">CDN</text>
+      <rect class="box-l" x="375" y="14" width="150" height="36" rx="8"/><text class="t-sm" x="450" y="37" text-anchor="middle">SSR front end</text>
+      <rect class="box-l" x="575" y="14" width="150" height="36" rx="8"/><text class="t-sm" x="650" y="37" text-anchor="middle">Query API</text>
+      <rect class="box" x="775" y="14" width="150" height="36" rx="8"/><text class="t-sm" x="850" y="37" text-anchor="middle">PostgreSQL</text>
+      <rect class="box" x="945" y="14" width="150" height="36" rx="8"/><text class="t-sm" x="1020" y="37" text-anchor="middle">Workers</text>
+      <line class="life" x1="90" y1="50" x2="90" y2="414"/>
+      <line class="life" x1="270" y1="50" x2="270" y2="414"/>
+      <line class="life" x1="450" y1="50" x2="450" y2="414"/>
+      <line class="life" x1="650" y1="50" x2="650" y2="414"/>
+      <line class="life" x1="850" y1="50" x2="850" y2="414"/>
+      <line class="life" x1="1020" y1="50" x2="1020" y2="414"/>
+
+      <line class="e" x1="90" y1="84" x2="268" y2="84" marker-end="url(#ah)"/><text class="lbl" x="180" y="78" text-anchor="middle">GET /en/news/2027/hello</text>
+      <line class="e" x1="270" y1="114" x2="448" y2="114" marker-end="url(#ah)"/><text class="lbl" x="360" y="108" text-anchor="middle">cache miss</text>
+      <line class="e-l" x1="450" y1="144" x2="648" y2="144" marker-end="url(#ah-l)"/><text class="lbl-l" x="550" y="138" text-anchor="middle">cms.resolve(path, select)</text>
+      <line class="e-l" x1="650" y1="174" x2="848" y2="174" marker-end="url(#ah-l)"/><text class="lbl-l" x="750" y="168" text-anchor="middle">route + document: 1 query</text>
+      <line class="e-l" x1="650" y1="204" x2="848" y2="204" marker-end="url(#ah-l)"/><text class="lbl-l" x="750" y="198" text-anchor="middle">references: 1 batch per level</text>
+      <line class="e e-dash" x1="850" y1="232" x2="652" y2="232" marker-end="url(#ah)"/><text class="lbl" x="750" y="226" text-anchor="middle">rows</text>
+      <line class="e e-dash" x1="650" y1="262" x2="452" y2="262" marker-end="url(#ah)"/><text class="lbl" x="550" y="256" text-anchor="middle">entry + meta.cacheTags</text>
+      <line class="e e-dash" x1="450" y1="292" x2="272" y2="292" marker-end="url(#ah)"/><text class="lbl" x="360" y="286" text-anchor="middle">HTML · Cache-Tag: e:0195…, l:…</text>
+      <line class="e e-dash" x1="270" y1="322" x2="92" y2="322" marker-end="url(#ah)"/><text class="lbl" x="180" y="316" text-anchor="middle">page (now cached)</text>
+
+      <line class="life" x1="15" y1="344" x2="1095" y2="344"/>
+      <text class="frame-lbl" x="20" y="362">Later, an editor publishes</text>
+      <line class="e-a" x1="1020" y1="380" x2="452" y2="380" marker-end="url(#ah-a)"/><text class="lbl-a" x="736" y="374" text-anchor="middle">signed aronia.revalidate webhook + affected tags</text>
+      <line class="e-a" x1="450" y1="406" x2="272" y2="406" marker-end="url(#ah-a)"/><text class="lbl-a" x="360" y="400" text-anchor="middle">purge e:0195…</text>
+    </svg>
+    </div>
+    <figcaption>The adapter collects the cache tags from every client call during an SSR request and sets them on the page.
+    There are recipes for Vercel/Next (<code>revalidateTag</code>), Netlify, Cloudflare, Fastly, Nuxt/Nitro and Astro.
+    Static builds use <code>/routes</code> and the change feed.</figcaption>
+  </figure>
+  <div class="facts">
+    <div class="fact l"><h3>One catch-all route</h3><p><code>resolve(path)</code> returns an entry or a redirect, and a typed template registry picks the component by <code>entry.type</code>. A missing template is a type error.</p></div>
+    <div class="fact l"><h3>Batch</h3><p><code>cms.batch({ page, menu, related })</code> loads a page shell in one cacheable <code>GET</code> with merged cache tags. From v1, GraphQL gets the same from one document.</p></div>
+    <div class="fact l"><h3>Rich text</h3><p>ProseMirror-shaped JSON under an owned, validated schema. TipTap edits it natively. Pure-JS renderers with typed component maps, no jsdom.</p></div>
+    <div class="fact l"><h3>Images</h3><p>Asset stubs carry the size, focal point, alt text and placeholder. Named presets (<code>hero:card</code> in <code>select</code>) and URLs within the transform policy need no signature.</p></div>
+    <div class="fact l"><h3>Cache tags</h3><p>References returned only as stubs add no tags. When an entry's title or URL changes, the publish purges its referrers, found through the reference index. Over the tag budget (200), a response carries <code>s:{site}</code> instead.</p></div>
+  </div>
+  <div class="compare">
+    <div class="panel">
+      <h3>Typed client (REST)</h3>
+<pre class="formula" style="white-space:pre">cms.entries("article", {
+  where:  { publishedOn: { gte: "2027-01-01" } },
+  select: { heading: true, author: { name: true } },
+})</pre>
+      <p class="note">The result type is inferred from <code>select</code>. Suits scripts, agents and simple pages.</p>
+    </div>
+    <div class="panel">
+      <h3>GraphQL (read-only, from v1)</h3>
+<pre class="formula" style="white-space:pre">articles(where: { publishedOn: { gte: "2027-01-01" } }) {
+  nodes { heading author { name } }
+}</pre>
+      <p class="note">The schema is generated from the manifest and committed by the model build (<code>aronia.graphql</code>). Served at <code>/api/query/v1/graphql</code> with REST's cache headers and tags, limits and a cost budget computed after variables bind (M9-B1). Typed with gql.tada (from the introspection <code>aronia codegen</code> writes) or GraphQL Codegen. Trusted documents over GET (<code>?id=</code>, the SHA-256 of the document's text, registered by the front end's deploy), so CDNs can cache them; <code>@aronia-cms/client</code>'s typed <code>graphql</code> call sends ids in production (M9-B2). Not in the v0 cut.</p>
+    </div>
+  </div>
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 150" role="img" aria-label="REST select and GraphQL selection sets both compile into one query plan, which runs as batched SQL over published documents with one visibility check and produces cache tags.">
+      <rect class="box" x="20" y="20" width="200" height="44" rx="8"/><text class="t-sm" x="34" y="38">REST + select</text><text class="m-muted" x="34" y="55">?select=heading,author{name}</text>
+      <rect class="box" x="20" y="86" width="200" height="44" rx="8"/><text class="t-sm" x="34" y="104">GraphQL · from v1</text><text class="m-muted" x="34" y="121">{ heading author { name } }</text>
+      <rect class="box-l" x="300" y="44" width="220" height="62" rx="8"/><text class="t" x="314" y="68">Query plan</text><text class="s" x="314" y="86">type · where · sort · page · selection</text>
+      <rect class="box-l" x="600" y="44" width="230" height="62" rx="8"/><text class="t" x="614" y="68">Planner → batched SQL</text><text class="s" x="614" y="86">one query per level · cost limits</text>
+      <rect class="box" x="900" y="44" width="180" height="62" rx="8"/><text class="t" x="914" y="68">Published docs</text><text class="s" x="914" y="86">+ draft docs per layer</text>
+      <polyline class="e-l" points="220,42 260,42 260,66 298,66" marker-end="url(#ah-l)"/>
+      <polyline class="e-l" points="220,108 260,108 260,84 298,84" marker-end="url(#ah-l)"/>
+      <line class="e-l" x1="520" y1="75" x2="598" y2="75" marker-end="url(#ah-l)"/><text class="lbl-l" x="559" y="67" text-anchor="middle">visibility</text>
+      <line class="e-l" x1="830" y1="75" x2="898" y2="75" marker-end="url(#ah-l)"/>
+      <text class="lbl" x="715" y="128" text-anchor="middle">same data, same limits, same cache tags whichever syntax asked</text>
+    </svg>
+    </div>
+    <figcaption>A GraphQL surface with its own resolvers and access checks leaks. Here, GraphQL is only a second
+    syntax for the same plan. It ships in v1, and the shared engine makes it purely additive. Preview reads use the same
+    engine over draft documents.</figcaption>
+  </figure>
+</section>
+
+<!-- ───────────────────────── Preview ───────────────────────── -->
+<section id="preview">
+  <header>
+    <span class="eyebrow">Preview &amp; visual editing</span>
+    <h2>Preview works by re-rendering on the server, so every framework gets it the same way</h2>
+    <p>A <b>layer</b> is the shared drafts, or one changeset. Every draft write materialises that entry's draft document
+    and draft routes for its layer, in the same transaction. A preview token names a <b>stack</b> of layers, read in
+    order over published content.</p>
+  </header>
+  <div class="steps">
+    <div class="step"><h3>Token for a stack</h3><p>The admin, CLI or MCP asks for a preview token naming a stack: changesets, optionally including the shared drafts.</p></div>
+    <div class="step"><h3>Handshake</h3><p>The token arrives in the URL fragment, so it never reaches server logs. The adapter validates it and swaps it for an HttpOnly, partitioned cookie.</p></div>
+    <div class="step"><h3>Layered reads</h3><p>SSR requests carry the token. The Query API reads published documents plus the stack's draft documents, taking the highest-priority layer per entry; where layers overlap (an entry drafted in two, a page under a parent another layer renames) it merges them per request, field by field, as publishing in order would. <code>private, no-store</code>. Listings, sorting and draft-only routes just work.</p></div>
+    <div class="step"><h3>Live refresh</h3><p>An SSE event triggers the framework's refresh (<code>router.invalidate()</code>, <code>invalidateAll()</code>, …), and the server re-renders.</p></div>
+    <div class="step"><h3>Click to edit</h3><p><code>editable(entry, "heading")</code> takes a typed field path and keys components by key. They render only in preview and cost nothing otherwise. In the admin's preview, going to another page opens that entry's form beside it, the frame left as it is.</p></div>
+  </div>
+</section>
+
+<!-- ───────────────────────── Operation catalog ───────────────────────── -->
+<section id="operations">
+  <header>
+    <span class="eyebrow">One definition, many faces</span>
+    <h2>Every management action is defined once and runs through one executor</h2>
+    <p>No surface can drift from the others or skip a rule. Operations added by modules appear in the API, CLI and MCP
+    automatically.</p>
+  </header>
+  <figure>
+    <div class="fig-scroll">
+    <svg viewBox="0 0 1100 300" role="img" aria-label="One C# operation definition generates six faces: HTTP endpoint, OpenAPI, TS SDK, CLI command, MCP tool and describe endpoint. Every call from any face goes through the operation executor.">
+      <rect class="box-a" x="300" y="14" width="500" height="58" rx="8"/>
+      <text class="t" x="550" y="38" text-anchor="middle">One operation definition (C#)</text>
+      <text class="m" x="550" y="58" text-anchor="middle">entries.update · Effect.Write · scope content:write · reasons[…]</text>
+      <line class="e" x1="550" y1="72" x2="550" y2="96"/>
+      <line class="e" x1="100" y1="96" x2="1000" y2="96"/>
+      <text class="lbl" x="560" y="90">generated</text>
+      <line class="e" x1="100" y1="96" x2="100" y2="118" marker-end="url(#ah)"/>
+      <line class="e" x1="280" y1="96" x2="280" y2="118" marker-end="url(#ah)"/>
+      <line class="e" x1="460" y1="96" x2="460" y2="118" marker-end="url(#ah)"/>
+      <line class="e" x1="640" y1="96" x2="640" y2="118" marker-end="url(#ah)"/>
+      <line class="e" x1="820" y1="96" x2="820" y2="118" marker-end="url(#ah)"/>
+      <line class="e" x1="1000" y1="96" x2="1000" y2="118" marker-end="url(#ah)"/>
+      <rect class="box" x="20" y="120" width="160" height="50" rx="8"/><text class="t-sm" x="34" y="141">HTTP endpoint</text><text class="m-muted" x="34" y="159">PATCH /entries/{id}</text>
+      <rect class="box" x="200" y="120" width="160" height="50" rx="8"/><text class="t-sm" x="214" y="141">OpenAPI 3.1</text><text class="s" x="214" y="159">diffed in CI</text>
+      <rect class="box" x="380" y="120" width="160" height="50" rx="8"/><text class="t-sm" x="394" y="141">TS SDK</text><text class="s" x="394" y="159">authoring client</text>
+      <rect class="box" x="560" y="120" width="160" height="50" rx="8"/><text class="t-sm" x="574" y="141">CLI</text><text class="m-muted" x="574" y="159">aronia set · op</text>
+      <rect class="box-g" x="740" y="120" width="160" height="50" rx="8"/><text class="t-sm" x="754" y="141">MCP tool</text><text class="m-muted" x="754" y="159">update_entry</text>
+      <rect class="box" x="920" y="120" width="160" height="50" rx="8"/><text class="t-sm" x="934" y="141">Describe</text><text class="m-muted" x="934" y="159">GET /operations</text>
+      <line class="e-a" x1="100" y1="170" x2="100" y2="212" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="460" y1="170" x2="460" y2="212" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="640" y1="170" x2="640" y2="212" marker-end="url(#ah-a)"/>
+      <line class="e-a" x1="820" y1="170" x2="820" y2="212" marker-end="url(#ah-a)"/>
+      <text class="lbl-a" x="110" y="196">every call</text>
+      <rect class="box-a" x="20" y="214" width="1060" height="70" rx="8"/>
+      <text class="t" x="40" y="240">Operation executor</text>
+      <text class="m" x="40" y="264">authorize → validate input → open transaction → handler → append events → commit · or roll back for a dry run → store idempotent response</text>
+    </svg>
+    </div>
+    <figcaption>OpenAPI and Describe are documents, so only the callable faces have arrows into the executor. Errors are
+    RFC 9457 problems with a stable <code>code</code>, a typed <code>reason</code>, a <code>hint</code> and a machine-applicable
+    <code>fix</code>.</figcaption>
+  </figure>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>Code</th><th>HTTP</th><th>CLI exit</th><th>Example reasons</th></tr></thead>
+      <tbody>
+        <tr><td><code>validation</code></td><td>422</td><td>5</td><td><code>invariantNotPublished</code> · <code>requiredRefNotLive</code> · <code>referenced</code></td></tr>
+        <tr><td><code>conflict</code></td><td>409</td><td>5</td><td><code>fieldConflict</code> · <code>routeTaken</code> · <code>changesetNotOpen</code> · <code>approvalStale</code></td></tr>
+        <tr><td><code>refused</code></td><td>403</td><td>3</td><td><code>missingScope</code> · <code>environmentPolicy</code> · <code>approvalRequired</code></td></tr>
+        <tr><td><code>needs_confirmation</code></td><td>428</td><td>6</td><td><code>confirmTokenRequired</code> · <code>destructiveSteps</code></td></tr>
+        <tr><td><code>not_found</code></td><td>404</td><td>2</td><td>Also returned for content the caller can't read</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ───────────────────────── Agents ───────────────────────── -->
+<section id="agents">
+  <header>
+    <span class="eyebrow">Agent-native</span>
+    <h2>Agents get the same operations, with confirmations for mistakes and boundaries for safety</h2>
+  </header>
+  <div class="compare">
+    <div class="panel">
+      <h3>Coding agents → CLI</h3>
+      <ul>
+        <li>Tables on a terminal; one JSON envelope when piped. Typed exit codes.</li>
+        <li>Refs round-trip: an id, <code>id@version</code>, <code>id:nb</code>, a path or a URL.</li>
+        <li>Plans: one changeset, published in one transaction. Large plans apply in chunks as a resumable run. Deterministic ids, idempotent. Exports are plans too.</li>
+        <li><code>aronia doctor</code>, <code>skill install</code>, <code>codegen</code>, and <code>mcp</code> (stdio).</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Editors' assistants → remote MCP</h3>
+      <ul>
+        <li>OAuth with CIMD and PKCE in v0 (built: <code>/oauth/*</code>, sign-in through one OIDC provider, a bare consent page, resource-bound <code>aro_</code> tokens). v1 (M8-B1, built) adds dynamic registration with a redirect-host allow-list, remembered consent, connections as operations (<code>aronia connections</code>), the device flow for the CLI (<code>aronia login --device</code>) and service clients with client credentials (<code>aronia clients</code>); the connections page is the admin's (M8-C, built; at <code>/admin/settings/connections</code> since M11-B).</li>
+        <li>About 20 task-shaped tools, each with <code>dryRun</code> and annotations from the catalog. Declared once with <code>[McpTool]</code>; <code>/mcp</code> and <code>aronia mcp</code> both build from it.</li>
+        <li>Writes land in a per-client changeset (“Claude's changes for Kari”) for review.</li>
+        <li>Approvals are a person's (M8-B2, built): <code>request_review</code> returns the approval page, opened through URL elicitation where the host supports it; the person approves there with a passkey step-up. Since M8-C the host serves that page (<code>AddAdmin()</code>, <code>/admin</code>): the rendered diff, approve or reject, schema plans, connections and passkeys. Agents never approve.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="steps">
+    <div class="step"><h3>Dry run</h3><p>The real operation runs in a transaction that is rolled back, and returns the full result. For a large plan, the unpublished changeset is the reviewable result.</p></div>
+    <div class="step"><h3>Confirm token</h3><p>Publish and destructive operations return a token bound to a hash of the input and the state read.</p></div>
+    <div class="step"><h3>Show the person</h3><p>The skill and the MCP instructions require the agent to show the result and ask first.</p></div>
+    <div class="step"><h3>Run exactly that</h3><p>If anything changed in the meantime, the real call fails with <code>approvalStale</code>.</p></div>
+  </div>
+  <div class="compare">
+    <div class="panel">
+      <h3><span class="dot" style="background:var(--draft)"></span>Confirmations (protect against mistakes)</h3>
+      <ul>
+        <li>Terminal prompts, <code>--confirm &lt;token&gt;</code>, MCP elicitation</li>
+        <li>An agent could obtain these itself, so they are never relied on as security</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3><span class="dot" style="background:var(--live)"></span>Boundaries (enforced by the server)</h3>
+      <div class="formula">effective = grants(user) ∩ scopes(token) ∩ policy(client, environment)</div>
+      <p class="note">From v1, production can require a person's passkey approval for agent changesets. Refusals are typed and audited,
+      and the server checks the actor and the resource, not the spelling of the request.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ───────────────────────── Storage ───────────────────────── -->
+<section id="storage">
+  <header>
+    <span class="eyebrow">Storage</span>
+    <h2>PostgreSQL, split by job</h2>
+    <p>Field values go in JSONB, and everything the system queries goes in typed columns with foreign keys. Data access is
+    explicit SQL on Npgsql, with no ORM in the core.</p>
+  </header>
+  <div class="stores">
+    <div class="store w"><h3>Write model</h3><span class="sub">The source of truth. Versions are immutable: published ones kept forever, draft checkpoints for 90 days.</span>
+      <div class="tables"><code>entries</code><code>parts</code><code>versions</code><code>drafts</code><code>draft_leases</code><code>changesets</code><code>changes</code><code>changeset_reviews</code><code>placements</code><code>reference_index</code></div></div>
+    <div class="store r"><h3>Read model</h3><span class="sub">Derived and rebuildable. Shaped for one lookup. Draft documents and routes per layer are written with every draft write. Shared entries have one row per locale (<code>site_id</code> null).</span>
+      <div class="tables"><code>published_documents</code><code>routes</code><code>draft_documents</code><code>draft_routes</code><code>search_documents</code></div></div>
+    <div class="store p"><h3>Platform</h3><span class="sub">Events written in the same transaction as the change. <code>audit</code> events are kept forever, <code>draft</code> events for 90 days.</span>
+      <div class="tables"><code>events</code><code>consumers</code><code>webhooks</code><code>webhook_deliveries</code><code>jobs</code><code>job_runs</code><code>idempotency_keys</code><code>schema_revisions</code><code>blobs</code><code>transform_cache</code><code>data_protection_keys</code></div></div>
+    <div class="store i"><h3>Identity</h3><span class="sub">Users and their grants, passkeys, OIDC logins, invitation and recovery links, sessions, connections and OAuth grants (our own OAuth 2.1 server). Roles are configuration.</span>
+      <div class="tables"><code>users</code><code>passkeys</code><code>grants</code><code>user_links</code><code>user_sessions</code><code>authorizations</code><code>api_tokens</code></div></div>
+  </div>
+</section>
+
+<!-- ───────────────────────── Packages ───────────────────────── -->
+<section id="packages">
+  <header>
+    <span class="eyebrow">What ships</span>
+    <h2>Packages</h2>
+    <p>Every NuGet package, npm package and the CLI share one version. Framework adapters stay thin, and the behaviour
+    lives in the framework-free packages.</p>
+  </header>
+  <div class="pkgs">
+    <div class="panel"><h3>NuGet</h3><div class="pkglist">
+      <div class="pkg"><code>Aronia.Abstractions</code><span>attributes, field types, generator, analyzers</span></div>
+      <div class="pkg"><code>Aronia.Core</code><span>domain, operation catalog, executor, plans</span></div>
+      <div class="pkg"><code>Aronia.Postgres</code><span>storage, read model, event log, jobs</span></div>
+      <div class="pkg"><code>Aronia.AspNetCore</code><span>AddAronia / MapAronia, both APIs, OpenAPI</span></div>
+      <div class="pkg"><code>Aronia.Identity</code><span>passkeys, optional passwords, OIDC providers, invitation and recovery pages, SMTP, the OAuth server</span></div>
+      <div class="pkg"><code>Aronia.GraphQL</code><span>read-only GraphQL on the query engine (v1; part of the Query API)</span></div>
+      <div class="pkg"><code>Aronia.Mcp</code><span>remote MCP server at /mcp (official C# SDK)</span></div>
+      <div class="pkg"><code>Aronia.Media.NetVips</code><span>image probing and transforms (libvips; not ImageSharp): WebP, JPEG, PNG, focal-point crops</span></div>
+      <div class="pkg"><code>Aronia.Search.Vector</code><span>pgvector, hybrid search (M10-A)</span></div>
+      <div class="pkg"><code>Aronia.Testing</code><span>Testcontainers, cloned DB per test</span></div>
+      <div class="pkg"><code>Aronia.Aspire.Hosting</code><span>local orchestration</span></div>
+      <div class="pkg"><code>Aronia.Cli</code><span>the <code>aronia</code> .NET tool, and native AOT binaries (Homebrew, winget, <code>npx aronia-cms</code>) from v1</span></div>
+    </div></div>
+    <div class="panel"><h3>npm</h3><div class="pkglist">
+      <div class="pkg"><code>@aronia-cms/client</code><span>zero-dependency typed client, edge-ready</span></div>
+      <div class="pkg"><code>@aronia-cms/richtext</code><span>AST types, HTML, text and Markdown</span></div>
+      <div class="pkg"><code>@aronia-cms/preview</code><span>preview session, SSE bridge, overlay</span></div>
+      <div class="pkg"><code>@aronia-cms/react · vue · svelte · astro</code><span>RichText, Image, editable</span></div>
+      <div class="pkg"><code>@aronia-cms/tanstack-start · astro</code><span>TanStack Start in v0, Astro in v1 (middleware, catch-all page, content layer loader); Nuxt, SvelteKit, Next after v1</span></div>
+      <div class="pkg"><code>@aronia-cms/testing</code><span>Playwright fixtures: typed seed plans, a changeset per worker, a published sandbox (v1)</span></div>
+      <div class="pkg"><code>aronia</code><span>CLI binary for JS projects (v1)</span></div>
+    </div></div>
+  </div>
+  <div class="code">
+    <div class="cap"><span>Getting started</span><span>Aspire runs Postgres, the host and the front end</span></div>
+<pre>dotnet new aronia -n Example --frontend tanstack   <span class="c-c"># or astro, or none; nuxt, sveltekit, next after v1</span>
+cd Example &amp;&amp; aspire run                           <span class="c-c"># seeded, previewable, types regenerate on save</span></pre>
+  </div>
+</section>
+
+<!-- ───────────────────────── Roadmap ───────────────────────── -->
+<section id="roadmap">
+  <header>
+    <span class="eyebrow">Roadmap</span>
+    <h2>The hard-to-change parts come first</h2>
+    <p>Three cuts. <b>v0</b> is a dogfood cut with no production promise: the complete content model with thin surfaces.
+    It is done when a real site (the maintainers' own) runs on it, edited through the CLI and an assistant over the remote MCP.
+    <b>v1</b> is the production cut. The latency, publish and startup bars gate v1; v0 measures them. The types and
+    security bars hold from M1. <b>v2</b> is the admin cut, with its own page (13 Admin); all three are built.</p>
+  </header>
+  <span class="eyebrow">v0 · the dogfood cut</span>
+  <div class="road">
+    <div class="ms"><span class="id">M0</span><h3>Baseline</h3><p>This spec, glossary and ADRs. Done.</p></div>
+    <div class="ms"><span class="id">M1</span><h3>End-to-end path</h3><p>One C# type → manifest → schema plan → shared draft → publish → resolve → codegen → a TanStack Start page. Done.</p></div>
+    <div class="ms"><span class="id">M2</span><h3>Content model core</h3><p>Parts, components, references, changesets, field-level merge, the publish lock, scheduling, anchored routes and redirects, schema plans (rename, retire, prune, localize, index, route changes, classified consumer-safe or breaking), plans and the typed plan builder, content migrations, the event log, and sequential and concurrent property suites. Done.</p></div>
+    <div class="ms"><span class="id">M3</span><h3>Operation catalog &amp; Authoring API</h3><p>Executor with permissions and scopes, schema-validated input, dry runs, confirm tokens, idempotency keys, tokens, runs and chunked plans, typed HTTP binding, OpenAPI committed and diffed in CI, consistency tests. Done.</p></div>
+    <div class="ms"><span class="id">M4</span><h3>Query API</h3><p>Query engine, REST endpoints, select, where and sort, cache tags and ETags, read tokens, preview stacks and tokens, batch, full-text search, read-model and preview-equivalence property tests, latency measured. Done.</p></div>
+    <div class="ms"><span class="id">M5</span><h3>Tools</h3><p>CLI verbs over the catalog, plan files, export and seed, codegen, typed client, Markdown, the preview overlay, stdio MCP, skill, doctor, llms.txt. The sample is seeded by a plan, and an agent edits it through <code>aronia mcp</code>. Done.</p></div>
+    <div class="ms"><span class="id">M6</span><h3>Front end &amp; platform</h3><p>Jobs and retention, webhooks with the signed revalidation payload, blobs and uploads, NetVips transforms with presets and a narrow unsigned policy, <code>@aronia-cms/preview</code>, <code>@aronia-cms/react</code>, the TanStack Start adapter with a page cache purged on publish, <code>dotnet new aronia</code>, Aspire, <code>aronia dev</code>. Done: <code>dotnet new aronia &amp;&amp; aspire run</code> gives a previewable site that revalidates on publish.</p></div>
+    <div class="ms"><span class="id">M7</span><h3>Remote MCP</h3><p>Our own minimal OAuth 2.1 server (PKCE, CIMD, resource-bound tokens, rotating refresh tokens, one OIDC provider), the remote MCP server at <code>/mcp</code> with tools from the catalog, a bare consent page. Done: Claude signs in as a user, edits into its per-client changeset, and the user publishes. v0 is done as far as code goes; next, a real site on it.</p></div>
+    <div class="ms"><span class="id">G</span><h3>v0 gaps</h3><p>What a real deployment hits first. G-A: draft checkpoints (saves, autosave buckets, kept 90 days) with history and restore into a draft, <code>/resolve?url=</code> by host, the Data Protection key ring in Postgres, the admin on React + TanStack. G-B: S3 and Azure blob stores (one contract suite on MinIO and Azurite), <code>aronia login</code> through the browser (PKCE on a loopback redirect, refreshed, revoked by logout), and the G-A fixes. The gap phase is done.</p></div>
+  </div>
+  <span class="eyebrow">v1 · the production cut</span>
+  <div class="road">
+    <div class="ms"><span class="id">M8</span><h3>Identity &amp; approvals</h3><p>Done. M8-A done: built-in users with passkeys and optional passwords, OIDC providers with role mapping and just-in-time provisioning, invitations and recovery by email, users and roles as operations and CLI verbs (with M8-A2's hardening: no sign-in by another provider's subject, recovery mailed by a job and not for provider-linked users). M8-B1 done: dynamic client registration, remembered consent, connections as operations, the CLI's device flow, service clients with client credentials, and M8-A2's verification fixes (<code>LinkByEmail</code> per provider, deletion excluding the user's own writes). M8-B2 done: review states and approvals bound to the content hash (a person with a passkey or provider multi-factor step-up, four-eyes optional), the environment policy's approval rules (agents in production need a person's approval), approved schema plans, session-bound tokens for the host's pages, <code>aronia cs review|approve</code> and MCP <code>request_review</code> with URL elicitation, and M8-B1's verification fixes. M8-C done: the review and approval UI at <code>/admin</code> (React with TanStack on the generated Authoring API client, embedded in <code>Aronia.Admin</code>), passkey operations for the account page, sign-out, and M8-B2's verification fixes; <code>scripts/e2e-admin.sh</code> proves it in headless Chromium.</p></div>
+    <div class="ms"><span class="id">M9</span><h3>GraphQL</h3><p>Done. M9-A done: the spike (Hot Chocolate's parser and validator only, in front of the query engine: the same plan, data and cache tags as REST, about 46 µs of overhead), and M8-C's verification fixes (sign-out keeps approvals, nonce-bound approve on return, a first passkey only with a second factor). M9-B1 done: GraphQL served at <code>/api/query/v1/graphql</code> (every root, REST's caching headers, read and preview tokens), the committed <code>aronia.graphql</code> with interfaces from the manifest, variables coerced, limits and a cost budget held against an adversarial set, introspection in development; and M9-A's verification fixes (a revoke voids an approval for good). M9-B2 done: trusted documents (registered by a front end's deploy with <code>aronia graphql register</code>, run in production by the SHA-256 of their text over cacheable GETs; ad-hoc documents stay gated), <code>aronia codegen</code>'s introspection for gql.tada and extracted trusted documents, <code>@aronia-cms/client</code>'s typed <code>graphql</code> call (the sample's article page uses it), REST/GraphQL equivalence properties over published content and preview stacks, and an E2E against a production host.</p></div>
+    <div class="ms"><span class="id">M10</span><h3>Platform &amp; DX hardening</h3><p>Done, and with it v1. M10-A done: rate limits per actor, client and network on every API (bounded keys, <code>429</code> with <code>RateLimit</code> headers), AVIF within a CPU budget (WebP while it is generated in the background) and decompression-bomb checks, vector and hybrid search on pgvector (<code>mode=semantic|hybrid</code>, reciprocal rank fusion), and M9-B2's verification fixes. M10-B done: environment sync (<code>aronia sync pull --from prod</code> into a sync changeset from the cursor the target keeps, conflicts until <code>--theirs</code>, <code>--scrub</code> of <code>[PersonalData]</code>, blob fall-through; <code>sync push</code> waiting for approval on production-like targets), restored-mode detection (outbound work off until <code>aronia env adopt</code>), and M10-A's verification fixes. M10-B2 done: sync survives deletes and restores, removed locales, a second push and one bad entry; scrubbing only to values that publish; personal data leaves a source outside development only unscrubbed with <code>sync.readPersonalData</code>; adopting quiets only outside production, with a confirm token. M10-C1 done: the Astro adapter and starter (<code>dotnet new aronia --frontend astro</code>: middleware with preview, revalidation and a page cache, the catch-all page, the content layer loader over routes and the change feed), <code>@aronia-cms/testing</code> (a changeset per worker seen through its preview, a published sandbox, the <code>cms</code> fixture; the sample's Playwright suite), and M10-B2's verification fixes. M10-C2 done: the CLI as native AOT binaries (linux-x64, linux-arm64, osx-arm64, win-x64) from a manual release workflow with checksums, <code>npx aronia-cms</code>, a Homebrew formula and winget manifests, token secrets in the OS keychain; <code>aronia-test</code> blocks in the docs run as tests; nothing the local developer made works outside development; the quality bars measured. M10-D done: the publishing pipeline batched across entries (500 created pages in about 0.42&nbsp;s, from 2&nbsp;s), so every quality bar holds; a change feed bounded by its <code>limit</code>; and M10-C2's verification fixes (the local developer's grants and invitations ignored outside development, recorded sandboxes only in <code>@aronia-cms/testing</code>'s cleanup, the release workflow's inputs as environment variables). v1 is done as far as code goes; the licence, package names and code signing are the user's decisions before publishing. After it, the stress tests (load, soak, crash, upgrade, large content, security, a production rehearsal) and the fixes before v1: a rich-text node limit, the tree as a paged depth-first walk over a tree index of its own (pages of up to 500 with <code>hasChildren</code>, a signed cursor and <code>meta.treeVersion</code>; a few milliseconds a page at any site size), the routes listing as a sitemap feed by entry id, <code>--no-publish</code>, adopt revoking a copy's credentials, named grants, a stricter OpenAPI document, proxy trust as configuration, and quieter outages.</p></div>
+  </div>
+  <span class="eyebrow">v2 · the admin cut</span>
+  <div class="road">
+    <div class="ms"><span class="id">M11</span><h3>Admin foundations</h3><p>Labels, help and groups in the model (<code>[Display]</code> and hints) with <code>.resx</code> translations in the manifest; the operations an editor needs (the tree and search over drafts, duplicate, diff, events, discard, <code>access.mine</code>); edit leases in the core; the admin's shell in English and Norwegian on React Aria. Done. M11-A: the editor attributes and <code>.resx</code> labels in the manifest (the sample in English and Norwegian), <code>access.mine</code>, <code>sites.list</code>, the person's language, and <code>changesets.list</code>'s and <code>entries.find</code>'s filters and sorts (M11-A2: sort keys keep its pages to an index range). M11-B done: the shell on React Aria with the typed en/nb catalog (the person's language, else the browser's), the site switcher, Home's panels, the changeset list's filters and Settings at <code>/admin/settings</code> (language, passkeys, connections), axe- and CSP-checked in Vitest and <code>e2e-admin.sh</code>. M11-C done: the tree and full-text search over drafts in a layer (<code>sites.tree</code>, <code>entries.search</code>), duplicate, diff, an entry's events, its drafts and discard (a checkpoint first), <code>changesets.addEntry</code>'s move, publish-time order and <code>uploads.file</code>; the CLI's <code>search</code>, <code>tree</code>, <code>duplicate</code> and <code>discard</code>, the MCP tools <code>search</code> and <code>diff_versions</code>; display names, agents' changesets named in each surface's language. M11-D: edit leases (<code>drafts.lease</code>, a <code>leasedBy</code> warning on others' writes or <code>draftLeased</code> where they block, takeover recorded, leases on reads, in the property suite), and the host's sign-in, invitation, recovery, step-up and consent pages and its emails in English and Norwegian, in the person's language.</p></div>
+    <div class="ms"><span class="id">M12</span><h3>The entry editor</h3><p>A form generated from the model with a built-in editor per field kind, autosave as patches with conflict handling, history and restore, validation on fields, translation mode, the entry picker with create new, the working-in switch. M12-A: the form at <code>/admin/entries/{id}</code> with the editor registry and every built-in editor (rich text read-only for now), component and object lists, the entry and asset pickers with upload in place, autosave as patches with conflicts per field, problems on fields and the problems panel, and leases with Take over, proven in two browsers by <code>e2e-admin.sh</code>. M12-A2: unsent changes meet another editor's saves as conflicts, refused changes stay in the form with their reason, a single component is edited by path, and a model-based test checks the saving. M12-B (done): the locale switcher with Add locale, translation mode with Copy, the history drawer with diffs and Restore, Discard, conflict markers resolved on their fields, Create new from the pickers, the working-in switch with its banner, and the host's sign-in pages in the admin's look.</p></div>
+    <div class="ms"><span class="id">M13</span><h3>Rich text &amp; preview</h3><p>Done. TipTap on the document format with components as nodes; the preview pane beside the form, linked both ways by <code>aronia:focus</code> and <code>aronia:highlight</code>. M13-A: rich-text editing on TipTap in its own chunk, with only what the field allows, an exact round trip of the format, components drawn with the form's own editors (inserted, dragged or moved by keyboard, keys kept), links through the entry picker, Markdown paste with directives as components, held refusals, rendered conflicts and translation mode. M13-B: the site's page beside the form (a tab on a tablet), through a preview token for the form's layer renewed before it ends; device widths; an entry without a page previewed on the pages that use it; protocol version 1 with the admin's origin confirmed by the host in the handshake, and <code>frame-src</code> for the preview origin only.</p></div>
+    <div class="ms"><span class="id">M14</span><h3>Content &amp; assets</h3><p>Done. The tree with drag-and-drop and keyboard moves, lists per entry type, singletons and menus, the media library with uploads and focal points, global search. M14-A: the Content section: the page tree read a level at a time with statuses per locale and leases, moves by dragging, Alt+arrows, cut and paste and Move to&hellip; where the model&rsquo;s tree rules allow them, new child pages, unpublish, delete, restore and duplicate after a dry run, changeset mode; lists per type with sorts and filters; singletons and menus opened directly. In the preview, images that aren&rsquo;t published show through URLs bound to the preview token, and each admin tab keeps its own preview. M14-A2: unpublished pages hold draft places among their siblings (moves and new pages go where the tree shows them, and publishing keeps the place); moving a published page in the shared draft lists the addresses that change and asks first; every request a preview frame makes names its own slot. M14-A3: creates at once never share a place, a move&rsquo;s confirmation goes stale when the addresses it listed change, a page unpublished in its last locale keeps its place, and a duplicated admin tab takes its own preview slot. M14-A4: an unpublished page&rsquo;s place lives apart from its drafts, so undoing an edit, discarding or publishing a changeset never moves it. M14-B: the media library (thumbnails of drafts too, filters and search, files dropped in with their progress and the core&rsquo;s refusals), the focal point by pointer or keyboard, where an asset is used, the asset picker&rsquo;s thumbnails, and Ctrl/Cmd-K search that also opens a pasted address; a delete warns about unpublished pages it would hide. M14-B2: an upload nobody described yet is named by its file, and where an asset is used reads the layer being edited.</p></div>
+    <div class="ms"><span class="id">M15</span><h3>Workflow &amp; people</h3><p>Done, and with it v2. Changesets joined with the review pages, publish or request review from the shared draft, People, WCAG 2.2 AA across the admin. An editor publishes without a terminal. M15-A: a changeset&rsquo;s page manages it (its entries added and removed, review requested, scheduled in a named time zone, published after a dry run, abandoned) and shows a dropped approval live; the editor publishes the shared draft after a dry run, or requests a review where approval is needed; an entry that exists only as a shared draft shows in a changeset&rsquo;s view, marked, with Add to changeset. M15-B: People (search, states, roles with their source, invitations in a language, resend and revoke, disable after a dry run, your own role management kept); publishing from the editor decided by its dry run and Request review resumable; Publish&hellip; held back with the reason; a page&rsquo;s address in a changeset&rsquo;s tree for its preview; the WCAG 2.2 AA sweep (keyboard, reflow at 320&nbsp;px, reduced motion, target size) and the whole flow in both languages with four-eyes. M15-B2: the verifier&rsquo;s polish (roles from configuration read-only and checked, the last stored holder of roles.manage kept, providers by name, the preview frame&rsquo;s focus ring). M15-B3: only people who have signed in, or a configured grant to someone not disabled, count as able to give roles back.</p></div>
+  </div>
+  <div class="panel">
+    <h3>After v1, deliberately</h3>
+    <ul>
+      <li>Merging inside component lists by key; read-time conversions of kind changes</li>
+      <li>Concurrent index builds; resumable uploads</li>
+      <li>Stega visual editing and plugin field editors (the admin keeps room for both); TOTP; Nuxt, SvelteKit and Next adapters; real-time co-editing</li>
+      <li><code>aronia upgrade</code> and starter presets</li>
+    </ul>
+    <p class="note">Kept in v1 despite looking like extras: the OAuth server with CIMD and DCR (remote MCP needs it; v0 has the minimal flow) and outbox gap tracking (correctness, so it is in v0).</p>
+  </div>
+  <div class="panel">
+    <h3>Still open</h3>
+    <ul>
+      <li>Real-time co-editing: when, and with which CRDT approach</li>
+      <li>Deferred: content variations (likely as layers over a published version), .NET 10 vs 11</li>
+      <li>Before publishing, the user's: the package names (npm, NuGet, Homebrew, winget), code signing (the licence is decided: MPL-2.0, templates MIT-0)</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ───────────────────────── Lessons ───────────────────────── -->
+<section id="lessons">
+  <header>
+    <span class="eyebrow">Design choices</span>
+    <h2>What the design keeps, and what it leaves out</h2>
+    <p>A selection. The reasons are in the spec pages and the ADRs.</p>
+  </header>
+  <div class="lessons">
+    <div class="panel">
+      <h3><span class="tag keep">Keep</span></h3>
+      <div class="lesson-row"><span>•</span><span>Identity rows + immutable versions</span></div>
+      <div class="lesson-row"><span>•</span><span>A reference index from day one</span></div>
+      <div class="lesson-row"><span>•</span><span>Materialised routes + redirects from path history</span></div>
+      <div class="lesson-row"><span>•</span><span>RFC 9457 errors, with typed reasons, hints and fixes</span></div>
+      <div class="lesson-row"><span>•</span><span>Pipe JSON envelope, round-trippable refs and values</span></div>
+      <div class="lesson-row"><span>•</span><span>Plans with deterministic ids; export as plans</span></div>
+      <div class="lesson-row"><span>•</span><span>Approval bound to a hash of what was previewed</span></div>
+      <div class="lesson-row"><span>•</span><span>MCP OAuth: CIMD, PKCE, rotation, consent, connections</span></div>
+      <div class="lesson-row"><span>•</span><span>Docs enforced by tests; doctor; skill install</span></div>
+    </div>
+    <div class="panel">
+      <h3><span class="tag drop">Drop</span></h3>
+      <div class="lesson-row"><span>•</span><span>The same endpoints for reading and authoring (draft leaks)</span></div>
+      <div class="lesson-row"><span>•</span><span>Content types in the database, optional-everything TS</span></div>
+      <div class="lesson-row"><span>•</span><span>GraphQL with its own resolvers and access checks (it is read-only, on the shared engine)</span></div>
+      <div class="lesson-row"><span>•</span><span>A CLI talking straight to the database (no auth, no audit)</span></div>
+      <div class="lesson-row"><span>•</span><span>Publishing whole versions (colleagues' edits ride along)</span></div>
+      <div class="lesson-row"><span>•</span><span>Five block concepts; inline blocks addressed by position</span></div>
+      <div class="lesson-row"><span>•</span><span>Rules enforced only in the edit UI</span></div>
+      <div class="lesson-row"><span>•</span><span>An in-process event bus after commit; audit as log lines</span></div>
+      <div class="lesson-row"><span>•</span><span>Scope creep: commerce, embedded AI chat, search analytics</span></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span>This page summarises the spec in <code>README.md</code>, <code>docs/spec/01–12</code> and <code>docs/adr/</code>. When they differ, the Markdown is the source of truth.</span>
+</footer>
+
+</div>
+</body>
+</html>

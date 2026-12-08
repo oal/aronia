@@ -1,0 +1,70 @@
+{
+  "description": "A block quote of two paragraphs, fenced code with and without a language, and a rule.",
+  "markdown": "> Quoted **text**\n>\n> Second paragraph\n\n```ts\nconst a = 1;\nconst b = `x`;\n```\n\n---\n\n```\nplain\n```",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Quoted "
+              },
+              {
+                "type": "text",
+                "text": "text",
+                "marks": [
+                  {
+                    "type": "bold"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Second paragraph"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "codeBlock",
+        "attrs": {
+          "language": "ts"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "const a = 1;\nconst b = `x`;"
+          }
+        ]
+      },
+      {
+        "type": "horizontalRule"
+      },
+      {
+        "type": "codeBlock",
+        "content": [
+          {
+            "type": "text",
+            "text": "plain"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": true
+}

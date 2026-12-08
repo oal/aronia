@@ -1,0 +1,46 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useWorkingIn } from "../app.js";
+import { changesets, libraryHost } from "../../testing/fixtures.js";
+import { StoryRouter } from "../../testing/StoryRouter.js";
+import { WorkingInClosed, WorkingInSwitch } from "./WorkingIn.js";
+
+function Topline({ defaultOpen }: { defaultOpen: boolean }) {
+  const { changeset } = useWorkingIn();
+  return (
+    <StoryRouter>
+      <div className="story-topline" data-layer={changeset ? "changeset" : "shared"}>
+        <WorkingInSwitch defaultOpen={defaultOpen} />
+      </div>
+      <div className="story-pad">
+        <WorkingInClosed />
+      </div>
+    </StoryRouter>
+  );
+}
+
+/**
+ * The working-in switch, the changeset frame's handle: "Edits go to …", neutral in the shared draft and filled in the
+ * changeset colour in a changeset. Its description says plainly where edits go.
+ */
+const meta = {
+  title: "Frame/Working-in switch",
+  component: Topline,
+  args: { defaultOpen: false },
+  parameters: { fakeHost: libraryHost() },
+} satisfies Meta<typeof Topline>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const SharedDraft: Story = {};
+
+export const InAChangeset: Story = { parameters: { workingIn: changesets.april } };
+
+/** An agent's changeset: named, with its spark. */
+export const AgentsChangeset: Story = { parameters: { workingIn: changesets.claude } };
+
+/** The changeset was published meanwhile: the switch turns amber and the top line says so, with the way back. */
+export const NoLongerTakesEdits: Story = { parameters: { workingIn: changesets.published } };
+
+/** Its menu: the shared draft, the open changesets (agents' with their spark), the current one's page, New changeset. */
+export const MenuOpen: Story = { args: { defaultOpen: true }, parameters: { workingIn: changesets.april } };

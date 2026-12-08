@@ -1,0 +1,572 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Aronia.Problems;
+using Aronia.Schema;
+
+namespace Aronia.Content;
+
+/// <summary>The result of applying a patch to a snapshot.</summary>
+/// <param name="Changes">Exactly what changed, by path (component paths by key: <c>sections[k:7Hq2].headline</c>).</param>
+/// <param name="ChangedFields">The top-level fields whose values changed: the unit of merging and conflict detection.</param>
+public sealed record PatchOutcome(JsonObject Snapshot, IReadOnlyList<FieldChange> Changes, IReadOnlyList<string> ChangedFields)
+{
+    /// <summary>What normalising the input reported (Markdown constructs a rich-text field couldn't express).</summary>
+    public IReadOnlyList<WriteWarning> Notes { get; init; } = [];
+}
+
+/// <summary>
+/// One step of a prepared patch: a normalised value (or an unset) at a path. <see cref="Schema"/> is the field the path
+/// holds a value of (for a path ending in a key, the list's field), which the differ reads to report the change per component.
+/// </summary>
+public sealed record PreparedChange(string Path, string Field, IReadOnlyList<PathSegment> Segments, JsonNode? Value, bool Unset)
+{
+    public FieldSchema? Schema { get; init; }
+}
+
+/// <summary>
+/// A step of a patch path: a field name, or an item's key in a list of components or plain objects (<c>[k:7Hq2]</c>).
+/// <see cref="HasFields"/> marks a step whose value keeps its fields under <c>fields</c> (a component, or an item of a
+/// list of plain objects), so the next step reads them there; <see cref="PlainObject"/> marks an item of a list of plain
+/// objects (it has no component type).
+/// </summary>
+public sealed record PathSegment(string? Field, string? Key, bool HasFields = false, bool PlainObject = false);
+
+/// <summary>
+/// Draft arithmetic: applying field patches and computing which top-level fields a draft changes relative to its
+/// base. Pure functions, so the rules are unit-tested apart from storage.
+/// </summary>
+public static partial class Drafts
+{
+    [GeneratedRegex(@"^(?<field>[a-z][A-Za-z0-9]*)|\.(?<field>[a-z][A-Za-z0-9]*)|\[k:(?<key>[A-Za-z0-9][A-Za-z0-9_-]{0,15})\]", RegexOptions.CultureInvariant)]
+    private static partial Regex SegmentPattern();
+
+    /// <summary>
+    /// Applies <paramref name="set"/> and <paramref name="unset"/> to a full snapshot, normalising scalar values.
+    /// For types with references or components, use <see cref="Prepare"/> and <see cref="Apply"/>, so references can be
+    /// resolved in between.
+    /// </summary>
+    public static PatchOutcome ApplyPatch(IFieldSet type, JsonObject snapshot, JsonObject? set, IReadOnlyList<string>? unset) =>
+        Apply(snapshot, Prepare(type, snapshot, set, unset, normalizer: null));
+
+    /// <summary>
+    /// Parses and normalises a patch against the current snapshot. Paths address top-level fields (<c>heading</c>),
+    /// fields of plain objects (<c>seo.title</c>), items of components and plain-object lists by key, and their fields
+    /// (<c>sections[k:7Hq2].headline</c>, <c>links[k:l1].url</c>); unset restores a field's default. Components without a
+    /// key get one that no other component in the part uses. A path inside a value the patch also writes (a component's
+    /// field in a list that list ops rebuild) applies on top of that value: outer paths come first, and the inner ones are
+    /// resolved against what the outer ones write, so one addressing an item the outer value no longer has is refused.
+    /// </summary>
+    public static IReadOnlyList<PreparedChange> Prepare(IFieldSet type, JsonObject snapshot, JsonObject? set, IReadOnlyList<string>? unset, ValueNormalizer? normalizer)
+    {
+        var changes = new List<PreparedChange>();
+        var touched = new HashSet<string>(StringComparer.Ordinal);
+        var given = new List<(string Path, JsonNode? Value, bool Unset)>();
+        foreach (var (key, value) in set ?? [])
+        {
+            if (IsComputed(type, key))
+            {
+                // Computed values are returned with the fields, and everything returned is accepted back: they are ignored.
+                continue;
+            }
+            var path = CanonicalPath(type, key);
+            touched.Add(path);
+            given.Add((path, value, false));
+        }
+        foreach (var key in unset ?? [])
+        {
+            if (IsComputed(type, key))
+            {
+                continue;
+            }
+            var path = CanonicalPath(type, key);
+            if (!touched.Add(path))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{path}' is in both 'set' and 'unset'.", "Send each field in one of them.");
+            }
+            given.Add((path, null, true));
+        }
+        var nested = given.Any(g => given.Any(o => IsInside(g.Path, o.Path)));
+        if (nested)
+        {
+            // Outer paths first (a stable sort, so the rest keep their order).
+            given = [.. given.OrderBy(g => Depth(g.Path))];
+        }
+        var view = nested ? (JsonObject)snapshot.DeepClone() : snapshot;
+
+        var targets = new List<(string Path, JsonNode? Value, bool Unset, FieldSchema Field, List<PathSegment> Segments, string Pointer)>();
+        foreach (var (path, value, isUnset) in given)
+        {
+            var (field, segments, pointer, current) = ResolveIn(path);
+            targets.Add((path, value, isUnset, field, segments, pointer));
+            if (normalizer is not null && !isUnset && !(nested && given.Any(o => IsInside(path, o.Path))))
+            {
+                // What the write replaces doesn't count against its part's rich-text budget (a value inside another the
+                // patch writes is part of what that one replaces).
+                Budget(segments).Remaining += RichTextBudget.CountValue(normalizer.Schema, field, current, item: segments[^1].Key is not null);
+            }
+            if (nested && given.Any(o => IsInside(o.Path, path)))
+            {
+                Lay(view, segments, isUnset ? field.CreateDefault() : value?.DeepClone());
+            }
+        }
+        foreach (var (path, value, isUnset, field, segments, pointer) in targets)
+        {
+            if (isUnset)
+            {
+                CheckWritable(type, segments, null, snapshot, null, unset: true);
+                if (segments[^1].Key is not null)
+                {
+                    throw Fail.Usage(UsageReason.BadInput, $"'{path}' is an item of a list; it can't be unset.", "Remove it with a remove op, or by setting its list without it.");
+                }
+                changes.Add(new PreparedChange(path, segments[0].Field!, segments, field.CreateDefault(), true) { Schema = field });
+                continue;
+            }
+            if (normalizer is not null)
+            {
+                normalizer.RichTextBudget = Budget(segments);
+            }
+            CheckWritable(type, segments, value, snapshot, normalizer);
+            var replacesItem = segments[^1].Key is not null;
+            if (replacesItem && normalizer is null)
+            {
+                throw BadPath(path, "list items need the content schema");
+            }
+            var normalized = replacesItem ? normalizer!.NormalizeItem(field, value, pointer)
+                : normalizer is null ? FieldValues.Normalize(field, value, pointer)
+                : normalizer.Normalize(field, value, pointer);
+            // Replacing an item by its path keeps its key.
+            if (segments[^1].Key is { } key && normalized is JsonObject item && item["key"] is null)
+            {
+                item["key"] = key;
+            }
+            changes.Add(new PreparedChange(path, segments[0].Field!, segments, normalized, false) { Schema = field });
+        }
+
+        if (normalizer is not null)
+        {
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var change in changes)
+            {
+                Walk(change, (set, values) => used.UnionWith(ComponentKeys.Collect(normalizer.Schema, set, values)));
+            }
+            // A whole field sent again without keys (a Markdown body's directives, a seed's list) keeps the keys its
+            // components have, place by place, so applying the same input twice changes nothing.
+            var previous = ComponentKeys.ByPointer(normalizer.Schema, type, snapshot);
+            foreach (var change in changes.Where(c => c.Segments.Count == 1))
+            {
+                Walk(change, (set, values) => ComponentKeys.Inherit(normalizer.Schema, set, values, previous, used));
+            }
+            var taken = ComponentKeys.Collect(normalizer.Schema, type, snapshot);
+            taken.UnionWith(used);
+            foreach (var change in changes)
+            {
+                Walk(change, (set, values) => ComponentKeys.Assign(normalizer.Schema, set, values, taken));
+            }
+
+            void Walk(PreparedChange change, Action<IFieldSet, JsonObject> action)
+            {
+                if (change.Value is null || change.Schema is not { } field)
+                {
+                    return;
+                }
+                // An item replaced by its key is walked as a one-item list of its field.
+                var wrapper = change.Segments[^1].Key is not null ? new JsonArray(change.Value) : null;
+                var holder = new JsonObject { [field.Key] = wrapper ?? change.Value };
+                action(new SingleField(field), holder);
+                holder.Remove(field.Key);
+                wrapper?.Clear();
+            }
+        }
+        if (normalizer is not null)
+        {
+            normalizer.RichTextBudget = null;
+        }
+        return changes;
+
+        // The rich-text node budget of the part a path's top-level field is in (06): the limit, less what the part's
+        // values the write keeps hold.
+        RichTextBudget Budget(List<PathSegment> segments)
+        {
+            var part = type is ContentTypeSchema content
+                ? content.Invariant.FindField(segments[0].Field!) is not null ? content.Invariant : content.Variant
+                : type;
+            if (!normalizer!.PartBudgets.TryGetValue(part, out var budget))
+            {
+                budget = new RichTextBudget(normalizer.MaxRichTextNodes, RichTextBudget.Count(normalizer.Schema, part, snapshot).Nodes);
+                normalizer.PartBudgets[part] = budget;
+            }
+            return budget;
+        }
+
+        // A path resolved against the patch's view: when that fails only because an outer value the patch writes no
+        // longer has what it addresses, say so.
+        (FieldSchema, List<PathSegment>, string, JsonNode?) ResolveIn(string path)
+        {
+            if (!nested || ReferenceEquals(view, snapshot))
+            {
+                return Resolve(type, snapshot, path, normalizer?.Schema);
+            }
+            try
+            {
+                return Resolve(type, view, path, normalizer?.Schema);
+            }
+            catch (ProblemException) when (given.Any(o => IsInside(path, o.Path)) && Resolves(path))
+            {
+                var outer = given.First(o => IsInside(path, o.Path)).Path;
+                throw BadPath(path, $"this patch also writes '{outer}' (whole, or with list ops), and what it writes there no longer has what the path addresses " +
+                    "(an op removes the item, or the value set whole leaves it out)");
+            }
+        }
+
+        bool Resolves(string path)
+        {
+            try
+            {
+                Resolve(type, snapshot, path, normalizer?.Schema);
+                return true;
+            }
+            catch (ProblemException)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Whether <paramref name="path"/> addresses something inside the value at <paramref name="outer"/> (<c>sections[k:a].headline</c> inside <c>sections</c>).</summary>
+    internal static bool IsInside(string path, string outer) =>
+        path.Length > outer.Length && path.StartsWith(outer, StringComparison.Ordinal) && path[outer.Length] is '.' or '[';
+
+    private static int Depth(string path) => path.Count(c => c is '.' or '[');
+
+    /// <summary>Puts a value the patch writes (as given) into its view, so the paths inside it resolve against it.</summary>
+    private static void Lay(JsonObject view, IReadOnlyList<PathSegment> segments, JsonNode? value)
+    {
+        var container = Navigate(view, segments, out var leaf, out _);
+        if (leaf.Key is { } key && container is JsonArray list)
+        {
+            if (value is JsonObject item && item["key"] is null)
+            {
+                item["key"] = key;
+            }
+            list[IndexOf(list, key)] = value;
+        }
+        else if (leaf.Field is { } name && container is JsonObject obj)
+        {
+            obj[name] = value;
+        }
+    }
+
+    private static bool IsComputed(IFieldSet type, string path) => type is ContentTypeSchema t && t.Computed.Any(c => c.Key == path);
+
+    /// <summary>
+    /// Applies prepared changes to a copy of the snapshot, in order. Changes that leave a value as it was are not
+    /// reported; the rest are reported per component (<see cref="FieldChanges"/>): a list written whole, or by list
+    /// operations, shows up as the items inserted, removed and changed, and its order. A change inside another one the
+    /// patch made (a component's field in a list ops rebuilt) is reported with that one, which compares its value before
+    /// with its value after both.
+    /// </summary>
+    public static PatchOutcome Apply(JsonObject snapshot, IReadOnlyList<PreparedChange> prepared)
+    {
+        var result = (JsonObject)snapshot.DeepClone();
+        var applied = new List<(PreparedChange Change, JsonNode? Before, string? Component)>();
+        foreach (var change in prepared)
+        {
+            var container = Navigate(result, change.Segments, out var leaf, out var component);
+            JsonNode? before;
+            if (leaf.Key is { } key)
+            {
+                var list = (JsonArray)container!;
+                var index = IndexOf(list, key, change.Path);
+                before = list[index];
+                if (JsonNode.DeepEquals(before, change.Value))
+                {
+                    continue;
+                }
+                list[index] = change.Value?.DeepClone();
+            }
+            else
+            {
+                var obj = (JsonObject)container!;
+                before = obj[leaf.Field!];
+                if (JsonNode.DeepEquals(before, change.Value))
+                {
+                    continue;
+                }
+                obj[leaf.Field!] = change.Value?.DeepClone();
+            }
+            applied.Add((change, before, component));
+        }
+
+        var changes = new List<FieldChange>();
+        var top = new List<string>();
+        foreach (var (change, before, component) in applied)
+        {
+            if (!top.Contains(change.Field, StringComparer.Ordinal))
+            {
+                top.Add(change.Field);
+            }
+            if (applied.Any(o => IsInside(change.Path, o.Change.Path)))
+            {
+                continue;
+            }
+            var after = ValueAt(result, change.Segments);
+            if (change.Schema is { } field)
+            {
+                FieldChanges.Of(field, change.Path, before, after, item: change.Segments[^1].Key is not null, changes, component);
+            }
+            else if (!JsonNode.DeepEquals(before, after))
+            {
+                changes.Add(new FieldChange(change.Path, before?.DeepClone(), after?.DeepClone()));
+            }
+        }
+        var changed = top.Where(f => !JsonNode.DeepEquals(result[f], snapshot[f])).ToList();
+        return new PatchOutcome(result, changes, changed);
+    }
+
+    /// <summary>The value a path holds in <paramref name="root"/>.</summary>
+    private static JsonNode? ValueAt(JsonObject root, IReadOnlyList<PathSegment> segments)
+    {
+        var container = Navigate(root, segments, out var leaf, out _);
+        return leaf.Key is { } key ? ((JsonArray)container!)[IndexOf((JsonArray)container!, key)] : ((JsonObject)container!)[leaf.Field!];
+    }
+
+    /// <summary>The top-level fields whose values differ from the base, in schema order.</summary>
+    public static List<string> ChangedFields(IFieldSet type, JsonObject draft, JsonObject baseFields) =>
+        [.. type.Fields.Where(f => !JsonNode.DeepEquals(draft[f.Key], baseFields[f.Key])).Select(f => f.Key)];
+
+    /// <summary>A draft read: the base (what is published now) with the draft's changed fields laid over it.</summary>
+    public static JsonObject Overlay(JsonObject baseFields, JsonObject draft, IEnumerable<string> changedFields)
+    {
+        var result = (JsonObject)baseFields.DeepClone();
+        foreach (var key in changedFields)
+        {
+            result[key] = draft[key]?.DeepClone();
+        }
+        return result;
+    }
+
+    /// <summary>A patch path with a renamed field's earlier key replaced by its current key (input may still name the old one).</summary>
+    private static string CanonicalPath(IFieldSet type, string path)
+    {
+        var end = path.IndexOfAny(['.', '[']);
+        var head = end < 0 ? path : path[..end];
+        if (type.FindField(head) is not null)
+        {
+            return path;
+        }
+        return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + path[head.Length..] : path;
+    }
+
+    /// <summary>
+    /// A retired field is read-only (setting it to the value it has is accepted, so a read can be written back). On a
+    /// replica running an older manifest, a field the newer manifest renamed can't be written either.
+    /// </summary>
+    private static void CheckWritable(IFieldSet type, List<PathSegment> segments, JsonNode? value, JsonObject snapshot, ValueNormalizer? normalizer, bool unset = false)
+    {
+        if (type.FindField(segments[0].Field!) is not { } top)
+        {
+            return;
+        }
+        if (top.NewerKeys.Count > 0)
+        {
+            throw Fail.Unavailable(UnavailableReason.SchemaAhead,
+                $"'{top.Key}' was renamed to '{top.NewerKeys[0]}' by a newer content model this database has applied, so this (older) host can't write it.",
+                "Retry on a host running the newer model; the rolling deploy is still in progress.");
+        }
+        if (!top.Retired)
+        {
+            return;
+        }
+        // The comparison's normalising takes nothing from the part's rich-text budget: the value is normalised again if it is kept.
+        var budget = normalizer?.RichTextBudget;
+        var remaining = budget?.Remaining ?? 0;
+        var same = !unset && segments.Count == 1 && value is not null &&
+            JsonNode.DeepEquals(normalizer is null ? FieldValues.Normalize(top, value, "/fields/" + top.Key) : normalizer.Normalize(top, value, "/fields/" + top.Key), snapshot[top.Key]);
+        if (budget is not null)
+        {
+            budget.Remaining = remaining;
+        }
+        if (!same)
+        {
+            throw Fail.Usage(UsageReason.ReadOnlyField, $"'{top.Key}' is retired: it is still served, read-only, until it is pruned.",
+                "Write the field that replaces it, or remove [Retired] to make it writable again.",
+                [new ProblemError("/fields/" + top.Key, "readOnlyField", "The field is retired")]);
+        }
+    }
+
+    /// <summary>Parses a patch path into segments and finds the field it sets, with a JSON Pointer for errors and the value the path holds now.</summary>
+    private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema)
+    {
+        var segments = Parse(path);
+        var field = type.FindField(segments[0].Field!) ?? throw UnknownField(type, segments[0].Field!, path);
+        if (field.Kind == FieldKind.Component)
+        {
+            segments[0] = segments[0] with { HasFields = true };
+        }
+        var pointer = "/fields/" + field.Key;
+        JsonNode? value = snapshot[field.Key];
+        for (var i = 1; i < segments.Count; i++)
+        {
+            var segment = segments[i];
+            if (segment.Key is { } key)
+            {
+                if (field.Kind is not (FieldKind.Components or FieldKind.Objects) || value is not JsonArray list)
+                {
+                    throw BadPath(path, $"'{field.Key}' isn't a list of components or plain objects, so it can't be addressed by key");
+                }
+                var index = IndexOf(list, key, path);
+                value = list[index];
+                pointer += "/" + index;
+                segments[i] = segment with { HasFields = true, PlainObject = field.Kind == FieldKind.Objects };
+                continue;
+            }
+
+            IFieldSet? inner;
+            switch (field.Kind)
+            {
+                case FieldKind.Object:
+                    if (value is not JsonObject)
+                    {
+                        throw BadPath(path, $"'{field.Key}' is null; set the whole object");
+                    }
+                    inner = field.Object;
+                    break;
+                case FieldKind.Objects:
+                    if (segments[i - 1].Key is null)
+                    {
+                        throw BadPath(path, $"address an item of '{field.Key}' by its key first, as {field.Key}[k:KEY]");
+                    }
+                    if (value is not JsonObject objectItem)
+                    {
+                        throw BadPath(path, $"the item of '{field.Key}' isn't an object; set the whole item");
+                    }
+                    inner = field.Object;
+                    value = objectItem["fields"];
+                    pointer += "/fields";
+                    break;
+                case FieldKind.Component or FieldKind.Components:
+                    if (field.Kind == FieldKind.Components && segments[i - 1].Key is null)
+                    {
+                        throw BadPath(path, $"address a component of '{field.Key}' by its key first, as {field.Key}[k:KEY]");
+                    }
+                    if (value is null)
+                    {
+                        throw BadPath(path, $"'{field.Key}' is null; set the whole component");
+                    }
+                    if (value is not JsonObject item || item.ContainsKey("ref") || item["sys"]?["ref"] is JsonValue)
+                    {
+                        throw BadPath(path, "a shared component's fields belong to its own entry; change them there");
+                    }
+                    inner = schema?.FindType((string)item["type"]!);
+                    value = item["fields"];
+                    pointer += "/fields";
+                    break;
+                default:
+                    throw BadPath(path, $"'{field.Key}' has no nested fields");
+            }
+            if (inner is null)
+            {
+                throw BadPath(path, "nested paths into components need the content schema");
+            }
+            field = inner.FindField(segment.Field!) ?? throw UnknownField(inner, segment.Field!, path);
+            pointer += "/" + field.Key;
+            value = (value as JsonObject)?[field.Key];
+            if (field.Kind == FieldKind.Component)
+            {
+                segments[i] = segment with { HasFields = true };
+            }
+        }
+        return (field, segments, pointer, value);
+    }
+
+    private static List<PathSegment> Parse(string path)
+    {
+        var segments = new List<PathSegment>();
+        var at = 0;
+        foreach (Match match in SegmentPattern().Matches(path))
+        {
+            if (match.Index != at || (at == 0) != (match.Value[0] is not '.' and not '['))
+            {
+                break;
+            }
+            segments.Add(match.Groups["key"].Success ? new PathSegment(null, match.Groups["key"].Value) : new PathSegment(match.Groups["field"].Value, null));
+            at += match.Length;
+        }
+        if (at != path.Length || segments.Count == 0)
+        {
+            throw BadPath(path, "use a field key, 'object.field' or 'list[k:KEY].field'");
+        }
+        return segments;
+    }
+
+    /// <summary>The object or list that holds the last segment of a path, and the type of the innermost component it is in.</summary>
+    private static JsonNode? Navigate(JsonObject root, IReadOnlyList<PathSegment> segments, out PathSegment leaf, out string? component)
+    {
+        JsonNode? container = root;
+        component = null;
+        for (var i = 0; i < segments.Count - 1; i++)
+        {
+            var segment = segments[i];
+            var next = segments[i + 1];
+            JsonNode? value;
+            if (segment.Key is { } key)
+            {
+                value = ((JsonArray)container!)[IndexOf((JsonArray)container!, key)];
+            }
+            else
+            {
+                value = ((JsonObject)container!)[segment.Field!];
+            }
+            // Fields of a component (and of an item of a list of plain objects) live under its "fields". The innermost
+            // item names the component: none for a plain object.
+            if (segment.HasFields && next.Field is not null && value is JsonObject item)
+            {
+                component = segment.PlainObject ? null : (string?)(item["type"] as JsonValue) ?? component;
+                value = item["fields"];
+            }
+            container = value;
+        }
+        leaf = segments[^1];
+        return container;
+    }
+
+    private static int IndexOf(JsonArray list, string key, string? path = null)
+    {
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] is JsonObject item && item["key"] is JsonValue k && k.GetValueKind() == JsonValueKind.String && k.GetValue<string>() == key)
+            {
+                return i;
+            }
+        }
+        throw BadPath(path ?? key, $"there is no item with the key '{key}'");
+    }
+
+    private static ProblemException UnknownField(IFieldSet type, string key, string path)
+    {
+
+        var owner = type switch
+        {
+            ContentTypeSchema t => t.Key,
+            PartSchema p => p.Type.Key,
+            ObjectSchema o => o.Name,
+            _ => "The entry",
+        };
+        return Fail.Usage(UsageReason.UnknownField, $"'{owner}' has no field '{key}'.",
+            $"'{owner}' has the fields: {string.Join(", ", type.Fields.Select(f => f.Key))}.",
+            [new ProblemError("/set/" + path, "unknownField", $"'{owner}' has no field '{key}'")]);
+    }
+
+    private static ProblemException BadPath(string path, string why) =>
+        Fail.Usage(UsageReason.BadPath, $"The patch path '{path}' can't be applied: {why}.",
+            "Paths address fields (heading), object fields (seo.title), and items of lists and their fields by key (sections[k:7Hq2].headline, links[k:l1].url).",
+            [new ProblemError("/set/" + path, "badPath", why)]);
+
+    private sealed class SingleField(FieldSchema field) : IFieldSet
+    {
+        public IReadOnlyList<FieldSchema> Fields { get; } = [field];
+
+        public FieldSchema? FindField(string key) => key == field.Key ? field : null;
+    }
+}

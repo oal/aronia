@@ -1,0 +1,332 @@
+using System.Text.Json;
+using Aronia;
+
+namespace Aronia.TestModel;
+
+/// <summary>The test model, with two image presets.</summary>
+[ImagePreset("card", Width = 640, Height = 360), ImagePreset("wide", Width = 1600, Fit = ImageFit.Inside, Formats = [ImageFormat.Webp, ImageFormat.Jpeg, ImageFormat.Avif])]
+public sealed partial class TestModel : IContentModel;
+
+/// <summary>One locale, no prefix: the root page is at "/".</summary>
+[Site("main", "en")]
+public sealed partial class MainSite : ISite;
+
+/// <summary>Two locales with a prefix: the root page is at "/en" and "/nb".</summary>
+[Site("docs", "en", "nb")]
+public sealed partial class DocsSite : ISite;
+
+/// <summary>Redirects pages in a locale where they aren't live to the fallback locale's URL.</summary>
+[Site("redirecting", "en", "nb", FallbackRouting = FallbackRouting.Redirect)]
+public sealed partial class RedirectingSite : ISite;
+
+/// <summary>Serves the fallback locale's content at a locale's path, with a canonical link; field fallback is on.</summary>
+[Site("canonical", "en", "nb", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault, FallbackRouting = FallbackRouting.Canonical, FieldFallback = true)]
+public sealed partial class CanonicalSite : ISite;
+
+/// <summary>A site's settings: where stories are mounted.</summary>
+[Entry("settings"), Singleton]
+public sealed partial record Settings : IEntry
+{
+    public Ref<LandingPage>? NewsPage { get; init; }
+}
+
+/// <summary>A collection mounted under the page the site settings point to, by year.</summary>
+[Page("story"), Localized]
+public sealed partial record Story : IPage<Story>
+{
+    public static RoutePattern<Story> Route { get; } = RoutePattern.For<Story>()
+        .MountedAt<Settings>(s => s.NewsPage)
+        .Segment(s => s.PublishedOn, "yyyy")
+        .Slug();
+
+    [Title]
+    public required string Heading { get; init; }
+
+    [Invariant]
+    public required DateOnly PublishedOn { get; init; }
+}
+
+/// <summary>A category whose slug prefixes product routes.</summary>
+[Entry("category"), Localized]
+public sealed partial record Category : IEntry
+{
+    [Title]
+    public required string Name { get; init; }
+
+    public required Slug Slug { get; init; }
+}
+
+/// <summary>A collection with a segment taken from a referenced entry: /products/{category.slug}/{slug}.</summary>
+[Page("product")]
+public sealed partial record Product : IPage<Product>
+{
+    public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
+        .Literal("products")
+        .Segment(p => p.Category, c => c.Slug)
+        .Slug();
+
+    [Title]
+    public required string Name { get; init; }
+
+    public required Ref<Category> Category { get; init; }
+}
+
+/// <summary>A page with a field of every kind.</summary>
+[Page("landingPage")]
+public sealed partial record LandingPage : IPage<LandingPage>
+{
+    /// <summary>Renamed from <c>title</c>: stored values under it read as the heading, and it is served as a deprecated alias.</summary>
+    [Title, MaxLength(80), RenamedFrom("title")]
+    public required string Heading { get; init; }
+
+    [MaxLength(200), Filterable, Sortable]
+    public string? Summary { get; init; }
+
+    public string Tagline { get; init; } = "Welcome";
+
+    [Searchable(SearchWeight.C)]
+    public RichText Body { get; init; } = RichText.Empty;
+
+    [Range(0, 600), Filterable, Sortable]
+    public int ReadingMinutes { get; init; }
+
+    public long Views { get; init; }
+
+    public double? Rating { get; init; }
+
+    [Filterable]
+    public bool Featured { get; init; }
+
+    public required DateOnly PublishedOn { get; init; }
+
+    public TimeOnly? OpensAt { get; init; }
+
+    [Filterable, Sortable]
+    public DateTimeOffset? EventStart { get; init; }
+
+    [Range(0, 1000), Filterable]
+    public decimal Price { get; init; }
+
+    [Filterable, Sortable]
+    public PageStatus Status { get; init; } = PageStatus.Draft;
+
+    [MaxItems(5), MaxLength(20), Filterable]
+    public IReadOnlyList<string> Keywords { get; init; } = [];
+
+    [Range(0, 10)]
+    public IReadOnlyList<int> Scores { get; init; } = [];
+
+    public IReadOnlyList<PageStatus> History { get; init; } = [];
+
+    [Filterable]
+    public Slug? Alias { get; init; }
+
+    public GeoPoint? Location { get; init; }
+
+    /// <summary>An escape hatch on purpose (the project silences ARN0023): the test model covers every kind.</summary>
+    public JsonElement? Extra { get; init; }
+
+    /// <summary>Rich text that embeds section components.</summary>
+    public RichText<ISection> Content { get; init; } = RichText<ISection>.Empty;
+
+    [AllowComponents<Promo, BigPromo>]
+    public Components<Promo> Promos { get; init; } = [];
+
+    /// <summary>Rich text that allows paragraphs, bold, italic and links only.</summary>
+    [RichText(Allow = RichTextFeatures.Basic)]
+    public RichText Teaser { get; init; } = RichText.Empty;
+
+    /// <summary>A list of plain objects: each item gets a key.</summary>
+    [MaxItems(5)]
+    public IReadOnlyList<LinkItem> Links { get; init; } = [];
+
+    [Computed]
+    public int Words => Body.WordCount() + Content.WordCount();
+
+    [Computed]
+    public string HeadingUpper => Heading.ToUpperInvariant();
+}
+
+/// <summary>A labelled link, in a list of plain objects.</summary>
+public sealed record LinkItem
+{
+    [MaxLength(40)]
+    public required string Label { get; init; }
+
+    public Link? Target { get; init; }
+}
+
+/// <summary>An enum field's members; keys are their camelCase names.</summary>
+public enum PageStatus
+{
+    Draft,
+    InReview,
+    [RenamedFrom("live")]
+    Published,
+}
+
+/// <summary>A component type another derives from: <c>Components&lt;Promo&gt;</c> allows both.</summary>
+[Component("promo")]
+public partial record Promo : IComponent
+{
+    public string? Text { get; init; }
+}
+
+[Component("bigPromo")]
+public sealed partial record BigPromo : Promo
+{
+    public bool Wide { get; init; }
+}
+
+/// <summary>A page that takes only landing pages as tree children.</summary>
+[Page("folderPage"), ChildTypes<LandingPage>]
+public sealed partial record FolderPage : IPage<FolderPage>
+{
+    [Title]
+    public required string Heading { get; init; }
+}
+
+/// <summary>A leaf page that lives under a landing page, in the main site only.</summary>
+[Page("legalPage"), LeafPage, ParentTypes<LandingPage>, AllowedIn<MainSite>]
+public sealed partial record LegalPage : IPage<LegalPage>
+{
+    [Title]
+    public required string Heading { get; init; }
+}
+
+/// <summary>A shared, localized entry with an invariant component list (for the property suite).</summary>
+[Entry("note"), Localized]
+public sealed partial record Note : IEntry
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    public string? Summary { get; init; }
+
+    [Invariant]
+    public string Tagline { get; init; } = "Welcome";
+
+    [Invariant]
+    public Components<ISection> Sections { get; init; } = [];
+
+    /// <summary>Per locale; component keys are unique within a part, so a variant may reuse a key the invariant part has.</summary>
+    public Components<ISection> Blocks { get; init; } = [];
+}
+
+/// <summary>Editing SEO fields needs this permission.</summary>
+public sealed class SeoPermission : IPermission;
+
+/// <summary>An entry that isn't a page.</summary>
+[Entry("author")]
+public sealed partial record Author : IEntry
+{
+    [Title, Unique]
+    public required string Name { get; init; }
+
+    [Localized]
+    public string? Bio { get; init; }
+
+    public Asset<IImage>? Portrait { get; init; }
+
+    /// <summary>Personal data: sync with --scrub replaces it.</summary>
+    [PersonalData]
+    public string? Email { get; init; }
+
+    /// <summary>Retired: still served, read-only, until it is pruned.</summary>
+    [Retired]
+    public string? Nickname { get; init; }
+}
+
+/// <summary>The component types a section list allows.</summary>
+public interface ISection : IComponent;
+
+/// <summary>
+/// A localized page: its fields are per locale unless marked invariant. It has a required reference, reference lists,
+/// an asset, components, a plain object and a link.
+/// </summary>
+[Page("article"), Localized]
+public sealed partial record Article : IPage<Article>
+{
+    [Title, MaxLength(120)]
+    public required string Heading { get; init; }
+
+    [Searchable(SearchWeight.B)]
+    public string? Summary { get; init; }
+
+    [Searchable(SearchWeight.C)]
+    public RichText Body { get; init; } = RichText.Empty;
+
+    [Invariant, Filterable, Sortable]
+    public required DateOnly PublishedOn { get; init; }
+
+    [Invariant, Filterable]
+    public required Ref<Author> Author { get; init; }
+
+    [Invariant, MaxItems(3), Filterable]
+    public Refs<Tag> Tags { get; init; } = [];
+
+    [Invariant]
+    public Ref<IPage>? Related { get; init; }
+
+    public Asset<Aronia.Assets.Image>? Hero { get; init; }
+
+    public Components<ISection> Sections { get; init; } = [];
+
+    [RequiresPermission<SeoPermission>]
+    public SeoMeta Seo { get; init; } = new();
+
+    /// <summary>A nullable plain object: null until set whole.</summary>
+    public SeoMeta? Social { get; init; }
+
+    /// <summary>One component, or none.</summary>
+    public Component<Hero>? Feature { get; init; }
+
+    public Link? CallToAction { get; init; }
+}
+
+/// <summary>A taxonomy term whose label is per locale, with a built-in parent term.</summary>
+[Entry("tag"), Localized, RenamedFrom("label")]
+public sealed partial record Tag : ITerm<Tag>
+{
+    [Title, Pattern("^[A-Za-zÆØÅæøå ]+$")]
+    public required string Label { get; init; }
+}
+
+/// <summary>A component that can also be shared as an entry of its own.</summary>
+[Component("hero", Standalone = true)]
+public sealed partial record Hero : ISection
+{
+    /// <summary>Localized as a shared entry (one value per variant); embedded, it belongs to the field that holds it.</summary>
+    [Title, Localized]
+    public required string Headline { get; init; }
+
+    public Link? CallToAction { get; init; }
+
+    public Asset<Aronia.Assets.Image>? Background { get; init; }
+}
+
+/// <summary>A component with nested components.</summary>
+[Component("faq")]
+public sealed partial record Faq : ISection
+{
+    [MaxItems(10)]
+    public Components<FaqItem> Items { get; init; } = [];
+}
+
+[Component("faqItem")]
+public sealed partial record FaqItem : IComponent
+{
+    public required string Question { get; init; }
+
+    public required RichText Answer { get; init; }
+}
+
+/// <summary>A plain object: embedded, not polymorphic, no type key.</summary>
+public sealed record SeoMeta
+{
+    /// <summary>Renamed from <c>metaTitle</c>: served under it too, as a deprecated alias of a nested field.</summary>
+    [MaxLength(60), RenamedFrom("metaTitle")]
+    public string? Title { get; init; }
+
+    public bool NoIndex { get; init; }
+}

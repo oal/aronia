@@ -1,0 +1,163 @@
+import { createElement, Fragment, type ComponentType, type ReactNode } from "react";
+import {
+  linkHref,
+  type BlockNode,
+  type ComponentLike,
+  type ComponentNode,
+  type InlineNode,
+  type Mark,
+  type RichText as RichTextValue,
+  type TableCellNode,
+  type TableHeaderNode,
+} from "@aronia-cms/richtext";
+
+/** What an embedded component's renderer gets: its fields, and the node (key, type, a shared component's ref). */
+export interface RichTextComponentProps<C extends ComponentLike> {
+  fields: C["fields"];
+  node: ComponentNode<C>;
+}
+
+/** One React component per component type the field allows: a missing one is a type error. */
+export type RichTextComponents<C extends ComponentLike> = { [K in C["type"]]: ComponentType<RichTextComponentProps<Extract<C, { type: K }>>> };
+
+/** Overrides for marks: each gets the mark and the rendered text inside it. */
+export type RichTextMarks = { [K in Mark["type"]]?: ComponentType<{ mark: Extract<Mark, { type: K }>; children: ReactNode }> };
+
+/** Overrides for block nodes: each gets the node and its rendered content. */
+export type RichTextNodes = { [K in BlockNode["type"]]?: ComponentType<{ node: Extract<BlockNode, { type: K }>; children: ReactNode }> };
+
+type RichTextBaseProps<C extends ComponentLike> = {
+  value: RichTextValue<C>;
+  marks?: RichTextMarks;
+  nodes?: RichTextNodes;
+  /** Wraps the content in a `<div>` with this class; without it the content renders as a fragment. */
+  className?: string;
+};
+
+/** `components` is required exactly when the field allows components. */
+export type RichTextProps<C extends ComponentLike> = RichTextBaseProps<C> & ([C] extends [never] ? { components?: never } : { components: RichTextComponents<C> });
+
+/**
+ * Renders a rich-text field as React elements (docs/spec/07-frontend.md#rich-text): the same output as `toHtml`,
+ * with embedded components rendered by the `components` registry and internal links by their resolved URL. React
+ * escapes every value, and a link with an unsafe scheme renders as its text.
+ */
+export function RichText<C extends ComponentLike = never>(props: RichTextProps<C>): ReactNode {
+  const { value, className } = props;
+  if (value.content.length === 0) return null;
+  const context: Context = {
+    components: (props.components ?? {}) as Record<string, ComponentType<RichTextComponentProps<ComponentLike>> | undefined>,
+    marks: props.marks ?? {},
+    nodes: props.nodes ?? {},
+  };
+  const content = value.content.map((node, i) =>
+    node.type === "component" ? component(node as ComponentNode<ComponentLike>, context, i) : block(node as BlockNode, context, i),
+  );
+  return className === undefined ? createElement(Fragment, null, ...content) : createElement("div", { className }, ...content);
+}
+
+interface Context {
+  components: Record<string, ComponentType<RichTextComponentProps<ComponentLike>> | undefined>;
+  marks: RichTextMarks;
+  nodes: RichTextNodes;
+}
+
+function component(node: ComponentNode<ComponentLike>, context: Context, key: number): ReactNode {
+  const Component = context.components[node.attrs.componentType];
+  return Component ? createElement(Component, { key: node.attrs.key || key, fields: node.attrs.fields, node }) : null;
+}
+
+function block(node: BlockNode, context: Context, key: number): ReactNode {
+  const children = blockChildren(node, context);
+  const Override = context.nodes[node.type] as ComponentType<{ node: BlockNode; children: ReactNode }> | undefined;
+  if (Override) return createElement(Override, { key, node, children });
+  switch (node.type) {
+    case "paragraph":
+      return createElement("p", { key }, children);
+    case "heading":
+      return createElement(`h${node.attrs.level}`, { key, ...(node.attrs.id ? { id: node.attrs.id } : {}) }, children);
+    case "bulletList":
+      return createElement("ul", { key }, children);
+    case "orderedList": {
+      const start = node.attrs?.start;
+      return createElement("ol", { key, ...(start != null && start !== 1 ? { start } : {}) }, children);
+    }
+    case "blockquote":
+      return createElement("blockquote", { key }, children);
+    case "codeBlock": {
+      const language = node.attrs?.language;
+      return createElement("pre", { key }, createElement("code", language ? { className: `language-${language}` } : null, children));
+    }
+    case "horizontalRule":
+      return createElement("hr", { key });
+    case "table":
+      return createElement("table", { key }, createElement("tbody", null, children));
+  }
+}
+
+function blockChildren(node: BlockNode, context: Context): ReactNode[] {
+  switch (node.type) {
+    case "paragraph":
+    case "heading":
+      return inlines(node.content, context);
+    case "bulletList":
+    case "orderedList":
+      return node.content.map((item, i) => createElement("li", { key: i }, ...item.content.map((child, j) => block(child, context, j))));
+    case "blockquote":
+      return node.content.map((child, i) => block(child, context, i));
+    case "codeBlock":
+      return [(node.content ?? []).map((t) => t.text).join("")];
+    case "horizontalRule":
+      return [];
+    case "table":
+      return node.content.map((row, i) => createElement("tr", { key: i }, ...row.content.map((c, j) => cell(c, context, j))));
+  }
+}
+
+function cell(node: TableHeaderNode | TableCellNode, context: Context, key: number): ReactNode {
+  const attrs: Record<string, number | string> = { key };
+  if (node.attrs?.colspan != null && node.attrs.colspan !== 1) attrs["colSpan"] = node.attrs.colspan;
+  if (node.attrs?.rowspan != null && node.attrs.rowspan !== 1) attrs["rowSpan"] = node.attrs.rowspan;
+  return createElement(node.type === "tableHeader" ? "th" : "td", attrs, ...node.content.map((child, i) => block(child, context, i)));
+}
+
+function inlines(nodes: InlineNode[] | undefined, context: Context): ReactNode[] {
+  return (nodes ?? []).map((node, i) => inline(node, context, i));
+}
+
+function inline(node: InlineNode, context: Context, key: number): ReactNode {
+  if (node.type === "hardBreak") return createElement("br", { key });
+  let element: ReactNode = node.text;
+  // The first mark is the outermost element.
+  const marks = node.marks ?? [];
+  for (let i = marks.length - 1; i >= 0; i--) {
+    element = wrap(marks[i]!, element, context);
+  }
+  return createElement(Fragment, { key }, element);
+}
+
+function wrap(mark: Mark, inner: ReactNode, context: Context): ReactNode {
+  const Override = context.marks[mark.type] as ComponentType<{ mark: Mark; children: ReactNode }> | undefined;
+  if (Override) return createElement(Override, { mark, children: inner });
+  switch (mark.type) {
+    case "bold":
+      return createElement("strong", null, inner);
+    case "italic":
+      return createElement("em", null, inner);
+    case "underline":
+      return createElement("u", null, inner);
+    case "strike":
+      return createElement("s", null, inner);
+    case "code":
+      return createElement("code", null, inner);
+    case "subscript":
+      return createElement("sub", null, inner);
+    case "superscript":
+      return createElement("sup", null, inner);
+    case "link": {
+      const href = linkHref(mark);
+      if (href === null) return inner;
+      return createElement("a", { href, ...(mark.attrs.title ? { title: mark.attrs.title } : {}) }, inner);
+    }
+  }
+}

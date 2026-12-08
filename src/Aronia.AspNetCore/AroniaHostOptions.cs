@@ -1,0 +1,130 @@
+using Microsoft.Extensions.Options;
+
+namespace Aronia.AspNetCore;
+
+/// <summary>The declared kind of an environment, which decides what the policy allows.</summary>
+public enum EnvironmentKind
+{
+    Development,
+    Test,
+    Staging,
+    Production,
+}
+
+/// <summary>Configuration under the <c>Aronia</c> section, validated at startup.</summary>
+public sealed class AroniaHostOptions
+{
+    public const string Section = "Aronia";
+
+    /// <summary>
+    /// <c>development</c>, <c>test</c>, <c>staging</c> or <c>production</c>. Defaults from the hosting environment
+    /// (Development → development, anything unknown → production).
+    /// </summary>
+    public string? Environment { get; set; }
+
+    /// <summary>
+    /// The environment's name (<c>prod</c>, <c>staging-eu</c>); the kind when unset. A database is stamped with the name
+    /// and kind of the first host that starts against it; a host configured as another environment starts in restored
+    /// mode (docs/spec/11-dx-testing.md#environment-sync). Lower-case letters, digits and dashes.
+    /// </summary>
+    public string? EnvironmentName { get; set; }
+
+    public AroniaAuthoringOptions Authoring { get; set; } = new();
+
+    /// <summary>
+    /// The roles this process runs: <c>web</c> (the HTTP surfaces) and <c>worker</c> (the background loops: scheduled
+    /// publishing now; event dispatch and jobs later). Comma-separated; the default is both, so a small deployment is
+    /// one container.
+    /// </summary>
+    public string Roles { get; set; } = "web,worker";
+
+    public AroniaWorkerOptions Worker { get; set; } = new();
+
+    /// <summary>Roles and grants (<c>Aronia:Access</c>): who may do what (docs/spec/09-security.md#permissions).</summary>
+    public Aronia.Operations.Access.AccessOptions Access { get; set; } = new();
+
+    /// <summary>How plans apply (<c>Aronia:Plans</c>): the dry-run step limit and the chunk size of runs.</summary>
+    public Aronia.Plans.PlanOptions Plans { get; set; } = new();
+
+    /// <summary>
+    /// Per served site (<c>Aronia:Sites:{site}</c>): its host names, which <c>GET /resolve?url=</c> picks the site by.
+    /// </summary>
+    public Dictionary<string, AroniaSiteOptions> Sites { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Whether this process runs the worker loops.</summary>
+    public bool RunsWorker => RoleList.Contains("worker");
+
+    internal IReadOnlyList<string> RoleList => [.. Roles.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(r => r.ToLowerInvariant())];
+
+    /// <summary>The resolved environment kind (set after binding).</summary>
+    public EnvironmentKind EnvironmentKind { get; set; } = EnvironmentKind.Production;
+}
+
+public sealed class AroniaAuthoringOptions
+{
+    /// <summary>
+    /// A bearer token that signs in as the local developer identity. Accepted only in a development environment
+    /// and only from loopback. Real tokens (personal access tokens, OAuth) replace it in later versions.
+    /// </summary>
+    public string? DevelopmentToken { get; set; }
+}
+
+public sealed class AroniaWorkerOptions
+{
+    /// <summary>How often the scheduled-publishing loop looks for due changesets (default 5 seconds).</summary>
+    public TimeSpan ScheduledPublishingInterval { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How often the run loop looks for pending runs (default 2 seconds).</summary>
+    public TimeSpan RunInterval { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How often the search indexer reads the event log for published changes (default 2 seconds).</summary>
+    public TimeSpan SearchIndexInterval { get; set; } = TimeSpan.FromSeconds(2);
+}
+
+internal sealed class AroniaHostOptionsValidator : IValidateOptions<AroniaHostOptions>
+{
+    public ValidateOptionsResult Validate(string? name, AroniaHostOptions options)
+    {
+        var failures = new List<string>();
+        if (options.Environment is { } env && !Enum.TryParse<EnvironmentKind>(env, ignoreCase: true, out _))
+        {
+            failures.Add($"Aronia:Environment is '{env}'; use development, test, staging or production.");
+        }
+        if (options.Authoring.DevelopmentToken is { } token)
+        {
+            if (options.EnvironmentKind != EnvironmentKind.Development)
+            {
+                failures.Add("Aronia:Authoring:DevelopmentToken is set, but the environment isn't development. Remove it; the local developer identity is refused in every other environment kind.");
+            }
+            if (token.Length < 16)
+            {
+                failures.Add("Aronia:Authoring:DevelopmentToken must be at least 16 characters.");
+            }
+        }
+        if (options.EnvironmentName is { } environmentName && !System.Text.RegularExpressions.Regex.IsMatch(environmentName, "^[a-z0-9][a-z0-9-]{0,62}$"))
+        {
+            failures.Add($"Aronia:EnvironmentName is '{environmentName}'; use lower-case letters, digits and dashes (prod, staging-eu).");
+        }
+        foreach (var role in options.RoleList.Where(r => r is not ("web" or "worker")))
+        {
+            failures.Add($"Aronia:Roles has '{role}'; the roles are web and worker.");
+        }
+        if (options.Worker.ScheduledPublishingInterval <= TimeSpan.Zero || options.Worker.RunInterval <= TimeSpan.Zero || options.Worker.SearchIndexInterval <= TimeSpan.Zero)
+        {
+            failures.Add("Aronia:Worker:ScheduledPublishingInterval, Aronia:Worker:RunInterval and Aronia:Worker:SearchIndexInterval must be positive.");
+        }
+        failures.AddRange(options.Access.GrantProblems());
+        if (options.Plans.DryRunStepLimit < 1 || options.Plans.ChunkSize < 1)
+        {
+            failures.Add("Aronia:Plans:DryRunStepLimit and Aronia:Plans:ChunkSize must be at least 1.");
+        }
+        foreach (var (site, siteOptions) in options.Sites)
+        {
+            foreach (var host in siteOptions.Hosts.Where(h => SiteHosts.Parse(h) is null))
+            {
+                failures.Add($"Aronia:Sites:{site}:Hosts has '{host}', which isn't a host name (with an optional port), such as www.example.com or localhost:3000.");
+            }
+        }
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}

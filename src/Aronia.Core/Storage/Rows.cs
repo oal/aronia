@@ -1,0 +1,547 @@
+using System.Text.Json.Nodes;
+using Aronia.Operations;
+
+namespace Aronia.Storage;
+
+// Storage rows: the domain core's view of the tables in docs/spec/05-storage.md. The storage provider maps them
+// to SQL; the core never sees SQL.
+
+/// <summary>An entry's identity, and the last revision issued for any of its parts. The invariant part's locale is the empty string.</summary>
+public sealed record EntryRow(Guid Id, string Type, string? SiteId, string Lifecycle, DateTimeOffset CreatedAt, ActorRef CreatedBy, long Revision = 0)
+{
+    /// <summary>The changeset the entry was created in, while it exists only there (until that changeset publishes).</summary>
+    public Guid? CreatedIn { get; init; }
+
+    /// <summary>A singleton's key within its site: empty for a plain singleton, the key field's value for a keyed one; null otherwise.</summary>
+    public string? SingletonKey { get; init; }
+}
+
+/// <summary>
+/// An invariant part or a variant. <see cref="Revision"/> is the revision of the part's authoring view (published
+/// values with the shared draft over them), and <see cref="FieldRevisions"/> the revision at which each field's
+/// authoring view last changed. They live on the part, not the draft, so they survive publishes and discarded drafts:
+/// a stale patch is checked against every change since the caller's revision.
+/// </summary>
+public sealed record PartRow(
+    Guid EntryId,
+    string Locale,
+    Guid? PublishedVersionId,
+    DateTimeOffset? PublishedAt,
+    DateTimeOffset? FirstPublishedAt,
+    long Revision,
+    JsonObject FieldRevisions,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt)
+{
+    public const string Invariant = "";
+
+    /// <summary>
+    /// The revision at which the part's published view last changed, and each field's: what a changeset reads for a
+    /// part it hasn't forked, so a stale patch into a changeset is checked against publishes too.
+    /// </summary>
+    public long PublishedRevision { get; init; }
+
+    public JsonObject PublishedFieldRevisions { get; init; } = [];
+}
+
+/// <summary>
+/// A draft: a full snapshot of field values, the top-level fields that differ from its base, and the published
+/// version each changed field was based on. <see cref="ChangesetId"/> is null for the shared draft. The snapshot keeps
+/// values of fields the running schema doesn't know (written by a newer replica), so they survive the write.
+/// </summary>
+public sealed record DraftRow(
+    Guid EntryId,
+    string Locale,
+    Guid? ChangesetId,
+    long Revision,
+    JsonObject Data,
+    Guid? ParentId,
+    IReadOnlyList<string> ChangedFields,
+    JsonObject Bases,
+    JsonArray Conflicts,
+    ActorRef UpdatedBy,
+    DateTimeOffset UpdatedAt)
+{
+    /// <summary>
+    /// A changeset draft's view revisions (the revision at which each field of its view last changed); null for the
+    /// shared draft, whose view revisions live on the part.
+    /// </summary>
+    public JsonObject? FieldRevisions { get; init; }
+}
+
+/// <summary>
+/// A tree page's drafted place (draft_places): where the shared draft's tree shows a page without a
+/// placement (never published, unpublished in every locale, or deleted), under <paramref name="ParentId"/> (null at the
+/// top of the site) at <paramref name="SortKey"/> among its siblings, placed and unplaced alike (null: after its keyed
+/// siblings). It lives apart from the drafts, so throwing a draft away never loses it; publishing the page takes the key
+/// as a recorded one and removes the row. A changeset's places are its create and move changes.
+/// </summary>
+public sealed record DraftPlaceRow(Guid EntryId, Guid? ParentId, string? SortKey);
+
+/// <summary>
+/// An immutable snapshot of a part, made at publish (<c>published</c>) and at draft checkpoints (<c>checkpoint</c>: an
+/// explicit save, the autosave history, a review request; <see cref="Reason"/> says which). A checkpoint's
+/// <see cref="ChangesetId"/> is the layer of the draft it copies (null for the shared draft); a published version's is
+/// the changeset that published it. Numbers are one sequence per part across both kinds.
+/// </summary>
+public sealed record VersionRow(
+    Guid Id,
+    Guid EntryId,
+    string Locale,
+    int Number,
+    string Kind,
+    JsonObject Data,
+    Guid? ParentId,
+    string SchemaHash,
+    IReadOnlyList<Guid> ParentVersionIds,
+    Guid? ChangesetId,
+    ActorRef Actor,
+    DateTimeOffset CreatedAt)
+{
+    public const string Published = "published";
+    public const string Checkpoint = "checkpoint";
+
+    /// <summary>Why a checkpoint was made: <c>save</c>, <c>autosave</c> or <c>review</c>; null for a published version.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>An explicit save's note.</summary>
+    public string? Note { get; init; }
+}
+
+/// <summary>
+/// The published placement of a tree page: its parent, its sort key among its siblings, and its materialised path (the
+/// ids from the site's root page down to it, separated by '/').
+/// </summary>
+public sealed record PlacementRow(Guid EntryId, Guid? ParentId, string SortKey, string SiteId)
+{
+    public string TreePath { get; init; } = EntryId.ToString();
+
+    /// <summary>The ids of the page's ancestors, root first.</summary>
+    public IReadOnlyList<Guid> Ancestors => [.. TreePath.Split('/').SkipLast(1).Select(Guid.Parse)];
+}
+
+/// <summary>
+/// A route: a path in a site and locale. <see cref="Path"/> is always the full path; a route stored relative to an
+/// anchor (<see cref="AnchorKey"/>, and <see cref="AnchorEntryId"/> for a reference prefix) also carries the anchor's
+/// path, so storage keeps only the rest.
+/// </summary>
+public sealed record RouteRow(string SiteId, string Locale, string Path, Guid EntryId, string Kind, DateTimeOffset CreatedAt)
+{
+    public const string Canonical = "canonical";
+    public const string Fallback = "fallback";
+    public const string Mount = "mount";
+    public const string Anchor = "anchor";
+    public const string Redirect = "redirect";
+    public const string PrefixRedirect = "prefixRedirect";
+
+    /// <summary>The anchor's key: <c>mount:{settings}.{field}</c> or <c>ref:{type}.{field}</c>; null for a full path.</summary>
+    public string? AnchorKey { get; init; }
+
+    /// <summary>A reference prefix's referenced entry.</summary>
+    public Guid? AnchorEntryId { get; init; }
+
+    /// <summary>The anchor's full path, for an anchored route.</summary>
+    public string? AnchorPath { get; init; }
+
+    /// <summary>A redirect's or fallback route's status (301, 302, …).</summary>
+    public int? Status { get; init; }
+
+    /// <summary>A redirect's target URL when it isn't an entry's current URL.</summary>
+    public string? Location { get; init; }
+
+    /// <summary>The manual redirect entry a redirect row comes from.</summary>
+    public Guid? SourceEntryId { get; init; }
+
+    /// <summary>When a redirect from route history stops resolving.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>The stored row's id, when read from storage.</summary>
+    public Guid? Id { get; init; }
+
+    /// <summary>The anchor row an anchored route (or a prefix redirect) hangs off, when read from storage.</summary>
+    public Guid? AnchorRouteId { get; init; }
+
+    /// <summary>The visibility of the route's document, when the Query API reads canonical routes (alternates follow it).</summary>
+    public string? Visibility { get; init; }
+
+    /// <summary>The path below the anchor (<c>2027/hello</c>), or the full path without one.</summary>
+    public string StoredPath => AnchorPath is { } anchor ? RelativeTo(anchor, Path) : Path;
+
+    /// <summary>A full path's rest below an anchor's path.</summary>
+    public static string RelativeTo(string anchor, string path) => anchor == "/" ? path[1..] : path[(anchor.Length + 1)..];
+
+    /// <summary>An anchor's path joined with the rest below it.</summary>
+    public static string Join(string anchor, string rest) => anchor == "/" ? "/" + rest : anchor + "/" + rest;
+}
+
+/// <summary>The query-ready form of one entry in one locale. Storage derives the ETag from the document's content.</summary>
+public sealed record PublishedDocumentRow(
+    string? SiteId,
+    Guid EntryId,
+    string Locale,
+    string Type,
+    string DocumentJson,
+    IReadOnlyList<string> CacheTags,
+    string SchemaHash,
+    DateTimeOffset PublishedAt)
+{
+    /// <summary>The entries the document references (kept as ids, expanded when read).</summary>
+    public IReadOnlyList<Guid> RefIds { get; init; } = [];
+}
+
+/// <summary>An applied manifest.</summary>
+public sealed record SchemaRevisionRow(Guid Id, int Number, string Hash, string ManifestJson, string PlanJson, DateTimeOffset AppliedAt, ActorRef AppliedBy)
+{
+    /// <summary>The key history as of this revision (<see cref="Schema.SchemaHistoryData"/>); null for revisions applied before it was recorded.</summary>
+    public string? HistoryJson { get; init; }
+}
+
+/// <summary>A site mirrored from code, for foreign keys.</summary>
+public sealed record SiteRow(string Id, string ConfigHash, DateTimeOffset UpdatedAt)
+{
+    /// <summary>The site's default locale (the first site's is a shared entry's, for entries.find's title order).</summary>
+    public string? DefaultLocale { get; init; }
+
+    /// <summary>The site's place in the code's list of sites.</summary>
+    public int? Ordinal { get; init; }
+}
+
+/// <summary>
+/// What a path in a site matches, as resolve finds it: a canonical or fallback route, a redirect, or a prefix redirect
+/// (with the rest of the path below its prefix, and the current path of the anchor it follows).
+/// </summary>
+public sealed record RouteMatch(RouteRow Route, string? Rest, string? TargetPrefix);
+
+/// <summary>A published document as resolve returns it.</summary>
+public sealed record PublishedDocumentRead(string DocumentJson, string SchemaHash, string Etag, IReadOnlyList<string> CacheTags);
+
+/// <summary>An ancestor in the tree, root first: enough for a reference stub.</summary>
+public sealed record BreadcrumbRow(Guid EntryId, string Type, string? Title, string? Url)
+{
+    /// <summary>The ancestor's document visibility: a reader that can't see it doesn't get the crumb.</summary>
+    public string Visibility { get; init; } = "public";
+}
+
+/// <summary>An entry's identity, as reference checks need it. <see cref="CreatedIn"/> is set while it exists only in a changeset.</summary>
+public sealed record EntryHead(Guid Id, string Type, string? SiteId, string Lifecycle, Guid? CreatedIn = null);
+
+/// <summary>
+/// A row of the reference index: one reference from a version (<see cref="FromVersionId"/>) or from a draft (the
+/// draft's entry, locale and changeset) to an entry, with its field path.
+/// </summary>
+public sealed record ReferenceRow(
+    Guid FromEntryId,
+    string FromLocale,
+    Guid? FromVersionId,
+    Guid? FromChangesetId,
+    bool Draft,
+    bool Published,
+    string FieldPath,
+    Guid ToEntryId,
+    string Kind,
+    bool Required);
+
+/// <summary>
+/// What entries.whereUsed reads: the references to <see cref="EntryId"/> (incoming) or from it, published only or with the
+/// shared drafts' and <see cref="Changeset"/>'s, at most <see cref="Limit"/> rows after <see cref="After"/>.
+/// </summary>
+public sealed record ReferencePageQuery(Guid EntryId, bool Incoming, bool PublishedOnly, Guid? Changeset, int Limit)
+{
+    public ReferenceKey? After { get; init; }
+}
+
+/// <summary>
+/// A reference row's place in a where-used page: the other entry (the referring one for incoming rows, the referenced
+/// one for outgoing), the referring part's locale, draft or not, the draft's changeset (<see cref="Guid.Empty"/> for
+/// none), the field path, and the row's identity, which breaks ties between rows that agree on the
+/// rest (a rich-text field linking the same entry twice).
+/// </summary>
+public sealed record ReferenceKey(Guid Other, string Locale, bool Draft, Guid Changeset, string Path, long Id);
+
+/// <summary>A row of a where-used page and its identity in the reference index (the last part of its <see cref="ReferenceKey"/>).</summary>
+public sealed record ReferencePageRow(ReferenceRow Reference, long Id);
+
+/// <summary>A published document's place: a site (null for a shared entry) and a locale.</summary>
+public sealed record DocumentKey(string? SiteId, string Locale);
+
+/// <summary>The title and URL a published document carries, to tell when a publish changes what reference stubs show.</summary>
+public sealed record DocumentStub(string? SiteId, string Locale, string? Title, string? Url);
+
+/// <summary>A referenced entry as a read finds it: its type, and its published document in the first live locale of a fallback chain.</summary>
+public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string? DocumentJson)
+{
+    /// <summary>The entry's current canonical URL in the document's site and locale (anchored routes included), when it has one.</summary>
+    public string? Url { get; init; }
+
+    /// <summary>The anchor row the URL hangs off, when it is anchored: responses showing the URL carry its <c>a:{id}</c> tag.</summary>
+    public Guid? AnchorRouteId { get; init; }
+
+    /// <summary>The document's visibility (<c>public</c>, <c>signedIn</c> or a group); readers that can't see it get the entry as not live.</summary>
+    public string Visibility { get; init; } = "public";
+
+    /// <summary>The document's site (null for a shared entry).</summary>
+    public string? SiteId { get; init; }
+
+    /// <summary>The entry's site (null for a shared entry), whether or not it has a document.</summary>
+    public string? EntrySiteId { get; init; }
+}
+
+/// <summary>
+/// A changeset: a named set of forked drafts and structural changes, published atomically now or at
+/// <see cref="PublishAt"/>. <see cref="Version"/> is its row version; <see cref="ContentHash"/> the hash of what would
+/// publish, as last computed. <see cref="OwnerKey"/> identifies an agent's per-client changeset.
+/// </summary>
+public sealed record ChangesetRow(
+    Guid Id,
+    string Title,
+    string? Description,
+    string Kind,
+    ActorRef Owner,
+    string? OwnerKey,
+    string State,
+    DateTimeOffset? PublishAt,
+    Actor? ScheduledBy,
+    string? ContentHash,
+    JsonObject? Failure,
+    long Version,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    DateTimeOffset? PublishedAt)
+{
+    /// <summary>How many times the scheduled-publishing worker tried and failed for a reason that wasn't the changeset's (a bug).</summary>
+    public int Attempts { get; init; }
+
+    /// <summary>When the worker may try a scheduled changeset again after such a failure (backoff); null when due as scheduled.</summary>
+    public DateTimeOffset? RetryAt { get; init; }
+}
+
+/// <summary>
+/// What <c>entries.find</c> asks storage for: the layer it reads (<see cref="Changeset"/> null for the shared drafts),
+/// its filters, its sort and the page after a position. The schema facts the SQL needs come with it: which types have
+/// variants, the sites that have the filtered locale, the blob fields' keys, and each site's default locale.
+/// </summary>
+public sealed record EntryFindQuery(Guid? Changeset, int Limit)
+{
+    public IReadOnlyCollection<string>? Types { get; init; }
+
+    public string? SiteId { get; init; }
+
+    public bool Deleted { get; init; }
+
+    /// <summary>An <c>ILIKE</c> pattern over the title of a published document, or a draft document of the shared or the changeset's layer.</summary>
+    public string? TitlePattern { get; init; }
+
+    /// <summary><c>draft</c>, <c>published</c>, <c>changed</c> or <c>scheduled</c> (in <see cref="Locale"/> when given, else in any locale).</summary>
+    public string? Status { get; init; }
+
+    /// <summary>Only entries with a variant in this locale (an entry without variants: when its site has the locale).</summary>
+    public string? Locale { get; init; }
+
+    public IReadOnlyCollection<string> VariantTypes { get; init; } = [];
+
+    /// <summary>With <see cref="Locale"/>: the sites that have it.</summary>
+    public IReadOnlyCollection<string> SitesWithLocale { get; init; } = [];
+
+    /// <summary>Only entries a part of which this actor (by id) last wrote: its draft in the layer, else its published version.</summary>
+    public string? EditedBy { get; init; }
+
+    /// <summary>With <see cref="MediaTypePattern"/>: the keys of the blob fields to look in.</summary>
+    public IReadOnlyCollection<string> BlobFields { get; init; } = [];
+
+    /// <summary>A <c>LIKE</c> pattern (lower case) over a blob field's media type, as the layer has it.</summary>
+    public string? MediaTypePattern { get; init; }
+
+    /// <summary><c>createdAt</c>, <c>updatedAt</c> (the last edit) or <c>title</c>.</summary>
+    public string Sort { get; init; } = EntrySorts.CreatedAt;
+
+    public bool Descending { get; init; } = true;
+
+    /// <summary>For the title sort: the locale whose title counts (null: each entry's default locale).</summary>
+    public string? TitleLocale { get; init; }
+
+    /// <summary>For the title sort: each site's default locale, and the one of entries without a site.</summary>
+    public IReadOnlyDictionary<string, string> DefaultLocales { get; init; } = new Dictionary<string, string>();
+
+    public string SharedDefaultLocale { get; init; } = "";
+
+    public EntryFindPosition? After { get; init; }
+}
+
+/// <summary>The sort keys of <c>entries.find</c>.</summary>
+public static class EntrySorts
+{
+    public const string CreatedAt = "createdAt";
+    public const string UpdatedAt = "updatedAt";
+    public const string Title = "title";
+
+    public static readonly IReadOnlyList<string> All = [CreatedAt, UpdatedAt, Title];
+}
+
+/// <summary>A position in <c>entries.find</c>: the last row's sort key (a time, or the title as sorted) and id.</summary>
+public sealed record EntryFindPosition(DateTimeOffset? At, string? Title, Guid Id);
+
+/// <summary>
+/// A row of <c>entries.find</c>: the entry, its sort keys, its last edit (the newest of its drafts in the layer and its
+/// parts' published versions; its creation when it has neither), and the earliest time a scheduled changeset that
+/// changes it publishes.
+/// </summary>
+public sealed record EntryFindRow(Guid Id, DateTimeOffset CreatedAt, DateTimeOffset LastEditAt, ActorRef LastEditBy, string? TitleKey, DateTimeOffset? ScheduledAt);
+
+/// <summary>
+/// What else <c>changesets.list</c> narrows by: the owner's id, an author's id (anyone who wrote to it), and an actor
+/// who must not be among its authors.
+/// </summary>
+public sealed record ChangesetListFilter(string? OwnerId = null, string? AuthorId = null, ActorRef? NotAuthor = null)
+{
+    /// <summary>Soonest publish time first (only changesets that have one), instead of most recently updated first; the position is then the publish time's.</summary>
+    public bool ByPublishAt { get; init; }
+}
+
+/// <summary>
+/// One step of a changeset's review: <c>requested</c>, <c>approved</c> (a person's, bound to <see cref="ContentHash"/>,
+/// with how they stepped up in <see cref="Method"/>), <c>rejected</c> (with a comment) or <c>dropped</c> (an edit changed
+/// the content an approval was bound to). <see cref="Actor"/> is the whole actor: an approval's approver is checked again
+/// when a publish counts it.
+/// </summary>
+public sealed record ChangesetReviewRow(Guid Id, Guid ChangesetId, string Kind, string ContentHash, Actor Actor, string? Method, string? Comment, DateTimeOffset At)
+{
+    /// <summary>When an approval was voided (the token it was given with was revoked): it never counts again.</summary>
+    public DateTimeOffset? VoidedAt { get; init; }
+}
+
+/// <summary>Someone who wrote to a changeset (an agent's writes count for its user, whose id it acts with).</summary>
+public sealed record ChangesetAuthorRow(Guid ChangesetId, ActorKind Kind, string Id, bool Agent, DateTimeOffset FirstAt);
+
+/// <summary>A person's approval of a schema plan, by the plan's hash (from the applied manifest to the code's).</summary>
+/// <summary>
+/// A trusted GraphQL document (docs/spec/06-api.md#graphql): its text, content-addressed by <see cref="Id"/> (the lowercase hex
+/// SHA-256 of its UTF-8 text), the operations it defines, who registered it, and the read schema it was registered against.
+/// Whether it is valid against the schema served now is checked when it runs or is listed, not stored.
+/// </summary>
+public sealed record GraphQLDocumentRow(string Id, string Document, IReadOnlyList<string> Operations, DateTimeOffset RegisteredAt, ActorRef RegisteredBy,
+    string SchemaHash);
+
+public sealed record SchemaApprovalRow(string PlanHash, string? FromHash, string ToHash, Actor Approver, string Method, DateTimeOffset ApprovedAt);
+
+/// <summary>A batch of sites.tree's sibling ranges, and whether none of them was cut at the limit.</summary>
+public sealed record TreeChildPage(IReadOnlyList<TreeChildRow> Rows, bool Complete);
+
+/// <summary>
+/// A page in sites.tree's sibling order: <see cref="Group"/> 0 a placed page (or one a changeset places) at its sort key,
+/// 3 a page without a placement at its draft key (ordered with group 0 by key, after a placed page with the same key, as
+/// publishing would move it on), 1 a page a changeset created without a key (by its order key), 2 a page without a
+/// placement or a draft key (by id).
+/// </summary>
+public sealed record TreeChildRow(int Group, string Key, Guid EntryId) : IComparable<TreeChildRow>
+{
+    private static int Rank(int group) => group == 3 ? 0 : group;
+
+    public int CompareTo(TreeChildRow? other) => other is null ? 1
+        : Rank(Group) != Rank(other.Group) ? Rank(Group).CompareTo(Rank(other.Group))
+        : string.CompareOrdinal(Key, other.Key) is var byKey and not 0 ? byKey
+        : Group != other.Group ? Group.CompareTo(other.Group)
+        // Postgres orders uuids by their bytes (RFC order), which Guid.CompareTo doesn't: compare the hex.
+        : string.CompareOrdinal(EntryId.ToString("N"), other.EntryId.ToString("N"));
+}
+
+/// <summary>entries.search as storage runs it: the text in the layer (the nil UUID: the shared drafts), in these locales, sites and types.</summary>
+public sealed record EntrySearchQuery(string Text, Guid Layer, IReadOnlyList<string> Locales, int Limit)
+{
+    public IReadOnlyList<string>? Types { get; init; }
+
+    public string? SiteId { get; init; }
+
+    /// <summary>The last row of the previous page: its rank (as text, exactly) and entry id.</summary>
+    public (string Rank, Guid Id)? After { get; init; }
+
+    public required IReadOnlyDictionary<string, IReadOnlyList<Query.SearchField>> Fields { get; init; }
+}
+
+/// <summary>A match: the entry, the document it matched best (site, locale, drafted in the layer or published), its rank as text, and a marked snippet.</summary>
+public sealed record EntrySearchRow(Guid EntryId, string? SiteId, string Locale, bool Drafted, string Rank, string Snippet);
+
+/// <summary>An event in the log, with its position.</summary>
+public sealed record EntryEventRow(long Position, Guid Id, string Type, Guid? ChangesetId, ActorRef Actor, System.Text.Json.Nodes.JsonObject Payload, DateTimeOffset At);
+
+/// <summary>A structural change in a changeset: create, move, unpublish, delete or restore. <see cref="Locale"/> is null for the whole entry.</summary>
+public sealed record ChangeRow(Guid ChangesetId, Guid EntryId, string? Locale, string Kind, JsonObject Payload, DateTimeOffset CreatedAt, ActorRef CreatedBy);
+
+/// <summary>A draft document: the published document's shape for one layer, or a tombstone.</summary>
+public sealed record DraftDocumentRow(
+    Guid LayerId,
+    string? SiteId,
+    Guid EntryId,
+    string Locale,
+    bool Tombstone,
+    string Type,
+    string DocumentJson,
+    IReadOnlyList<Guid> RefIds,
+    IReadOnlyList<string> CacheTags,
+    string SchemaHash,
+    DateTimeOffset? PublishedAt);
+
+/// <summary>
+/// A route in one layer: an entry's draft route (a full path), a route a drafted tree page derives for a descendant it
+/// moves (<see cref="DerivedFrom"/>), or the layer's own mount path (kind <c>mount</c>, keyed by <see cref="AnchorKey"/>).
+/// </summary>
+public sealed record DraftRouteRow(Guid LayerId, string SiteId, string Locale, string Path, Guid EntryId, string Kind, DateTimeOffset CreatedAt)
+{
+    public string? AnchorKey { get; init; }
+
+    public Guid? AnchorEntryId { get; init; }
+
+    public Guid? DerivedFrom { get; init; }
+}
+
+/// <summary>
+/// Everything an entry's view is built from (<see cref="IContentStore.GetEntryInputsAsync"/>): the entry, its parts, its
+/// drafts, the versions its parts publish, the last published version of each unpublished part, its placement, and the
+/// open changesets' changes of it.
+/// </summary>
+public sealed record EntryInputs(EntryRow Entry, IReadOnlyList<PartRow> Parts, IReadOnlyList<DraftRow> Drafts, IReadOnlyList<VersionRow> Versions,
+    IReadOnlyList<VersionRow> LastVersions, PlacementRow? Placement, IReadOnlyList<ChangeRow> Changes)
+{
+    /// <summary>The page's drafted place in the shared draft, while it has no placement.</summary>
+    public DraftPlaceRow? Place { get; init; }
+}
+
+/// <summary>
+/// What the publishing pipeline reads about the entries it writes, for all of them at once before its first write
+/// (<see cref="IContentStore.GetPublishInputsAsync"/>): each entry's revision, drafts in every layer, document stubs,
+/// routes (canonical and fallback), and the published references to it; per part, the last version number, the
+/// publishing layer's latest checkpoint and the number of the layer's last publish; the placements of the entries
+/// and of their parents; and the sort keys of the siblings outside the publish that placing its tree pages asks about
+/// (<see cref="Aronia.Content.SiblingProbe"/>). Parts are keyed <c>(entry, locale)</c> with <c>""</c> for the invariant part.
+/// </summary>
+public sealed record PublishInputs(
+    IReadOnlyDictionary<Guid, long> Revisions,
+    ILookup<Guid, DraftRow> Drafts,
+    ILookup<Guid, DocumentStub> Stubs,
+    ILookup<Guid, RouteRow> Routes,
+    ILookup<Guid, ReferenceRow> Referrers,
+    IReadOnlyDictionary<(Guid Entry, string Locale), int> LastNumbers,
+    IReadOnlyDictionary<(Guid Entry, string Locale), VersionRow> Checkpoints,
+    IReadOnlyDictionary<(Guid Entry, string Locale), int> LayerPublishNumbers,
+    IReadOnlyDictionary<Guid, PlacementRow> Placements,
+    Aronia.Content.ISiblingKeys Siblings);
+
+/// <summary>
+/// An edit lease (<c>draft_leases</c>, docs/spec/13-admin.md#edit-leases): who holds a part in a layer and until when.
+/// <see cref="Locale"/> is the variant's (<c>""</c> for a type without variants, whose only part is the invariant one);
+/// a lease covers the entry's invariant part in its layer too. <see cref="ChangesetId"/> is null for the shared draft.
+/// The holder is <see cref="Actor"/> and, for an agent (<see cref="Agent"/>), its client.
+/// </summary>
+public sealed record LeaseRow(
+    Guid EntryId,
+    string Locale,
+    Guid? ChangesetId,
+    Operations.ActorRef Actor,
+    bool Agent,
+    Guid? Session,
+    LeaseHolder? TakenOverFrom,
+    DateTimeOffset AcquiredAt,
+    DateTimeOffset RenewedAt,
+    DateTimeOffset ExpiresAt);
+
+/// <summary>A lease's holder as a takeover keeps it (<see cref="LeaseRow.TakenOverFrom"/>): the actor, and whether it held the lease as an agent.</summary>
+public sealed record LeaseHolder(Operations.ActorRef Actor, bool Agent);

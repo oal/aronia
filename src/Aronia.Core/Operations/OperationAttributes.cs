@@ -1,0 +1,130 @@
+using System.Text.Json.Serialization;
+using Aronia.Json;
+
+namespace Aronia.Operations;
+
+/// <summary>What an operation does, for policy, confirmation and tool annotations.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<Effect>))]
+public enum Effect
+{
+    Read,
+    Write,
+    Publish,
+    Destructive,
+    External,
+}
+
+/// <summary>
+/// Declares an operation: a named management action, defined once and projected onto every surface. Put it on a
+/// record that implements <see cref="IOperation{TResult}"/>; the source generator binds it to its handler.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class OperationAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+
+    public Effect Effect { get; set; }
+
+    /// <summary>The scope a token needs, such as <c>content:write</c>.</summary>
+    public string Scope { get; set; } = "";
+
+    public string Summary { get; set; } = "";
+
+    public bool Idempotent { get; set; }
+
+    /// <summary>
+    /// Permissions the operation needs beyond the one its scope implies (<see cref="Access.Permissions"/>), such as
+    /// <c>content.publish</c> for an operation that always publishes. Input-dependent ones come from
+    /// <see cref="IRequiresPermissions"/>.
+    /// </summary>
+    public string[]? Permissions { get; set; }
+
+    /// <summary>The operation can remove data (a schema apply with prunes, say): MCP marks it <c>destructiveHint</c>.</summary>
+    public bool Destructive { get; set; }
+
+    /// <summary>The operation can return a run (202) instead of its result, for work applied in chunks.</summary>
+    public bool LongRunning { get; set; }
+}
+
+/// <summary>
+/// An example input for an operation, as JSON, shown in <c>GET /operations</c>, OpenAPI and MCP tool descriptions.
+/// Every operation has at least one (a docs test checks).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class OperationExampleAttribute(string summary, string input) : Attribute
+{
+    public string Summary { get; } = summary;
+
+    /// <summary>The input as JSON (route and query values included, as properties).</summary>
+    public string Input { get; } = input;
+}
+
+/// <summary>
+/// The problem reasons an operation can return beyond the ones every operation can (<see cref="Problems.ReasonCatalog.Common"/>):
+/// members of the typed reason enums (<c>ConflictReason.RevisionMismatch</c>, ...).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class OperationReasonsAttribute(params object[] reasons) : Attribute
+{
+    public object[] Reasons { get; } = reasons;
+}
+
+/// <summary>
+/// An operation input whose permissions depend on its values: a plan that publishes needs <c>content.publish</c>.
+/// The executor checks them with the static ones, before the handler runs.
+/// </summary>
+public interface IRequiresPermissions
+{
+    IEnumerable<string> RequiredPermissions { get; }
+}
+
+/// <summary>
+/// The REST-shaped HTTP projection of an operation. The path is relative to the Authoring API base path; route
+/// parameters bind to input properties of the same (camelCase) name.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class HttpEndpointAttribute(string method, string path) : Attribute
+{
+    public string Method { get; } = method;
+
+    public string Path { get; } = path;
+
+    public int SuccessStatus { get; set; } = 200;
+}
+
+/// <summary>
+/// Exposes an operation as an MCP tool (docs/spec/08-agents.md#tools): both MCP servers (<c>aronia mcp</c> and the
+/// remote one at <c>/mcp</c>) list it with this name, title and description, its input schema and annotations from the
+/// operation's metadata (<see cref="McpToolRules"/>). The core's curated tools (<c>find_entries</c>, <c>update_entry</c>,
+/// <c>publish_changeset</c>, …) are declared this way on their operations, and so are modules' own tools; the servers
+/// read them from the catalog (<c>GET /operations</c>), so there is one definition.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class McpToolAttribute(string name) : Attribute
+{
+    /// <summary>The tool's name, snake_case (<c>send_newsletter</c>).</summary>
+    public string Name { get; } = name;
+
+    /// <summary>What the tool does and when to use it, for the model. Defaults to the operation's summary.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>A short human-readable title (<c>Find entries</c>). Defaults to the name with spaces.</summary>
+    public string? Title { get; set; }
+}
+
+/// <summary>Marks the partial static class the generator fills with an assembly's operation descriptors.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class OperationCatalogAttribute : Attribute;
+
+/// <summary>The OAuth scopes (docs/spec/09-security.md#effective-rights): coarse, picked on the consent page and carried by tokens.</summary>
+public static class Scopes
+{
+    public const string ContentRead = "content:read";
+    public const string ContentWrite = "content:write";
+    public const string ContentPublish = "content:publish";
+    public const string ContentDelete = "content:delete";
+    public const string SchemaApply = "schema:apply";
+    public const string Admin = "admin";
+
+    public static IReadOnlyList<string> All { get; } = [ContentRead, ContentWrite, ContentPublish, ContentDelete, SchemaApply, Admin];
+}

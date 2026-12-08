@@ -1,0 +1,1690 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Aronia.Generators;
+
+/// <summary>A field's default value as the manifest records it.</summary>
+internal sealed record FieldDefault(string Kind, string? Text)
+{
+    public static readonly FieldDefault None = new("null", null);
+    public static readonly FieldDefault EmptyRichText = new("richTextEmpty", null);
+    public static readonly FieldDefault EmptyList = new("emptyList", null);
+
+    /// <summary>A plain object at its fields' defaults (<c>= new()</c>); <see cref="Text"/> is the object type's full name.</summary>
+    public static FieldDefault Object(string fullName) => new("object", fullName);
+}
+
+/// <summary>
+/// A field as the generator reads it. Reference and component targets are symbol names here (the type argument, or
+/// the <c>[AllowComponents]</c> types); <see cref="ModelResolver"/> turns them into type keys once every type is known.
+/// </summary>
+internal sealed record FieldModel(
+    string Key,
+    string PropertyName,
+    string Kind,
+    string? Format,
+    string Accessor,
+    bool Required,
+    bool Nullable,
+    bool ClrNullable,
+    FieldDefault Default,
+    int? MaxLength,
+    int? MinLength,
+    double? Minimum,
+    double? Maximum,
+    bool BuiltIn,
+    bool Localized = false,
+    string? TypeArgument = null,
+    EquatableArray<string> TargetSymbols = default,
+    EquatableArray<string> TargetKeys = default,
+    string? ObjectName = null,
+    int? MaxItems = null,
+    string? Pattern = null,
+    bool Unique = false,
+    LocationInfo? Location = null,
+    string? EnumName = null,
+    string? ItemKind = null,
+    string? ItemFormat = null,
+    string? ItemAccessor = null,
+    string? ItemType = null,
+    string? Permission = null,
+    EquatableArray<string> AllowedNodes = default,
+    EquatableArray<string> AllowedMarks = default,
+    bool AllowDeclared = false,
+    EquatableArray<string> RenamedFrom = default,
+    bool Retired = false,
+    bool Filterable = false,
+    bool Sortable = false,
+    string? Searchable = null,
+    string? Interface = null,
+    bool PersonalData = false,
+    string? PersonalDataPlaceholder = null,
+    EditorModel? Editor = null);
+
+/// <summary>
+/// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
+/// shows, recorded in the manifest only when declared. A <c>[Format]</c> goes in the field's (or its items') format.
+/// </summary>
+internal sealed record EditorModel(string? Label, string? Description, string? Group, int? Order, bool Hidden, bool ReadOnly, bool MultiLine)
+{
+    public bool IsEmpty => Label is null && Description is null && Group is null && Order is null && !Hidden && !ReadOnly && !MultiLine;
+}
+
+/// <summary>
+/// An interface a reference or component field is declared with (<c>Ref&lt;IPage&gt;</c>, <c>Components&lt;ISection&gt;</c>):
+/// its C# name, whether entries or components implement it, the types that do, and the fields they all share (the same
+/// key and shape), recorded in the manifest so GraphQL (an interface or a union) and front-end types can name it.
+/// </summary>
+internal sealed record InterfaceModel(string Name, string Kind, EquatableArray<string> Types, EquatableArray<string> Fields);
+
+/// <summary>An enum type used by a field: its members' keys (camelCase names) and their rename history.</summary>
+internal sealed record EnumModel(
+    string Name,
+    string FullName,
+    EquatableArray<EnumMemberModel> Members,
+    LocationInfo? Location);
+
+internal sealed record EnumMemberModel(string Key, string Name, EquatableArray<string> RenamedFrom, string? Label = null);
+
+/// <summary>A plain object type (a record with fields and no type key, such as <c>SeoMeta</c>).</summary>
+internal sealed record ObjectModel(
+    string Name,
+    string FullName,
+    EquatableArray<FieldModel> Fields,
+    LocationInfo? Location);
+
+internal sealed record TypeModel(
+    string Key,
+    string Kind,
+    string Name,
+    string FullName,
+    string? TitleField,
+    EquatableArray<string> RouteTokens,
+    EquatableArray<FieldModel> Fields,
+    EquatableArray<DiagnosticInfo> Diagnostics,
+    LocationInfo? Location,
+    bool Localized = false,
+    bool Standalone = false,
+    string? AssetKind = null,
+    EquatableArray<string> Implements = default,
+    EquatableArray<ObjectModel> Objects = default,
+    bool BuiltIn = false,
+    EquatableArray<EnumModel> Enums = default,
+    EquatableArray<FieldModel> Computed = default,
+    EquatableArray<string> ChildSymbols = default,
+    EquatableArray<string> ParentSymbols = default,
+    bool HasChildRule = false,
+    bool HasParentRule = false,
+    bool Leaf = false,
+    EquatableArray<string> AllowedSites = default,
+    bool IsTerm = false,
+    EquatableArray<string> ChildTypes = default,
+    EquatableArray<string> ParentTypes = default,
+    bool Singleton = false,
+    string? SingletonKey = null,
+    bool Redirects = false,
+    EquatableArray<string> RenamedFrom = default,
+    bool Retired = false,
+    string? Plural = null,
+    string? Label = null,
+    string? Description = null)
+{
+    /// <summary>A page whose route pattern follows its tree parent.</summary>
+    public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
+
+    public bool HasErrors => Diagnostics.Any(d => d.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
+
+    /// <summary>A type whose instances are entries: pages, entries, assets and standalone component types.</summary>
+    public bool IsEntryType => Kind is "page" or "entry" or "asset";
+}
+
+internal sealed record SiteModel(
+    string Id,
+    EquatableArray<string> Locales,
+    string UrlStrategy,
+    string? Namespace,
+    string ClassName,
+    EquatableArray<DiagnosticInfo> Diagnostics,
+    LocationInfo? Location,
+    EquatableArray<FallbackModel> Fallbacks = default,
+    bool FallbacksDeclared = false,
+    string FallbackRouting = "none",
+    bool FieldFallback = false)
+{
+    public bool HasErrors => Diagnostics.Any(d => d.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
+}
+
+/// <summary>One locale's fallback chain (the locales after it, in order).</summary>
+internal sealed record FallbackModel(string Locale, EquatableArray<string> Chain);
+
+internal sealed record ModelMarker(string? Namespace, string ClassName, string FullName, LocationInfo? Location)
+{
+    /// <summary>The image presets declared on the model class (<c>[ImagePreset]</c>), by name.</summary>
+    public EquatableArray<PresetModel> Presets { get; init; } = default;
+}
+
+/// <summary>A named image preset.</summary>
+internal sealed record PresetModel(string Name, int Width, int Height, string Fit, EquatableArray<string> Formats);
+
+/// <summary>Reads content types and sites from symbols into equatable pipeline models.</summary>
+internal static class ModelParser
+{
+    public const string PageAttribute = "Aronia.PageAttribute";
+    public const string EntryAttribute = "Aronia.EntryAttribute";
+    public const string ComponentAttribute = "Aronia.ComponentAttribute";
+    public const string AssetAttribute = "Aronia.AssetAttribute";
+    public const string SiteAttribute = "Aronia.SiteAttribute";
+
+    /// <summary>The built-in asset types, included in a manifest when a field references them.</summary>
+    public static readonly string[] BuiltInAssetTypes = ["Aronia.Assets.Image", "Aronia.Assets.Video", "Aronia.Assets.Audio", "Aronia.Assets.File"];
+
+    private static readonly Regex KeyPattern = new("^[a-z][A-Za-z0-9]{0,63}$", RegexOptions.CultureInvariant);
+    private static readonly Regex SiteIdPattern = new("^[a-z][a-z0-9-]{0,63}$", RegexOptions.CultureInvariant);
+    private static readonly Regex LocalePattern = new("^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$", RegexOptions.CultureInvariant);
+
+    private static readonly Dictionary<string, string> AssetInterfaces = new(StringComparer.Ordinal)
+    {
+        ["Aronia.IImage"] = "image",
+        ["Aronia.IVideo"] = "video",
+        ["Aronia.IAudio"] = "audio",
+        ["Aronia.IFile"] = "file",
+    };
+
+    public static TypeModel ParseType(INamedTypeSymbol type, AttributeData attribute, Compilation compilation, bool builtIn = false)
+    {
+        var diagnostics = new List<DiagnosticInfo>();
+        var location = type.Locations.FirstOrDefault();
+        var attributeName = attribute.AttributeClass?.ToDisplayString();
+        var kind = attributeName switch
+        {
+            PageAttribute => "page",
+            ComponentAttribute => "component",
+            AssetAttribute => "asset",
+            _ => "entry",
+        };
+        var isPage = kind == "page";
+        var key = attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "";
+
+        if (!KeyPattern.IsMatch(key))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidKey, location, key));
+        }
+
+        if (type.GetAttributes().Count(a => a.AttributeClass?.ToDisplayString() is PageAttribute or EntryAttribute or ComponentAttribute or AssetAttribute) > 1)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.WrongInterface, location, type.Name, "Page], [Entry], [Component] and [Asset", "only one of them"));
+        }
+
+        string? assetKind = null;
+        switch (kind)
+        {
+            case "page" when !ImplementsPageOfSelf(type):
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.WrongInterface, location, type.Name, "Page", $"Aronia.IPage<{type.Name}>"));
+                break;
+            case "entry" when !Implements(type, "Aronia.IEntry") || Implements(type, "Aronia.IPage") || Implements(type, "Aronia.IAsset"):
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.WrongInterface, location, type.Name, "Entry", "Aronia.IEntry (and not IPage or an asset interface; use [Page] or [Asset] for those)"));
+                break;
+            case "component" when !Implements(type, "Aronia.IComponent") || Implements(type, "Aronia.IEntry"):
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.WrongInterface, location, type.Name, "Component", "Aronia.IComponent (and not IEntry)"));
+                break;
+            case "asset":
+                var kinds = AssetInterfaces.Where(a => Implements(type, a.Key)).Select(a => a.Value).ToList();
+                if (kinds.Count != 1 || Implements(type, "Aronia.IPage"))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.WrongInterface, location, type.Name, "Asset", "exactly one of Aronia.IImage, IVideo, IAudio or IFile"));
+                }
+                assetKind = kinds.FirstOrDefault();
+                break;
+        }
+
+        var constructible = !type.IsAbstract && !type.IsStatic && type.TypeParameters.Length == 0 &&
+            type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
+        if (!constructible)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotConstructible, location, type.Name));
+        }
+
+        var standalone = kind == "component" &&
+            attribute.NamedArguments.FirstOrDefault(a => a.Key == "Standalone").Value.Value is true;
+        var plural = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Plural").Value.Value as string;
+        if (plural is not null && !KeyPattern.IsMatch(plural))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidKey, location, plural));
+        }
+
+        // A standalone component type can exist as a shared entry, so it is localized like an entry type; embedded, its
+        // fields belong to the part of the field that holds it either way.
+        var localized = HasAttribute(type, "Aronia.LocalizedAttribute");
+        if (localized && kind == "component" && !standalone)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LocalizationMisuse, location, type.Name,
+                "a component type's fields belong to the field that holds the component; localize that field instead (only a Standalone component type, which can be an entry, is localized)"));
+            localized = false;
+        }
+
+        var display = ReadDisplay(type, type.Name, diagnostics);
+        if (display is { Group: not null } or { Order: not null })
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, display.Location, "Display", type.Name,
+                "a type takes a Name and a Description; Group and Order arrange a type's fields, so put them on the fields"));
+        }
+
+        var fields = new List<FieldModel>();
+        if (isPage)
+        {
+            fields.Add(new FieldModel("slug", "Slug", "slug", null, "slug", Required: true, Nullable: false, ClrNullable: false,
+                FieldDefault.None, null, null, null, null, BuiltIn: true, Localized: localized));
+        }
+
+        // A term type (ITerm<T>) has a built-in optional parent: another term of its type, for hierarchical taxonomies.
+        var isTerm = type.AllInterfaces.Any(i => i.OriginalDefinition.ToDisplayString() == "Aronia.ITerm<TSelf>");
+        if (isTerm && kind != "entry")
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.WrongInterface, location, type.Name, kind == "page" ? "Page" : kind == "asset" ? "Asset" : "Component",
+                "Aronia.ITerm<T> only on an [Entry] type (terms aren't pages, assets or components)"));
+        }
+        if (isTerm)
+        {
+            fields.Add(new FieldModel("parent", "Parent", "ref", null, "ref", Required: false, Nullable: true, ClrNullable: true,
+                FieldDefault.None, null, null, null, null, BuiltIn: true, TargetKeys: new[] { key }.ToEquatableArray()));
+        }
+
+        var objects = new Dictionary<string, ObjectModel>(StringComparer.Ordinal);
+        var enums = new Dictionary<string, EnumModel>(StringComparer.Ordinal);
+        string? titleField = null;
+        foreach (var property in FieldProperties(type))
+        {
+            var context = new FieldContext(compilation, diagnostics, objects, kind == "component" && !standalone ? null : localized, ImmutableStack<string>.Empty,
+                InComponent: kind == "component", Enums: enums);
+            var field = ParseField(property, context);
+            if (field is null)
+            {
+                continue;
+            }
+
+            if (isPage && field.Key == "slug")
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ReservedKey, property.Locations.FirstOrDefault(), "slug", type.Name, "every page has a built-in slug field"));
+                continue;
+            }
+            if (isTerm && field.Key == "parent")
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ReservedKey, property.Locations.FirstOrDefault(), "parent", type.Name, "every term type has a built-in parent field"));
+                continue;
+            }
+
+            if (HasAttribute(property, "Aronia.TitleAttribute"))
+            {
+                if (field.Kind != "text")
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidTitle, property.Locations.FirstOrDefault(), $"[Title] is on '{property.Name}', which isn't a text field"));
+                }
+                else if (titleField is not null)
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidTitle, property.Locations.FirstOrDefault(), $"'{type.Name}' has more than one [Title] field"));
+                }
+                else
+                {
+                    titleField = field.Key;
+                }
+            }
+
+            fields.Add(field);
+        }
+
+        var routeTokens = ImmutableArray<string>.Empty;
+        if (isPage)
+        {
+            routeTokens = ParseRoute(type, compilation, fields, diagnostics);
+        }
+
+        // [Singleton]: one entry per site (per value of its key field when it names one).
+        var singletonAttribute = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.SingletonAttribute");
+        string? singletonKey = null;
+        if (singletonAttribute is not null)
+        {
+            if (kind is not ("entry" or "page"))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSingleton, location, type.Name, "only entry and page types can be singletons"));
+            }
+            if (singletonAttribute.NamedArguments.FirstOrDefault(a => a.Key == "Key").Value.Value is string keyName)
+            {
+                var keyField = fields.FirstOrDefault(f => f.Key == keyName);
+                if (keyField is not { Kind: "text", Required: true, Localized: false })
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSingleton, location, type.Name,
+                        $"Key = \"{keyName}\" must name a required, invariant text field of the type"));
+                }
+                singletonKey = keyName;
+            }
+        }
+
+        // Computed properties: get-only, evaluated from the fields when the entry is published.
+        var computed = new List<FieldModel>();
+        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(p => !p.IsStatic && HasAttribute(p, "Aronia.ComputedAttribute")))
+        {
+            if (property.SetMethod is not null || property.DeclaredAccessibility != Accessibility.Public)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, property.Locations.FirstOrDefault(), property.Name,
+                    "a computed property is public and get-only (public int ReadingMinutes => …)"));
+                continue;
+            }
+            if (kind is not ("page" or "entry" or "asset"))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, property.Locations.FirstOrDefault(), property.Name,
+                    "only entry types have computed properties (they are computed when the entry is published)"));
+                continue;
+            }
+            var context = new FieldContext(compilation, diagnostics, objects, null, ImmutableStack<string>.Empty, Enums: enums, Computed: true);
+            if (ParseField(property, context) is not { } field)
+            {
+                continue;
+            }
+            if (fields.Any(f => f.Key == field.Key))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, property.Locations.FirstOrDefault(), property.Name, $"a field already has the key '{field.Key}'"));
+                continue;
+            }
+            computed.Add(field);
+        }
+
+        // Tree rules (pages only) and the sites the type is allowed in.
+        var childSymbols = GenericAttributeArguments(type, "Aronia.ChildTypesAttribute<");
+        var parentSymbols = GenericAttributeArguments(type, "Aronia.ParentTypesAttribute<");
+        var hasChildRule = HasGenericAttribute(type, "Aronia.ChildTypesAttribute<");
+        var hasParentRule = HasGenericAttribute(type, "Aronia.ParentTypesAttribute<");
+        var leaf = HasAttribute(type, "Aronia.LeafPageAttribute");
+        if ((hasChildRule || hasParentRule || leaf) && !isPage)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidTreeRule, location, type.Name, "only pages are placed in a site's tree"));
+        }
+        if (leaf && hasChildRule)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LeafWithChildren, location, type.Name));
+        }
+        var allowedSites = new List<string>();
+        foreach (var siteType in type.GetAttributes()
+            .Where(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowedInAttribute<", StringComparison.Ordinal))
+            .SelectMany(a => a.AttributeClass!.TypeArguments))
+        {
+            var site = siteType.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SiteAttribute);
+            if (site?.ConstructorArguments.FirstOrDefault().Value is string siteId && !allowedSites.Contains(siteId))
+            {
+                allowedSites.Add(siteId);
+            }
+        }
+        if (kind == "component")
+        {
+            // A component belongs to the entry that holds it; a standalone one's entry is shared.
+            allowedSites.Clear();
+        }
+
+        // An asset's bytes are its invariant AssetBlob field "blob"; no other type has one.
+        var blobs = fields.Where(f => f.Kind == "blob").ToList();
+        if (kind == "asset" ? blobs.Count != 1 || blobs[0].Key != "blob" : blobs.Count > 0)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.WrongInterface, location, type.Name, kind == "asset" ? "Asset" : kind == "page" ? "Page" : kind == "component" ? "Component" : "Entry",
+                kind == "asset" ? "one AssetBlob property named Blob ([Invariant] public AssetBlob? Blob { get; init; })" : "no AssetBlob property (only asset types hold blobs)"));
+        }
+
+        return new TypeModel(
+            key,
+            kind,
+            type.Name,
+            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            titleField,
+            routeTokens.ToEquatableArray(),
+            fields.ToEquatableArray(),
+            diagnostics.ToEquatableArray(),
+            LocationInfo.From(location),
+            localized,
+            standalone,
+            assetKind,
+            ImplementedNames(type).ToEquatableArray(),
+            objects.Values.OrderBy(o => o.FullName, StringComparer.Ordinal).ToEquatableArray(),
+            builtIn,
+            enums.Values.OrderBy(e => e.FullName, StringComparer.Ordinal).ToEquatableArray(),
+            computed.ToEquatableArray(),
+            childSymbols.ToEquatableArray(),
+            parentSymbols.ToEquatableArray(),
+            hasChildRule,
+            hasParentRule,
+            leaf,
+            allowedSites.ToEquatableArray(),
+            isTerm,
+            Singleton: singletonAttribute is not null,
+            SingletonKey: singletonKey,
+            Redirects: type.ToDisplayString() == "Aronia.Navigation.Redirect",
+            RenamedFrom: type.GetAttributes()
+                .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.RenamedFromAttribute" && a.ConstructorArguments.Length == 1)
+                .Select(a => a.ConstructorArguments[0].Value as string)
+                .OfType<string>()
+                .ToEquatableArray(),
+            Retired: HasAttribute(type, "Aronia.RetiredAttribute"),
+            Plural: plural,
+            Label: display?.Name,
+            Description: display?.Description);
+    }
+
+    /// <summary>The formats <c>[Format]</c> takes (Aronia.TextFormats); the core checks values against the same set.</summary>
+    private static readonly string[] TextFormats = ["email", "url", "color"];
+
+    /// <summary>A <c>[Display]</c> as declared: its texts, and its group and order when they were set.</summary>
+    private sealed record DisplayInfo(string? Name, string? Description, string? Group, int? Order, Location? Location);
+
+    /// <summary>Reads <c>Aronia.DisplayAttribute</c> from a symbol (an empty text is reported and left out).</summary>
+    private static DisplayInfo? ReadDisplay(ISymbol symbol, string owner, List<DiagnosticInfo> diagnostics)
+    {
+        var attribute = symbol.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.DisplayAttribute");
+        if (attribute is null)
+        {
+            return null;
+        }
+        var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? symbol.Locations.FirstOrDefault();
+        var name = attribute.ConstructorArguments.Length == 1 ? attribute.ConstructorArguments[0].Value as string : null;
+        string? description = null, group = null;
+        int? order = null;
+        foreach (var named in attribute.NamedArguments)
+        {
+            switch (named.Key)
+            {
+                case "Name":
+                    name = named.Value.Value as string;
+                    break;
+                case "Description":
+                    description = named.Value.Value as string;
+                    break;
+                case "Group":
+                    group = named.Value.Value as string;
+                    break;
+                case "Order":
+                    order = named.Value.Value as int?;
+                    break;
+            }
+        }
+        string? Text(string? value, string member)
+        {
+            if (value is not null && value.Trim().Length == 0)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "Display", owner, $"its {member} is empty; leave it out to show the key"));
+                return null;
+            }
+            return value;
+        }
+        return new DisplayInfo(Text(name, "Name"), Text(description, "Description"), Text(group, "Group"), order, location);
+    }
+
+    /// <summary>The editor attributes on a property that aren't <c>[Display]</c>, by name, for diagnostics.</summary>
+    private static IEnumerable<string> EditorHints(IPropertySymbol property) =>
+        property.GetAttributes()
+            .Select(a => a.AttributeClass?.ToDisplayString())
+            .Where(n => n is "Aronia.HiddenAttribute" or "Aronia.ReadOnlyAttribute" or "Aronia.MultiLineAttribute" or "Aronia.FormatAttribute")
+            .Select(n => n!.Substring("Aronia.".Length, n.Length - "Aronia.".Length - "Attribute".Length));
+
+    private static List<string> GenericAttributeArguments(INamedTypeSymbol type, string prefix) =>
+        [.. type.GetAttributes()
+            .Where(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith(prefix, StringComparison.Ordinal))
+            .SelectMany(a => a.AttributeClass!.TypeArguments)
+            .Select(t => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+            .Distinct(StringComparer.Ordinal)];
+
+    private static bool HasGenericAttribute(INamedTypeSymbol type, string prefix) =>
+        type.GetAttributes().Any(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith(prefix, StringComparison.Ordinal));
+
+    /// <summary>The built-in navigation types, part of every model with page types.</summary>
+    public static readonly string[] BuiltInNavigationTypes = ["Aronia.Navigation.Redirect", "Aronia.Navigation.Menu", "Aronia.Navigation.MenuItem"];
+
+    /// <summary>Parses the built-in asset and navigation types from Aronia.Abstractions' metadata.</summary>
+    public static EquatableArray<TypeModel> ParseBuiltIns(Compilation compilation)
+    {
+        var result = new List<TypeModel>();
+        foreach (var name in BuiltInAssetTypes.Concat(BuiltInNavigationTypes))
+        {
+            var symbol = compilation.GetTypeByMetadataName(name);
+            var attribute = symbol?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() is AssetAttribute or EntryAttribute or ComponentAttribute);
+            if (symbol is not null && attribute is not null)
+            {
+                result.Add(ParseType(symbol, attribute, compilation, builtIn: true) with { Location = null });
+            }
+        }
+        return result.ToEquatableArray();
+    }
+
+    public static SiteModel ParseSite(INamedTypeSymbol type, AttributeData attribute)
+    {
+        var diagnostics = new List<DiagnosticInfo>();
+        var location = type.Locations.FirstOrDefault();
+        var id = attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string ?? "" : "";
+        var locales = attribute.ConstructorArguments.Length > 1 && attribute.ConstructorArguments[1].Kind == TypedConstantKind.Array
+            ? attribute.ConstructorArguments[1].Values.Select(v => v.Value as string ?? "").ToList()
+            : [];
+
+        if (!SiteIdPattern.IsMatch(id))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, "a site id starts with a lowercase letter and contains only lowercase letters, digits and hyphens"));
+        }
+        if (locales.Count == 0)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, "declare at least one locale, for example [Site(\"main\", \"en\")]"));
+        }
+        foreach (var locale in locales.Where(l => !LocalePattern.IsMatch(l)))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, $"'{locale}' isn't a valid locale code (such as en or nb-NO)"));
+        }
+        if (locales.Distinct(StringComparer.Ordinal).Count() != locales.Count)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, "a locale is listed more than once"));
+        }
+        if (!Implements(type, "Aronia.ISite"))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, $"'{type.Name}' must implement Aronia.ISite"));
+        }
+        if (!IsPartial(type) || type.ContainingType is not null)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, $"'{type.Name}' must be a top-level partial class"));
+        }
+        if (ReadDisplay(type, type.Name, diagnostics) is { } siteDisplay)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, siteDisplay.Location, "Display", type.Name,
+                "sites are named by their id; [Display] labels content types, fields and enum members"));
+        }
+
+        var strategyValue = attribute.NamedArguments.FirstOrDefault(a => a.Key == "UrlStrategy").Value.Value as int? ?? 0;
+        var strategy = strategyValue switch
+        {
+            1 => "singleLocale",
+            2 => "localePrefix",
+            3 => "localePrefixExceptDefault",
+            _ => locales.Count <= 1 ? "singleLocale" : "localePrefix",
+        };
+        if (strategy == "singleLocale" && locales.Count > 1)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, "UrlStrategy.SingleLocale needs exactly one locale"));
+        }
+
+        // Fallback chains: declared per locale, or the default locale for every other locale.
+        var declared = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var fallback in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.FallbackAttribute"))
+        {
+            var locale = fallback.ConstructorArguments.Length > 0 ? fallback.ConstructorArguments[0].Value as string ?? "" : "";
+            var chain = fallback.ConstructorArguments.Length > 1 && fallback.ConstructorArguments[1].Kind == TypedConstantKind.Array
+                ? fallback.ConstructorArguments[1].Values.Select(v => v.Value as string ?? "").ToList()
+                : [];
+            if (!locales.Contains(locale))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, $"[Fallback] names '{locale}', which isn't one of the site's locales"));
+                continue;
+            }
+            if (declared.ContainsKey(locale))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id, $"'{locale}' has more than one [Fallback]"));
+                continue;
+            }
+            var bad = chain.FirstOrDefault(l => !locales.Contains(l) || l == locale);
+            if (bad is not null || chain.Distinct(StringComparer.Ordinal).Count() != chain.Count)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidSite, location, id,
+                    $"the fallback chain of '{locale}' must list other locales of the site, each once{(bad is null ? "" : $" ('{bad}' isn't one)")}"));
+                continue;
+            }
+            declared[locale] = chain;
+        }
+        var fallbackRouting = (attribute.NamedArguments.FirstOrDefault(a => a.Key == "FallbackRouting").Value.Value as int? ?? 0) switch
+        {
+            1 => "redirect",
+            2 => "canonical",
+            _ => "none",
+        };
+        var fieldFallback = attribute.NamedArguments.FirstOrDefault(a => a.Key == "FieldFallback").Value.Value is true;
+        var fallbacks = locales.Select(l => new FallbackModel(l,
+            (declared.TryGetValue(l, out var chain) ? chain : l == locales.FirstOrDefault() ? [] : [locales[0]]).ToEquatableArray()));
+
+        return new SiteModel(
+            id,
+            locales.ToEquatableArray(),
+            strategy,
+            type.ContainingNamespace.IsGlobalNamespace ? null : type.ContainingNamespace.ToDisplayString(),
+            type.Name,
+            diagnostics.ToEquatableArray(),
+            LocationInfo.From(location),
+            fallbacks.ToEquatableArray(),
+            declared.Count > 0,
+            fallbackRouting,
+            fieldFallback);
+    }
+
+    public static ModelMarker? ParseMarker(INamedTypeSymbol type)
+    {
+        if (!Implements(type, "Aronia.IContentModel") || type.ContainingType is not null || !IsPartial(type))
+        {
+            return null;
+        }
+        var presets = new List<PresetModel>();
+        foreach (var attribute in type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.ImagePresetAttribute"))
+        {
+            if (attribute.ConstructorArguments.FirstOrDefault().Value is not string name || presets.Any(p => p.Name == name))
+            {
+                continue;
+            }
+            int Named(string key) => attribute.NamedArguments.FirstOrDefault(a => a.Key == key).Value.Value is int value ? value : 0;
+            var fit = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Fit").Value.Value is int f ? f : 0;
+            var formats = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Formats").Value is { Kind: TypedConstantKind.Array, IsNull: false } array
+                ? array.Values.Select(v => v.Value is int i ? i switch { 1 => "jpeg", 2 => "png", 3 => "avif", _ => "webp" } : "webp").Distinct().ToList()
+                : [];
+            presets.Add(new PresetModel(name, Named("Width"), Named("Height"), fit switch { 1 => "contain", 2 => "fill", 3 => "inside", _ => "cover" },
+                (formats.Count == 0 ? ["webp", "jpeg"] : formats).ToEquatableArray()));
+        }
+        return new ModelMarker(
+            type.ContainingNamespace.IsGlobalNamespace ? null : type.ContainingNamespace.ToDisplayString(),
+            type.Name,
+            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            LocationInfo.From(type.Locations.FirstOrDefault()))
+        {
+            Presets = presets.OrderBy(p => p.Name, StringComparer.Ordinal).ToEquatableArray(),
+        };
+    }
+
+    /// <summary>
+    /// What a field parse needs: <see cref="TypeLocalized"/> is the declaring type's localization default, or null
+    /// inside component and object types, where localization attributes don't apply.
+    /// </summary>
+    private sealed record FieldContext(
+        Compilation Compilation,
+        List<DiagnosticInfo> Diagnostics,
+        Dictionary<string, ObjectModel> Objects,
+        bool? TypeLocalized,
+        ImmutableStack<string> ObjectPath,
+        bool InComponent = false,
+        Dictionary<string, EnumModel>? Enums = null,
+        bool Computed = false);
+
+    private static FieldModel? ParseField(IPropertySymbol property, FieldContext context)
+    {
+        var diagnostics = context.Diagnostics;
+        var location = property.Locations.FirstOrDefault();
+        var type = property.Type;
+        var clrNullable = false;
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullableValue)
+        {
+            type = nullableValue.TypeArguments[0];
+            clrNullable = true;
+        }
+        else if (type.IsReferenceType && property.NullableAnnotation == NullableAnnotation.Annotated)
+        {
+            clrNullable = true;
+        }
+
+        var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
+        var generic = type is INamedTypeSymbol { IsGenericType: true } named ? named.OriginalDefinition.ToDisplayString() : null;
+        var typeArgument = type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } g ? g.TypeArguments[0] : null;
+        var argumentName = typeArgument?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+        var mapped = MapScalar(type);
+        string? enumName = null;
+        if (mapped is null && type.TypeKind == TypeKind.Enum && type is INamedTypeSymbol enumType)
+        {
+            var enumModel = ParseEnum(enumType, location, context);
+            if (enumModel is null)
+            {
+                return null;
+            }
+            enumName = enumModel.FullName;
+            mapped = ("enum", null, "enum");
+        }
+
+        // A list of primitives: IReadOnlyList<T> with a scalar or enum item type.
+        string? itemKind = null, itemFormat = null, itemAccessor = null, itemType = null;
+        if (mapped is null && generic == "System.Collections.Generic.IReadOnlyList<T>" && typeArgument is not null)
+        {
+            var item = typeArgument;
+            if (item is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } || item.NullableAnnotation == NullableAnnotation.Annotated)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(),
+                    "; list items can't be null"));
+                return null;
+            }
+            var itemMapped = MapScalar(item);
+            if (itemMapped is null && !context.Computed && IsPlainObject(item))
+            {
+                // A list of plain objects: each item gets a key (like a component) when saved.
+                var itemObject = ParseObject((INamedTypeSymbol)item, location, context);
+                if (itemObject is null)
+                {
+                    return null;
+                }
+                var listKey = CamelCase(property.Name);
+                var listLocalized = context.TypeLocalized is { } typeLoc && (HasAttribute(property, "Aronia.LocalizedAttribute") || (typeLoc && !HasAttribute(property, "Aronia.InvariantAttribute")));
+                int? listMax = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.MaxItemsAttribute")?.ConstructorArguments[0].Value as int?;
+                if (property.IsRequired || type.NullableAnnotation == NullableAnnotation.Annotated)
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(),
+                        "; a list of objects is never null and starts empty: make it non-nullable with '= []'"));
+                    return null;
+                }
+                var listDisplay = ReadDisplay(property, property.Name, diagnostics);
+                foreach (var hint in EditorHints(property).Where(h => h is "MultiLine" or "Format"))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, hint, property.Name, "it is a list of objects, and the hint is for text"));
+                }
+                var listEditor = new EditorModel(listDisplay?.Name, listDisplay?.Description, listDisplay?.Group, listDisplay?.Order,
+                    HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), false);
+                return new FieldModel(
+                    listKey, property.Name, "objects", null, "objects", Required: false, Nullable: false, ClrNullable: false,
+                    FieldDefault.EmptyList, null, null, null, null, BuiltIn: false,
+                    Localized: listLocalized,
+                    ObjectName: itemObject.FullName,
+                    MaxItems: listMax,
+                    Location: LocationInfo.From(location),
+                    ItemType: item.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                    Editor: listEditor.IsEmpty ? null : listEditor);
+            }
+            if (itemMapped is null && item.TypeKind == TypeKind.Enum && item is INamedTypeSymbol itemEnum)
+            {
+                var enumModel = ParseEnum(itemEnum, location, context);
+                if (enumModel is null)
+                {
+                    return null;
+                }
+                enumName = enumModel.FullName;
+                itemMapped = ("enum", null, "enum");
+            }
+            if (itemMapped is { Kind: not ("richText" or "link" or "ref" or "refs" or "asset" or "component" or "components" or "json") } scalar)
+            {
+                (itemKind, itemFormat, itemAccessor) = scalar;
+                itemType = item.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                mapped = ("list", null, "list");
+            }
+            else
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(),
+                    "; a list holds primitives (string, numbers, bool, decimal, dates and times, enums, Slug, GeoPoint) or plain records; use Refs<T> or Components<T> for references and components"));
+                return null;
+            }
+        }
+
+        ObjectModel? objectModel = null;
+        if (mapped is null && !context.Computed && IsPlainObject(type))
+        {
+            objectModel = ParseObject((INamedTypeSymbol)type, location, context);
+            if (objectModel is null)
+            {
+                return null;
+            }
+            mapped = ("object", null, "object");
+        }
+
+        if (mapped is null)
+        {
+            var hint = fullName == "System.DateTime"
+                ? "; use DateTimeOffset for an instant or DateOnly for a date"
+                : "; supported: string, int, long, double, decimal, bool, DateOnly, TimeOnly, DateTimeOffset, enums, Slug, GeoPoint, JsonElement, RichText, RichText<T>, Link, Ref<T>, Refs<T>, Asset<T>, Component<T>, Components<T>, IReadOnlyList<T> of those primitives or of plain records, and plain records declared in the model";
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(), hint));
+            return null;
+        }
+
+        var (kind, format, accessor) = mapped.Value;
+        if (kind == "json" && !context.Computed)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.JsonField, location, property.Name));
+        }
+        var fieldDisplay = ReadDisplay(property, property.Name, diagnostics);
+        if (context.Computed)
+        {
+            if (fieldDisplay is not null || EditorHints(property).Any())
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, fieldDisplay is not null ? "Display" : EditorHints(property).First(), property.Name,
+                    "a computed value isn't a field of the form (it is computed when the entry is published)"));
+            }
+            if (kind is not ("text" or "number" or "boolean" or "date" or "time" or "instant" or "decimal" or "enum" or "slug" or "list"))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
+                    "a computed value is a primitive (text, a number, bool, decimal, a date or time, an enum, a Slug) or a list of them"));
+                return null;
+            }
+            return new FieldModel(
+                CamelCase(property.Name), property.Name, kind, format, accessor, Required: false, Nullable: clrNullable, ClrNullable: clrNullable,
+                kind == "list" ? FieldDefault.EmptyList : FieldDefault.None, null, null, null, null, BuiltIn: false,
+                EnumName: enumName, ItemKind: itemKind, ItemFormat: itemFormat, ItemAccessor: itemAccessor, ItemType: itemType,
+                Location: LocationInfo.From(location));
+        }
+        var isList = kind is "refs" or "components" or "list";
+        if (isList && clrNullable)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedFieldType, location, property.Name, property.Type.ToDisplayString(),
+                "; a list is never null: make it non-nullable with '= []'"));
+            return null;
+        }
+
+        var required = property.IsRequired;
+        var nullable = clrNullable && !required;
+        var fieldDefault = FieldDefault.None;
+        if (!required && !clrNullable)
+        {
+            var resolved = ResolveDefault(property, accessor, objectModel, enumName is not null && context.Enums is { } enums && enums.TryGetValue(enumName, out var enumModelForDefault) ? enumModelForDefault : null, context.Compilation);
+            if (resolved is null)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NoDefault, location, property.Name));
+                return null;
+            }
+            fieldDefault = resolved;
+        }
+
+        // Localization: the type's default, overridden per field. Inside component and object types the attributes
+        // don't apply, because those fields belong to the part of the field that holds them.
+        var isLocalized = HasAttribute(property, "Aronia.LocalizedAttribute");
+        var isInvariant = HasAttribute(property, "Aronia.InvariantAttribute");
+        bool localized;
+        if (context.TypeLocalized is not { } typeLocalized)
+        {
+            if (isLocalized || isInvariant)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LocalizationMisuse, location, property.Name,
+                    "fields of embedded component types and plain objects belong to the part of the field that holds them; localize that field instead"));
+            }
+            localized = false;
+        }
+        else
+        {
+            if (isLocalized && isInvariant)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.LocalizationMisuse, location, property.Name, "a field can't be both [Localized] and [Invariant]"));
+            }
+            localized = isLocalized || (typeLocalized && !isInvariant);
+        }
+
+        var targetSymbols = ImmutableArray<string>.Empty;
+        if (kind is "ref" or "refs" or "asset" && argumentName is not null)
+        {
+            targetSymbols = [argumentName];
+        }
+        else if (kind is "component" or "components" or "richText")
+        {
+            var allowed = property.GetAttributes()
+                .Where(a => a.AttributeClass is { IsGenericType: true } c && c.OriginalDefinition.ToDisplayString().StartsWith("Aronia.AllowComponentsAttribute<", StringComparison.Ordinal))
+                .SelectMany(a => a.AttributeClass!.TypeArguments)
+                .Select(t => t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+                .Distinct(StringComparer.Ordinal)
+                .ToImmutableArray();
+            // A plain RichText allows components only when [AllowComponents<…>] names them.
+            targetSymbols = allowed.Length > 0 ? allowed : argumentName is null ? [] : [argumentName];
+        }
+
+        // Constraints on a list apply to its items, except [MaxItems].
+        var valueKind = kind == "list" ? itemKind! : kind;
+        string? permission = null;
+        foreach (var attribute in property.GetAttributes())
+        {
+            if (attribute.AttributeClass is { IsGenericType: true } permissionAttribute &&
+                permissionAttribute.OriginalDefinition.ToDisplayString().StartsWith("Aronia.RequiresPermissionAttribute<", StringComparison.Ordinal))
+            {
+                permission = permissionAttribute.TypeArguments[0].Name;
+            }
+        }
+
+        var allowedNodes = ImmutableArray<string>.Empty;
+        var allowedMarks = ImmutableArray<string>.Empty;
+        var allowDeclared = false;
+        int? maxLength = null, minLength = null, maxItems = null;
+        double? minimum = null, maximum = null;
+        string? pattern = null;
+        var unique = false;
+        var renamedFrom = new List<string>();
+        bool retired = false, filterable = false, sortable = false;
+        string? searchable = null;
+        var personalData = false;
+        string? placeholder = null;
+        foreach (var attribute in property.GetAttributes())
+        {
+            switch (attribute.AttributeClass?.ToDisplayString())
+            {
+                case "Aronia.RenamedFromAttribute":
+                    if (attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is string earlier)
+                    {
+                        renamedFrom.Add(earlier);
+                    }
+                    break;
+                case "Aronia.RetiredAttribute":
+                    retired = true;
+                    break;
+                case "Aronia.FilterableAttribute":
+                case "Aronia.SortableAttribute":
+                    var sorting = attribute.AttributeClass!.Name == "SortableAttribute";
+                    var indexable = sorting
+                        ? kind is "text" or "number" or "boolean" or "date" or "time" or "instant" or "slug" or "decimal" or "enum"
+                        : kind is "text" or "number" or "boolean" or "date" or "time" or "instant" or "slug" or "decimal" or "enum" or "ref" or "refs" or "asset" or "list";
+                    if (!indexable || context.ObjectPath.Any() || context.InComponent)
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, sorting ? "Sortable" : "Filterable",
+                            context.InComponent || context.ObjectPath.Any() ? $"{kind} field inside a component or object" : kind));
+                    }
+                    filterable |= !sorting;
+                    sortable |= sorting;
+                    break;
+                case "Aronia.PersonalDataAttribute":
+                    if (context.ObjectPath.Any() || context.InComponent)
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.PersonalDataNested, location, property.Name));
+                    }
+                    personalData = true;
+                    placeholder = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Placeholder").Value.Value as string;
+                    break;
+                case "Aronia.SearchableAttribute":
+                    if (kind is not ("text" or "slug" or "richText") || context.ObjectPath.Any() || context.InComponent)
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable",
+                            context.InComponent || context.ObjectPath.Any() ? $"{kind} field inside a component or object" : kind));
+                    }
+                    searchable = attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is int weight ? ((char)('A' + weight)).ToString() : "B";
+                    break;
+                case "Aronia.MaxLengthAttribute":
+                    if (valueKind != "text")
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstraintKind, location, "MaxLength", property.Name, kind));
+                    }
+                    maxLength = attribute.ConstructorArguments[0].Value as int?;
+                    break;
+                case "Aronia.MinLengthAttribute":
+                    if (valueKind != "text")
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstraintKind, location, "MinLength", property.Name, kind));
+                    }
+                    minLength = attribute.ConstructorArguments[0].Value as int?;
+                    break;
+                case "Aronia.RangeAttribute":
+                    if (valueKind is not ("number" or "decimal"))
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstraintKind, location, "Range", property.Name, kind));
+                    }
+                    minimum = attribute.ConstructorArguments[0].Value as double?;
+                    maximum = attribute.ConstructorArguments[1].Value as double?;
+                    break;
+                case "Aronia.MaxItemsAttribute":
+                    if (!isList)
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstraintKind, location, "MaxItems", property.Name, kind));
+                    }
+                    maxItems = attribute.ConstructorArguments[0].Value as int?;
+                    break;
+                case "Aronia.PatternAttribute":
+                    if (valueKind != "text")
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstraintKind, location, "Pattern", property.Name, kind));
+                    }
+                    pattern = attribute.ConstructorArguments[0].Value as string;
+                    if (pattern is not null && !IsValidPattern(pattern))
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstraintKind, location, "Pattern", property.Name, "text field with an invalid regular expression"));
+                    }
+                    break;
+                case "Aronia.UniqueAttribute":
+                    if (kind is not ("text" or "number" or "date" or "decimal" or "enum" or "slug") || context.ObjectPath.Any() || context.InComponent)
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstraintKind, location, "Unique", property.Name,
+                            context.InComponent || context.ObjectPath.Any() ? $"{kind} field inside a component or object" : kind));
+                    }
+                    unique = true;
+                    break;
+                case "Aronia.RichTextAttribute":
+                    if (kind != "richText")
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.ConstraintKind, location, "RichText", property.Name, kind));
+                    }
+                    var allow = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Allow").Value.Value is { } bits
+                        ? Convert.ToInt64(bits, System.Globalization.CultureInfo.InvariantCulture)
+                        : (1L << RichTextFeatureNames.Length) - 1;
+                    allowedNodes = [.. RichTextFeatureNames.Where((_, i) => i < 9 && (allow & (1L << i)) != 0)];
+                    allowedMarks = [.. RichTextFeatureNames.Where((_, i) => i >= 9 && (allow & (1L << i)) != 0)];
+                    allowDeclared = true;
+                    break;
+            }
+        }
+
+        // Editor hints: [Format] on text (or each text of a list), [MultiLine] on text.
+        string? textFormat = null;
+        if (property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.FormatAttribute") is { } formatAttribute)
+        {
+            var declared = formatAttribute.ConstructorArguments.Length == 1 ? formatAttribute.ConstructorArguments[0].Value as string : null;
+            if (valueKind != "text")
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "Format", property.Name, $"it is a {kind} field, and formats are for text"));
+            }
+            else if (declared is null || Array.IndexOf(TextFormats, declared) < 0)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "Format", property.Name,
+                    $"'{declared}' isn't a format Aronia knows ({string.Join(", ", TextFormats)}; Aronia.TextFormats)"));
+            }
+            else
+            {
+                textFormat = declared;
+            }
+        }
+        var multiLine = HasAttribute(property, "Aronia.MultiLineAttribute");
+        if (multiLine && kind != "text")
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "MultiLine", property.Name, $"it is a {kind} field; a textarea is for text"));
+        }
+        var editor = new EditorModel(fieldDisplay?.Name, fieldDisplay?.Description, fieldDisplay?.Group, fieldDisplay?.Order,
+            HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), multiLine);
+
+        if (personalData && ScrubProblem(kind, required, placeholder, minLength, maxLength, pattern, unique) is { } scrubProblem)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.PersonalDataUnscrubbable, location, property.Name, scrubProblem));
+        }
+
+        var key = CamelCase(property.Name);
+        if (!KeyPattern.IsMatch(key))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidKey, location, key));
+        }
+
+        return new FieldModel(
+            key, property.Name, kind, kind == "text" ? textFormat : format, accessor, required, nullable, clrNullable, fieldDefault,
+            maxLength, minLength, minimum, maximum, BuiltIn: false,
+            Localized: localized,
+            TypeArgument: argumentName,
+            TargetSymbols: targetSymbols.ToEquatableArray(),
+            ObjectName: objectModel?.FullName,
+            MaxItems: maxItems,
+            Pattern: pattern,
+            Unique: unique,
+            Location: LocationInfo.From(location),
+            EnumName: enumName,
+            ItemKind: itemKind,
+            ItemFormat: kind == "list" && itemKind == "text" ? textFormat : itemFormat,
+            ItemAccessor: itemAccessor,
+            ItemType: itemType,
+            Permission: permission,
+            AllowedNodes: allowedNodes.ToEquatableArray(),
+            AllowedMarks: allowedMarks.ToEquatableArray(),
+            AllowDeclared: allowDeclared,
+            RenamedFrom: renamedFrom.ToEquatableArray(),
+            Retired: retired,
+            Filterable: filterable,
+            Sortable: sortable,
+            Searchable: searchable,
+            PersonalData: personalData,
+            PersonalDataPlaceholder: placeholder,
+            Editor: editor.IsEmpty ? null : editor);
+    }
+
+    /// <summary>The length of the placeholder sync scrubs a required text field to without one: <c>scrubbed-</c> and 8 hex characters.</summary>
+    private const int GeneratedPlaceholderLength = 17;
+
+    /// <summary>
+    /// Why sync's scrub couldn't give a [PersonalData] field a value that publishes (docs/spec/04-schema.md): null when it
+    /// can. An optional field becomes null (or its default); a required text or slug field the declared placeholder (with
+    /// <c>{hash}</c> as 8 hex characters) or <c>scrubbed-{8 hex}</c>, which must meet its constraints.
+    /// </summary>
+    private static string? ScrubProblem(string kind, bool required, string? placeholder, int? minLength, int? maxLength, string? pattern, bool unique)
+    {
+        var text = kind is "text" or "slug";
+        if (placeholder is not null && !text)
+        {
+            return $"a placeholder replaces text, and this is a {kind} field (it is scrubbed to null when it is optional)";
+        }
+        if (placeholder is null)
+        {
+            if (!required)
+            {
+                return null;
+            }
+            if (!text)
+            {
+                return $"scrubbing has no value to put in a required {kind} field; make it optional (scrubbed to null)";
+            }
+            if (pattern is not null)
+            {
+                return "scrubbed-{8 hex} may not match its [Pattern]; declare a placeholder that does ([PersonalData(Placeholder = \"…\")])";
+            }
+            if (minLength > GeneratedPlaceholderLength || maxLength < GeneratedPlaceholderLength)
+            {
+                return $"scrubbed-{{8 hex}} ({GeneratedPlaceholderLength} characters) doesn't fit its length; declare a placeholder that does ([PersonalData(Placeholder = \"…\")])";
+            }
+            return null;
+        }
+        if (unique && placeholder.IndexOf("{hash}", StringComparison.Ordinal) < 0)
+        {
+            return "it is [Unique], so its placeholder needs {hash} (every scrubbed entry would get the same value)";
+        }
+        if (required && placeholder.Length == 0)
+        {
+            return "it is required, and an empty placeholder is no value (publishing refuses it)";
+        }
+        // {hash} is any 8 hex characters: all digits, all letters and mixed must each pass, measured as publishing measures
+        // (text elements).
+        foreach (var hash in HashSamples)
+        {
+            var sample = placeholder.Replace("{hash}", hash);
+            var length = new System.Globalization.StringInfo(sample).LengthInTextElements;
+            if (minLength is { } min && length < min || maxLength is { } max && length > max)
+            {
+                return $"the placeholder '{placeholder}' doesn't fit its length";
+            }
+            if (pattern is not null && IsValidPattern(pattern) && !new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)).IsMatch(sample))
+            {
+                return $"the placeholder '{placeholder}' doesn't match its [Pattern] (with {{hash}} as {hash})";
+            }
+            if (kind == "slug" && !SlugValue.IsMatch(sample))
+            {
+                return $"the placeholder '{placeholder}' isn't a slug (lowercase letters and digits separated by single hyphens)";
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Values {hash} may take that a placeholder is checked with: all digits, all letters, and mixed both ways.</summary>
+    private static readonly string[] HashSamples = ["00000000", "99999999", "aaaaaaaa", "ffffffff", "0123abcd", "abcd0123"];
+
+    private static readonly Regex SlugValue = new("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant);
+
+    /// <summary>The rich-text node and mark names in the order of <c>RichTextFeatures</c>' bits: nine nodes, then the marks.</summary>
+    private static readonly string[] RichTextFeatureNames =
+    [
+        "paragraph", "heading", "bulletList", "orderedList", "blockquote", "codeBlock", "table", "horizontalRule", "hardBreak",
+        "bold", "italic", "underline", "strike", "code", "subscript", "superscript", "link",
+    ];
+
+    private static bool IsValidPattern(string pattern)
+    {
+        try
+        {
+            _ = new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The kind, number format and serializer accessor of a type that maps to a field kind directly.</summary>
+    private static (string Kind, string? Format, string Accessor)? MapScalar(ITypeSymbol type)
+    {
+        var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).Replace("global::", "");
+        var generic = type is INamedTypeSymbol { IsGenericType: true } named ? named.OriginalDefinition.ToDisplayString() : null;
+        return type.SpecialType switch
+        {
+            SpecialType.System_String => ("text", null, "string"),
+            SpecialType.System_Int32 => ("number", "int32", "int32"),
+            SpecialType.System_Int64 => ("number", "int64", "int64"),
+            SpecialType.System_Double => ("number", "float64", "double"),
+            SpecialType.System_Decimal => ("decimal", null, "decimal"),
+            SpecialType.System_Boolean => ("boolean", null, "bool"),
+            _ => (generic ?? fullName) switch
+            {
+                "System.DateOnly" => ("date", null, "date"),
+                "System.TimeOnly" => ("time", null, "time"),
+                "System.DateTimeOffset" => ("instant", null, "instant"),
+                "Aronia.Slug" => ("slug", null, "slug"),
+                "Aronia.GeoPoint" => ("geo", null, "geo"),
+                "System.Text.Json.JsonElement" => ("json", null, "json"),
+                "Aronia.RichText" => ("richText", null, "richText"),
+                "Aronia.RichText<T>" => ("richText", null, "richText"),
+                "Aronia.Link" => ("link", null, "link"),
+                "Aronia.Ref<T>" => ("ref", null, "ref"),
+                "Aronia.Refs<T>" => ("refs", null, "refs"),
+                "Aronia.Asset<T>" => ("asset", null, "asset"),
+                "Aronia.AssetBlob" => ("blob", null, "blob"),
+                "Aronia.Component<T>" => ("component", null, "component"),
+                "Aronia.Components<T>" => ("components", null, "components"),
+                _ => null,
+            },
+        };
+    }
+
+    /// <summary>An enum type's members, keyed by their camelCase names, with their <c>[RenamedFrom]</c> history.</summary>
+    private static EnumModel? ParseEnum(INamedTypeSymbol type, Location? usedAt, FieldContext context)
+    {
+        var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        if (context.Enums is { } known && known.TryGetValue(fullName, out var existing))
+        {
+            return existing;
+        }
+        if (type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidEnum, usedAt, type.Name, "a [Flags] enum holds several values; use IReadOnlyList<TEnum> instead"));
+            return null;
+        }
+        var members = type.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsConst && f.HasConstantValue).ToList();
+        if (members.Count == 0)
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidEnum, usedAt, type.Name, "it has no members"));
+            return null;
+        }
+        var duplicate = members.GroupBy(m => Convert.ToInt64(m.ConstantValue, System.Globalization.CultureInfo.InvariantCulture)).FirstOrDefault(g => g.Count() > 1);
+        if (duplicate is not null)
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidEnum, usedAt, type.Name,
+                $"{string.Join(" and ", duplicate.Select(m => m.Name))} have the same value; every member needs a value of its own"));
+            return null;
+        }
+        var result = new List<EnumMemberModel>();
+        foreach (var member in members)
+        {
+            var key = EnumMemberKey(member);
+            if (!KeyPattern.IsMatch(key))
+            {
+                context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidKey, member.Locations.FirstOrDefault(), key));
+            }
+            var renamed = member.GetAttributes()
+                .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.RenamedFromAttribute" && a.ConstructorArguments.Length == 1)
+                .Select(a => a.ConstructorArguments[0].Value as string ?? "")
+                .ToList();
+            var memberDisplay = ReadDisplay(member, $"{type.Name}.{member.Name}", context.Diagnostics);
+            if (memberDisplay is { Description: not null } or { Group: not null } or { Order: not null })
+            {
+                context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, memberDisplay.Location, "Display", $"{type.Name}.{member.Name}",
+                    "an enum member takes only a Name (members keep their declared order)"));
+            }
+            result.Add(new EnumMemberModel(key, member.Name, renamed.ToEquatableArray(), memberDisplay?.Name));
+        }
+        var model = new EnumModel(type.Name, fullName, result.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()));
+        context.Enums?.Add(fullName, model);
+        return model;
+    }
+
+    /// <summary>A plain record declared in the model: a class or record from source that isn't a content or component type.</summary>
+    private static bool IsPlainObject(ITypeSymbol type) =>
+        type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsGenericType: false } named &&
+        named.Locations.Any(l => l.IsInSource) &&
+        !named.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() is PageAttribute or EntryAttribute or ComponentAttribute or AssetAttribute) &&
+        !Implements(named, "Aronia.IEntry") && !Implements(named, "Aronia.IComponent");
+
+    private static ObjectModel? ParseObject(INamedTypeSymbol type, Location? usedAt, FieldContext context)
+    {
+        var fullName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        if (context.ObjectPath.Contains(fullName))
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidObject, usedAt, type.Name, "it contains itself; plain objects can't be recursive"));
+            return null;
+        }
+        if (context.Objects.TryGetValue(fullName, out var known))
+        {
+            return known;
+        }
+
+        var constructible = !type.IsAbstract && !type.IsStatic &&
+            type.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal);
+        if (!constructible)
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidObject, usedAt, type.Name, "it needs an accessible parameterless constructor and init or set accessors on its fields"));
+            return null;
+        }
+
+        if (ReadDisplay(type, type.Name, context.Diagnostics) is { } objectDisplay)
+        {
+            context.Diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, objectDisplay.Location, "Display", type.Name,
+                "a plain object has no label of its own; label the fields that hold it, and its own fields"));
+        }
+
+        var inner = context with { TypeLocalized = null, ObjectPath = context.ObjectPath.Push(fullName) };
+        var fields = new List<FieldModel>();
+        foreach (var property in FieldProperties(type))
+        {
+            if (ParseField(property, inner) is { } field)
+            {
+                fields.Add(field);
+            }
+        }
+        var model = new ObjectModel(type.Name, fullName, fields.ToEquatableArray(), LocationInfo.From(type.Locations.FirstOrDefault()));
+        context.Objects[fullName] = model;
+        return model;
+    }
+
+    private static FieldDefault? ResolveDefault(IPropertySymbol property, string accessor, ObjectModel? objectModel, EnumModel? enumModel, Compilation compilation)
+    {
+        var syntax = property.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        var initializer = syntax?.Initializer?.Value;
+        if (syntax is null && accessor is "refs" or "components" or "list")
+        {
+            // A built-in type read from metadata has no initializer to read; its lists start empty.
+            return FieldDefault.EmptyList;
+        }
+        if (initializer is null)
+        {
+            return accessor switch
+            {
+                "int32" or "int64" => new FieldDefault("number", "0"),
+                "double" => new FieldDefault("number", "0"),
+                "decimal" => new FieldDefault("decimal", "0"),
+                "bool" => new FieldDefault("bool", "false"),
+                // default(TEnum) is the member with the value 0.
+                "enum" => EnumDefault(property.Type, enumModel, 0L),
+                _ => null,
+            };
+        }
+
+        if (accessor is "refs" or "components" or "list")
+        {
+            return initializer is CollectionExpressionSyntax { Elements.Count: 0 } ? FieldDefault.EmptyList : null;
+        }
+        if (accessor == "object")
+        {
+            var isNew = initializer switch
+            {
+                ImplicitObjectCreationExpressionSyntax { Initializer: null, ArgumentList.Arguments.Count: 0 } => true,
+                ObjectCreationExpressionSyntax { Initializer: null } creation => creation.ArgumentList is null || creation.ArgumentList.Arguments.Count == 0,
+                _ => false,
+            };
+            // Every field of the object needs a default of its own for 'new()' to be a recordable default.
+            return isNew && objectModel is not null && objectModel.Fields.All(f => !f.Required) ? FieldDefault.Object(objectModel.FullName) : null;
+        }
+
+        var model = compilation.GetSemanticModel(initializer.SyntaxTree);
+        var constant = model.GetConstantValue(initializer);
+        if (constant.HasValue)
+        {
+            switch (accessor)
+            {
+                case "string" when constant.Value is string s:
+                    return new FieldDefault("string", s);
+                case "bool" when constant.Value is bool b:
+                    return new FieldDefault("bool", b ? "true" : "false");
+                case "int32" or "int64" when constant.Value is int or long or short or byte:
+                    return new FieldDefault("number", Convert.ToInt64(constant.Value, System.Globalization.CultureInfo.InvariantCulture).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                case "decimal" when constant.Value is decimal or int or long:
+                    return new FieldDefault("decimal", FormatDecimal(Convert.ToDecimal(constant.Value, System.Globalization.CultureInfo.InvariantCulture)));
+                case "slug" when constant.Value is string slug:
+                    return new FieldDefault("string", slug);
+                case "enum" when constant.Value is not null:
+                    return EnumDefault(property.Type, enumModel, Convert.ToInt64(constant.Value, System.Globalization.CultureInfo.InvariantCulture));
+                case "double" when constant.Value is int or long or double or float:
+                    var d = Convert.ToDouble(constant.Value, System.Globalization.CultureInfo.InvariantCulture);
+                    if (double.IsNaN(d) || double.IsInfinity(d))
+                    {
+                        return null;
+                    }
+                    return new FieldDefault("number", d.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            }
+            return null;
+        }
+
+        var symbol = model.GetSymbolInfo(initializer).Symbol;
+        var name = symbol?.ToDisplayString();
+        return (accessor, name) switch
+        {
+            ("richText", "Aronia.RichText.Empty") => FieldDefault.EmptyRichText,
+            ("richText", { } generic) when generic.StartsWith("Aronia.RichText<", StringComparison.Ordinal) && generic.EndsWith(">.Empty", StringComparison.Ordinal) => FieldDefault.EmptyRichText,
+            ("string", "string.Empty") => new FieldDefault("string", ""),
+            _ => null,
+        };
+    }
+
+    /// <summary>A decimal in the wire's canonical form: invariant culture, no exponent, no trailing zeros.</summary>
+    internal static string FormatDecimal(decimal value) =>
+        value.ToString("0.############################", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>The default of an enum field: the key of the member with <paramref name="value"/>, or none.</summary>
+    private static FieldDefault? EnumDefault(ITypeSymbol type, EnumModel? model, long value)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+        {
+            type = nullable.TypeArguments[0];
+        }
+        var member = type.GetMembers().OfType<IFieldSymbol>()
+            .FirstOrDefault(f => f.IsConst && f.HasConstantValue && Convert.ToInt64(f.ConstantValue, System.Globalization.CultureInfo.InvariantCulture) == value);
+        return member is null || model is null ? null : new FieldDefault("enum", EnumMemberKey(member));
+    }
+
+    /// <summary>An enum member's key: its <c>[EnumKey]</c>, else its camelCase name.</summary>
+    private static string EnumMemberKey(IFieldSymbol member) =>
+        member.GetAttributes()
+            .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.EnumKeyAttribute" && a.ConstructorArguments.Length == 1)
+            .Select(a => a.ConstructorArguments[0].Value as string)
+            .FirstOrDefault() ?? CamelCase(member.Name);
+
+    private static readonly Regex LiteralPattern = new("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant);
+    private static readonly Regex DateFormatPattern = new("^(?:yyyy|MM|dd)(?:[/-](?:yyyy|MM|dd))*$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Reads a page type's static <c>Route</c> builder chain into manifest tokens: <c>parent</c>, <c>slug</c>,
+    /// <c>literal:{segment}</c>, <c>field:{key}</c> or <c>field:{key}:{format}</c>, <c>ref:{field}:{targetField}</c> and
+    /// <c>mount:{settingsType}:{field}</c>. Rules on the page's own fields are checked here; rules on other types
+    /// (the mount's singleton, the reference's targets) once every type is known (<see cref="ModelResolver"/>).
+    /// </summary>
+    private static ImmutableArray<string> ParseRoute(INamedTypeSymbol type, Compilation compilation, List<FieldModel> fields, List<DiagnosticInfo> diagnostics)
+    {
+        ImmutableArray<string> tree = ["parent", "slug"];
+        var route = type.GetMembers("Route").OfType<IPropertySymbol>().FirstOrDefault(p => p.IsStatic);
+        if (route is null)
+        {
+            return tree;
+        }
+
+        var location = route.Locations.FirstOrDefault();
+        void Report(string message) => diagnostics.Add(DiagnosticInfo.Create(Diagnostics.UnsupportedRoutePattern, location, type.Name, message));
+
+        var syntax = route.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<PropertyDeclarationSyntax>().FirstOrDefault();
+        var expression = syntax?.Initializer?.Value ?? syntax?.ExpressionBody?.Expression;
+        var steps = new List<(string Name, InvocationExpressionSyntax Invocation)>();
+        var sawFor = false;
+        while (expression is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } invocation)
+        {
+            var name = access.Name.Identifier.ValueText;
+            if (name == "For")
+            {
+                sawFor = true;
+                break;
+            }
+            steps.Insert(0, (name, invocation));
+            expression = access.Expression;
+        }
+        if (!sawFor || syntax is null)
+        {
+            Report("declare it as RoutePattern.For<T>() followed by builder steps");
+            return tree;
+        }
+
+        var model = compilation.GetSemanticModel(syntax.SyntaxTree);
+        var tokens = new List<string>();
+        foreach (var (name, invocation) in steps)
+        {
+            var args = invocation.ArgumentList.Arguments;
+            switch (name)
+            {
+                case "Parent" when args.Count == 0:
+                    tokens.Add("parent");
+                    break;
+                case "Slug" when args.Count == 0:
+                    tokens.Add("slug");
+                    break;
+                case "Literal" when args.Count == 1 && model.GetConstantValue(args[0].Expression).Value is string literal:
+                    foreach (var segment in literal.Split('/'))
+                    {
+                        if (!LiteralPattern.IsMatch(segment))
+                        {
+                            Report($"the literal '{literal}' must be lowercase letters and digits separated by hyphens (and '/')");
+                        }
+                        tokens.Add("literal:" + segment);
+                    }
+                    break;
+                case "Segment" when args.Count == 2 && args[1].Expression is LambdaExpressionSyntax selector:
+                {
+                    // A segment from a referenced entry: the reference, then the target's field.
+                    if (SelectedProperty(model, args[0].Expression) is not { } reference || SelectedProperty(model, selector) is not { } target)
+                    {
+                        Report("a reference segment is .Segment(p => p.Reference, r => r.Field)");
+                        break;
+                    }
+                    var field = fields.FirstOrDefault(f => f.PropertyName == reference.Name && !f.BuiltIn);
+                    if (field is not { Kind: "ref", Required: true })
+                    {
+                        Report($"'{reference.Name}' must be a required Ref<T> for a segment taken from a referenced entry");
+                    }
+                    tokens.Add($"ref:{CamelCase(reference.Name)}:{CamelCase(target.Name)}");
+                    break;
+                }
+                case "Segment" when args.Count is 1 or 2:
+                {
+                    if (SelectedProperty(model, args[0].Expression) is not { } property)
+                    {
+                        Report("a field segment is .Segment(p => p.Field) or, for a date, .Segment(p => p.Date, \"yyyy\")");
+                        break;
+                    }
+                    var format = args.Count == 2 ? model.GetConstantValue(args[1].Expression).Value as string : null;
+                    var field = fields.FirstOrDefault(f => f.PropertyName == property.Name && !f.BuiltIn);
+                    if (field is null || !field.Required || field.Kind is not ("text" or "slug" or "number" or "enum" or "date"))
+                    {
+                        Report($"'{property.Name}' must be a required text, slug, number, enum or date field to be a segment");
+                    }
+                    else if (field.Kind == "date" && (format is null || !DateFormatPattern.IsMatch(format)))
+                    {
+                        Report($"the date segment '{property.Name}' needs a format made of yyyy, MM and dd (\"yyyy\", \"yyyy/MM\")");
+                    }
+                    else if (field.Kind != "date" && format is not null)
+                    {
+                        Report($"only date segments take a format ('{property.Name}' isn't a date)");
+                    }
+                    tokens.Add("field:" + CamelCase(property.Name) + (format is null ? "" : ":" + format));
+                    break;
+                }
+                case "MountedAt" when args.Count == 1:
+                {
+                    var method = model.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
+                    var settings = method?.TypeArguments.FirstOrDefault() as INamedTypeSymbol;
+                    var settingsKey = settings?.GetAttributes()
+                        .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() is EntryAttribute or PageAttribute)?
+                        .ConstructorArguments.FirstOrDefault().Value as string;
+                    if (settingsKey is null || SelectedProperty(model, args[0].Expression) is not { } page)
+                    {
+                        Report("mount it as .MountedAt<TSettings>(s => s.Page), where TSettings is a [Singleton] entry type");
+                        break;
+                    }
+                    tokens.Add($"mount:{settingsKey}:{CamelCase(page.Name)}");
+                    break;
+                }
+                default:
+                    Report($"'.{name}(…)' isn't a route pattern step");
+                    break;
+            }
+        }
+
+        // The shape: a tree page is exactly .Parent().Slug(); anything else ends with .Slug(), has at most one anchor,
+        // a mount comes first, and only literals come before a reference segment.
+        var anchors = tokens.Count(t => t.StartsWith("mount:", StringComparison.Ordinal) || t.StartsWith("ref:", StringComparison.Ordinal));
+        if (tokens.Contains("parent") && !tokens.SequenceEqual(tree))
+        {
+            Report("a tree page's pattern is .Parent().Slug(); mounts, literals and segments are for collections");
+        }
+        else if (tokens.Count(t => t == "slug") != 1 || tokens.LastOrDefault() != "slug")
+        {
+            Report("a pattern ends with .Slug(), once, so every page's path is its own");
+        }
+        else if (anchors > 1)
+        {
+            Report("a pattern has at most one anchor: .MountedAt or one segment from a referenced entry, not both or two");
+        }
+        else if (tokens.FindIndex(t => t.StartsWith("mount:", StringComparison.Ordinal)) > 0)
+        {
+            Report(".MountedAt comes first in a pattern");
+        }
+        else if (tokens.FindIndex(t => t.StartsWith("ref:", StringComparison.Ordinal)) is var r and > 0 &&
+            tokens.Take(r).Any(t => !t.StartsWith("literal:", StringComparison.Ordinal)))
+        {
+            Report("only literals can come before a segment taken from a referenced entry (it anchors the routes)");
+        }
+        return tokens.ToImmutableArray();
+    }
+
+    /// <summary>The property a selector lambda (<c>x =&gt; x.Property</c>) reads, or null.</summary>
+    private static IPropertySymbol? SelectedProperty(SemanticModel model, ExpressionSyntax expression)
+    {
+        var body = expression switch
+        {
+            SimpleLambdaExpressionSyntax lambda => lambda.ExpressionBody,
+            ParenthesizedLambdaExpressionSyntax lambda => lambda.ExpressionBody,
+            _ => null,
+        };
+        while (body is PostfixUnaryExpressionSyntax { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression } bang)
+        {
+            body = bang.Operand;
+        }
+        return body is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax } access ? model.GetSymbolInfo(access).Symbol as IPropertySymbol : null;
+    }
+
+    private static IEnumerable<IPropertySymbol> FieldProperties(INamedTypeSymbol type)
+    {
+        var chain = new List<INamedTypeSymbol>();
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            chain.Insert(0, current);
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var t in chain)
+        {
+            foreach (var property in t.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (property.IsStatic || property.IsIndexer || property.DeclaredAccessibility != Accessibility.Public ||
+                    property.GetMethod is null || property.SetMethod is null ||
+                    property.SetMethod.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) ||
+                    property.Name == "EqualityContract" ||
+                    HasAttribute(property, "Aronia.ComputedAttribute") ||
+                    !seen.Add(property.Name))
+                {
+                    continue;
+                }
+                yield return property;
+            }
+        }
+    }
+
+    /// <summary>The type itself, its base types and every interface it implements, as fully qualified names.</summary>
+    private static IEnumerable<string> ImplementedNames(INamedTypeSymbol type)
+    {
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        for (var current = type; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            names.Add(current.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+        }
+        foreach (var i in type.AllInterfaces)
+        {
+            names.Add(i.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+        }
+        return names;
+    }
+
+    private static bool ImplementsPageOfSelf(INamedTypeSymbol type) =>
+        type.AllInterfaces.Any(i =>
+            i.OriginalDefinition.ToDisplayString() == "Aronia.IPage<TSelf>" &&
+            SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], type));
+
+    private static bool Implements(INamedTypeSymbol type, string interfaceName) =>
+        type.AllInterfaces.Any(i => i.ToDisplayString() == interfaceName);
+
+    private static bool HasAttribute(ISymbol symbol, string name) =>
+        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == name);
+
+    private static bool IsPartial(INamedTypeSymbol type) =>
+        type.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is TypeDeclarationSyntax t &&
+            t.Modifiers.Any(m => m.ValueText == "partial"));
+
+    /// <summary>The same camelCase rule as System.Text.Json's naming policy, so keys match the wire.</summary>
+    public static string CamelCase(string name)
+    {
+        if (string.IsNullOrEmpty(name) || !char.IsUpper(name[0]))
+        {
+            return name;
+        }
+        var chars = name.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (i == 1 && !char.IsUpper(chars[i]))
+            {
+                break;
+            }
+            var hasNext = i + 1 < chars.Length;
+            if (i > 0 && hasNext && !char.IsUpper(chars[i + 1]))
+            {
+                break;
+            }
+            chars[i] = char.ToLowerInvariant(chars[i]);
+        }
+        return new string(chars);
+    }
+}

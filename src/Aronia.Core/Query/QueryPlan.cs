@@ -1,0 +1,722 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Aronia.Problems;
+using Aronia.Schema;
+
+namespace Aronia.Query;
+
+/// <summary>
+/// Where documents are read from. Published reads use the read model; a preview stack (M4-B) reads the published
+/// documents plus the stack's layers, highest priority per entry (docs/spec/05-storage.md#read-model-query-api). Query
+/// plans never depend on the source: storage turns the source into the relation the same SQL reads.
+/// </summary>
+public abstract record ReadSource
+{
+    public static ReadSource Published { get; } = new PublishedSource();
+}
+
+/// <summary>The published documents and routes.</summary>
+public sealed record PublishedSource : ReadSource;
+
+/// <summary>
+/// A preview stack (docs/spec/03-content-model.md#preview): the published documents with the stack's layers over them,
+/// bottom first (the shared drafts, the nil UUID, then changesets in the token's order). Per (site, entry, locale) the
+/// row of the highest layer wins; a tombstone wins like any other row and then hides the entry. Routes follow the same
+/// rule per entry and locale (draft routes and the layer's documents over the published routes). Where layers overlap
+/// (an entry drafted in more than one, a page under a parent another layer moves), <see cref="Overlay"/> holds the
+/// documents and routes publishing the layers in order would give, built per request; they win over the layers' rows.
+/// </summary>
+public sealed record StackSource(IReadOnlyList<Guid> Layers) : ReadSource
+{
+    /// <summary>The shared drafts' layer id.</summary>
+    public static readonly Guid SharedLayer = Guid.Empty;
+
+    /// <summary>The overlap's merged documents and routes for the request's site; null until the engine builds it.</summary>
+    public StackOverlay? Overlay { get; init; }
+
+    public bool Equals(StackSource? other) => other is not null && Layers.SequenceEqual(other.Layers);
+
+    public override int GetHashCode() => Layers.Aggregate(17, (h, l) => (h * 31) ^ l.GetHashCode());
+}
+
+/// <summary>
+/// The overlap of a stack's layers, merged for one request (ADR 0013): documents of entries drafted in more than one
+/// layer (field by field, as publishing the layers in order merges them) and of pages whose path depends on another
+/// layer, and the routes of those pages and of the pages below them. A route with a null path covers its key: the page
+/// has no path in the stack.
+/// </summary>
+public sealed record StackOverlay(IReadOnlyList<OverlayDocument> Documents, IReadOnlyList<OverlayRoute> Routes)
+{
+    public static StackOverlay Empty { get; } = new([], []);
+
+    /// <summary>
+    /// Overlapping entries left out of the merge because there were more than <see cref="QueryOptions.OverlayLimit"/>:
+    /// they read as their highest layer has them. Reported as a warning in <c>meta</c> and in the <c>Aronia-Overlay</c> header.
+    /// </summary>
+    public int LeftOut { get; init; }
+
+    public bool IsEmpty => Documents.Count == 0 && Routes.Count == 0;
+}
+
+/// <summary>A merged document: the columns of a document row, <c>Priority</c> being the highest layer it merges (1-based).</summary>
+public sealed record OverlayDocument(string? SiteId, Guid EntryId, string Locale, string Type, string Visibility, bool Tombstone, string DocumentJson,
+    DateTimeOffset? PublishedAt, long Priority);
+
+/// <summary>A page's canonical route in the stack after merging; a null path means it has none there.</summary>
+public sealed record OverlayRoute(string SiteId, string Locale, Guid EntryId, string? Path, string? AnchorKey, Guid? AnchorEntryId, string? AnchorPath);
+
+/// <summary>Builds a stack's overlay for a site (the domain core does: the same merge and projection as publishing).</summary>
+public interface IStackOverlayBuilder
+{
+    ValueTask<StackOverlay> BuildAsync(StackSource stack, SiteDefinition site, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Where a tree walk stands between pages (docs/spec/06-api.md#trees): the path of (sort key, id) from the walk's root
+/// to the last place it reached, whether that place itself is still to be read (<see cref="Inclusive"/>), and, for a
+/// page whose children were being read when the page ended (a pending page: not returned yet), how far
+/// (<see cref="ScanKey"/>, <see cref="ScanId"/>). A position, not a snapshot: it is compared by value, so the walk
+/// resumes whatever changed since.
+/// </summary>
+public sealed record TreePosition(IReadOnlyList<string> Keys, IReadOnlyList<Guid> Ids, bool Inclusive, string? ScanKey, Guid? ScanId);
+
+/// <summary>
+/// A page of a tree walk as storage runs it: the source, site and locale, the walk's root (null: the site's root page),
+/// how many levels below it (<see cref="Depth"/>, at most <see cref="QueryEngine.MaxTreeDepth"/>), the most items, the
+/// work budget (how many pages hidden from the reader it may step over), the visibilities read (null for all), the
+/// tree page types (a stack's rows are read by type), and where to start.
+/// </summary>
+public sealed record TreeQuery(ReadSource Source, string SiteId, string Locale, Guid? Root, int Depth, int Limit, int Budget,
+    IReadOnlyCollection<string>? Visibility, IReadOnlyList<string> TreeTypes)
+{
+    public TreePosition? After { get; init; }
+}
+
+/// <summary>A system field queries may filter or sort on (06: <c>type</c>, <c>parent</c>, <c>ancestor</c>, <c>folder</c>, timestamps, <c>locale</c>).</summary>
+public enum SystemField
+{
+    Type,
+    Parent,
+    Ancestor,
+    Folder,
+    PublishedAt,
+    UpdatedAt,
+    CreatedAt,
+    FirstPublishedAt,
+    Locale,
+    Title,
+}
+
+/// <summary>A field a query filters or sorts on: a system field, or a content field (with its schema).</summary>
+public sealed record QueryField(string Name, SystemField? System, FieldSchema? Content)
+{
+    public override string ToString() => Name;
+}
+
+/// <summary>A <c>where</c> predicate.</summary>
+public abstract record Predicate;
+
+public sealed record AllOf(IReadOnlyList<Predicate> Items) : Predicate;
+
+public sealed record AnyOf(IReadOnlyList<Predicate> Items) : Predicate;
+
+public sealed record NotPredicate(Predicate Item) : Predicate;
+
+/// <summary>
+/// One comparison. <see cref="Values"/> holds the operand(s), already typed for the field (JSON as stored, or an
+/// instant for system timestamps): one for most operators, several for <c>in</c>/<c>nin</c>/<c>contains</c>.
+/// </summary>
+public sealed record Comparison(QueryField Field, string Operator, IReadOnlyList<JsonNode?> Values) : Predicate;
+
+/// <summary>One sort key; the entry id (ascending) is always the final tie-breaker.</summary>
+public sealed record SortKey(QueryField Field, bool Descending)
+{
+    public override string ToString() => (Descending ? "-" : "") + Field.Name;
+}
+
+/// <summary>
+/// A listing as storage runs it: documents of a site (site-scoped and shared) in a locale's fallback chain (the first
+/// locale with a document wins per entry), filtered, sorted and paged by keyset. Independent of the transport (REST
+/// now, GraphQL from v1) and of the source.
+/// </summary>
+public sealed record DocumentQuery(
+    ReadSource Source,
+    string SiteId,
+    IReadOnlyList<string> Chain,
+    IReadOnlyList<string>? Types,
+    Predicate? Where,
+    IReadOnlyList<SortKey> Sort,
+    IReadOnlyCollection<string>? Visibility,
+    int Limit)
+{
+    /// <summary>The sort values of the last row of the previous page (as JSON text, null for SQL NULL) and its entry id.</summary>
+    public KeysetPosition? After { get; init; }
+
+    /// <summary>Count every match too (<c>count=exact</c>, one more query).</summary>
+    public bool Count { get; init; }
+
+    /// <summary>Only site-scoped documents of the site (pages, singletons): the listing can use the index on (site, locale, …) as is.</summary>
+    public bool SiteScopedOnly { get; init; }
+}
+
+public sealed record KeysetPosition(IReadOnlyList<string?> Values, Guid EntryId);
+
+/// <summary>A document a query found, with the values of its sort keys (for the next cursor).</summary>
+public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, string Type, string Visibility, string DocumentJson)
+{
+    public IReadOnlyList<string?> SortValues { get; init; } = [];
+
+    /// <summary>A search hit's excerpt when <see cref="SearchQuery.Snippet"/> asked for one: matches between <see cref="SearchSnippets.Start"/> and <see cref="SearchSnippets.Stop"/>.</summary>
+    public string? Snippet { get; init; }
+}
+
+/// <summary>An entry as the change feed reports it: its type, site, and its documents' visibility by locale.</summary>
+public sealed record FeedState(Guid EntryId, string Type, string? EntrySiteId, IReadOnlyDictionary<string, string> Visibility);
+
+public sealed record DocumentPage(IReadOnlyList<DocumentHit> Items, long? Total);
+
+/// <summary>A field of an entry's search document: its key, its weight (<c>A</c>–<c>D</c>), and whether it is rich text (its text nodes are indexed).</summary>
+public sealed record SearchField(string Key, string Weight, bool RichText);
+
+/// <summary>
+/// A full-text search as storage runs it: the documents of a site (site-scoped and shared) in one locale whose search
+/// document matches <see cref="Text"/> (web-search syntax: words, "phrases", or, -word), ranked, paged by keyset on
+/// (rank, id). Published documents are matched through <c>search_documents</c>; a stack's drafted documents get their
+/// search vector computed when read, from <see cref="Fields"/>.
+/// </summary>
+public sealed record SearchQuery(
+    ReadSource Source,
+    string SiteId,
+    string Locale,
+    IReadOnlyList<string>? Types,
+    string Text,
+    IReadOnlyCollection<string>? Visibility,
+    int Limit,
+    IReadOnlyDictionary<string, IReadOnlyList<SearchField>> Fields)
+{
+    /// <summary>The rank (as text) and id of the last hit of the previous page.</summary>
+    public KeysetPosition? After { get; init; }
+
+    /// <summary>How hits are found and ranked: full text (the default), by vector, or both fused (M10-A).</summary>
+    public SearchMode Mode { get; init; } = SearchMode.Fts;
+
+    /// <summary>The query's embedding, for <see cref="SearchMode.Semantic"/> and <see cref="SearchMode.Hybrid"/>.</summary>
+    public VectorQuery? Vector { get; init; }
+
+    /// <summary>Whether each hit carries an excerpt of its searchable text with the matches marked (<see cref="DocumentHit.Snippet"/>).</summary>
+    public bool Snippet { get; init; }
+}
+
+/// <summary>How a search finds and ranks its hits (docs/spec/06-api.md#search).</summary>
+public enum SearchMode
+{
+    /// <summary>Full text: <c>search_documents</c>, ranked by <c>ts_rank_cd</c>.</summary>
+    Fts,
+
+    /// <summary>By meaning: the nearest chunks of the published documents' embeddings (cosine), ranked by similarity.</summary>
+    Semantic,
+
+    /// <summary>Both, fused by reciprocal rank: each list's rank r contributes 1 / (60 + r).</summary>
+    Hybrid,
+}
+
+/// <summary>
+/// A vector search's query: the text's embedding, the schema the <c>vector</c> extension lives in (its type and operators
+/// are named through it), and how many nearest documents are ranked at most.
+/// </summary>
+public sealed record VectorQuery(float[] Embedding, string ExtensionSchema, int Candidates);
+
+/// <summary>
+/// Embeds search text for vector search (docs/spec/10-platform.md#search): implemented by <c>Aronia.Search.Vector</c>
+/// (<c>AddVectorSearch()</c>). Without one, <c>mode=semantic</c> and <c>mode=hybrid</c> are <c>notSupported</c>.
+/// </summary>
+public interface IQueryEmbedder
+{
+    /// <summary>Whether the vector index exists and was built for the configured model (false until startup made it).</summary>
+    bool Ready { get; }
+
+    /// <summary>The schema the <c>vector</c> extension is installed in.</summary>
+    string ExtensionSchema { get; }
+
+    /// <summary>The most documents a vector search ranks.</summary>
+    int Candidates { get; }
+
+    /// <summary>The query text's embedding when this replica has it cached (no provider call, no budget spent).</summary>
+    bool TryGetCached(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out float[]? embedding);
+
+    /// <summary>
+    /// The query text's embedding from the provider, within this replica's query-embedding budget (a rate and a number at
+    /// once, apart from the indexer's): null when the budget has no room now, so the search falls back to full text;
+    /// throws <c>unavailable</c>/<c>embeddingsUnavailable</c> when the provider fails.
+    /// </summary>
+    ValueTask<float[]?> EmbedQueryAsync(string text, CancellationToken cancellationToken);
+}
+
+/// <summary>Parses and checks <c>where</c> and <c>sort</c> against the manifest (06), with typed errors.</summary>
+public static class QueryParser
+{
+    private static readonly string[] SystemFilterable = ["type", "parent", "ancestor", "folder", "publishedAt", "updatedAt", "createdAt", "firstPublishedAt", "locale"];
+    private static readonly string[] SystemSortable = ["publishedAt", "updatedAt", "createdAt", "firstPublishedAt", "title"];
+
+    /// <summary>
+    /// Turns bracket query parameters (<c>where[publishedOn][gte]=2027-01-01&amp;where[or][0][type]=article</c>) into the
+    /// JSON form batch sub-queries send (<c>{ "publishedOn": { "gte": "2027-01-01" }, "or": [{ "type": "article" }] }</c>).
+    /// Repeated parameters become lists. Values stay strings; <see cref="ParseWhere"/> types them by field.
+    /// </summary>
+    public static JsonObject? BracketsToJson(IEnumerable<KeyValuePair<string, IReadOnlyList<string>>> parameters, string root = "where")
+    {
+        JsonObject? result = null;
+        foreach (var (name, values) in parameters)
+        {
+            if (!name.StartsWith(root + "[", StringComparison.Ordinal) && name != root)
+            {
+                continue;
+            }
+            if (name == root)
+            {
+                throw Fail.Usage(UsageReason.NotFilterable, "where needs a field in brackets: where[field]=value or where[field][operator]=value.",
+                    "Write where[publishedOn][gte]=2027-01-01.", [new ProblemError("/where", "notFilterable", "no field")]);
+            }
+            var segments = new List<string>();
+            var rest = name[root.Length..];
+            while (rest.Length > 0)
+            {
+                var close = rest.IndexOf(']', StringComparison.Ordinal);
+                if (rest[0] != '[' || close < 2)
+                {
+                    throw Fail.Usage(UsageReason.NotFilterable, $"'{name}' isn't bracket syntax.", "Write where[field][operator]=value.",
+                        [new ProblemError("/where", "notFilterable", name)]);
+                }
+                segments.Add(rest[1..close]);
+                rest = rest[(close + 1)..];
+            }
+            result ??= [];
+            JsonNode current = result;
+            for (var i = 0; i < segments.Count; i++)
+            {
+                var segment = segments[i];
+                var last = i == segments.Count - 1;
+                JsonNode? value = last ? (values.Count == 1 ? JsonValue.Create(values[0]) : new JsonArray([.. values.Select(v => (JsonNode?)JsonValue.Create(v))])) : null;
+                if (current is JsonObject obj)
+                {
+                    if (last)
+                    {
+                        obj[segment] = value;
+                    }
+                    else
+                    {
+                        var nextIsIndex = int.TryParse(segments[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out _);
+                        current = obj[segment] ??= nextIsIndex ? new JsonArray() : new JsonObject();
+                    }
+                }
+                else if (current is JsonArray array && int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index < 64)
+                {
+                    while (array.Count <= index)
+                    {
+                        array.Add((JsonNode)new JsonObject());
+                    }
+                    if (last)
+                    {
+                        array[index] = value;
+                    }
+                    else
+                    {
+                        current = array[index]!;
+                    }
+                }
+                else
+                {
+                    throw Fail.Usage(UsageReason.NotFilterable, $"'{name}' mixes lists and fields.", "Write where[or][0][field]=value.",
+                        [new ProblemError("/where", "notFilterable", name)]);
+                }
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Parses the JSON form of <c>where</c> against the queried types. A field maps to a value (equality) or to operators;
+    /// <c>and</c>, <c>or</c> take lists, <c>not</c> an object. Content fields must be <c>[Filterable]</c> in every queried
+    /// type; system fields are always allowed.
+    /// </summary>
+    public static Predicate? ParseWhere(JsonObject? where, IReadOnlyList<ContentTypeSchema> types, int maxTerms = QueryOptions.DefaultMaxWhereTerms)
+    {
+        if (where is null || where.Count == 0)
+        {
+            return null;
+        }
+        // Counted before anything is parsed: the conditions, the and/or/not that hold them and the values of in, nin and
+        // contains (each becomes an SQL parameter), so neither a long list nor a wide tree costs more than the cap,
+        // whichever surface sent it (REST, batch, GraphQL's variables).
+        var terms = CountTerms(where, maxTerms);
+        if (terms > maxTerms)
+        {
+            throw Fail.Usage(UsageReason.TooComplex, $"where has more than {maxTerms} conditions and values (Aronia:Query:MaxWhereTerms).",
+                "Filter with fewer conditions, or split the query.", [new ProblemError("/where", "tooComplex", $"more than {maxTerms} terms")]);
+        }
+        return ParseObject(where, types, "/where", 0);
+    }
+
+    /// <summary>The terms in a where tree, counted up to just past <paramref name="cap"/> (iteratively: no recursion depth to exhaust).</summary>
+    private static int CountTerms(JsonNode root, int cap)
+    {
+        var count = 0;
+        var stack = new Stack<JsonNode?>();
+        stack.Push(root);
+        while (stack.Count > 0 && count <= cap)
+        {
+            switch (stack.Pop())
+            {
+                case JsonObject obj:
+                    foreach (var (_, value) in obj)
+                    {
+                        count++;
+                        stack.Push(value);
+                    }
+                    break;
+                case JsonArray list:
+                    foreach (var item in list)
+                    {
+                        count++;
+                        stack.Push(item);
+                    }
+                    break;
+                case JsonValue value when value.TryGetValue<string>(out var text):
+                    // REST sends in/nin/contains lists comma-separated.
+                    count += text.AsSpan().Count(',');
+                    break;
+            }
+        }
+        return count;
+    }
+
+    private static Predicate ParseObject(JsonObject where, IReadOnlyList<ContentTypeSchema> types, string pointer, int depth)
+    {
+        if (depth > 8)
+        {
+            throw NotFilterable(pointer, "where nests too deeply", types);
+        }
+        var items = new List<Predicate>();
+        foreach (var (key, value) in where)
+        {
+            var at = pointer + "/" + key;
+            switch (key)
+            {
+                case "and" or "or":
+                {
+                    var list = value as JsonArray ?? (value is JsonObject single ? new JsonArray(single.DeepClone()) : null)
+                        ?? throw NotFilterable(at, $"'{key}' takes a list of conditions", types);
+                    var parts = list.Select((item, i) => item is JsonObject o ? ParseObject(o, types, $"{at}/{i}", depth + 1)
+                        : throw NotFilterable($"{at}/{i}", $"each item of '{key}' is an object of conditions", types)).ToList();
+                    items.Add(key == "and" ? new AllOf(parts) : new AnyOf(parts));
+                    break;
+                }
+                case "not":
+                    items.Add(new NotPredicate(value is JsonObject inner ? ParseObject(inner, types, at, depth + 1) : throw NotFilterable(at, "'not' takes an object of conditions", types)));
+                    break;
+                default:
+                {
+                    var field = ResolveFilterField(key, types, at);
+                    if (value is JsonObject operators && !IsReferenceObject(field, operators))
+                    {
+                        foreach (var (op, operand) in operators)
+                        {
+                            items.Add(Compare(field, op, operand, at + "/" + op, types));
+                        }
+                    }
+                    else
+                    {
+                        items.Add(Compare(field, "eq", value, at, types));
+                    }
+                    break;
+                }
+            }
+        }
+        return items.Count == 1 ? items[0] : new AllOf(items);
+    }
+
+    private static bool IsReferenceObject(QueryField field, JsonObject value) => field.Content?.Kind is FieldKind.Ref && value.ContainsKey("id");
+
+    private static QueryField ResolveFilterField(string key, IReadOnlyList<ContentTypeSchema> types, string pointer)
+    {
+        var content = ContentField(key, types);
+        if (content is not null)
+        {
+            if (!content.Value.All)
+            {
+                throw NotFilterable(pointer, $"'{key}' isn't a field of every queried type", types);
+            }
+            if (!content.Value.Field.Manifest.Filterable)
+            {
+                throw NotFilterable(pointer, $"'{key}' isn't [Filterable]", types);
+            }
+            return new QueryField(key, null, content.Value.Field);
+        }
+        if (SystemFilterable.Contains(key))
+        {
+            return new QueryField(key, Enum.Parse<SystemField>(key, ignoreCase: true), null);
+        }
+        throw NotFilterable(pointer, types.Count == 0 && !SystemFilterable.Contains(key)
+            ? $"'{key}' isn't a system field, and content fields need a type (type=…)"
+            : $"'{key}' isn't a field you can filter on", types);
+    }
+
+    private static (FieldSchema Field, bool All)? ContentField(string key, IReadOnlyList<ContentTypeSchema> types)
+    {
+        var found = types.Select(t => t.FindField(key)).ToList();
+        var first = found.FirstOrDefault(f => f is not null);
+        return first is null ? null : (first, found.All(f => f is not null && f.Kind == first.Kind && f.Manifest.Filterable == first.Manifest.Filterable && f.Manifest.Sortable == first.Manifest.Sortable));
+    }
+
+    private static readonly string[] ScalarOperators = ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "exists"];
+
+    /// <summary>The operators a field takes.</summary>
+    public static IReadOnlyList<string> OperatorsOf(QueryField field) => field.System switch
+    {
+        SystemField.Type or SystemField.Locale => ["eq", "ne", "in", "nin"],
+        SystemField.Parent => ["eq", "ne", "in", "nin", "exists"],
+        SystemField.Ancestor => ["eq"],
+        SystemField.Folder => [],
+        SystemField.PublishedAt or SystemField.UpdatedAt or SystemField.CreatedAt or SystemField.FirstPublishedAt => ["eq", "ne", "gt", "gte", "lt", "lte"],
+        SystemField.Title => [],
+        _ => field.Content!.Kind switch
+        {
+            FieldKind.Text or FieldKind.Slug => [.. ScalarOperators, "startsWith", "match"],
+            FieldKind.Decimal => ["eq", "ne", "in", "nin", "exists"],
+            FieldKind.Number or FieldKind.Date or FieldKind.Time or FieldKind.Instant or FieldKind.Enum => ScalarOperators,
+            FieldKind.Boolean => ["eq", "ne", "exists"],
+            FieldKind.Ref or FieldKind.Asset => ["eq", "ne", "in", "nin", "exists"],
+            FieldKind.Refs or FieldKind.List => ["contains", "exists"],
+            _ => [],
+        },
+    };
+
+    private static Comparison Compare(QueryField field, string op, JsonNode? operand, string pointer, IReadOnlyList<ContentTypeSchema> types)
+    {
+        if (field.System == SystemField.Folder)
+        {
+            throw Fail.Usage(UsageReason.NotSupported, "Filtering on folder comes with the library's folders.", "Filter on parent or ancestor for tree pages.",
+                [new ProblemError(pointer, "notSupported", "folder")]);
+        }
+        var allowed = OperatorsOf(field);
+        if (!allowed.Contains(op))
+        {
+            throw Fail.Usage(UsageReason.NotFilterable, $"'{field.Name}' doesn't take the operator '{op}'.",
+                allowed.Count == 0 ? $"'{field.Name}' can't be filtered on." : $"Its operators: {string.Join(", ", allowed)}.",
+                [new ProblemError(pointer, "notFilterable", $"'{op}' isn't an operator of '{field.Name}'")]);
+        }
+        if (op == "exists")
+        {
+            var flag = operand switch
+            {
+                JsonValue v when v.TryGetValue<bool>(out var b) => b,
+                JsonValue v when v.TryGetValue<string>(out var s) && bool.TryParse(s, out var parsed) => parsed,
+                _ => throw BadValue(field, pointer, "exists takes true or false"),
+            };
+            return new Comparison(field, "exists", [JsonValue.Create(flag)]);
+        }
+        var raw = operand is JsonArray list ? list.ToList() : [operand];
+        if (op is "in" or "nin" or "contains" && raw.Count == 1 && raw[0] is JsonValue text && text.TryGetValue<string>(out var csv) && csv.Contains(',', StringComparison.Ordinal))
+        {
+            raw = [.. csv.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(s => (JsonNode?)JsonValue.Create(s))];
+        }
+        if (op is not ("in" or "nin" or "contains") && raw.Count != 1)
+        {
+            throw BadValue(field, pointer, $"'{op}' takes one value");
+        }
+        if (raw.Count is 0 or > 100)
+        {
+            throw BadValue(field, pointer, $"'{op}' takes 1 to 100 values");
+        }
+        return new Comparison(field, op, [.. raw.Select(v => Coerce(field, v, pointer))]);
+    }
+
+    /// <summary>Types a value for comparison with what documents store (REST values arrive as strings).</summary>
+    private static JsonNode? Coerce(QueryField field, JsonNode? value, string pointer)
+    {
+        var text = value is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        if (field.System is { } system)
+        {
+            switch (system)
+            {
+                case SystemField.PublishedAt or SystemField.UpdatedAt or SystemField.CreatedAt or SystemField.FirstPublishedAt:
+                    if (text is null || !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
+                    {
+                        throw BadValue(field, pointer, "an instant (2027-03-01T09:30:00Z) or a date (2027-03-01)");
+                    }
+                    return JsonValue.Create(instant.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+                case SystemField.Parent or SystemField.Ancestor:
+                    return text is not null && Guid.TryParse(text, out var id) ? JsonValue.Create(id.ToString()) : throw BadValue(field, pointer, "an entry id");
+                default:
+                    return text is not null ? JsonValue.Create(text) : throw BadValue(field, pointer, "a string");
+            }
+        }
+        var kind = field.Content!.Kind;
+        switch (kind)
+        {
+            case FieldKind.Number:
+                // Any JSON number: parsed JSON, or a value a caller built (GraphQL's coerced Int is a 32-bit integer).
+                if (value is JsonValue n && n.GetValueKind() == System.Text.Json.JsonValueKind.Number)
+                {
+                    return value.DeepClone();
+                }
+                return text is not null && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                    ? JsonValue.Create(number)
+                    : throw BadValue(field, pointer, "a number");
+            case FieldKind.Boolean:
+                if (value is JsonValue b && b.TryGetValue<bool>(out var flag))
+                {
+                    return JsonValue.Create(flag);
+                }
+                return text is not null && bool.TryParse(text, out var parsed) ? JsonValue.Create(parsed) : throw BadValue(field, pointer, "true or false");
+            case FieldKind.Decimal:
+                return text is not null && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dec)
+                    ? JsonValue.Create(dec.ToString(CultureInfo.InvariantCulture).Contains('.', StringComparison.Ordinal) ? dec.ToString(CultureInfo.InvariantCulture).TrimEnd('0').TrimEnd('.') : dec.ToString(CultureInfo.InvariantCulture))
+                    : value is JsonValue dv && dv.TryGetValue<decimal>(out var dd) ? JsonValue.Create(dd.ToString(CultureInfo.InvariantCulture)) : throw BadValue(field, pointer, "a decimal");
+            case FieldKind.Ref or FieldKind.Refs or FieldKind.Asset:
+            {
+                var idText = text ?? (value is JsonObject reference ? (string?)reference["id"] : null);
+                return idText is not null && Guid.TryParse(idText, out var refId) ? JsonValue.Create(refId.ToString()) : throw BadValue(field, pointer, "an entry id");
+            }
+            case FieldKind.Instant:
+                // Stored instants are UTC in one format (FieldJson.FormatInstant), so values compare as stored.
+                return text is not null && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+                    ? JsonValue.Create(Serialization.FieldJson.FormatInstant(at)) : throw BadValue(field, pointer, "an instant (2027-03-01T09:30:00Z)");
+            case FieldKind.Date:
+                return text is not null && DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                    ? JsonValue.Create(text) : throw BadValue(field, pointer, "a date (2027-03-01)");
+            case FieldKind.Enum:
+                return text is not null && field.Content.EnumValues.Contains(text)
+                    ? JsonValue.Create(text) : throw BadValue(field, pointer, $"one of {string.Join(", ", field.Content.EnumValues)}");
+            case FieldKind.List when field.Content.Item is { } item:
+                return Coerce(new QueryField(field.Name, null, item), value, pointer);
+            default:
+                return text is not null ? JsonValue.Create(text) : value?.DeepClone();
+        }
+    }
+
+    /// <summary>
+    /// Parses <c>sort</c> (<c>-publishedOn,title</c>): system fields and fields <c>[Sortable]</c> in every queried type.
+    /// Null or empty sorts newest published first.
+    /// </summary>
+    public static IReadOnlyList<SortKey> ParseSort(string? sort, IReadOnlyList<ContentTypeSchema> types)
+    {
+        if (string.IsNullOrWhiteSpace(sort))
+        {
+            return [new SortKey(new QueryField("publishedAt", SystemField.PublishedAt, null), true)];
+        }
+        var keys = new List<SortKey>();
+        foreach (var part in sort.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var descending = part.StartsWith('-');
+            var name = part.TrimStart('-', '+');
+            var content = ContentField(name, types);
+            QueryField field;
+            if (content is { } c && c.Field.Manifest.Sortable && c.All && c.Field.Kind is not (FieldKind.Decimal or FieldKind.Ref or FieldKind.Refs or FieldKind.List))
+            {
+                field = new QueryField(name, null, c.Field);
+            }
+            else if (content is null && SystemSortable.Contains(name))
+            {
+                field = new QueryField(name, Enum.Parse<SystemField>(name, ignoreCase: true), null);
+            }
+            else
+            {
+                var sortable = types.SelectMany(t => t.Fields.Where(f => f.Manifest.Sortable).Select(f => f.Key)).Distinct().Concat(SystemSortable).Order(StringComparer.Ordinal);
+                throw Fail.Usage(UsageReason.NotSortable,
+                    content is null ? $"'{name}' isn't a field you can sort on." : $"'{name}' isn't [Sortable]{(content.Value.All ? "" : " in every queried type")}.",
+                    $"Sortable here: {string.Join(", ", sortable)}.", [new ProblemError("/sort", "notSortable", name)]);
+            }
+            if (keys.Any(k => k.Field.Name == name))
+            {
+                throw Fail.Usage(UsageReason.NotSortable, $"'{name}' is in the sort twice.", "Name each field once.", [new ProblemError("/sort", "notSortable", name)]);
+            }
+            keys.Add(new SortKey(field, descending));
+        }
+        if (keys.Count is 0 or > 4)
+        {
+            throw Fail.Usage(UsageReason.NotSortable, "sort takes 1 to 4 fields.", "Write sort=-publishedOn,title.", [new ProblemError("/sort", "notSortable", sort)]);
+        }
+        return keys;
+    }
+
+    /// <summary>Whether a cursor's value fits its sort key (a timestamp, any text, or a JSON value), so a decoded cursor never reaches SQL malformed.</summary>
+    public static bool IsSortValue(SortKey key, string? value)
+    {
+        if (value is null)
+        {
+            return true;
+        }
+        switch (key.Field.System)
+        {
+            case SystemField.Title:
+                return true;
+            case not null:
+                return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _);
+            default:
+                try
+                {
+                    using var document = System.Text.Json.JsonDocument.Parse(value);
+                    return document.RootElement.ValueKind is not (System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array);
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    return false;
+                }
+        }
+    }
+
+    private static ProblemException NotFilterable(string pointer, string message, IReadOnlyList<ContentTypeSchema> types)
+    {
+        var allowed = types.SelectMany(t => t.Fields.Where(f => f.Manifest.Filterable).Select(f => f.Key)).Distinct().Concat(SystemFilterable.Where(f => f != "folder"))
+            .Order(StringComparer.Ordinal);
+        return Fail.Usage(UsageReason.NotFilterable, $"The where can't be applied: {message}.", $"Filterable here: {string.Join(", ", allowed)}.",
+            [new ProblemError(pointer, "notFilterable", message)]);
+    }
+
+    private static ProblemException BadValue(QueryField field, string pointer, string expected) =>
+        Fail.Usage(UsageReason.BadInput, $"The where value for '{field.Name}' must be {expected}.", null, [new ProblemError(pointer, "badInput", expected)]);
+}
+
+/// <summary>
+/// A search hit's snippet (docs/spec/06-api.md#search): storage marks each match in the excerpt between two private-use
+/// characters (removed from the text before it is excerpted, so a document can't fake a match); the Query API returns
+/// the plain text with the matches as UTF-16 offsets, <c>{ "text", "matches": [{ "start", "end" }] }</c>.
+/// </summary>
+public static class SearchSnippets
+{
+    /// <summary>What storage writes before a match.</summary>
+    public const char Start = '';
+
+    /// <summary>What storage writes after a match.</summary>
+    public const char Stop = '';
+
+    /// <summary>The snippet as the Query API returns it.</summary>
+    public static JsonObject ToJson(string marked)
+    {
+        ArgumentNullException.ThrowIfNull(marked);
+        var text = new System.Text.StringBuilder(marked.Length);
+        var matches = new JsonArray();
+        var start = -1;
+        foreach (var c in marked)
+        {
+            if (c == Start)
+            {
+                start = text.Length;
+            }
+            else if (c == Stop)
+            {
+                if (start >= 0 && text.Length > start)
+                {
+                    matches.Add((JsonNode)new JsonObject { ["start"] = start, ["end"] = text.Length });
+                }
+                start = -1;
+            }
+            else
+            {
+                text.Append(c);
+            }
+        }
+        return new JsonObject { ["text"] = text.ToString(), ["matches"] = matches };
+    }
+}

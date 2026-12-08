@@ -1,0 +1,306 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Json;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+/// <summary>
+/// The rules and writes every change to published state shares (publish, unpublish, delete): which documents an entry
+/// has, the required-reference rules in both directions, and the projection of published documents (routes are
+/// <see cref="Routing"/>'s). They work
+/// on the entry's state after the change, computed before anything is written, so validation sees the future
+/// published state (<see cref="FutureState"/>), which also holds every other entry the same publish changes.
+/// </summary>
+internal static class Publishing
+{
+    /// <summary>Where an entry can have published documents: each locale of its site, or of every site for a shared entry.</summary>
+    public static IReadOnlyList<DocumentKey> DocumentKeys(ContentSchema schema, EntryRow entry) =>
+        [.. EntryLoader.EntryLocales(schema, entry).Select(l => new DocumentKey(entry.SiteId, l))];
+
+    /// <summary>The documents an entry has in a state: one per locale where it is live.</summary>
+    public static IReadOnlyList<DocumentKey> LiveKeys(ContentSchema schema, LoadedEntry entry) =>
+        [.. DocumentKeys(schema, entry.Entry).Where(k => entry.IsLive(k.Locale))];
+
+    /// <summary>The stored published values of an entry in a locale: the invariant part's and the locale's variant's.</summary>
+    public static JsonObject PublishedValues(LoadedEntry entry, string locale)
+    {
+        var combined = (JsonObject?)entry.Invariant.Published?.Data.DeepClone() ?? [];
+        if (entry.Type.HasVariants && entry.Variant(locale)?.Published is { } variant)
+        {
+            foreach (var (key, value) in variant.Data)
+            {
+                combined[key] = value?.DeepClone();
+            }
+        }
+        return combined;
+    }
+
+    /// <summary>Whether an entry with documents <paramref name="docs"/> is served in a site and locale through the fallback chain.</summary>
+    public static bool IsLiveIn(IEnumerable<DocumentKey>? docs, string? siteId, IReadOnlyList<string> chain) =>
+        docs?.Any(d => (siteId is null || d.SiteId is null || d.SiteId == siteId) && chain.Contains(d.Locale)) == true;
+
+    /// <summary>
+    /// Required means required in published content too: in every locale where the entry will be live, each required
+    /// reference must point to an entry that will be live in that locale's fallback chain.
+    /// </summary>
+    public static async ValueTask CheckRequiredReferencesAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
+    {
+        var type = after.Type;
+        var live = state.LiveKeys(after);
+        var required = live
+            .SelectMany(key => ValueWalker.References(ctx.Schema, type, type.Upgrade(PublishedValues(after, key.Locale)))
+                .Where(r => r.Required)
+                .Select(r => (Key: key, Ref: r)))
+            .ToList();
+        if (required.Count == 0)
+        {
+            return;
+        }
+
+        var targets = required.Select(r => r.Ref.Target).Where(id => id != after.Entry.Id).Distinct().ToList();
+        var docs = await state.LiveDocumentsAsync(targets, ct).ConfigureAwait(false);
+        var missing = required
+            .Where(r =>
+            {
+                var chain = EntryLoader.FallbackChain(ctx.Schema, r.Key.SiteId, r.Key.Locale);
+                var targetDocs = r.Ref.Target == after.Entry.Id ? live : docs.GetValueOrDefault(r.Ref.Target);
+                return !IsLiveIn(targetDocs, r.Key.SiteId, chain);
+            })
+            .ToList();
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        var first = missing[0].Ref;
+        throw Fail.Validation(ValidationReason.RequiredRefNotLive, "The entry can't be published",
+            string.Join(" ", missing.Select(m => $"'{m.Ref.Path}' of '{after.Entry.Id}' requires '{m.Ref.Target}', which isn't live in '{m.Key.Locale}'.").Distinct()),
+            "Publish the referenced entries first (in the locale or its fallbacks), or point the references elsewhere.",
+            [.. missing.Select(m => new ProblemError(m.Ref.Pointer, "requiredRefNotLive", $"'{m.Ref.Path}' points to '{m.Ref.Target}', which isn't live in '{m.Key.Locale}'") { Target = m.Ref.Target })],
+            new ProblemFix("entries.publish", new JsonObject { ["entry"] = first.Target.ToString() }));
+    }
+
+    /// <summary>
+    /// The other direction: an entry can't stop being live where published content requires it. Every required
+    /// reference published content will hold to the entry must still resolve, through the referrer's locale fallback
+    /// chain, once the change is made (a referrer changed by the same publish counts as it will be). No force flag.
+    /// </summary>
+    public static async ValueTask CheckReferrersAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
+    {
+        var entryId = after.Entry.Id;
+        var referrers = await state.RequiredReferrersAsync(entryId, ct).ConfigureAwait(false);
+        if (referrers.Count == 0)
+        {
+            return;
+        }
+
+        var stillLive = state.LiveKeys(after);
+        var referrerDocs = await state.LiveDocumentsAsync([.. referrers.Select(r => r.FromEntryId).Distinct()], ct).ConfigureAwait(false);
+        var broken = new List<(ReferenceRow Row, DocumentKey Doc)>();
+        foreach (var row in referrers)
+        {
+            // A reference in the invariant part applies wherever the referrer is live; one in a variant, in its locale.
+            foreach (var doc in referrerDocs.GetValueOrDefault(row.FromEntryId) ?? [])
+            {
+                if ((row.FromLocale.Length == 0 || row.FromLocale == doc.Locale) &&
+                    !IsLiveIn(stillLive, doc.SiteId, EntryLoader.FallbackChain(ctx.Schema, doc.SiteId, doc.Locale)))
+                {
+                    broken.Add((row, doc));
+                }
+            }
+        }
+        if (broken.Count == 0)
+        {
+            return;
+        }
+
+        throw Fail.Validation(ValidationReason.Referenced, "The entry is still required",
+            $"Published content requires '{entryId}': {string.Join("; ", broken.Select(b => $"'{b.Row.FieldPath}' of '{b.Row.FromEntryId}' ({b.Doc.Locale})").Distinct())}.",
+            "Change or unpublish those entries first. Required references can't point to an entry that isn't live.",
+            [.. broken.Select((b, i) => new ProblemError($"/referrers/{i}", "referenced",
+                $"'{b.Row.FieldPath}' of entry '{b.Row.FromEntryId}' requires it in '{b.Doc.Locale}'"))]);
+    }
+
+    /// <summary>
+    /// A term can't be its own ancestor in published content. Writes check this early, but two concurrent writes
+    /// (A under B, B under A) each pass; the publish lock serialises publishes, so the ancestry is walked again here
+    /// against the future state. The walk ends at a root, at the term itself (a cycle), or at a term already seen.
+    /// </summary>
+    public static async ValueTask CheckTermParentAsync(FutureState state, LoadedEntry after, CancellationToken ct)
+    {
+        if (!after.Type.IsTerm || after.Entry.Lifecycle != "active")
+        {
+            return;
+        }
+        var start = after.Entry.Id;
+        var seen = new HashSet<Guid>();
+        for (var current = await state.TermParentAsync(start, ct).ConfigureAwait(false); current is { } id; current = await state.TermParentAsync(id, ct).ConfigureAwait(false))
+        {
+            if (id == start)
+            {
+                throw Fail.Validation(ValidationReason.FieldInvalid, "The entry can't be published",
+                    $"'parent' of '{start}' would make a cycle in published content: the parent term is under this term.",
+                    "Choose a parent that isn't this term or one of its descendants.",
+                    [new ProblemError("/fields/parent", "fieldInvalid", "The parent would make a cycle")]);
+            }
+            if (!seen.Add(id))
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Refuses <c>[Unique]</c> values another live entry of the type will have in the same site and locale. Runs under
+    /// the publish lock, so two publishes can't both take a value.
+    /// </summary>
+    public static async ValueTask CheckUniqueAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
+    {
+        var type = after.Type;
+        var unique = type.Fields.Where(f => f.Constraints.Unique).ToList();
+        if (unique.Count == 0)
+        {
+            return;
+        }
+        var errors = new List<ProblemError>();
+        foreach (var key in state.LiveKeys(after))
+        {
+            var values = type.Upgrade(PublishedValues(after, key.Locale));
+            foreach (var field in unique)
+            {
+                if (FieldValues.IsEmpty(field, values[field.Key]))
+                {
+                    continue;
+                }
+                if (await state.FindDuplicateAsync(type.Key, key.SiteId, key.Locale, field.Key, values[field.Key]!, after.Entry.Id, ct).ConfigureAwait(false) is { } other)
+                {
+                    errors.Add(new ProblemError("/fields/" + field.Key, "notUnique", $"'{field.Key}' is {values[field.Key]!.ToJsonString()} in '{key.Locale}', like entry '{other}'"));
+                }
+            }
+        }
+        if (errors.Count > 0)
+        {
+            throw Fail.Validation(ValidationReason.NotUnique, "The entry can't be published",
+                string.Join(" ", errors.Select(e => e.Message + ".")), "Choose a value no other live entry of the type has.", errors);
+        }
+    }
+
+    /// <summary>
+    /// Refuses a change that would take a tree page's route away in a locale where it will still have live children:
+    /// their URLs hang off its path.
+    /// </summary>
+    public static async ValueTask CheckChildrenAsync(OperationContext ctx, FutureState state, LoadedEntry before, LoadedEntry after, CancellationToken ct)
+    {
+        if (!before.Type.IsPage || before.Entry.SiteId is not { } siteId)
+        {
+            return;
+        }
+        var stillLive = state.LiveKeys(after).Select(k => k.Locale).ToHashSet();
+        foreach (var key in LiveKeys(ctx.Schema, before).Where(k => !stillLive.Contains(k.Locale)))
+        {
+            var children = await state.RoutedChildrenAsync(before.Entry.Id, siteId, key.Locale, ct).ConfigureAwait(false);
+            if (children.Count > 0)
+            {
+                throw Fail.Validation(ValidationReason.LiveChildren, "The page still has live children",
+                    $"{children.Count} published page(s) sit under '{before.Entry.Id}' in '{key.Locale}' ({string.Join(", ", children)}).",
+                    "Unpublish or move its children first.",
+                    [.. children.Select((c, i) => new ProblemError($"/children/{i}", "liveChildren", $"Entry '{c}' is a live child in '{key.Locale}'"))]);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Projects an entry's published documents from its state: one per (site, locale) where it is live, with the
+    /// invariant part and the variant merged, references kept as ids, and its URL and alternates. Documents in
+    /// locales where it is no longer live are removed.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<DocumentStub>> ProjectAsync(OperationContext ctx, LoadedEntry after, CancellationToken ct, IReadOnlyList<RouteRow>? canonicalRoutes = null)
+    {
+        var entry = after.Entry;
+        var type = after.Type;
+        var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? LiveKeys(ctx.Schema, after) : [];
+        var routes = canonicalRoutes ?? (type.IsPage ? await ctx.Content.GetCanonicalRoutesAsync(entry.Id, ct).ConfigureAwait(false) : []);
+        var stubs = new List<DocumentStub>();
+
+        foreach (var key in live)
+        {
+            var raw = PublishedValues(after, key.Locale);
+            var merged = type.Upgrade(raw);
+            // A document carrying fields this schema doesn't know is stamped with the applied manifest that describes
+            // them; replicas on that manifest serve it as is, and this one hides those fields when reading.
+            var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));
+            var fields = carriesUnknown ? type.Invariant.Carry(merged, raw) : merged;
+            ComputedValues.Add(ctx.Registry, type, fields, strict: true);
+            var main = type.HasVariants ? after.Variant(key.Locale)! : after.Invariant;
+            var url = routes.FirstOrDefault(r => r.SiteId == key.SiteId && r.Locale == key.Locale)?.Path;
+            var alternates = routes.Where(r => r.SiteId == key.SiteId && r.Locale != key.Locale).ToDictionary(r => r.Locale, r => r.Path, StringComparer.Ordinal);
+            var publishedAt = after.PartsFor(key.Locale).Max(p => p.Part.PublishedAt ?? ctx.Now);
+
+            var document = new PublishedEntry
+            {
+                Id = entry.Id,
+                Type = entry.Type,
+                Locale = key.Locale,
+                Sys = new PublishedSys
+                {
+                    Site = entry.SiteId,
+                    Version = main.Published!.Id,
+                    Title = EntryLoader.Title(type, merged),
+                    Url = url,
+                    Alternates = alternates,
+                    CreatedAt = entry.CreatedAt,
+                    UpdatedAt = ctx.Now,
+                    PublishedAt = publishedAt,
+                    FirstPublishedAt = main.Part.FirstPublishedAt ?? publishedAt,
+                    Parent = type.IsPage ? after.CurrentParent : null,
+                    RequestedLocale = key.Locale,
+                },
+                Fields = fields,
+            };
+            var refIds = ValueWalker.References(ctx.Schema, type, merged).Select(r => r.Target).Distinct().ToList();
+            // The row's publish time (what listings sort and filter on as publishedAt) is the document's sys.publishedAt,
+            // not the projection's time: a document projected again without its parts publishing (another locale's
+            // publish, a schema action) keeps its place.
+            await ctx.Content.UpsertPublishedDocumentAsync(new PublishedDocumentRow(
+                key.SiteId, entry.Id, key.Locale, entry.Type,
+                JsonSerializer.Serialize(document, AroniaJson.Context.PublishedEntry),
+                [$"e:{entry.Id}"], carriesUnknown ? ctx.Registry.AppliedHash : ctx.Schema.Hash, publishedAt) { RefIds = refIds }, ct).ConfigureAwait(false);
+            stubs.Add(new DocumentStub(key.SiteId, key.Locale, document.Sys.Title, url));
+        }
+        await ctx.Content.DeletePublishedDocumentsAsync(entry.Id, live, ct).ConfigureAwait(false);
+        return stubs;
+    }
+
+    /// <summary>
+    /// Reference stubs show an entry's title and URL. When a change alters them in any document (or removes one), the
+    /// pages showing the stubs must be purged: the tags of every entry whose published version references this one.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<string>> StubTagsAsync(OperationContext ctx, Guid entryId, IReadOnlyList<DocumentStub> before, CancellationToken ct)
+    {
+        var after = await ctx.Content.GetDocumentStubsAsync(entryId, ct).ConfigureAwait(false);
+        if (SameStubs(before, after))
+        {
+            return [];
+        }
+        var referrers = await ctx.Content.GetReferencesToAsync(entryId, publishedOnly: true, ct).ConfigureAwait(false);
+        return StubTags(entryId, before, after, referrers);
+    }
+
+    /// <summary>
+    /// <see cref="StubTagsAsync"/> from what was read beforehand: the stubs after the projection (as it wrote them) and the
+    /// published references to the entry. The publishing pipeline reads the references before its first write; a
+    /// referrer whose references the same publish changes is published by it and carries its own tag.
+    /// </summary>
+    public static IReadOnlyList<string> StubTags(Guid entryId, IReadOnlyList<DocumentStub> before, IReadOnlyList<DocumentStub> after, IEnumerable<ReferenceRow> referrers) =>
+        SameStubs(before, after) ? [] : [.. referrers.Select(r => r.FromEntryId).Where(id => id != entryId).Distinct().Order().Select(id => $"e:{id}")];
+
+    private static bool SameStubs(IReadOnlyList<DocumentStub> before, IReadOnlyList<DocumentStub> after)
+    {
+        static string Key(DocumentStub s) => $"{s.SiteId}|{s.Locale}|{s.Title}|{s.Url}";
+        return before.Select(Key).Order(StringComparer.Ordinal).SequenceEqual(after.Select(Key).Order(StringComparer.Ordinal));
+    }
+}

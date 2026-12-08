@@ -1,0 +1,376 @@
+---
+name: Aronia admin
+description: The editor's surface for an Aronia site (/admin), in the Enamel look (Berry palette): calm, few colours, the content leading.
+colors:
+  ground: "#f4f3f7"
+  surface: "#ffffff"
+  surface-2: "#f8f7fa"
+  surface-3: "#ecebf1"
+  hover: "#f0eef4"
+  border: "#e3e1ea"
+  border-strong: "#d2cfdc"
+  control-border: "#807b8f"
+  ink: "#1b1824"
+  ink-2: "#514c62"
+  ink-3: "#615c72"
+  canvas: "#e8e6ee"
+  accent: "#5a3fb0"
+  accent-hover: "#4a3393"
+  on-accent: "#ffffff"
+  accent-soft: "#eeeafa"
+  accent-soft-ink: "#3f2a86"
+  rail: "#17121f"
+  rail-2: "#2a2138"
+  rail-ink: "#ffffff"
+  rail-dim: "#c3bad3"
+  brand-dot: "#d0608f"
+  changeset: "#0f6b66"
+  changeset-soft: "#e1efed"
+  changeset-ink: "#0b4f4b"
+  on-changeset: "#ffffff"
+  agent-spark: "#a43e72"
+  agent-soft: "#f9e9f1"
+  agent-ink: "#84305b"
+  person-caret: "#1f6aa6"
+  attention: "#8f5200"
+  attention-soft: "#fdf0d9"
+  attention-line: "#e9c27e"
+  success: "#17703f"
+  success-soft: "#e6f3ea"
+  danger: "#b4232b"
+  danger-soft: "#fcecea"
+  danger-line: "#f0bfbd"
+  added: "#e6f4eb"
+  removed: "#fcecec"
+typography:
+  headline:
+    fontFamily: "Figtree, system-ui, sans-serif"
+    fontSize: "1.875rem"
+    fontWeight: 700
+    lineHeight: 1.15
+    letterSpacing: "-0.015em"
+  title:
+    fontFamily: "Figtree, system-ui, sans-serif"
+    fontSize: "1.125rem"
+    fontWeight: 600
+    lineHeight: 1.25
+    letterSpacing: "-0.01em"
+  body:
+    fontFamily: "Figtree, system-ui, sans-serif"
+    fontSize: "0.9375rem"
+    fontWeight: 400
+    lineHeight: 1.5
+  field:
+    fontFamily: "Figtree, system-ui, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 400
+    lineHeight: 1.5
+  label:
+    fontFamily: "Figtree, system-ui, sans-serif"
+    fontSize: "0.84375rem"
+    fontWeight: 600
+    lineHeight: 1.25
+  token:
+    fontFamily: "Figtree, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 600
+    lineHeight: 1
+  code:
+    fontFamily: "ui-monospace, SF Mono, Cascadia Code, Noto Sans Mono, Menlo, Consolas, monospace"
+    fontSize: "0.85em"
+rounded:
+  sm: "4px"
+  md: "6px"
+  lg: "10px"
+  pill: "999px"
+spacing:
+  "1": "4px"
+  "2": "8px"
+  "3": "12px"
+  "4": "16px"
+  "5": "20px"
+  "6": "24px"
+  "7": "32px"
+  "8": "40px"
+  "9": "56px"
+components:
+  button-primary:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
+    rounded: "{rounded.md}"
+    padding: "0 14px"
+    height: "38px"
+  button-primary-hover:
+    backgroundColor: "{colors.accent-hover}"
+  button-secondary:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    padding: "0 14px"
+    height: "38px"
+  button-quiet:
+    textColor: "{colors.ink-2}"
+    rounded: "{rounded.md}"
+    padding: "0 14px"
+    height: "38px"
+  button-danger:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.danger}"
+    rounded: "{rounded.md}"
+  input:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.field}"
+    rounded: "{rounded.md}"
+    padding: "8px 12px"
+    height: "40px"
+  badge:
+    backgroundColor: "{colors.surface-3}"
+    textColor: "{colors.ink-2}"
+    typography: "{typography.token}"
+    rounded: "{rounded.sm}"
+    padding: "0 7px"
+    height: "22px"
+  badge-changeset:
+    backgroundColor: "{colors.changeset-soft}"
+    textColor: "{colors.changeset-ink}"
+    rounded: "{rounded.sm}"
+  working-in-changeset:
+    backgroundColor: "{colors.changeset}"
+    textColor: "{colors.on-changeset}"
+    rounded: "{rounded.md}"
+    height: "38px"
+  panel:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.lg}"
+  nav-link-current:
+    backgroundColor: "{colors.rail-2}"
+    textColor: "{colors.rail-ink}"
+    rounded: "{rounded.md}"
+    height: "44px"
+---
+
+# Design System: Aronia admin
+
+The source of truth is `src/styles.css` (tokens on `:root`, then every component, built only from them). The host's own
+pages (`src/Aronia.Identity/Assets/pages.css`) carry the same token values; `test/tokens.test.ts` keeps them equal. The
+values above are the light theme; the dark ones are in `styles.css` and in the sidecar (`.impeccable/design.json`).
+The direction and its *As built* notes are in [13, Look and layout](../../docs/spec/13-admin.md#look-and-layout); the
+prototype it came from is `.impeccable/prototypes/warm/enamel-v3.html`.
+
+## Overview
+
+**Creative North Star: "Enamel"**
+
+Warm and calm, the content leading. A warm off-white ground, white panels with hairline borders, ink greys, and a few
+colours that each have one job. The frame is a blackberry sidebar beside a light top line; pages are quiet lists and
+forms. The entry editor is the **Canvas**: on a wide screen the site's preview is the main area and the form an
+inspector column beside it, so the person edits the page they will publish rather than a form about it.
+
+Density is that of a working tool: 15 px body text, 16 px in fields, 38–44 px targets, 4 px grid. Nothing decorates;
+state is said in words, with colour as a second channel.
+
+**Key Characteristics:**
+- Few colours, one job each: violet acts, teal means "in a changeset", amber asks for attention.
+- Where edits go is always visible in the frame, never only in a banner.
+- Agents are named, with a spark; they get no colour.
+- White panels with hairlines on a cool ground; never cards inside cards.
+- Figtree for everything but code; sentence case everywhere.
+- Light and dark, AA in both; no inline styles (the CSP).
+
+## Colors
+
+The "Berry" palette (the product is named Aronia, after the chokeberry): neutrals with a slight blue-violet cast, one indigo-violet for actions, one teal for changesets, a magenta for agents, and state colours used sparingly.
+
+### Primary
+- **Aronia Violet** (`--accent` #5a3fb0, hover #4a3393; dark #b19cff / #c5b5ff, `--on-accent` #1a1033; soft `#eeeafa`, ink `#3f2a86`): actions, links, focus rings, selected checkboxes, the current
+  tab's underline. One primary button per view.
+- **Blackberry Rail** (`--rail` #17121f, `--rail-2` #2a2138 for the current section; dark #0e0b14 / #211a2c): the
+  sidebar only, with `--rail-ink` and `--rail-dim` text and a white focus ring (`--rail-focus`).
+- **Mark Berry** (`--brand`, #d0608f; dark #ec84b2): the dot in the mark (a white disc with a berry-pink dot). Nowhere else.
+
+### Secondary
+- **Changeset Teal** (`--cs` #0f6b66, `--cs-soft` #e1efed, `--cs-ink` #0b4f4b, `--on-cs`; dark #5cc2b9): where edits go. The
+  working-in switch filled, the top line's 3 px edge and tint, changeset badges with their dot, "Changed in
+  {changeset}" on fields, the locale tokens in a changeset's view.
+
+### Tertiary
+- **Agent Magenta** (`--agent` #a43e72; dark #f29ac4, `--agent-soft`, `--agent-ink`): only the spark mark beside an agent's name.
+- **Caret Blue** (`--person`, #1f6aa6): other people's carets and presence.
+
+### State
+- **Attention Amber** (`--attn` #8f5200, `--attn-soft`, `--attn-line`; `--warning*` name the same): a conflict to
+  decide, problems before review, a changeset that no longer takes edits.
+- **Danger Red** (`--danger` #b4232b, soft and line): errors, refusals, destructive actions.
+- **Success Green** (`--success` #17703f): published, done; sparingly.
+- **Diff** (`--added`/`--added-line`, `--removed`/`--removed-line`): before and after in diffs only.
+
+### Neutral
+- **Mist Ground** (`--bg`, #f4f3f7; dark #120f18): the page and the top line.
+- **Panel White** (`--surface`, #ffffff; dark #1a1622), with `--surface-2`/`--surface-3` for quiet fills and tokens and
+  `--hover` for hovered rows and buttons.
+- **Hairlines** (`--border` #e3e1ea, `--border-strong` #d2cfdc): panel and row lines; **Control Edge**
+  (`--control-border`, #807b8f) for inputs and checkboxes, 3:1 on every ground.
+- **Ink** (`--text` #1b1824, `--text-2` #514c62, `--text-3` #615c72): text, secondary text, hints and quiet labels.
+- **Canvas** (`--canvas`, #e8e6ee): behind the preview.
+
+### Named Rules
+**The One Changeset Colour Rule.** Every changeset is teal; a changeset has no colour of its own, and the shared draft
+is neutral (`--cs-shared*`). Teal means "edits go to a changeset" and nothing else.
+
+**The Named Agent Rule.** An agent is always shown by its name with the spark beside it (on a neutral disc as an
+avatar). It never gets a colour, a tinted box or a badge tone of its own.
+
+**The Words First Rule.** Colour never carries a state alone: the switch says "Edits go to …", tokens carry text, a
+closed changeset adds an alert with words.
+
+## Typography
+
+**Font:** Figtree (variable, 300–900, SIL OFL 1.1; `src/fonts/`, Latin and Latin Extended `woff2`), falling back to
+`system-ui`. **Code:** the system monospace stack (`--font-mono`), for slugs, paths, hashes and JSON.
+
+**Character:** a friendly geometric sans at working sizes; weight, not size, carries most of the hierarchy.
+
+### Hierarchy
+- **Headline** (700, 1.875rem/30 px, 1.15, -0.015em): the page's `h1`, and the entry's title in the editor header.
+- **Title** (600, 1.125rem, -0.01em): `h2`, panel and dialog titles; `h3` 1rem/600, `h4` 0.9375rem/600.
+- **Body** (400, 0.9375rem/15 px, 1.5): everything else; ledes at 1rem in `--text-2`, at most 74ch.
+- **Field** (400, 1rem/16 px): text in inputs (also keeps iOS from zooming); field labels 15 px/600.
+- **Label** (600–700, 0.84375rem): section titles, table headers and `h5`, in `--text-2`/`--text-3`.
+- **Token** (600, 0.75rem): badges, chips and locale tokens.
+
+### Named Rules
+**The Sentence Case Rule.** No label is set in capitals: table headers, section and group headings, the diff's sides.
+
+## Layout
+
+A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps inside a control 8 px, between fields
+16–20 px, page padding 32 px, panel padding 16 × 20 px.
+
+- **The frame** (`components/Shell.tsx`, `frame.tsx`): a 248 px blackberry sidebar (`--nav-width`: the mark and "Aronia", the
+  site switcher, the sections, the person's menu at its foot) and a sticky 63 px top line on the ground
+  (`--header-height`: breadcrumbs left; the working-in switch, `WorkingIn.tsx`, and Search right). The page column is
+  at most 1160 px (`--content-width`). `.app[data-layer]` is `shared`, `changeset` (the top line tinted with a 3 px
+  teal edge) or `closed` (a 3 px amber edge and an alert line under it). A page may fold the sidebar to a 76 px icon
+  rail (`useFoldedRail`, `data-rail="folded"`); the entry editor's Canvas does.
+- **Phone (820 px and below):** the sidebar becomes a bottom tab bar (Home, Content, Assets, Changesets, More); More
+  opens a sheet with the site switcher, People, Settings and the person. "Edits go to" is hidden visually.
+- **Content:** the index of types as a column beside the page; the tree as a grid with column headers (Page, Locales,
+  On the site, Open by) in one hairline panel.
+- **The entry editor** (`editor/EntryEditor.tsx`, `EditorHeader.tsx`, `preview/PreviewPane.tsx`): a two-row header
+  (title, save state, History, the primary action and "…"; then where edits go, type, locale, Translate, who has it
+  open, the problem count) over one of three arrangements on `data-layout`:
+  - **canvas** (1180 px and up, a preview exists, not translating): the preview fills the left, the inspector is a
+    460 px column on the right with tabs Fields, Problems, Details; each scrolls on its own.
+  - **narrow** (below 1180 px, or translating): the form is a centred 780 px column (1080 px translating); Preview opens
+    a modal sheet from the right, `min(1120px, 100vw)`, full screen at 820 px and below.
+  - **plain**: nothing to preview; the form takes the page. An asset's form always stays in the centred column.
+- **The preview at real widths:** desktop 1280, tablet 768, phone 390 px, scaled to fit and saying so ("1,280 px · shown
+  at 68%"), never an in-between width.
+- At 820 px a list's table becomes one panel of stacked rows (each row its labelled values, apart by hairlines); at
+  760 px the `h1` drops to 1.375rem; at 560 px the conflict boxes stack. Other steps in use: 1080/1100 and 860 px.
+
+## Elevation & Depth
+
+Mostly flat, with a hairline lift. Depth is a white panel on the cool ground plus a border; shadows are faint and grow
+only for what floats.
+
+### Shadow Vocabulary
+- **Hairline lift** (`--shadow-sm`: `0 1px 2px rgb(27 24 36 / .06), 0 1px 1px rgb(27 24 36 / .03)`): buttons.
+- **Panel** (`--shadow`: `0 2px 6px rgb(27 24 36 / .06), 0 8px 24px rgb(27 24 36 / .06)`): panels and cards.
+- **Float** (`--shadow-lg`: `0 12px 40px rgb(27 24 36 / .18), 0 2px 8px rgb(27 24 36 / .08)`): popovers, menus, dialogs,
+  the preview sheet. Under it, `--overlay` (`rgb(23 18 31 / .45)`, dark `rgb(0 0 0 / .6)`) as the scrim.
+
+### Named Rules
+**The One Layer Rule.** Never a card inside a card: a section inside a panel is a hairline divider (the editor's form
+sections are flat, divided by `--border`).
+
+## Shapes
+
+Gently rounded, never pill-shaped except for people.
+
+- **4 px** (`--radius-sm`): badges, chips, locale tokens, checkboxes, menu items, inline code.
+- **6 px** (`--radius`): buttons, inputs, selects, the working-in switch, notices, nav links.
+- **10 px** (`--radius-lg`): panels, popovers, dialogs.
+- **Round**: avatars and the mark; the changeset badge's 7 px dot.
+- Borders are 1 px hairlines; a notice has a 3 px edge in its tone on its start side; the changeset top line a 3 px
+  inset edge.
+
+## Components
+
+Built on React Aria Components behind the admin's own building blocks (`components/ui.tsx`), styled through React
+Aria's `data-*` states (`data-hovered`, `data-pressed`, `data-focus-visible`, `data-selected`, `data-invalid`).
+Icons are stroke drawings in inline SVG (`components/icons.tsx`, the toolbar's in `editor/richtext/icons.tsx`), sized
+by the text, `spark` among them.
+
+### Buttons
+- **Shape:** 6 px, 38 px tall (32 px `button-sm`), 14 px sides, 600 weight.
+- **Primary:** violet fill, white text; one per view.
+- **Secondary:** white with `--border-strong` and the hairline lift. **Quiet:** no frame until hovered, `--text-2`.
+  **Danger:** red text on white with `--danger-line`, `--danger-soft` on hover.
+- **States:** hover `--hover` (primary `--accent-solid-hover`), pressed `--surface-3`, disabled at 0.55 opacity,
+  pending with a spinner. Colour transitions 120 ms.
+
+### Badges, chips and tokens
+- 22 px, 4 px corners, a soft fill and the tone's ink, 12 px/600; tones accent, changeset (with its dot), success,
+  warning (amber with its line), danger. No pills.
+
+### Panels
+- White, 1 px `--border`, 10 px, `--shadow`; a header row with a 28 px icon tile and a hairline under it.
+
+### Inputs / Fields
+- **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
+  a red `*` after a required field's label and a 16 px grey globe after a shared (invariant) one's, explained by
+  `.form-legend` above the form and said in the field's `aria-describedby`; in a language other than the site's first,
+  focusing a shared field shows `.field-shared-hint` ("a change here changes every language"). No "Optional".
+- **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo.
+- **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
+  panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
+  until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own.
+- **Error:** red border and halo, the message under it (`FieldError`). **Disabled:** `--surface-2`, `--text-3`.
+
+### Notices
+- A tinted box in its tone (success, warning, danger, info) with a 3 px edge; words stay in ink, the title takes the
+  tone.
+
+### Navigation
+- **Sidebar:** 44 px links in `--rail-dim`, hover a 7 % white wash, current `--rail-2` with `--rail-ink` and 600.
+- **Top line:** breadcrumbs in `--text-2`, the current step in ink 600.
+- **Tabs** (the inspector's `TabBar`): 44 px, one tab stop, arrows, Home and End; the selected tab in ink 600 with a
+  2 px violet underline, a problem count as an amber token.
+
+### The working-in switch (signature)
+- "Edits go to **{layer}**", 38 px, 6 px. Shared draft: white with a hairline. A changeset: filled teal with
+  `--on-cs`, an agent's changeset with the spark. Closed: amber soft fill with the alert icon. Its words are its
+  accessible description.
+
+### Popovers, menus and dialogs
+- White, 10 px, `--shadow-lg`; items 36 px with 4 px corners, focused on `--hover`, a violet outline when focus is
+  visible. Modals over `--overlay`; the preview sheet slides in 24 px over 240 ms.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** take every colour, space, radius and shadow from the tokens in `styles.css`; add a token (in both dark blocks,
+  and in `pages.css` if the host's pages draw it) before using a new value.
+- **Do** add a new ink/ground pair to `test/tokens.test.ts` (text 4.5:1; control edges and focus 3:1, both themes).
+- **Do** show focus with the 2 px `--focus` outline at 2 px offset (`--rail-focus` on the sidebar); every Tab stop shows
+  a ring and is on screen.
+- **Do** keep targets at least 24 px (WCAG 2.5.8); the whole label of a checkbox is its target.
+- **Do** give motion a reduced form: `prefers-reduced-motion` cuts every transition and animation to 0.01 ms and stops
+  the spinners.
+- **Do** set computed geometry from JS as custom properties through the CSSOM (`el.style.setProperty("--fx", …)`, as the
+  focal point and the preview's scale do), read by rules in `styles.css`.
+- **Do** take every word from `src/i18n/en.ts` and `nb.ts` and lay out for Norwegian, which runs longer: let labels
+  wrap or ellipsize, never fix widths to English.
+- **Do** give every new component stories in a `*.stories.tsx` in its own folder (every variant and state, long
+  Norwegian text); `test/story-coverage.test.ts` fails otherwise, and `test/stories.test.tsx` runs axe on each story
+  in English/light and Norwegian/dark.
+
+### Don't:
+- **Don't** give a changeset, an agent or a person a colour of their own.
+- **Don't** write a `style` attribute or inline `<style>` (the CSP blocks them; TipTap is made with `injectCSS: false`).
+- **Don't** put a card inside a card, or set labels in capitals.
+- **Don't** use berry pink anywhere but the mark, or teal for anything but where edits go.
+- **Don't** show the preview at a width the site wasn't designed for.
+- **Don't** use emoji or icon fonts for icons; draw them in `icons.tsx`.

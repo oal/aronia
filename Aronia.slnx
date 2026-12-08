@@ -1,0 +1,36 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Aronia.Abstractions/Aronia.Abstractions.csproj" />
+    <Project Path="src/Aronia.Generators/Aronia.Generators.csproj" />
+    <Project Path="src/Aronia.Core/Aronia.Core.csproj" />
+    <Project Path="src/Aronia.Postgres/Aronia.Postgres.csproj" />
+    <Project Path="src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
+    <Project Path="src/Aronia.Blobs.S3/Aronia.Blobs.S3.csproj" />
+    <Project Path="src/Aronia.Blobs.Azure/Aronia.Blobs.Azure.csproj" />
+    <Project Path="src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+    <Project Path="src/Aronia.Identity/Aronia.Identity.csproj" />
+    <Project Path="src/Aronia.Mcp/Aronia.Mcp.csproj" />
+    <Project Path="src/Aronia.Admin/Aronia.Admin.csproj" />
+    <Project Path="src/Aronia.GraphQL/Aronia.GraphQL.csproj" />
+    <Project Path="src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
+    <Project Path="src/Aronia.Testing/Aronia.Testing.csproj" />
+    <Project Path="src/Aronia.Cli/Aronia.Cli.csproj" />
+    <Project Path="src/Aronia.Aspire.Hosting/Aronia.Aspire.Hosting.csproj" />
+  </Folder>
+  <Folder Name="/templates/">
+    <Project Path="templates/Aronia.Templates/Aronia.Templates.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Aronia.TestModel/Aronia.TestModel.csproj" />
+    <Project Path="tests/Aronia.Core.Tests/Aronia.Core.Tests.csproj" />
+    <Project Path="tests/Aronia.Generators.Tests/Aronia.Generators.Tests.csproj" />
+    <Project Path="tests/Aronia.IntegrationTests/Aronia.IntegrationTests.csproj" />
+    <Project Path="tests/Aronia.Cli.Tests/Aronia.Cli.Tests.csproj" />
+    <Project Path="tests/Aronia.Cli.IntegrationTests/Aronia.Cli.IntegrationTests.csproj" />
+    <Project Path="tests/Aronia.PropertyTests/Aronia.PropertyTests.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Example.Model/Example.Model.csproj" />
+    <Project Path="samples/Example.Cms/Example.Cms.csproj" />
+  </Folder>
+</Solution>

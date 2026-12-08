@@ -1,0 +1,27 @@
+---
+import { getCollection } from "astro:content";
+import Image from "../../../../components/Image.astro";
+import AroniaPreview from "../../../../components/AroniaPreview.astro";
+import RichText from "../../../../components/RichText.astro";
+import SeoHead from "../../../../components/SeoHead.astro";
+import CodeBlock from "../CodeBlock.astro";
+import { seoHead } from "../../../../dist/index.js";
+
+export async function getStaticPaths() {
+  const pages = await getCollection("pages");
+  return pages.map((p) => ({ params: { path: p.data.path === "/" ? undefined : p.data.path.slice(1) }, props: { page: p.data.page } }));
+}
+
+const { page } = Astro.props;
+const fields = page.entry.fields as { heading: string; author: { sys: { title: string | null } } | null; body: never; hero: never };
+---
+<html lang="en">
+  <head><SeoHead head={seoHead(page)} /></head>
+  <body>
+    <h1>{fields.heading}</h1>
+    {fields.author && <p class="author">{fields.author.sys.title}</p>}
+    <RichText value={fields.body} class="body" nodes={{ codeBlock: CodeBlock }} />
+    <Image asset={fields.hero} sizes="50vw" data-aronia="fixture:en:hero" />
+    <AroniaPreview session={null} />
+  </body>
+</html>

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.AspNetCore</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Hosts Aronia in an ASP.NET Core app: AddAronia/MapAronia, the Authoring API projected from the operation catalog, the Query API, and problem details.</Description>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+    <ProjectReference Include="../Aronia.GraphQL/Aronia.GraphQL.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Identity" />
+  </ItemGroup>
+</Project>

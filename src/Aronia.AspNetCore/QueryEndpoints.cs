@@ -1,0 +1,835 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Json;
+using Aronia.Problems;
+using Aronia.Query;
+using Aronia.Schema;
+
+namespace Aronia.AspNetCore;
+
+/// <summary>
+/// The Query API over REST: published content only, shaped for SSR and CDNs. Each endpoint turns its parameters into
+/// a call on the query engine (which knows nothing about HTTP) and writes the result with the caching contract
+/// (docs/spec/06-api.md#caching): <c>Cache-Control</c>, a strong <c>ETag</c> over the body (<c>If-None-Match</c> gives 304),
+/// cache tags in the configured header and in <c>meta.cacheTags</c>, <c>Vary: Authorization</c>, and
+/// <c>Aronia-Schema</c>. There is no "signed in, so you see drafts" mode here.
+/// </summary>
+internal static class QueryEndpoints
+{
+    public const string BasePath = "/api/query/v1";
+
+    public static RouteGroupBuilder Map(IEndpointRouteBuilder endpoints)
+    {
+        // Host names are checked against the served sites here, so a misconfigured host fails at startup.
+        _ = endpoints.ServiceProvider.GetRequiredService<SiteHosts>();
+        var group = endpoints.MapGroup(BasePath);
+        group.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Query);
+        foreach (var endpoint in QueryApi.Endpoints)
+        {
+            var route = group.MapMethods(endpoint.Path, endpoint.Head ? [endpoint.Method, "HEAD"] : [endpoint.Method], (HttpContext context) => AuthoringEndpoints.Run(context, () => endpoint.Handle(context)));
+            if (endpoint.Path.StartsWith("graphql", StringComparison.Ordinal))
+            {
+                route.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.GraphQL);
+            }
+        }
+        group.MapGet("openapi.json", (HttpContext context) => AuthoringEndpoints.Run(context, () => OpenApiAsync(context)));
+        return group;
+    }
+
+    /// <summary>
+    /// An asset's file or a transform of it (docs/spec/10-platform.md#media), published assets only. Served with
+    /// <c>nosniff</c>, <c>Content-Security-Policy: sandbox</c>, an attachment disposition for active types, range
+    /// requests, an ETag, and <c>immutable</c> caching when <c>v</c> names the current blob.
+    /// </summary>
+    internal static async Task AssetAsync(HttpContext context, Guid id)
+    {
+        var server = context.RequestServices.GetRequiredService<Aronia.Media.AssetServer>();
+        var query = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, values) in context.Request.Query)
+        {
+            if (values.Count != 1)
+            {
+                throw Fail.Usage(UsageReason.BadTransform, $"'{key}' is given {values.Count} times.");
+            }
+            query[key] = values.ToString();
+        }
+        Aronia.Media.AssetResponse asset;
+        if (query.Remove(Aronia.Media.PreviewAssets.Parameter, out var preview))
+        {
+            // A preview's asset URL (docs/spec/07-frontend.md#images-in-a-preview): the blob the stack showed, while its
+            // preview token is live; anything that doesn't verify is a plain 404, as an unknown asset is.
+            var clock = context.RequestServices.GetRequiredService<TimeProvider>();
+            var grant = Aronia.Media.PreviewAssets.Verify(await server.PreviewKeyAsync(context.RequestAborted).ConfigureAwait(false), id, preview, clock.GetUtcNow());
+            if (grant is null || !await context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>()
+                    .PreviewTokenLiveAsync(grant.TokenId, context.RequestAborted).ConfigureAwait(false))
+            {
+                throw Fail.NotFound(NotFoundReason.Asset, $"This preview URL of the asset {id} isn't valid (anymore).", "Preview URLs last as long as their preview token; open the preview again.");
+            }
+            asset = await server.ServePreviewAsync(id, grant, query, context.RequestAborted).ConfigureAwait(false);
+        }
+        else
+        {
+            asset = await server.ServeAsync(id, query, context.RequestAborted).ConfigureAwait(false);
+        }
+        await using var content = asset.Content;
+        var response = context.Response;
+        var headers = response.Headers;
+        headers.XContentTypeOptions = "nosniff";
+        headers.ContentSecurityPolicy = "sandbox";
+        headers.ContentDisposition = asset.Disposition;
+        headers.CacheControl = asset.CacheControl;
+        if (asset.FormatFallback is { } fallback)
+        {
+            // The AVIF budget was full: this is WebP for an AVIF URL, never kept by a cache (no-store); the AVIF follows.
+            headers["Aronia-Transform-Fallback"] = fallback;
+        }
+        var options = context.RequestServices.GetRequiredService<QueryOptions>();
+        headers[options.TagHeader] = string.Join(",", asset.CacheTags);
+        headers["Cross-Origin-Resource-Policy"] = "cross-origin";
+        await Results.Stream(content, asset.MediaType, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue(asset.ETag), enableRangeProcessing: true)
+            .ExecuteAsync(context).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The preview handshake's check (docs/spec/07-frontend.md#preview): a framework adapter's preview route sends the
+    /// token from the link's fragment here before it sets its cookie, and gets what the token shows (its site, the
+    /// changesets of its stack, whether shared drafts are under them), when it expires, and the origin the host serves
+    /// its admin at (<see cref="IPreviewAdminOrigin"/>; the adapter keeps a link's admin origin only when it is this one);
+    /// an unknown, expired or revoked token, or one that isn't a preview token, is refused like on every Query endpoint.
+    /// </summary>
+    internal static async Task PreviewSessionAsync(HttpContext context)
+    {
+        var row = await PreviewTokenAsync(context).ConfigureAwait(false);
+        var session = new JsonObject
+        {
+            ["kind"] = "preview",
+            ["site"] = row.SiteId,
+            ["changesets"] = row.Details["changesets"]?.DeepClone() ?? new JsonArray(),
+            ["shared"] = (bool?)row.Details["shared"] == true,
+            ["expiresAt"] = row.ExpiresAt is { } expires ? Aronia.Serialization.FieldJson.FormatInstant(expires) : null,
+            ["adminOrigin"] = context.RequestServices.GetService<IPreviewAdminOrigin>()?.Of(context),
+        };
+        context.Response.Headers.CacheControl = "private, no-store";
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsync(session.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The preview bridge's feed (docs/spec/07-frontend.md#preview): server-sent events for a preview token, a
+    /// <c>ready</c> event, then a <c>change</c> event (with the event log position) whenever shared drafts, publishing or
+    /// one of the stack's changesets record an event, so the front end re-renders with the new drafts; comments keep the
+    /// connection open, and <c>expired</c> ends it when the token does. The adapter proxies it to the browser (an
+    /// HttpOnly cookie can't be read by EventSource, and the token never reaches client-readable storage).
+    /// </summary>
+    internal static async Task PreviewStreamAsync(HttpContext context)
+    {
+        var token = BearerToken(context);
+        var row = await PreviewTokenAsync(context).ConfigureAwait(false);
+        var limits = context.RequestServices.GetRequiredService<PreviewStreamLimits>();
+        using var lease = limits.TryAcquire(row.Id) ?? throw Fail.RateLimited(RateLimitedReason.TooManyStreams,
+            "Too many preview streams are open (for this preview token, or on this host).", "Close other preview tabs, or try again shortly.");
+        var changesets = (row.Details["changesets"] as JsonArray ?? []).Select(c => Guid.TryParse((string?)c, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToList();
+        var storage = context.RequestServices.GetRequiredService<Aronia.Storage.IStorage>();
+        var clock = context.RequestServices.GetRequiredService<TimeProvider>();
+        var signals = context.RequestServices.GetRequiredService<Aronia.Storage.IWakeSignals>();
+        var authenticator = context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>();
+        async Task<long> LatestAsync()
+        {
+            await using var session = await storage.BeginReadAsync(context.RequestAborted).ConfigureAwait(false);
+            return await session.Platform.LatestStackEventAsync(changesets, context.RequestAborted).ConfigureAwait(false);
+        }
+        var response = context.Response;
+        response.Headers.CacheControl = "private, no-store";
+        response.Headers["X-Accel-Buffering"] = "no";
+        response.ContentType = "text/event-stream; charset=utf-8";
+        var last = await LatestAsync().ConfigureAwait(false);
+        await response.WriteAsync($"retry: 3000\nevent: ready\ndata: {{\"position\":{last}}}\n\n", context.RequestAborted).ConfigureAwait(false);
+        await response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
+        var quietSince = clock.GetUtcNow();
+        var checkedAt = quietSince;
+        var queriedAt = quietSince;
+        // One task per NOTIFY wake-up, kept across loop turns, so a notification between two waits isn't lost.
+        var wake = signals.WaitAsync(Aronia.Storage.WakeChannels.Events, context.RequestAborted);
+        try
+        {
+            while (!context.RequestAborted.IsCancellationRequested)
+            {
+                var tick = Task.Delay(PreviewStreamLimits.Tick, clock, context.RequestAborted);
+                await Task.WhenAny(wake, tick).ConfigureAwait(false);
+                context.RequestAborted.ThrowIfCancellationRequested();
+                var now = clock.GetUtcNow();
+                if (row.ExpiresAt is { } expires && expires <= now)
+                {
+                    await response.WriteAsync("event: expired\ndata: {}\n\n", context.RequestAborted).ConfigureAwait(false);
+                    return;
+                }
+                if (now - checkedAt >= PreviewStreamLimits.RecheckToken)
+                {
+                    // Revocation (and the parent token's) ends the stream: the token is checked again, through the cache.
+                    checkedAt = now;
+                    try
+                    {
+                        await authenticator.AuthenticateQueryTokenAsync(token, context.RequestAborted).ConfigureAwait(false);
+                    }
+                    catch (ProblemException problem) when (problem.Problem.Code == ProblemCode.Unauthenticated)
+                    {
+                        await response.WriteAsync("event: expired\ndata: {\"reason\":\"" + problem.Problem.Reason + "\"}\n\n", context.RequestAborted).ConfigureAwait(false);
+                        return;
+                    }
+                }
+                var woken = wake.IsCompleted;
+                if (woken)
+                {
+                    wake = signals.WaitAsync(Aronia.Storage.WakeChannels.Events, context.RequestAborted);
+                }
+                // Query on a NOTIFY wake-up, or on the slow fallback when no wake-up came (no listener, or one missed).
+                if (woken || now - queriedAt >= PreviewStreamLimits.Fallback)
+                {
+                    queriedAt = now;
+                    var latest = await LatestAsync().ConfigureAwait(false);
+                    if (latest > last)
+                    {
+                        last = latest;
+                        await response.WriteAsync($"event: change\ndata: {{\"position\":{latest}}}\n\n", context.RequestAborted).ConfigureAwait(false);
+                        await response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
+                        quietSince = now;
+                        continue;
+                    }
+                }
+                if (now - quietSince >= TimeSpan.FromSeconds(15))
+                {
+                    await response.WriteAsync(": keep-alive\n\n", context.RequestAborted).ConfigureAwait(false);
+                    await response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
+                    quietSince = now;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The browser went away.
+        }
+    }
+
+    private static string BearerToken(HttpContext context)
+    {
+        const string scheme = "Bearer ";
+        var header = context.Request.Headers.Authorization.ToString();
+        return header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : "";
+    }
+
+    private static async Task<Aronia.Storage.TokenRow> PreviewTokenAsync(HttpContext context)
+    {
+        const string scheme = "Bearer ";
+        var header = context.Request.Headers.Authorization.ToString();
+        var token = header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : "";
+        if (token.Length == 0)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.MissingToken, "Checking a preview needs its token.", "Send 'Authorization: Bearer arp_…' from the adapter's server.");
+        }
+        if (!Aronia.Operations.Tokens.TokenAuthenticator.IsAroniaToken(token))
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, "The token isn't valid on the Query API.", "Send the preview token: 'Authorization: Bearer arp_…'.");
+        }
+        var row = await context.RequestServices.GetRequiredService<Aronia.Operations.Tokens.TokenAuthenticator>().AuthenticateQueryTokenAsync(token, context.RequestAborted).ConfigureAwait(false);
+        if (row.Kind != Aronia.Operations.Tokens.TokenKinds.Preview)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, $"This is a {row.Kind} token, not a preview token.", "Create a preview link (preview.createToken, aronia cs preview).");
+        }
+        return row;
+    }
+
+    /// <summary>The transform policy: what URLs may ask for without a signature, and the presets (for image components building <c>srcset</c>).</summary>
+    internal static async Task MediaPolicyAsync(HttpContext context)
+    {
+        var media = context.RequestServices.GetRequiredService<Aronia.Media.MediaOptions>();
+        var registry = context.RequestServices.GetRequiredService<SchemaRegistry>();
+        // What a URL may ask for without a signature, then what a signed one may add.
+        var policy = new JsonObject
+        {
+            ["widths"] = new JsonArray([.. media.Widths.Order().Select(w => (JsonNode)w)]),
+            ["formats"] = new JsonArray([.. Aronia.Media.ImageTransform.UnsignedFormats.Select(f => (JsonNode)f)]),
+            ["dpr"] = new JsonArray([.. Enumerable.Range(1, Aronia.Media.ImageTransform.UnsignedMaxDpr).Select(d => (JsonNode)d)]),
+            ["enlarge"] = false,
+            ["defaultQuality"] = media.DefaultQuality,
+            ["maxDimension"] = media.MaxDimension,
+            ["presets"] = new JsonArray([.. (registry.Schema.Manifest.Presets ?? []).Select(p => (JsonNode)new JsonObject
+            {
+                ["name"] = p.Name, ["width"] = p.Width, ["height"] = p.Height, ["fit"] = p.Fit ?? "cover",
+                ["formats"] = new JsonArray([.. Aronia.Media.ImageTransform.Formats(p).Select(f => (JsonNode)f)]),
+            })]),
+            ["signed"] = new JsonObject
+            {
+                ["parameters"] = new JsonArray("w", "h", "fit", "fmt", "q", "dpr", "fp", "preset"),
+                ["formats"] = new JsonArray("avif", "webp", "jpeg", "png"),
+                ["fits"] = new JsonArray("cover", "contain", "fill", "inside"),
+                ["quality"] = new JsonObject { ["min"] = 1, ["max"] = 100 },
+                ["dpr"] = new JsonArray(1, 2, 3),
+                ["enlarge"] = true,
+                ["algorithm"] = "sig: base64url of the first 16 bytes of HMAC-SHA256 over '{assetId}?{the other parameters sorted by name, as name=value joined by &}'.",
+            },
+        };
+        context.Response.Headers.CacheControl = "public, max-age=300";
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsync(policy.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>The site named in the path (or the only site the host serves), the reader the token allows, and the scope to read in.</summary>
+    internal static Task<ReadScope> ScopeAsync(HttpContext context, string? siteId)
+    {
+        SetSchemaHeader(context, context.RequestServices.GetRequiredService<SchemaRegistry>());
+        return ResolveScopeAsync(context, siteId);
+    }
+
+    /// <summary>
+    /// <see cref="ScopeAsync"/> without touching the response: a batch resolves its sub-queries' scopes concurrently, and
+    /// response headers aren't safe to write from several tasks.
+    /// </summary>
+    internal static async Task<ReadScope> ResolveScopeAsync(HttpContext context, string? siteId)
+    {
+        var services = context.RequestServices;
+        var registry = services.GetRequiredService<SchemaRegistry>();
+        if (siteId is null)
+        {
+            if (registry.ServedSites.Count != 1)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "Name the site (?site=…): this host serves more than one.",
+                    $"Sites: {string.Join(", ", registry.ServedSites.Select(s => s.Id))}.", [new ProblemError("/site", "badInput", "missing")]);
+            }
+            siteId = registry.ServedSites[0].Id;
+        }
+        var site = registry.FindServedSite(siteId)
+            ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{siteId}'.", $"The sites are: {string.Join(", ", registry.ServedSites.Select(s => s.Id))}.");
+        var access = await services.GetRequiredService<IQueryAccess>().AuthorizeAsync(context, site.Id).ConfigureAwait(false);
+        Aronia.Media.IAssetUrls? assets = null;
+        if (access.PreviewToken is { } grant && services.GetService<Aronia.Media.IAssetUrls>() is { } inner && services.GetService<Aronia.Media.AssetServer>() is { } server)
+        {
+            // A preview's asset URLs are bound to its token, so assets that aren't published show (docs/spec/07-frontend.md#images-in-a-preview).
+            var key = Aronia.Media.PreviewAssets.DeriveKey(await server.SigningKeyAsync(context.RequestAborted).ConfigureAwait(false));
+            assets = new Aronia.Media.PreviewAssetUrls(inner, key, grant);
+        }
+        return new ReadScope(access.Source, site, access.Reader) { Personal = access.Personal, RateKeys = RateLimiting.CountedKeys(context), AssetUrls = assets };
+    }
+
+    /// <summary>
+    /// The caching contract's <c>Cache-Control</c>: <c>no-store</c> for what moves on by itself (the feed), <c>private,
+    /// no-store</c> for a preview, <c>private</c> for restricted content and for anything read with a token or from a
+    /// private site, otherwise public with <c>s-maxage</c>.
+    /// </summary>
+    internal static string CacheControl(QueryOptions options, bool cacheable, bool preview, bool personal) =>
+        !cacheable ? "no-store"
+        : preview ? "private, no-store"
+        : personal ? "private, max-age=0"
+        : $"public, max-age=0, s-maxage={options.SharedMaxAge}, stale-while-revalidate={options.StaleWhileRevalidate}";
+
+    /// <summary>Writes a query result: the body (or its problem) with the caching contract.</summary>
+    internal static async Task WriteAsync(HttpContext context, ReadScope scope, QueryResult result)
+    {
+        var options = context.RequestServices.GetRequiredService<QueryOptions>();
+        var tags = options.Budget(result.CacheTags, scope.Site.Id);
+        var cacheControl = CacheControl(options, result.Cacheable, scope.Preview, scope.Personal || result.Restricted);
+        if (result.Problem is { } problem)
+        {
+            WriteTags(context, options, tags);
+            await ProblemWriter.WriteAsync(context, problem).ConfigureAwait(false);
+            return;
+        }
+        var body = result.Body!;
+        var meta = new JsonObject { ["cacheTags"] = new JsonArray([.. tags.Select(t => (JsonNode)t)]) };
+        AddOverlayWarning(context, meta, scope.Cache.OverlayLeftOut);
+        AddSearchFallbackWarning(context, meta, result.SearchFallback);
+        AddMeta(meta, result.Meta);
+        body["meta"] = meta;
+        await WriteBodyAsync(context, options, body, tags, cacheControl).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A preview stack whose overlap was larger than <see cref="QueryOptions.OverlayLimit"/> (ADR 0013): a warning in
+    /// <c>meta</c> and the <c>Aronia-Overlay</c> header, since the left-out entries read as their highest layer has them.
+    /// </summary>
+    internal static void AddOverlayWarning(HttpContext context, JsonObject meta, int leftOut)
+    {
+        if (leftOut <= 0)
+        {
+            return;
+        }
+        meta["warnings"] = new JsonArray(new JsonObject
+        {
+            ["code"] = "overlayLimited",
+            ["message"] = $"The preview's layers overlap in more entries than it merges (Aronia:Query:OverlayLimit); {leftOut} read as their highest layer has them, not merged with the layers below.",
+        });
+        context.Response.Headers["Aronia-Overlay"] = $"limited; left-out={leftOut}";
+    }
+
+    /// <summary>
+    /// A vector search that ranked by full text instead (no query embedding within the search policy or this replica's
+    /// budget): a warning in <c>meta</c> and <c>Aronia-Search-Fallback: fts</c>; the response isn't stored by caches.
+    /// </summary>
+    internal static void AddSearchFallbackWarning(HttpContext context, JsonObject meta, bool fallback)
+    {
+        if (!fallback)
+        {
+            return;
+        }
+        var warnings = meta["warnings"] as JsonArray ?? [];
+        warnings.Add(new JsonObject { ["code"] = SearchFallbackWarning.Code, ["message"] = SearchFallbackWarning.Message });
+        meta["warnings"] = warnings;
+        context.Response.Headers["Aronia-Search-Fallback"] = "fts";
+    }
+
+    /// <summary>What the engine adds to a response's <c>meta</c> (a tree page's <c>treeVersion</c>).</summary>
+    internal static void AddMeta(JsonObject meta, JsonObject? extra)
+    {
+        foreach (var (name, value) in extra ?? [])
+        {
+            meta[name] = value?.DeepClone();
+        }
+    }
+
+    private static void WriteTags(HttpContext context, QueryOptions options, IReadOnlyList<string> tags)
+    {
+        context.Response.Headers.Vary = "Authorization";
+        if (tags.Count > 0)
+        {
+            context.Response.Headers[options.TagHeader] = string.Join(",", tags);
+        }
+    }
+
+    /// <summary>Writes a JSON body with its cache tags, <c>Cache-Control</c> and a strong ETag (304 on a match).</summary>
+    internal static async Task WriteBodyAsync(HttpContext context, QueryOptions options, JsonObject body, IReadOnlyList<string> tags, string cacheControl,
+        string contentType = "application/json", bool conditional = true)
+    {
+        var response = context.Response;
+        WriteTags(context, options, tags);
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, AroniaJson.WriterOptions))
+        {
+            body.WriteTo(writer);
+        }
+        var bytes = buffer.WrittenMemory;
+        var etag = "\"" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes.Span))[..32] + "\"";
+        response.Headers.CacheControl = cacheControl;
+        if (conditional)
+        {
+            response.Headers.ETag = etag;
+            if (IfNoneMatch(context.Request, etag))
+            {
+                response.StatusCode = StatusCodes.Status304NotModified;
+                return;
+            }
+        }
+        response.ContentType = contentType + "; charset=utf-8";
+        await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
+    }
+
+    private static bool IfNoneMatch(HttpRequest request, string etag)
+    {
+        var header = request.Headers.IfNoneMatch.ToString();
+        if (header.Length == 0)
+        {
+            return false;
+        }
+        return header.Trim() == "*" || header.Split(',').Select(t => t.Trim()).Select(t => t.StartsWith("W/", StringComparison.Ordinal) ? t[2..] : t).Contains(etag);
+    }
+
+    /// <summary>The schema manifest, for codegen in other repositories.</summary>
+    internal static async Task SchemaAsync(HttpContext context)
+    {
+        var registry = context.RequestServices.GetRequiredService<SchemaRegistry>();
+        SetSchemaHeader(context, registry);
+        var etag = $"\"{registry.Schema.Hash}\"";
+        context.Response.Headers.ETag = etag;
+        if (IfNoneMatch(context.Request, etag))
+        {
+            context.Response.StatusCode = StatusCodes.Status304NotModified;
+            return;
+        }
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(registry.Schema.Json), context.RequestAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The readiness signal: <c>ready</c>, or <c>schemaPending</c> while the code's schema waits for a plan to apply (reads
+    /// still work, with the applied manifest). Always 200, so a pending plan doesn't take readers out of rotation.
+    /// </summary>
+    internal static async Task HealthAsync(HttpContext context)
+    {
+        var registry = context.RequestServices.GetRequiredService<SchemaRegistry>();
+        SetSchemaHeader(context, registry);
+        context.Response.Headers.CacheControl = "no-store";
+        var body = new JsonObject
+        {
+            ["status"] = registry.IsPending ? "schemaPending" : "ready",
+            ["schema"] = registry.Schema.Hash,
+            ["readSchema"] = registry.ReadSchema.Hash,
+        };
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
+    }
+
+    private static async Task OpenApiAsync(HttpContext context)
+    {
+        context.Response.ContentType = "application/json; charset=utf-8";
+        await context.Response.WriteAsync(QueryOpenApi.Build().ToJsonString(OpenApiDocument.WriteOptions), context.RequestAborted).ConfigureAwait(false);
+    }
+
+    internal static void SetSchemaHeader(HttpContext context, SchemaRegistry registry) =>
+        context.Response.Headers["Aronia-Schema"] = registry.ReadSchema.Hash;
+}
+
+/// <summary>
+/// The Query API's REST endpoints, declared once: the route, the parameters (with their JSON Schema types and
+/// descriptions) and the engine call. The routes and the committed OpenAPI document (<c>docs/openapi/query.v1.json</c>)
+/// are both generated from this list.
+/// </summary>
+/// <summary>
+/// <c>batch</c> over HTTP (ADR 0018): the engine runs the sub-queries (each scoped to its site with the request's token);
+/// the response holds each name's body or problem (what the single endpoint returns, with its own <c>meta</c>), and
+/// <c>meta.cacheTags</c> with the union of their tags, the budget applied once. <c>Cache-Control</c> is the strictest of
+/// the sub-queries'; a POST is never stored by shared caches. The ETag covers the whole body.
+/// </summary>
+internal static class BatchEndpoint
+{
+    public static JsonObject Parse(string text)
+    {
+        try
+        {
+            return JsonNode.Parse(text) as JsonObject ?? throw new JsonException();
+        }
+        catch (JsonException)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "q must be the batch as a JSON object.", "Send q={\"page\":{\"resolve\":{\"path\":\"/\",\"site\":\"main\"}}}.",
+                [new ProblemError("/q", "badInput", "not JSON")]);
+        }
+    }
+
+    public static async Task RunAsync(HttpContext context, JsonObject batch, bool cacheable)
+    {
+        var services = context.RequestServices;
+        var options = services.GetRequiredService<QueryOptions>();
+        var engine = services.GetRequiredService<QueryEngine>();
+        // Headers are written once, here: the sub-queries run concurrently and never touch the response.
+        QueryEndpoints.SetSchemaHeader(context, services.GetRequiredService<SchemaRegistry>());
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        // One scope per site (one token check), shared by the sub-queries that read it.
+        var scopes = new Dictionary<string, Task<ReadScope>>(StringComparer.Ordinal);
+        ValueTask<ReadScope> ScopeFor(string? site)
+        {
+            lock (scopes)
+            {
+                var key = site ?? "";
+                if (!scopes.TryGetValue(key, out var scope))
+                {
+                    scopes[key] = scope = QueryEndpoints.ResolveScopeAsync(context, site);
+                }
+                return new ValueTask<ReadScope>(scope);
+            }
+        }
+        var items = await engine.BatchAsync(batch, ScopeFor, now, context.RequestAborted).ConfigureAwait(false);
+
+        var body = new JsonObject();
+        var tags = new List<string>();
+        var sites = new HashSet<string>(StringComparer.Ordinal);
+        // A request that carries a token is personal whatever its sub-queries returned (a refused or invalid token
+        // included): what it gets depends on who asks, so shared caches never store it.
+        bool storable = cacheable, preview = false, personal = !cacheable || context.Request.Headers.Authorization.Count > 0;
+        foreach (var item in items)
+        {
+            var result = item.Result;
+            var site = item.Scope?.Site.Id;
+            if (site is not null)
+            {
+                sites.Add(site);
+            }
+            var own = site is null ? result.CacheTags.Distinct(StringComparer.Ordinal).ToList() : options.Budget(result.CacheTags, site);
+            tags.AddRange(result.CacheTags);
+            storable &= result.Cacheable;
+            preview |= item.Scope?.Preview ?? false;
+            personal |= result.Restricted || (item.Scope?.Personal ?? false);
+            if (result.Problem is { } problem)
+            {
+                // A sub-query refused for want of a token (a private site) depends on who asks too.
+                personal |= problem.Code is ProblemCode.Unauthenticated or ProblemCode.Refused;
+                body[item.Name] = ProblemWriter.ToJson(problem);
+            }
+            else
+            {
+                var sub = result.Body!;
+                var subMeta = new JsonObject { ["cacheTags"] = new JsonArray([.. own.Select(t => (JsonNode)t)]) };
+                QueryEndpoints.AddOverlayWarning(context, subMeta, item.Scope?.Cache.OverlayLeftOut ?? 0);
+                QueryEndpoints.AddSearchFallbackWarning(context, subMeta, result.SearchFallback);
+                QueryEndpoints.AddMeta(subMeta, result.Meta);
+                sub["meta"] = subMeta;
+                body[item.Name] = sub;
+            }
+        }
+        // Sorted, so the same batch carries the same tags whatever order its sub-queries were written in.
+        var merged = options.Budget(tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), sites.Count == 0 ? [] : sites);
+        var batchMeta = new JsonObject { ["cacheTags"] = new JsonArray([.. merged.Select(t => (JsonNode)t)]) };
+        QueryEndpoints.AddOverlayWarning(context, batchMeta, items.Select(i => i.Scope?.Cache).OfType<QueryCache>().Distinct().Sum(c => c.OverlayLeftOut));
+        body["meta"] = batchMeta;
+        await QueryEndpoints.WriteBodyAsync(context, options, body, merged, QueryEndpoints.CacheControl(options, storable, preview, personal)).ConfigureAwait(false);
+    }
+}
+
+internal static class QueryApi
+{
+    public sealed record Parameter(string Name, string In, string Type, string Description, bool Required = false, string? Format = null);
+
+    public sealed record Endpoint(string OperationId, string Path, string Summary, IReadOnlyList<Parameter> Parameters, string Result, Func<HttpContext, Task> Handle)
+    {
+        /// <summary>The HTTP method (GET for every read; POST for a batch too large for a URL).</summary>
+        public string Method { get; init; } = "GET";
+
+        /// <summary>The request body's schema name, for a POST.</summary>
+        public string? Body { get; init; }
+
+        /// <summary>Whether HEAD is mapped too (files).</summary>
+        public bool Head { get; init; }
+
+        /// <summary>The success response's media type (JSON, or a file's bytes).</summary>
+        public string ResultContentType { get; init; } = "application/json";
+
+        /// <summary>What a success response carries, when it isn't the usual cache headers.</summary>
+        public string? ResultDescription { get; init; }
+    }
+
+    private static Parameter Transform(string name, string description) => new(name, "query", name is "w" or "h" or "q" or "dpr" ? "integer" : "string", description);
+
+    private static readonly Parameter SiteQuery = new("site", "query", "string", "The site. Optional when the host serves one site.");
+    private static readonly Parameter SitePath = new("site", "path", "string", "The site.", Required: true);
+    private static readonly Parameter LocaleQuery = new("locale", "query", "string", "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.");
+    private static readonly Parameter SelectQuery = new("select", "query", "string", "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.");
+    private static readonly Parameter LimitQuery = new("limit", "query", "integer", "Page size, 1 to 500 (default 50).");
+    private static readonly Parameter CursorQuery = new("cursor", "query", "string", "The next value of the previous page, unchanged.");
+
+    public static IReadOnlyList<Endpoint> Endpoints { get; } =
+    [
+        new("resolve", "sites/{site}/resolve", "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status }; a 404 problem when nothing is there.",
+            [SitePath, new("path", "query", "string", "The path, with the locale prefix.", Required: true), SelectQuery], "Resolved",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Route(context, "site")).ConfigureAwait(false);
+                var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+                var result = await Engine(context).ResolveAsync(scope, context.Request.Query["path"].ToString(), Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
+                await QueryEndpoints.WriteAsync(context, scope, result).ConfigureAwait(false);
+            }),
+        new("resolve.url", "resolve", "Resolve a full URL, picking the site by its host (Aronia:Sites:{site}:Hosts): the same result, cache tags and ETag as sites/{site}/resolve with the URL's path. A host no served site has is a 404 problem (reason host).",
+            [new("url", "query", "string", "The absolute http or https URL, with the locale prefix in its path. Its query string and fragment are ignored.", Required: true), SelectQuery], "Resolved",
+            async context =>
+            {
+                var text = Query(context, "url");
+                if (text is null || !Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.HostNameType == UriHostNameType.Unknown)
+                {
+                    throw Fail.Usage(UsageReason.BadInput, "url must be an absolute http or https URL.", "Send ?url=https://www.example.com/en/hello (URL-encoded), or resolve by path with sites/{site}/resolve.",
+                        [new ProblemError("/url", "badInput", text is null ? "missing" : "not an absolute http(s) URL")]);
+                }
+                var hosts = context.RequestServices.GetRequiredService<SiteHosts>();
+                var site = hosts.Find(url) ?? throw Fail.NotFound(NotFoundReason.Host,
+                    hosts.Configured ? $"No site served here is configured for the host '{url.Authority}'." : "No site has host names configured, and this host serves more than one site.",
+                    "Add the host to Aronia:Sites:{site}:Hosts, or resolve by path with sites/{site}/resolve.");
+                var scope = await QueryEndpoints.ScopeAsync(context, site.Id).ConfigureAwait(false);
+                var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+                var result = await Engine(context).ResolveAsync(scope, Uri.UnescapeDataString(url.AbsolutePath), Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
+                await QueryEndpoints.WriteAsync(context, scope, result).ConfigureAwait(false);
+            }),
+        new("entries.list", "entries", "List entries: { items, next } (and total with count=exact). where uses bracket syntax: where[publishedOn][gte]=2027-01-01, where[tags][contains]=…, where[or][0][type]=article.",
+            [SiteQuery, new("type", "query", "string", "A content type (or several, separated by commas)."), LocaleQuery,
+             new("where", "query", "object", "Filters in bracket syntax on system fields (type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith."),
+             new("sort", "query", "string", "Sort keys, - for descending: -publishedOn,title. System fields (publishedAt, updatedAt, createdAt, firstPublishedAt, title) and [Sortable] fields; the id breaks ties. Default -publishedAt."),
+             LimitQuery, CursorQuery, SelectQuery, new("count", "query", "string", "exact adds total (one more query).")], "EntryList",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Query(context, "site")).ConfigureAwait(false);
+                var count = Query(context, "count");
+                if (count is not (null or "exact"))
+                {
+                    throw Fail.Usage(UsageReason.BadInput, "count takes exact.", null, [new ProblemError("/count", "badInput", count)]);
+                }
+                var request = new EntriesRequest
+                {
+                    Type = Query(context, "type"),
+                    Locale = Query(context, "locale"),
+                    Where = QueryParser.BracketsToJson(context.Request.Query.Select(q => KeyValuePair.Create(q.Key, (IReadOnlyList<string>)[.. q.Value.OfType<string>()]))),
+                    Sort = Query(context, "sort"),
+                    Limit = Int(context, "limit"),
+                    Cursor = Query(context, "cursor"),
+                    Select = Query(context, "select"),
+                    Count = count == "exact",
+                };
+                CheckKnown(context, ["site", "type", "locale", "sort", "limit", "cursor", "select", "count"], allowWhere: true);
+                await QueryEndpoints.WriteAsync(context, scope, await Engine(context).EntriesAsync(scope, request, context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+            }),
+        new("entries.get", "entries/{id}", "One entry, in the locale or the first locale of its fallback chain where it is live.",
+            [new("id", "path", "string", "The entry id.", Required: true, Format: "uuid"), SiteQuery, LocaleQuery, SelectQuery], "Entry",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Query(context, "site")).ConfigureAwait(false);
+                CheckKnown(context, ["site", "locale", "select"]);
+                if (!Guid.TryParse(Route(context, "id"), out var id))
+                {
+                    throw Fail.Usage(UsageReason.BadRef, $"'{Route(context, "id")}' isn't an entry id.");
+                }
+                await QueryEndpoints.WriteAsync(context, scope, await Engine(context).EntryAsync(scope, id, Query(context, "locale"), Query(context, "select"), context.RequestAborted).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+            }),
+        new("tree", "sites/{site}/tree", "A page of a navigation tree: { items, next }, the root page and its descendants in depth-first pre-order (siblings by sort order), each an entry with its depth and hasChildren, its parent in sys.parent. Pages not live in the locale, or hidden from the reader, are left out with their descendants. Page with next until it is null; a page can come back short. meta.treeVersion changes when the tree may have.",
+            [SitePath, new("root", "query", "string", "The page to start from (default: the site's root page).", Format: "uuid"),
+             new("depth", "query", "integer", $"Levels below the root, 0 to {QueryEngine.MaxTreeDepth} (default: every level)."), LocaleQuery, SelectQuery, LimitQuery, CursorQuery], "Tree",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Route(context, "site")).ConfigureAwait(false);
+                CheckKnown(context, ["root", "depth", "locale", "select", "limit", "cursor"]);
+                Guid? root = Query(context, "root") is { } text ? Guid.TryParse(text, out var parsed) ? parsed : throw Fail.Usage(UsageReason.BadRef, $"'{text}' isn't an entry id.") : null;
+                await QueryEndpoints.WriteAsync(context, scope, await Engine(context).TreeAsync(scope, new TreeRequest
+                {
+                    Root = root, Depth = Int(context, "depth"), Locale = Query(context, "locale"), Select = Query(context, "select"), Limit = Int(context, "limit"),
+                    Cursor = Query(context, "cursor"),
+                }, context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+            }),
+        new("singleton", "sites/{site}/singletons/{type}", "The site's singleton of a type (settings, header, footer; a keyed one such as a menu with key).",
+            [SitePath, new("type", "path", "string", "The singleton type.", Required: true), new("key", "query", "string", "A keyed singleton's key (a menu's)."), LocaleQuery, SelectQuery], "Entry",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Route(context, "site")).ConfigureAwait(false);
+                CheckKnown(context, ["key", "locale", "select"]);
+                await QueryEndpoints.WriteAsync(context, scope,
+                    await Engine(context).SingletonAsync(scope, Route(context, "type")!, Query(context, "key"), Query(context, "locale"), Query(context, "select"), context.RequestAborted)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+            }),
+        new("routes", "sites/{site}/routes", "Every canonical route with lastModified and alternates, for sitemaps and static builds: { items, next }, by locale and then entry id.",
+            [SitePath, new("locale", "query", "string", "Only this locale's routes."), LimitQuery, CursorQuery], "RouteList",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Route(context, "site")).ConfigureAwait(false);
+                CheckKnown(context, ["locale", "limit", "cursor"]);
+                await QueryEndpoints.WriteAsync(context, scope,
+                    await Engine(context).RoutesAsync(scope, Query(context, "locale"), Int(context, "limit"), Query(context, "cursor"), context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+            }),
+        new("feed", "feed", "The change feed: { items, next, more } with an upsert per locale where a changed entry is live and a remove where it isn't, since the cursor. Poll with next.",
+            [SiteQuery, new("since", "query", "string", "The next value of the previous call (left out: from the start)."), LimitQuery], "Feed",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Query(context, "site")).ConfigureAwait(false);
+                CheckKnown(context, ["site", "since", "limit"]);
+                await QueryEndpoints.WriteAsync(context, scope,
+                    await Engine(context).FeedAsync(scope, Query(context, "since"), Int(context, "limit"), context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+            }),
+        new("search", "search", "Search in a locale: { items, next }, best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search).",
+            [SiteQuery, new("q", "query", "string", "What to search for (1 to 256 characters).", Required: true), new("type", "query", "string", "A content type (or several, separated by commas)."),
+             LocaleQuery, new("mode", "query", "string", "fts (the default), semantic (by meaning) or hybrid (both, fused by reciprocal rank); semantic and hybrid need vector search (Aronia.Search.Vector)."), SelectQuery, LimitQuery, CursorQuery,
+             new("snippet", "query", "string", "true adds meta.snippet to each item: an excerpt of its searchable text, { text, matches: [{ start, end }] } with the matches as UTF-16 offsets.")], "SearchList",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Query(context, "site")).ConfigureAwait(false);
+                CheckKnown(context, ["site", "q", "type", "locale", "mode", "select", "limit", "cursor", "snippet"]);
+                var snippet = Query(context, "snippet");
+                if (snippet is not (null or "true" or "false"))
+                {
+                    throw Fail.Usage(UsageReason.BadInput, "snippet takes true or false.", null, [new ProblemError("/snippet", "badInput", snippet)]);
+                }
+                var request = new SearchRequest
+                {
+                    Q = Query(context, "q"), Type = Query(context, "type"), Locale = Query(context, "locale"), Mode = Query(context, "mode"),
+                    Select = Query(context, "select"), Limit = Int(context, "limit"), Cursor = Query(context, "cursor"), Snippet = snippet == "true",
+                };
+                await QueryEndpoints.WriteAsync(context, scope, await Engine(context).SearchAsync(scope, request, context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
+            }),
+        new("batch", "batch", "Several queries in one round trip: q is the batch as JSON ({ \"name\": { \"resolve\": { \"site\": \"main\", \"path\": \"/\" } }, … }, up to 10), sent with sorted keys so equal batches share a cache entry. Each name holds what its endpoint returns, or its problem.",
+            [new("q", "query", "string", "The batch as canonical JSON: object keys sorted, no insignificant whitespace.", Required: true)], "Batch",
+            async context =>
+            {
+                CheckKnown(context, ["q"]);
+                var text = Query(context, "q") ?? throw Fail.Usage(UsageReason.BadInput, "batch needs q: the batch as JSON.", null, [new ProblemError("/q", "badInput", "missing")]);
+                await BatchEndpoint.RunAsync(context, BatchEndpoint.Parse(text), cacheable: true).ConfigureAwait(false);
+            }),
+        new("batch.post", "batch", "A batch too large for a URL, as the JSON body. Not cacheable by shared caches.", [], "Batch",
+            async context =>
+            {
+                CheckKnown(context, []);
+                var body = await AuthoringEndpoints.ReadBodyAsync(context, context.RequestServices.GetRequiredService<QueryOptions>().MaxRequestBytes).ConfigureAwait(false);
+                await BatchEndpoint.RunAsync(context, body, cacheable: false).ConfigureAwait(false);
+            }) { Method = "POST", Body = "BatchRequest" },
+        new("graphql", "graphql", "GraphQL (docs/spec/06-api.md#graphql): a read-only document run on the same engine as REST, with REST's caching headers and extensions.cacheTags. A trusted document (registered with graphql.registerDocuments) runs by its id for anyone; ad-hoc documents run in development, and elsewhere with a read or preview token on a site that enables them.",
+            [new("id", "query", "string", "A trusted document's id: the SHA-256 of its text, 64 hex digits or sha256:<hex> (documentId is taken too). Send it or query."),
+             new("query", "query", "string", "An ad-hoc GraphQL document."), new("operationName", "query", "string", "The operation to run, when the document has several."),
+             new("variables", "query", "string", "The variables, as a JSON object."), new("extensions", "query", "string", "Extensions, as a JSON object (persistedQuery.sha256Hash names a trusted document).")],
+            "GraphQLResponse", GraphQLEndpoint.GetAsync)
+        {
+            ResultContentType = GraphQLEndpoint.ResponseMediaType,
+            ResultDescription = "{ data, errors, extensions.cacheTags } (application/graphql-response+json; application/json when only that is accepted). A document that ran nothing (it didn't parse, validate, stay within the limits or coerce its variables) is a 400 with errors only (200 with application/json). Carries ETag, Cache-Control, the cache tags and Aronia-Schema.",
+        },
+        new("graphql.post", "graphql", "GraphQL with the request as the JSON body ({ documentId, variables } for a trusted document, { query, operationName, variables } for an ad-hoc one). Not cacheable by shared caches.", [], "GraphQLResponse",
+            GraphQLEndpoint.PostAsync)
+        {
+            Method = "POST", Body = "GraphQLRequest", ResultContentType = GraphQLEndpoint.ResponseMediaType,
+            ResultDescription = "{ data, errors, extensions.cacheTags }, as for GET (Cache-Control: no-store or private).",
+        },
+        new("graphql.schema", "graphql/schema", "The GraphQL schema as SDL: what the model build commits as aronia.graphql (introspection is answered in development only).", [], "GraphQLSchema",
+            GraphQLEndpoint.SchemaAsync)
+        {
+            ResultContentType = "application/graphql", ResultDescription = "The SDL, with an ETag of the read schema's manifest hash.",
+        },
+        new("assets.get", "assets/{id}/{name}", "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt webp or jpeg), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
+            [new("id", "path", "string", "The asset entry's id.", Required: true, Format: "uuid"), new("name", "path", "string", "The file name (any; the stub's url carries the stored one).", Required: true),
+             new("v", "query", "string", "The first 12 hex digits of the blob's SHA-256: the URL changes with the file, and the response is immutable."),
+             Transform("preset", "A named preset from the manifest."), Transform("w", "Width: one of the policy's buckets unsigned."), Transform("h", "Height (signed)."),
+             Transform("fit", "cover, contain, fill or inside (signed)."), Transform("fmt", "webp or jpeg (png signed); with a preset, one of its formats."),
+             Transform("q", "Quality 1–100 (signed)."), Transform("dpr", "Device pixel ratio: 1 or 2 unsigned, 3 signed."),
+             Transform("fp", "A focal point x,y from 0 to 1 for cover crops (signed)."), Transform("sig", "The signature of a transform outside the unsigned policy (made on the server)."),
+             new("preview", "query", "string", "A preview's grant, which reads through a preview token add to every asset URL: serves the blob the preview showed (published or not) while the token is live, private, no-store.")], "File",
+            context => Guid.TryParse(Route(context, "id"), out var id) ? QueryEndpoints.AssetAsync(context, id)
+                : throw Fail.NotFound(NotFoundReason.Asset, $"'{Route(context, "id")}' isn't an asset id."))
+        {
+            Head = true, ResultContentType = "*/*",
+            ResultDescription = "The file (range requests, ETag), with nosniff, Content-Security-Policy: sandbox, an attachment disposition for active types, and immutable caching when v names the current blob.",
+        },
+        new("media.policy", "media/policy", "The transform policy: what an asset URL may ask for without a signature (widths, formats, dpr, presets; never enlarged), and what a signed one may add.", [], "MediaPolicy",
+            QueryEndpoints.MediaPolicyAsync),
+        new("preview", "preview", "The preview handshake's check: send a preview token (Authorization: Bearer arp_…) and get its site, the changesets of its stack, whether shared drafts are under them, when it expires, and the origin the host serves its admin at (null without one); private, no-store.",
+            [], "PreviewSession", QueryEndpoints.PreviewSessionAsync)
+        {
+            ResultDescription = "The token's preview session (Cache-Control: private, no-store).",
+        },
+        new("preview.stream", "preview/stream", "The preview bridge's feed, as server-sent events for a preview token (Authorization: Bearer arp_…): ready, then change (with the event log position) whenever shared drafts, publishing or the stack's changesets record an event; expired when the token does. Adapters proxy it to the browser.",
+            [], "EventStream", QueryEndpoints.PreviewStreamAsync)
+        {
+            ResultContentType = "text/event-stream", ResultDescription = "An event stream (Cache-Control: private, no-store).",
+        },
+        new("schema", "schema", "The applied schema manifest (what codegen reads with --from), with an ETag of its hash and the Aronia-Schema header.", [], "Manifest", QueryEndpoints.SchemaAsync),
+        new("health", "health", "Whether the host serves reads: { status: ready | schemaPending, schema, readSchema }. Always 200.", [], "Health", QueryEndpoints.HealthAsync)
+        {
+            ResultDescription = "The status (Cache-Control: no-store).",
+        },
+    ];
+
+    private static QueryEngine Engine(HttpContext context) => context.RequestServices.GetRequiredService<QueryEngine>();
+
+    private static string? Route(HttpContext context, string name) => context.Request.RouteValues[name] as string;
+
+    private static string? Query(HttpContext context, string name) =>
+        context.Request.Query.TryGetValue(name, out var value) && value.ToString() is { Length: > 0 } text ? text : null;
+
+    private static int? Int(HttpContext context, string name) =>
+        Query(context, name) is not { } text ? null
+        : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value
+        : throw Fail.Usage(UsageReason.BadInput, $"{name} must be a whole number.", null, [new ProblemError("/" + name, "badInput", text)]);
+
+    /// <summary>Unknown query parameters are a usage error naming the known ones (silently ignoring them hides typos).</summary>
+    private static void CheckKnown(HttpContext context, IReadOnlyCollection<string> known, bool allowWhere = false)
+    {
+        foreach (var name in context.Request.Query.Keys)
+        {
+            if (!known.Contains(name) && !(allowWhere && name.StartsWith("where", StringComparison.Ordinal)))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{name}' isn't a parameter of this endpoint.", $"Its parameters: {string.Join(", ", known)}{(allowWhere ? ", where[…]" : "")}.",
+                    [new ProblemError("/" + name, "badInput", "unknown parameter")]);
+            }
+        }
+    }
+}

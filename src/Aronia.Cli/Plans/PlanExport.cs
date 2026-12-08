@@ -1,0 +1,301 @@
+using System.Text.Json.Nodes;
+using Aronia.Cli.Commands;
+using Aronia.Cli.Host;
+
+namespace Aronia.Cli.Plans;
+
+/// <summary>
+/// <c>aronia export</c>: entries as a plan (docs/spec/08-agents.md#plans) built from <c>entries.find</c> and
+/// <c>entries.get</c>: a <c>create</c> step per entry by id (its default locale's fields), a <c>set</c> step per other
+/// locale (its localized fields), references as ids. Other entries come first, referenced ones before the entries that
+/// refer to them where the references allow it; then the tree pages, parents before children and siblings in the
+/// tree's order, which is the order a plan places the pages it creates in. A reference to an entry a later step creates
+/// is fine: a plan creates its entries before its first step. A published asset's file is saved beside the plan
+/// (<c>files/</c>) and named with <c>{ "$blob": "@files/…" }</c>.
+/// </summary>
+internal static class PlanExport
+{
+    public static async Task<JsonObject> BuildAsync(Connection connection, IReadOnlyList<string> refs, IReadOnlyList<string> types, string? site, bool withRefs, string folder, CancellationToken ct)
+    {
+        var export = await CollectAsync(connection, refs, types, site, withRefs, folder, null, ct).ConfigureAwait(false);
+        return new JsonObject
+        {
+            ["version"] = 1,
+            ["changeset"] = new JsonObject { ["title"] = $"Import from {connection.Name}" },
+            ["steps"] = new JsonArray([.. export.Order.SelectMany(id => export.Entries[id].Steps).Select(s => (JsonNode)s)]),
+            ["publish"] = false,
+        };
+    }
+
+    /// <summary>
+    /// The entries to export, each with its steps (a <c>create</c> step by id and a <c>set</c> step per other locale),
+    /// in plan order, and the nodes in their values that stand for a reference (an id string), so a caller may write them
+    /// otherwise (<see cref="PlanMerge"/>). Entries in <paramref name="skip"/> are left out.
+    /// </summary>
+    public static async Task<Export> CollectAsync(Connection connection, IReadOnlyList<string> refs, IReadOnlyList<string> types, string? site, bool withRefs, string folder,
+        IReadOnlySet<string>? skip, CancellationToken ct)
+    {
+        var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
+        var queue = new Queue<string>(refs);
+        if (refs.Count == 0)
+        {
+            foreach (var id in await FindAsync(connection, types, site, ct).ConfigureAwait(false))
+            {
+                queue.Enqueue(id);
+            }
+        }
+        var exported = new Dictionary<string, Exported>(StringComparer.OrdinalIgnoreCase);
+        var referenceNodes = new HashSet<JsonNode>(ReferenceEqualityComparer.Instance);
+        var order = new List<string>();
+        while (queue.Count > 0)
+        {
+            var id = queue.Dequeue();
+            if (exported.ContainsKey(id) || skip?.Contains(id) == true)
+            {
+                continue;
+            }
+            var first = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+            var type = FieldValues.Type(schema, (string)first["type"]!);
+            var computed = (type.Computed ?? []).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+            var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var create = new JsonObject { ["create"] = type.Key, ["id"] = (string?)first["id"] };
+            string? parentId = null;
+            if ((string?)first["sys"]?["site"] is { } entrySite)
+            {
+                create["site"] = entrySite;
+            }
+            if ((string?)first["sys"]?["parent"] is { } parent)
+            {
+                create["parent"] = parent;
+                parentId = parent;
+            }
+            if ((string?)first["locale"] is { } locale)
+            {
+                create["locale"] = locale;
+            }
+            create["fields"] = Fields(first["fields"] as JsonObject, computed, null, references, referenceNodes);
+            if (type.Kind == "asset" && create["fields"]?["blob"] is JsonObject blob && (string?)blob["sha256"] is { Length: 64 } sha)
+            {
+                // The file goes beside the plan (when the asset is published, so the Query API serves it).
+                var name = (string?)blob["name"] ?? "file";
+                var file = $"files/{sha[..8]}-{name}";
+                if (await DownloadAsync(connection, (string)first["id"]!, name, sha, Path.Combine(folder, file), ct).ConfigureAwait(false))
+                {
+                    create["fields"]!["blob"] = new JsonObject { ["$blob"] = "@" + file, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
+                }
+                else
+                {
+                    create["fields"]!["blob"] = new JsonObject { ["sha256"] = sha, ["name"] = name, ["focalPoint"] = blob["focalPoint"]?.DeepClone() };
+                    connection.Output.Warnings.Add($"The asset {first["id"]} isn't published, so its file wasn't exported; the plan names its blob ({sha[..12]}…), which the target must have.");
+                }
+            }
+            var steps = new List<JsonObject> { create };
+            foreach (var other in first["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null && l != (string?)first["locale"]) ?? [])
+            {
+                var read = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id, ["locale"] = other }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+                var localized = type.Fields.Where(f => f.Localized).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+                steps.Add(new JsonObject { ["set"] = (string?)first["id"], ["locale"] = other, ["fields"] = Fields(read["fields"] as JsonObject, computed, localized, references, referenceNodes) });
+            }
+            exported[id] = new Exported(steps, references, parentId, (string?)first["sys"]?["site"], type.IsTreePage, type);
+            order.Add(id);
+            if (withRefs)
+            {
+                foreach (var reference in parentId is null ? references : references.Append(parentId))
+                {
+                    queue.Enqueue(reference);
+                }
+            }
+        }
+
+        // Entries that aren't tree pages first, referenced ones before the entries that refer to them where the references
+        // allow it (a cycle is fine: a plan creates its entries before its first step), then the tree pages in tree order.
+        var sorted = new List<string>();
+        var state = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        void Visit(string id)
+        {
+            if (state.GetValueOrDefault(id) != 0)
+            {
+                return;
+            }
+            state[id] = 1;
+            foreach (var dependency in exported[id].References.Where(r => exported.TryGetValue(r, out var e) && !e.Tree))
+            {
+                Visit(dependency);
+            }
+            sorted.Add(id);
+        }
+        foreach (var id in order.Where(id => !exported[id].Tree))
+        {
+            Visit(id);
+        }
+        var trees = order.Where(id => exported[id].Tree).ToList();
+        var children = trees.GroupBy(id => exported[id].Parent is { } p && exported.ContainsKey(p) ? p : "", StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        foreach (var (parent, siblings) in children.Where(c => c.Value.Count > 1).ToList())
+        {
+            children[parent] = await TreeOrderAsync(connection, parent.Length == 0 ? null : parent, exported[siblings[0]].Site, siblings, ct).ConfigureAwait(false);
+        }
+        void Place(string id)
+        {
+            sorted.Add(id);
+            foreach (var child in children.GetValueOrDefault(id) ?? [])
+            {
+                Place(child);
+            }
+        }
+        foreach (var top in children.GetValueOrDefault("") ?? [])
+        {
+            Place(top);
+        }
+        return new Export(sorted, exported, referenceNodes, schema);
+    }
+
+    /// <summary>
+    /// Siblings in the tree's order: the published ones as the Query API's tree has them (in the site's default locale),
+    /// then the others in the order given.
+    /// </summary>
+    internal static async Task<List<string>> TreeOrderAsync(Connection connection, string? parent, string? site, List<string> siblings, CancellationToken ct)
+    {
+        if (site is null)
+        {
+            return siblings;
+        }
+        try
+        {
+            using var http = new HttpClient(connection.Context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = connection.BaseUrl, Timeout = TimeSpan.FromSeconds(30) };
+            // The tree's walk, page by page: the site's root page alone (depth 0), or the parent and its children in order.
+            var query = (parent is null ? "depth=0" : $"root={Uri.EscapeDataString(parent)}&depth=1") + "&limit=500&select=sys";
+            var nodes = new List<JsonNode?>();
+            for (string? cursor = null; ;)
+            {
+                var url = $"api/query/v1/sites/{Uri.EscapeDataString(site)}/tree?{query}{(cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor))}";
+                using var response = await http.GetAsync(new Uri(url, UriKind.Relative), ct).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return siblings;
+                }
+                var page = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                nodes.AddRange(page?["items"]?.AsArray() ?? []);
+                cursor = (string?)page?["next"];
+                if (cursor is null)
+                {
+                    break;
+                }
+            }
+            var rank = nodes.Select((n, i) => ((string?)n?["id"] ?? "", i)).Where(p => p.Item1.Length > 0)
+                .GroupBy(p => p.Item1, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().i, StringComparer.OrdinalIgnoreCase);
+            return [.. siblings.Select((id, i) => (id, i)).OrderBy(p => rank.TryGetValue(p.id, out var r) ? r : int.MaxValue).ThenBy(p => p.i).Select(p => p.id)];
+        }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            return siblings;
+        }
+    }
+
+    /// <summary>An exported entry: its steps, the entries it refers to, its parent and site, whether it is a tree page, and its type.</summary>
+    internal sealed record Exported(List<JsonObject> Steps, HashSet<string> References, string? Parent, string? Site, bool Tree, Manifest.ManifestType Type);
+
+    /// <summary>What <see cref="CollectAsync"/> found: the entries in plan order, each one's steps, the reference nodes in their values, and the schema.</summary>
+    internal sealed record Export(List<string> Order, Dictionary<string, Exported> Entries, HashSet<JsonNode> ReferenceNodes, Manifest.SchemaManifest Schema);
+
+    /// <summary>Saves a published asset's file from the Query API (no token needed); false when it isn't served.</summary>
+    internal static async Task<bool> DownloadAsync(Connection connection, string asset, string name, string sha, string path, CancellationToken ct)
+    {
+        try
+        {
+            using var http = new HttpClient(connection.Context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = connection.BaseUrl, Timeout = TimeSpan.FromMinutes(5) };
+            using var response = await http.GetAsync(new Uri($"api/query/v1/assets/{asset}/{Uri.EscapeDataString(name)}?v={sha[..12]}", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return false;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await using var file = File.Create(path);
+            await response.Content.CopyToAsync(file, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (HttpRequestException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<List<string>> FindAsync(Connection connection, IReadOnlyList<string> types, string? site, CancellationToken ct)
+    {
+        var ids = new List<string>();
+        string? cursor = null;
+        do
+        {
+            var input = new JsonObject { ["limit"] = 100 };
+            if (types.Count > 0)
+            {
+                input["type"] = new JsonArray([.. types.Select(t => (JsonNode)t)]);
+            }
+            ContentCommands.Put(input, "site", site);
+            ContentCommands.Put(input, "cursor", cursor);
+            var page = (await Exec.RunAsync(connection, "entries.find", input, new ExecOptions(), ct).ConfigureAwait(false)).Data;
+            ids.AddRange(page?["items"]?.AsArray().Select(i => (string)i!["id"]!) ?? []);
+            cursor = (string?)page?["next"];
+        }
+        while (cursor is not null);
+        // Oldest first, so an import creates them in the order they were made.
+        ids.Reverse();
+        return ids;
+    }
+
+    /// <summary>Field values as a write takes them: reference stubs as ids (collected, and their nodes kept), computed fields left out, only <paramref name="only"/> when given.</summary>
+    private static JsonObject Fields(JsonObject? fields, HashSet<string> computed, HashSet<string>? only, HashSet<string> references, HashSet<JsonNode> nodes)
+    {
+        var result = new JsonObject();
+        foreach (var (key, value) in fields ?? [])
+        {
+            if (computed.Contains(key) || (only is not null && !only.Contains(key)))
+            {
+                continue;
+            }
+            result[key] = Ids(value, references, nodes);
+        }
+        return result;
+    }
+
+    /// <summary>A link field's value as the Query API reads it: <c>{ kind: external, href, url }</c> or <c>{ kind: internal, ref, anchor, query, url }</c>.</summary>
+    private static bool IsLink(JsonObject obj) => obj.ContainsKey("url") && obj["kind"] is JsonValue kind && kind.TryGetValue<string>(out var text) && text switch
+    {
+        "external" => obj.All(p => p.Key is "kind" or "href" or "url"),
+        "internal" => obj.All(p => p.Key is "kind" or "ref" or "anchor" or "query" or "url"),
+        _ => false,
+    };
+
+    private static JsonNode? Ids(JsonNode? node, HashSet<string> references, HashSet<JsonNode> nodes)
+    {
+        switch (node)
+        {
+            case JsonObject stub when stub["id"] is JsonValue id && id.TryGetValue<string>(out var text) && Guid.TryParse(text, out _)
+                                      && stub.ContainsKey("type") && stub.ContainsKey("sys") && !stub.ContainsKey("fields"):
+                references.Add(text);
+                var reference = JsonValue.Create(text);
+                nodes.Add(reference);
+                return reference;
+            case JsonObject link when IsLink(link):
+                // A link as a write takes it: the url the host computes left out, and an internal link's empty anchor and query.
+                return new JsonObject(link.Where(p => p.Key != "url" && !(p.Key is "anchor" or "query" && p.Value is null))
+                    .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes))));
+            case JsonObject obj:
+                if (obj["sys"] is JsonObject { Count: 1 } sys && sys["ref"] is JsonValue shared && shared.TryGetValue<string>(out var sharedId))
+                {
+                    // A shared component: its entry is a reference like any other (a plan's { $key } where it has one), and the
+                    // fields read with it are that entry's, so they're left out.
+                    references.Add(sharedId);
+                    var sharedRef = JsonValue.Create(sharedId);
+                    nodes.Add(sharedRef);
+                    return new JsonObject(obj.Where(p => p.Key != "fields")
+                        .Select(p => KeyValuePair.Create(p.Key, p.Key == "sys" ? new JsonObject { ["ref"] = sharedRef } : Ids(p.Value, references, nodes))));
+                }
+                return new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes))));
+            case JsonArray array:
+                return new JsonArray([.. array.Select(i => Ids(i, references, nodes))]);
+            default:
+                return node?.DeepClone();
+        }
+    }
+}

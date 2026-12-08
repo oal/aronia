@@ -1,0 +1,94 @@
+{
+  "description": "External links with and without a title, an autolink, an internal link (aronia:<id>) and a relative path.",
+  "markdown": "Read [the guide](https://docs.example.org/guide \"The guide\"), <https://example.com>, [an entry](aronia:0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90) and [news](/en/news).",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Read "
+          },
+          {
+            "type": "text",
+            "text": "the guide",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "https://docs.example.org/guide",
+                  "title": "The guide"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", "
+          },
+          {
+            "type": "text",
+            "text": "https://example.com",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "https://example.com"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", "
+          },
+          {
+            "type": "text",
+            "text": "an entry",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "text",
+            "text": "news",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "/en/news"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "."
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": true
+}

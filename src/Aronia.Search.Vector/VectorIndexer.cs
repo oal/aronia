@@ -1,0 +1,369 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Aronia.Events;
+using Aronia.Operations;
+using Aronia.Problems;
+using Aronia.Query;
+using Aronia.Schema;
+using Aronia.Storage;
+using Aronia.Webhooks;
+
+namespace Aronia.Search.Vector;
+
+/// <summary>
+/// Keeps <c>vector_chunks</c> in line with the published documents (docs/spec/10-platform.md#search), as the full-text
+/// indexer keeps <c>search_documents</c>: an event consumer (<see cref="Consumer"/>) in the worker role that claims the
+/// events after its cursor (in transaction order), embeds every entry they name (a changeset's publish names its
+/// entries) and acknowledges. After <c>schema.applied</c>, and when the index was made for another model or dimensions
+/// (or never built), it builds everything. A chunk's embedding is looked up by its text's hash first, so text that didn't
+/// change (a republish, a rebuild) costs no provider call; the provider gets batches of
+/// <see cref="VectorSearchOptions.BatchSize"/> texts, at most <see cref="VectorSearchOptions.MaxRequestsPerMinute"/> a
+/// minute. A failing provider fails the pass before the batch is acknowledged, so it is tried again on the next. Indexing
+/// is idempotent.
+/// </summary>
+public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry registry, VectorStore store, VectorState state,
+    IEmbeddingGenerator<string, Embedding<float>> generator, VectorSearchOptions options, TimeProvider clock, ILogger<VectorIndexer> logger,
+    Hosting.EnvironmentState? environment = null)
+{
+    /// <summary>The consumer's name in <c>consumers</c>.</summary>
+    public const string Consumer = "search.vector";
+
+    private const int EventBatch = 500;
+    private const int DocumentPage = 100;
+    private readonly Queue<DateTimeOffset> _requests = new();
+
+    /// <summary>Indexes what the log has after the consumer's cursor (building everything first when needed). Returns the events it processed.</summary>
+    public async Task<int> RunAsync(CancellationToken cancellationToken = default)
+    {
+        // A restored database calls no provider until it is adopted (the search falls back to full text meanwhile).
+        if (!registry.IsApplied || !state.Ready || (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false)))
+        {
+            return 0;
+        }
+        var processed = 0;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            // Everything, the first build included, happens under the consumer's claim: two workers never build at once,
+            // so an older build can't overwrite chunks a fresher pass wrote.
+            await using var batch = await storage.EventLog.ClaimAsync(Consumer, EventBatch, cancellationToken).ConfigureAwait(false);
+            if (batch is null)
+            {
+                return processed;
+            }
+            if (!await store.IsBuiltAsync(cancellationToken).ConfigureAwait(false))
+            {
+                // The build reads every published document after the claimed events committed: they are covered.
+                await RebuildAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else if (batch.Events.Count == 0)
+            {
+                return processed;
+            }
+            else if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name))
+            {
+                await RebuildAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var ids = new HashSet<Guid>();
+                foreach (var logged in batch.Events)
+                {
+                    if (logged.Event.EntryId is { } id)
+                    {
+                        ids.Add(id);
+                    }
+                    foreach (var entry in logged.Event.Payload["entries"] is JsonArray entries ? entries.OfType<JsonObject>() : [])
+                    {
+                        if (Guid.TryParse((string?)entry["entry"], out var named))
+                        {
+                            ids.Add(named);
+                        }
+                    }
+                }
+                foreach (var page in ids.Chunk(DocumentPage))
+                {
+                    await IndexAsync(page, await store.ReadPublishedAsync(page, null, 0, cancellationToken).ConfigureAwait(false), sweep: false, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            if (batch.Events.Count == 0)
+            {
+                return processed;
+            }
+            await batch.AcknowledgeAsync(batch.Events[^1].Cursor, cancellationToken).ConfigureAwait(false);
+            processed += batch.Events.Count;
+        }
+        return processed;
+    }
+
+    /// <summary>
+    /// Embeds every published document again (unchanged text from the stored embeddings), removes what isn't published, and
+    /// marks the index built. <see cref="RunAsync"/> calls it under the consumer's claim; a caller outside it (a test, an
+    /// operator's tool) must not race a running indexer.
+    /// </summary>
+    public async Task RebuildAsync(CancellationToken cancellationToken = default)
+    {
+        LogRebuilding(logger, options.Model!);
+        Guid? after = null;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var rows = await store.ReadPublishedAsync(null, after, DocumentPage, cancellationToken).ConfigureAwait(false);
+            if (rows.Count == 0)
+            {
+                break;
+            }
+            await IndexAsync([.. rows.Select(r => r.EntryId).Distinct()], rows, sweep: false, cancellationToken).ConfigureAwait(false);
+            after = rows[^1].EntryId;
+        }
+        await store.ReplaceAsync(state.ExtensionSchema, [], [], sweep: true, cancellationToken).ConfigureAwait(false);
+        await store.MarkBuiltAsync(clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task IndexAsync(IReadOnlyCollection<Guid> entries, IReadOnlyList<PublishedText> rows, bool sweep, CancellationToken cancellationToken)
+    {
+        var fields = QueryEngine.SearchFields(registry.ReadSchema);
+        var pending = new List<(PublishedText Row, int Chunk, string Text, byte[] Hash)>();
+        foreach (var row in rows)
+        {
+            var paragraphs = DocumentText.Paragraphs(row.Document, fields.GetValueOrDefault(row.Type) ?? []);
+            var chunks = DocumentText.Chunks(paragraphs, options.ChunkCharacters, options.ChunkOverlap, options.MaxChunksPerDocument);
+            for (var i = 0; i < chunks.Count; i++)
+            {
+                pending.Add((row, i, chunks[i], Hash(chunks[i])));
+            }
+        }
+        var known = await store.EmbeddingsAsync([.. pending.Select(p => p.Hash).DistinctBy(Convert.ToHexString)], cancellationToken).ConfigureAwait(false);
+        var missing = pending.Where(p => !known.ContainsKey(Convert.ToHexString(p.Hash))).DistinctBy(p => Convert.ToHexString(p.Hash)).ToList();
+        foreach (var batch in missing.Chunk(options.BatchSize))
+        {
+            await PaceAsync(cancellationToken).ConfigureAwait(false);
+            var embeddings = await generator.GenerateAsync(batch.Select(b => b.Text), new EmbeddingGenerationOptions { Dimensions = options.Dimensions }, cancellationToken)
+                .ConfigureAwait(false);
+            for (var i = 0; i < batch.Length; i++)
+            {
+                known[Convert.ToHexString(batch[i].Hash)] = Checked(embeddings[i].Vector.ToArray(), options.Dimensions!.Value);
+            }
+        }
+        var chunksToStore = pending.Select(p => new VectorChunk(p.Row.SiteId, p.Row.EntryId, p.Row.Locale, p.Chunk, p.Row.Type, p.Row.Visibility, p.Hash, known[Convert.ToHexString(p.Hash)]))
+            .ToList();
+        await store.ReplaceAsync(state.ExtensionSchema, entries, chunksToStore, sweep, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>A chunk's text hash: the model and the text, so another model's embedding is never taken for this one's.</summary>
+    private byte[] Hash(string text) => SHA256.HashData(Encoding.UTF8.GetBytes(options.Model + "\n" + text));
+
+    internal static float[] Checked(float[] embedding, int dimensions) =>
+        embedding.Length == dimensions && embedding.All(float.IsFinite) ? embedding
+            : throw new InvalidOperationException($"The embedding provider answered an embedding of {embedding.Length} dimensions (or with values that aren't finite); Aronia:Search:Vector:Dimensions is {dimensions}.");
+
+    /// <summary>Waits until a request fits in the provider's budget (at most MaxRequestsPerMinute in any minute).</summary>
+    private async Task PaceAsync(CancellationToken cancellationToken)
+    {
+        if (options.MaxRequestsPerMinute <= 0)
+        {
+            return;
+        }
+        var now = clock.GetUtcNow();
+        while (_requests.Count > 0 && _requests.Peek() <= now - TimeSpan.FromMinutes(1))
+        {
+            _requests.Dequeue();
+        }
+        if (_requests.Count >= options.MaxRequestsPerMinute)
+        {
+            var wait = _requests.Peek() + TimeSpan.FromMinutes(1) - now;
+            if (wait > TimeSpan.Zero)
+            {
+                await Task.Delay(wait, clock, cancellationToken).ConfigureAwait(false);
+            }
+            _requests.Dequeue();
+        }
+        _requests.Enqueue(clock.GetUtcNow());
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Building the vector index for {Model} from the published documents")]
+    private static partial void LogRebuilding(ILogger logger, string model);
+}
+
+/// <summary>
+/// Embeds search text for the Query API (<see cref="IQueryEmbedder"/>), keeping the last
+/// <see cref="VectorSearchOptions.QueryCacheSize"/> embeddings in memory (least recently used out first). Provider calls
+/// for queries have their own budget per replica, apart from the indexer's: at most
+/// <see cref="VectorSearchOptions.MaxQueryEmbeddingsPerMinute"/> a minute and
+/// <see cref="VectorSearchOptions.MaxConcurrentQueryEmbeddings"/> at once; a call that finds no room doesn't wait (null:
+/// the search ranks by full text). A provider that fails or answers the wrong dimensions is
+/// <c>unavailable</c>/<c>embeddingsUnavailable</c> (503).
+/// </summary>
+public sealed partial class QueryEmbedder(IEmbeddingGenerator<string, Embedding<float>> generator, VectorSearchOptions options, VectorState state, TimeProvider clock,
+    ILogger<QueryEmbedder> logger, Hosting.EnvironmentState? environment = null) : IQueryEmbedder
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, LinkedListNode<(string Text, float[] Embedding)>> _cache = new(StringComparer.Ordinal);
+    private readonly LinkedList<(string Text, float[] Embedding)> _recent = new();
+    private readonly Queue<DateTimeOffset> _calls = new();
+    private int _inFlight;
+
+    public bool Ready => state.Ready;
+
+    public string ExtensionSchema => state.ExtensionSchema;
+
+    public int Candidates => options.Candidates;
+
+    public bool TryGetCached(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out float[]? embedding)
+    {
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(text, out var node))
+            {
+                _recent.Remove(node);
+                _recent.AddFirst(node);
+                embedding = node.Value.Embedding;
+                return true;
+            }
+        }
+        embedding = null;
+        return false;
+    }
+
+    public async ValueTask<float[]?> EmbedQueryAsync(string text, CancellationToken cancellationToken)
+    {
+        if (TryGetCached(text, out var cached))
+        {
+            return cached;
+        }
+        if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
+        {
+            // A restored database: no provider calls until it is adopted; the search ranks by full text.
+            return null;
+        }
+        if (!TryTakeSlot())
+        {
+            LogBudgetFull(logger);
+            return null;
+        }
+        float[] embedding;
+        try
+        {
+            var generated = await generator.GenerateAsync([text], new EmbeddingGenerationOptions { Dimensions = options.Dimensions }, cancellationToken).ConfigureAwait(false);
+            embedding = VectorIndexer.Checked(generated[0].Vector.ToArray(), options.Dimensions!.Value);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException or System.Text.Json.JsonException && !cancellationToken.IsCancellationRequested)
+        {
+            LogProviderFailed(logger, ex);
+            throw Fail.Unavailable(UnavailableReason.EmbeddingsUnavailable, "The embedding provider didn't answer, so this search can't rank by meaning.",
+                "Try again, or search with mode=fts.");
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _inFlight);
+        }
+        lock (_gate)
+        {
+            if (!_cache.ContainsKey(text))
+            {
+                _cache[text] = _recent.AddFirst((text, embedding));
+                while (_cache.Count > options.QueryCacheSize && _recent.Last is { } oldest)
+                {
+                    _recent.RemoveLast();
+                    _cache.Remove(oldest.Value.Text);
+                }
+            }
+        }
+        return embedding;
+    }
+
+    /// <summary>A place in the query budget: one of the concurrent calls, and one of the minute's calls; none when either is full.</summary>
+    private bool TryTakeSlot()
+    {
+        if (Interlocked.Increment(ref _inFlight) > options.MaxConcurrentQueryEmbeddings)
+        {
+            Interlocked.Decrement(ref _inFlight);
+            return false;
+        }
+        if (options.MaxQueryEmbeddingsPerMinute <= 0)
+        {
+            return true;
+        }
+        lock (_gate)
+        {
+            var now = clock.GetUtcNow();
+            while (_calls.Count > 0 && _calls.Peek() <= now - TimeSpan.FromMinutes(1))
+            {
+                _calls.Dequeue();
+            }
+            if (_calls.Count < options.MaxQueryEmbeddingsPerMinute)
+            {
+                _calls.Enqueue(now);
+                return true;
+            }
+        }
+        Interlocked.Decrement(ref _inFlight);
+        return false;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The embedding provider failed to embed a search")]
+    private static partial void LogProviderFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "The query-embedding budget is full: a vector search ranks by full text")]
+    private static partial void LogBudgetFull(ILogger logger);
+}
+
+/// <summary>Makes (or checks) the vector index at startup, after the system migrations.</summary>
+public sealed partial class VectorStartup(VectorStore store, VectorState state, VectorSearchOptions options, ILogger<VectorStartup> logger) : IAroniaStartupTask
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        options.Validate();
+        var (extension, rebuilt) = await store.EnsureAsync(options.Model!, options.Dimensions!.Value, cancellationToken).ConfigureAwait(false);
+        state.ExtensionSchema = extension;
+        state.Ready = true;
+        if (rebuilt)
+        {
+            LogMade(logger, options.Model!, options.Dimensions.Value);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Made the vector index for {Model} ({Dimensions} dimensions); the indexer builds it from the published documents")]
+    private static partial void LogMade(ILogger logger, string model, int dimensions);
+}
+
+/// <summary>The vector indexer's loop (the <c>worker</c> role): every <see cref="VectorSearchOptions.IndexInterval"/>, or when events are committed.</summary>
+public sealed class VectorIndexService(VectorIndexer indexer, VectorSearchOptions options, TimeProvider clock, IWakeSignals signals, IStorage storage,
+    ILogger<VectorIndexService> logger, HostInfo? host = null) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (host is not null && !host.Roles.Contains("worker"))
+        {
+            return;
+        }
+        var log = new Aronia.Hosting.LoopLog("The vector indexer", logger, storage, clock);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await indexer.RunAsync(stoppingToken).ConfigureAwait(false);
+                log.Succeeded();
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                log.Failed(ex);
+            }
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            try
+            {
+                await Task.WhenAny(Task.Delay(options.IndexInterval, clock, wait.Token), signals.WaitAsync(WakeChannels.Events, wait.Token)).ConfigureAwait(false);
+            }
+            finally
+            {
+                await wait.CancelAsync().ConfigureAwait(false);
+            }
+        }
+    }
+}

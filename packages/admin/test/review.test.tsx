@@ -1,0 +1,280 @@
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { afterEach, describe, expect, it } from "vitest";
+import { INTENT_LIFETIME_MS, saveIntent, stepUpWithResume, takeIntent } from "../src/pages/ChangesetReview.js";
+import { accessOf, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
+
+const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01";
+const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e02";
+const p = (text: string): Json => ({ type: "paragraph", content: [{ type: "text", text }] });
+const doc = (...content: Json[]): Json => ({ type: "doc", attrs: { schemaVersion: 1 }, content });
+
+function review(state: string, hash: string, approved = false, extra: { [key: string]: Json } = {}): { [key: string]: Json } {
+  return {
+    requested: { by: { kind: "user", id: "kari@example.com", client: "claude" }, at: "2026-11-29T09:00:00Z", contentHash: hash, comment: "Please check" },
+    approvals: [],
+    rejected: null,
+    approved,
+    approvalStale: false,
+    approvalPath: `/admin/changesets/${ID}`,
+    history: [{ kind: "requested", by: { kind: "user", id: "kari@example.com", client: "claude" }, at: "2026-11-29T09:00:00Z", contentHash: hash, method: null, comment: "Please check" }],
+    authors: [{ kind: "user", id: "kari@example.com", agent: true, firstAt: "2026-11-29T08:00:00Z" }],
+    ...extra,
+  };
+}
+
+function host(options: { state?: string; hash?: string; approve?: (call: Call) => { status: number; body: Json }; access?: { [key: string]: Json } } = {}) {
+  let state = options.state ?? "in_review";
+  let hash = options.hash ?? "sha256:one";
+  const fake = fakeHost((call) => {
+    const path = call.path.split("?")[0];
+    if (path === "/api/authoring/v1/access" && options.access) return { status: 200, body: accessOf(options.access) };
+    if (path === `/api/authoring/v1/changesets/${ID}`) {
+      return { status: 200, body: { id: ID, title: "Spring campaign", description: null, kind: "agent", state, contentHash: hash, version: 3, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "kari@example.com", client: null, name: null }, entries: [], review: review(state, hash, state === "approved") } };
+    }
+    if (path === `/api/authoring/v1/changesets/${ID}/diff`) {
+      return {
+        status: 200,
+        body: {
+          changeset: ID,
+          contentHash: hash,
+          state,
+          review: review(state, hash, state === "approved"),
+          total: 1,
+          next: null,
+          entries: [
+            {
+              entry: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e03",
+              type: "article",
+              title: "Hello world",
+              created: false,
+              parts: [
+                {
+                  locale: "en",
+                  changes: [
+                    { path: "body", before: doc(p("Kept"), p("Old sentence")), after: doc(p("Kept"), p("New sentence")) },
+                    { path: "author", before: null, after: { id: AUTHOR, type: "author" } },
+                  ],
+                  conflicts: [],
+                },
+              ],
+              changes: [{ kind: "move", locale: null }],
+            },
+          ],
+        },
+      };
+    }
+    if (path === `/api/authoring/v1/changesets/${ID}/validate`) return { status: 200, body: { valid: true, problem: null, contentHash: hash } };
+    if (path === "/api/authoring/v1/schema") {
+      return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: { types: [{ key: "article", name: "Article", fields: [{ key: "body", kind: "richText" }, { key: "author", kind: "ref" }] }] } } };
+    }
+    if (path === `/api/authoring/v1/entries/${AUTHOR}`) return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { title: "Ada Lovelace" }, fields: {} } };
+    if (path === `/api/authoring/v1/changesets/${ID}/approve`) {
+      const answer = options.approve?.(call) ?? { status: 200, body: { id: ID, state: "approved" } };
+      if (answer.status === 200) state = "approved";
+      return answer;
+    }
+    if (path === `/api/authoring/v1/changesets/${ID}/reject`) {
+      state = "open";
+      return { status: 200, body: { id: ID, state: "open" } };
+    }
+    return undefined;
+  });
+  return Object.assign(fake, { setHash: (next: string) => (hash = next) });
+}
+
+describe("the changeset review page", () => {
+  it("renders the diff: rich text before and after with the changed blocks marked, references by title, structural changes", async () => {
+    const fake = host();
+    renderAt(`/admin/changesets/${ID}`, fake);
+    expect(await screen.findByRole("heading", { name: "Spring campaign" })).toBeTruthy();
+    const body = await waitFor(() => {
+      const found = document.querySelector('[data-field="body"]');
+      if (!found) throw new Error("no body diff yet");
+      return found as HTMLElement;
+    });
+    expect(within(body).getByLabelText("Before").querySelector(".block-removed")?.textContent).toBe("Old sentence");
+    expect(within(body).getByLabelText("After").querySelector(".block-added")?.textContent).toBe("New sentence");
+    expect(within(body).getAllByText("Kept")).toHaveLength(2);
+    expect(await screen.findByText("Ada Lovelace")).toBeTruthy();
+    expect(screen.getByText("Moved in the tree")).toBeTruthy();
+    expect(screen.getByText("It would publish without errors.")).toBeTruthy();
+    expect(screen.getByText(/Written by kari@example.com \(through an agent\)/)).toBeTruthy();
+    // Every call carried the session-bound token.
+    expect(fake.calls.filter((c) => c.path.startsWith("/api/")).every((c) => c.authorization === "Bearer aro_1")).toBe(true);
+  });
+
+  it("approves with the content hash it showed, and reads the changeset again", async () => {
+    const fake = host();
+    renderAt(`/admin/changesets/${ID}`, fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(/Approved\. It can be published/)).toBeTruthy();
+    const approve = fake.calls.find((c) => c.path.endsWith("/approve"))!;
+    expect(approve.body).toEqual({ contentHash: "sha256:one" });
+    await waitFor(() => expect(screen.getByTestId("state").textContent).toBe("Approved"));
+  });
+
+  it("drops what the last decision said once the content changes", async () => {
+    const fake = host();
+    renderAt(`/admin/changesets/${ID}`, fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(/Approved\. It can be published/)).toBeTruthy();
+    // An agent writes again: the next read of the changeset brings other content.
+    fake.setHash("sha256:two");
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(screen.queryByText(/Approved\. It can be published/)).toBeNull());
+    focusManager.setFocused(undefined);
+  });
+
+  it("asked to step up, remembers what to approve in this tab and goes to the step-up page with only a nonce", async () => {
+    const fake = host({ approve: () => problem(403, "refused", "stepUpRequired", "Approving needs a step-up.", "Confirm it's you.", { stepUp: `/auth/step-up?return=${encodeURIComponent(`/admin/changesets/${ID}`)}` }) });
+    renderAt(`/admin/changesets/${ID}`, fake);
+    fireEvent.change(await screen.findByLabelText(/Comment/), { target: { value: "Looks good" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(fake.navigated).toHaveLength(1));
+    const stored = JSON.parse(sessionStorage.getItem("aronia:approve-intent")!) as { nonce: string; contentHash: string; comment: string; changeset: string };
+    expect(stored).toMatchObject({ changeset: ID, contentHash: "sha256:one", comment: "Looks good" });
+    expect(stored.nonce).toMatch(/^[0-9a-f]{32}$/);
+    expect(fake.navigated[0]).toBe(`/auth/step-up?return=${encodeURIComponent(`/admin/changesets/${ID}?resume=${stored.nonce}`)}`);
+    expect(fake.navigated[0]).not.toContain("sha256");
+  });
+
+  it("back from the step-up page, approves once what this tab asked to, if the content is still that", async () => {
+    const fake = host();
+    const intent = saveIntent(ID, "sha256:one", "Looks good");
+    renderAt(`/admin/changesets/${ID}?resume=${intent.nonce}`, fake);
+    expect(await screen.findByText(/Approved\. It can be published/)).toBeTruthy();
+    const approvals = fake.calls.filter((c) => c.path.endsWith("/approve"));
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0]!.body).toEqual({ contentHash: "sha256:one", comment: "Looks good" });
+    expect(sessionStorage.getItem("aronia:approve-intent")).toBeNull();
+  });
+
+  it("back from the step-up page, approves nothing when the content changed meanwhile", async () => {
+    const fake = host({ hash: "sha256:two" });
+    const intent = saveIntent(ID, "sha256:one", "");
+    renderAt(`/admin/changesets/${ID}?resume=${intent.nonce}`, fake);
+    expect(await screen.findByText("The changeset changed while you were confirming it's you")).toBeTruthy();
+    expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
+    // Approve waits until the person says they reviewed it as it is now.
+    expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "I've reviewed it as it is now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(1));
+    expect(fake.calls.find((c) => c.path.endsWith("/approve"))!.body).toEqual({ contentHash: "sha256:two" });
+  });
+
+  it("does nothing for a link with an approval this browser never started", async () => {
+    for (const link of [`?approve=${encodeURIComponent("sha256:one")}`, "?resume=0123456789abcdef0123456789abcdef"]) {
+      const fake = host();
+      renderAt(`/admin/changesets/${ID}${link}`, fake);
+      expect(await screen.findByRole("button", { name: "Approve" })).toBeTruthy();
+      await waitFor(() => expect(fake.calls.some((c) => c.path.endsWith("/validate"))).toBe(true));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
+      expect(screen.queryByText(/Approved\. It can be published/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("does nothing for another tab's nonce, another changeset's intent, or a stale one", async () => {
+    const other = saveIntent("0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9eff", "sha256:one", "");
+    const fake = host();
+    renderAt(`/admin/changesets/${ID}?resume=${other.nonce}`, fake);
+    expect(await screen.findByRole("button", { name: "Approve" })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
+
+    const stale = saveIntent(ID, "sha256:one", "", Date.now() - INTENT_LIFETIME_MS - 1);
+    expect(takeIntent(ID, stale.nonce)).toBeNull();
+    const fresh = saveIntent(ID, "sha256:one", "");
+    expect(takeIntent(ID, "f".repeat(32))).toBeNull();
+    // Taking clears it: a nonce acts once.
+    expect(takeIntent(ID, fresh.nonce)).toBeNull();
+  });
+
+  it("keeps the hash the person opened: a refetch that brings other content needs a second look before Approve", async () => {
+    // Someone edits it while the page is open: the approval is refused (contentChanged) and the page reads it again.
+    let edited = false;
+    const fake = host({
+      approve: (call) => {
+        if (!edited) {
+          edited = true;
+          fake.setHash("sha256:two");
+          return problem(409, "conflict", "contentChanged", "The changeset changed.", "Review it again.");
+        }
+        return { status: 200, body: { id: ID, state: "approved", contentHash: (call.body as { contentHash: string }).contentHash } };
+      },
+    });
+    renderAt(`/admin/changesets/${ID}`, fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByTestId("changed-since")).toBeTruthy();
+    expect(fake.calls.find((c) => c.path.endsWith("/approve"))!.body).toEqual({ contentHash: "sha256:one" });
+    expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "I've reviewed it as it is now" }));
+    expect(screen.queryByTestId("changed-since")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(/Approved\. It can be published/)).toBeTruthy();
+    expect(fake.calls.filter((c) => c.path.endsWith("/approve")).map((c) => c.body)).toEqual([{ contentHash: "sha256:one" }, { contentHash: "sha256:two" }]);
+  });
+
+  it("shows a four-eyes refusal with its reason and hint", async () => {
+    const fake = host({ approve: () => problem(403, "refused", "authorCannotApprove", "Four-eyes is on: you wrote to it.", "Ask a colleague who didn't write to it to approve.") });
+    renderAt(`/admin/changesets/${ID}`, fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    const alert = await screen.findByText("You wrote to this changeset");
+    expect(alert.closest("[role=alert]")?.getAttribute("data-reason")).toBe("authorCannotApprove");
+    expect(screen.getByText("Ask a colleague who didn't write to it to approve.")).toBeTruthy();
+  });
+
+  it("rejects with a comment", async () => {
+    const fake = host();
+    renderAt(`/admin/changesets/${ID}`, fake);
+    fireEvent.click(await screen.findByRole("button", { name: "Reject…" }));
+    fireEvent.change(screen.getByLabelText(/What needs to change/), { target: { value: "Wrong date" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(await screen.findByText(/Rejected: it is open again/)).toBeTruthy();
+    expect(fake.calls.find((c) => c.path.endsWith("/reject"))!.body).toEqual({ comment: "Wrong date" });
+  });
+
+  it("hides Approve and Reject from someone access.mine says can't approve, and says why", async () => {
+    const fake = host({ access: { approve: false, operations: ["changesets.get", "changesets.list"] } });
+    renderAt(`/admin/changesets/${ID}`, fake);
+    expect(await screen.findByText(/needs a permission you don't have/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject…" })).toBeNull();
+    // The diff still shows.
+    expect(await screen.findByText("Hello world")).toBeTruthy();
+  });
+
+  it("is shown in Norwegian for a person who chose it, the model's labels too", async () => {
+    const fake = host({ access: { preferences: { language: "nb" } } });
+    renderAt(`/admin/changesets/${ID}`, fake);
+    expect(await screen.findByRole("button", { name: "Godkjenn" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Din avgjørelse" })).toBeTruthy();
+    expect(await screen.findByText("Flyttet i treet")).toBeTruthy();
+    expect(screen.getByTestId("state").textContent).toBe("Til gjennomgang");
+    expect(await screen.findByText("Det kan publiseres uten feil.")).toBeTruthy();
+  });
+
+  it("offers no approval for an open changeset nobody asked to review", async () => {
+    renderAt(`/admin/changesets/${ID}`, host({ state: "open" }));
+    expect(await screen.findByText(/Nobody has asked for a review/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+});
+
+describe("stepUpWithResume", () => {
+  it("keeps the step-up page and adds only the nonce to where it returns", () => {
+    expect(stepUpWithResume("/auth/step-up?return=%2Fadmin%2Fchangesets%2Fc1", "abc123", "https://cms.example.com")).toBe(
+      "/auth/step-up?return=%2Fadmin%2Fchangesets%2Fc1%3Fresume%3Dabc123",
+    );
+  });
+});

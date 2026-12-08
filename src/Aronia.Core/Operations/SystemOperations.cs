@@ -1,0 +1,258 @@
+using System.Text.Json.Serialization;
+using Aronia.Events;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations;
+
+/// <summary>
+/// What the host tells the domain core about the process it runs in, for <c>system.status</c>: the environment kind and
+/// the roles (<c>web</c>, <c>worker</c>). The ASP.NET Core host registers it from <c>Aronia:Environment</c> and
+/// <c>Aronia:Roles</c>.
+/// </summary>
+public sealed record HostInfo(string Environment, IReadOnlyList<string> Roles)
+{
+    /// <summary>
+    /// The environment's name (<c>Aronia:EnvironmentName</c>; the kind when unset): with the kind, the identity a database
+    /// is stamped with, so a database stamped by another environment is recognised as restored.
+    /// </summary>
+    public string Name { get; init; } = Environment;
+}
+
+[Operation("system.status", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), and the connections this process may open beside the database's max_connections.")]
+[HttpEndpoint("GET", "status")]
+[OperationExample("The host's status", "{}")]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetSystemStatus : IOperation<SystemStatus>;
+
+/// <summary>The host's status (<c>system.status</c>).</summary>
+/// <param name="Scheduler">Whether this process runs the worker loops (scheduled publishing, runs, the search indexer).</param>
+/// <param name="Restored">
+/// Whether the database belongs to another environment: <c>no</c>, <c>restored</c> (outbound work is off until
+/// <c>environment.adopt</c>), <c>restoredOutboundOn</c> (a production environment, whose policy keeps it on), or
+/// <c>notChecked</c> (no configured environment).
+/// </param>
+public sealed record SystemStatus(
+    string Environment,
+    IReadOnlyList<string> Roles,
+    SchedulerStatus Scheduler,
+    SchemaStatus Schema,
+    IReadOnlyList<ConsumerStatus> Consumers,
+    string Restored)
+{
+    /// <summary>The database's environment identity and this host's configured one (M10-B).</summary>
+    public EnvironmentView? Identity { get; init; }
+
+    /// <summary>The connections this process may open beside the database's limit (null where storage keeps no pools).</summary>
+    public Storage.ConnectionBudget? Connections { get; init; }
+}
+
+/// <summary>
+/// A database's environment identity (<see cref="Id"/>, <see cref="Name"/>, <see cref="Kind"/>, when it was stamped and
+/// adopted) beside this host's configured name and kind, and whether they differ (<see cref="Restored"/>).
+/// </summary>
+public sealed record EnvironmentView(Guid Id, string Name, string Kind, DateTimeOffset CreatedAt, DateTimeOffset? AdoptedAt, string ConfiguredName, string ConfiguredKind,
+    bool Restored, bool OutboundOn)
+{
+    /// <summary>The identity the database had before this adoption (environment.adopt's result).</summary>
+    public System.Text.Json.Nodes.JsonObject? AdoptedFrom { get; init; }
+
+    /// <summary>
+    /// What adopting quieted (environment.adopt's result): webhooks disabled, deliveries dropped, job runs failed, recovery
+    /// requests cleared, credentials revoked. Null when nothing was adopted; zeros on a production host, which turns
+    /// nothing off.
+    /// </summary>
+    public AdoptionEffects? Quieted { get; init; }
+}
+
+/// <summary>
+/// What adopting a restored database turned off: API webhooks (their URLs were the other environment's), deliveries not
+/// sent, queued and running job runs, pending recovery requests, and the credentials that came with the copy (tokens,
+/// connections, sessions, service client secrets, and invitation and recovery links not yet used, which expire; none
+/// with <c>keepCredentials</c>).
+/// </summary>
+public sealed record AdoptionEffects(int Webhooks, int Deliveries, int JobRuns, int RecoveryRequests, int Tokens, int Connections, int Sessions, int ClientSecrets, int Links)
+{
+    /// <summary>
+    /// The token that made the call, kept with its connection and session so the caller can go on (null when there was
+    /// none, or credentials were kept): if it came with the copy, revoke it once signed in another way.
+    /// </summary>
+    public Guid? KeptToken { get; init; }
+}
+
+[Operation("environment.adopt", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.SettingsManage], Idempotent = true,
+    Summary = "Make a database restored from another environment this environment's: stamp it with this host's name and kind and a new id, and turn outbound work on (jobs, webhooks, email, embeddings). Outside production, webhooks made through the API are disabled (they pointed at the other environment), deliveries not sent are dropped, queued job runs fail, recovery requests are cleared, and the credentials that came with the copy are revoked (every token, connection and session but the caller's own, and service client secrets; keepCredentials keeps them), which needs the confirm token from a dry run that shows the counts; a production host only re-stamps the database (its webhooks, jobs and credentials are its own). A database that is this environment's already is left as it is.")]
+[HttpEndpoint("POST", "environment/adopt")]
+[OperationExample("Adopt a restored copy of production", "{}")]
+[OperationExample("Adopt it and keep the credentials that came with it", """{ "keepCredentials": true }""")]
+[OperationReasons(RefusedReason.MissingPermission, UsageReason.NotSupported, NeedsConfirmationReason.ConfirmTokenRequired)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AdoptEnvironment : IOperation<EnvironmentView>
+{
+    /// <summary>Keep the tokens, connections, sessions, service client secrets and unused invitation and recovery links that came with the copy (outside production they are revoked by default, the links expired).</summary>
+    public bool? KeepCredentials { get; init; }
+}
+
+internal sealed class AdoptEnvironmentHandler(Hosting.EnvironmentState? environment = null, Tokens.TokenAuthenticator? authenticator = null)
+    : IOperationHandler<AdoptEnvironment, EnvironmentView>
+{
+    public async ValueTask<EnvironmentView> Handle(AdoptEnvironment op, OperationContext ctx, CancellationToken ct)
+    {
+        if (environment is not { ConfiguredName: { } name, ConfiguredKind: { } kind })
+        {
+            throw Fail.Usage(UsageReason.NotSupported, "This host has no configured environment, so there is nothing to adopt the database as.", "Run environment.adopt on an Aronia host.");
+        }
+        var stored = await ctx.Platform.LockEnvironmentAsync(ct).ConfigureAwait(false)
+            ?? await ctx.Platform.StampEnvironmentAsync(new EnvironmentRow(ctx.NewId(), name, kind, ctx.Now), ct).ConfigureAwait(false);
+        if (stored.Name == name && stored.Kind == kind)
+        {
+            ctx.OnCommitted(() => environment.Set(stored));
+            return EnvironmentViews.Of(stored, name, kind, restored: false, outbound: true);
+        }
+        var previous = new System.Text.Json.Nodes.JsonObject { ["id"] = stored.EnvironmentId.ToString(), ["name"] = stored.Name, ["kind"] = stored.Kind };
+        var adopted = new EnvironmentRow(ctx.NewId(), name, kind, stored.CreatedAt) { AdoptedAt = ctx.Now, AdoptedBy = ctx.Actor.ToRef(), AdoptedFrom = previous };
+        ctx.Observe("environment", stored.EnvironmentId.ToString());
+        await ctx.Platform.UpdateEnvironmentAsync(adopted, ct).ConfigureAwait(false);
+        var quieted = new AdoptionEffects(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        if (kind != "production")
+        {
+            // A copy elsewhere: what came with it pointed at the other environment, so it is turned off, once a dry run has
+            // shown what that is (09's policy).
+            var (webhooks, deliveries, runs, recoveries) = await ctx.Platform.QuietRestoredOutboundAsync($"restored from {stored.Name} ({stored.Kind}); adopted by {ctx.Actor.Id}", ctx.Now, ct)
+                .ConfigureAwait(false);
+            // The source's credentials (its people's tokens, sessions and unused links, its services' secrets) shouldn't open the copy.
+            // The caller's own token stays, with its connection and session: revoking it would leave a copy whose every
+            // other credential is gone with nobody signed in to it.
+            var credentials = op.KeepCredentials == true ? new RevokedCredentials([], 0, 0, 0, 0)
+                : await ctx.Session.Identity.RevokeAllCredentialsAsync(ctx.Now, ctx.Actor.TokenId, ctx.Actor.SessionId, ct).ConfigureAwait(false);
+            if (op.KeepCredentials != true)
+            {
+                // Approvals given with a revoked token are voided for good (AGENTS.md: every revoking path).
+                await Changesets.ChangesetReviews.VoidRevokedAsync(ctx, ct).ConfigureAwait(false);
+                ctx.OnCommitted(() =>
+                {
+                    foreach (var hash in credentials.TokenHashes)
+                    {
+                        authenticator?.Forget(hash);
+                    }
+                });
+            }
+            quieted = new AdoptionEffects(webhooks, deliveries, runs, recoveries, credentials.TokenHashes.Count, credentials.Connections, credentials.Sessions, credentials.ClientSecrets, credentials.Links)
+            {
+                KeptToken = op.KeepCredentials == true ? null : ctx.Actor.TokenId,
+            };
+            ctx.Observe("quieted", $"{webhooks},{deliveries},{runs},{recoveries},{quieted.Tokens},{quieted.Connections},{quieted.Sessions},{quieted.ClientSecrets},{quieted.Links}");
+            var revoking = op.KeepCredentials == true
+                ? " Its credentials are kept (keepCredentials)."
+                : $" It revokes {quieted.Tokens} token(s), {quieted.Connections} connection(s) and {quieted.Sessions} session(s), clears {quieted.ClientSecrets} service client secret(s) and expires {quieted.Links} unused invitation or recovery link(s)" +
+                  (ctx.Actor.TokenId is null ? "." : "; the token making this call stays, with its connection and session (revoke it once signed in another way if it came with the copy).");
+            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Adopting the database needs confirming",
+                $"Adopting the database restored from {stored.Name} ({stored.Kind}) disables {webhooks} webhook(s), drops {deliveries} delivery(ies) not sent, fails {runs} job run(s) and clears {recoveries} recovery request(s).{revoking}");
+        }
+        // On a production host the database is only stamped again: its webhooks, deliveries and jobs are production's own
+        // (a restore there is a recovery).
+        ctx.Emit(EventTypes.EnvironmentAdopted, null, new EnvironmentAdoptedPayload(adopted.EnvironmentId, name, kind, stored.EnvironmentId, stored.Name, stored.Kind,
+                quieted.Webhooks, quieted.Deliveries, quieted.JobRuns)
+            {
+                RecoveryRequestsCleared = quieted.RecoveryRequests,
+                TokensRevoked = quieted.Tokens,
+                ConnectionsRevoked = quieted.Connections,
+                SessionsEnded = quieted.Sessions,
+                ClientSecretsCleared = quieted.ClientSecrets,
+                LinksExpired = quieted.Links,
+            },
+            Json.AroniaJson.Context.EnvironmentAdoptedPayload);
+        ctx.OnCommitted(() => environment.Set(adopted));
+        return EnvironmentViews.Of(adopted, name, kind, restored: false, outbound: true) with { AdoptedFrom = previous, Quieted = quieted };
+    }
+}
+
+/// <summary>The <c>environment.adopted</c> event: the new identity, the one it replaced, and what was quieted (nothing on a production host).</summary>
+public sealed record EnvironmentAdoptedPayload(Guid Id, string Name, string Kind, Guid PreviousId, string PreviousName, string PreviousKind, int WebhooksDisabled,
+    int DeliveriesDropped, int JobRunsFailed)
+{
+    public int RecoveryRequestsCleared { get; init; }
+
+    public int TokensRevoked { get; init; }
+
+    public int ConnectionsRevoked { get; init; }
+
+    public int SessionsEnded { get; init; }
+
+    public int ClientSecretsCleared { get; init; }
+
+    public int LinksExpired { get; init; }
+}
+
+internal static class EnvironmentViews
+{
+    public static EnvironmentView Of(EnvironmentRow row, string configuredName, string configuredKind, bool restored, bool outbound) =>
+        new(row.EnvironmentId, row.Name, row.Kind, row.CreatedAt, row.AdoptedAt, configuredName, configuredKind, restored, outbound) { AdoptedFrom = row.AdoptedFrom };
+}
+
+/// <summary>Whether this process runs the worker loops (<see cref="On"/>), and declared jobs (<see cref="Jobs"/>: also <c>Aronia:Jobs:Enabled</c>).</summary>
+public sealed record SchedulerStatus(bool On, bool Jobs);
+
+/// <summary>The schema as applied: the running model's hash, whether it is applied, and whether steps are pending.</summary>
+public sealed record SchemaStatus(string Hash, bool Applied, bool Pending);
+
+/// <summary>An event consumer's lag: <see cref="Pending"/> events not read yet (at most 10 000 counted), the oldest at <see cref="OldestPendingAt"/>.</summary>
+public sealed record ConsumerStatus(string Name, long Pending, DateTimeOffset? OldestPendingAt, DateTimeOffset UpdatedAt);
+
+internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions jobs, HostInfo? host = null, Hosting.EnvironmentState? environment = null)
+    : IOperationHandler<GetSystemStatus, SystemStatus>
+{
+    internal const int CountLimit = 10_000;
+
+    public async ValueTask<SystemStatus> Handle(GetSystemStatus op, OperationContext ctx, CancellationToken ct)
+    {
+        var consumers = await storage.EventLog.GetConsumersAsync(CountLimit, ct).ConfigureAwait(false);
+        var roles = host?.Roles ?? ["web", "worker"];
+        if (environment is not null)
+        {
+            // Read the identity again: another replica may have adopted it.
+            await environment.RefreshAsync(ct).ConfigureAwait(false);
+        }
+        return new SystemStatus(
+            host?.Environment ?? "production",
+            roles,
+            new SchedulerStatus(roles.Contains("worker", StringComparer.Ordinal), roles.Contains("worker", StringComparer.Ordinal) && jobs.Enabled),
+            new SchemaStatus(ctx.Registry.Schema.Hash, ctx.Registry.IsApplied, ctx.Registry.IsPending),
+            [.. consumers.Select(c => new ConsumerStatus(c.Name, c.Pending, c.OldestPendingAt, c.UpdatedAt))],
+            environment is not { Checked: true } ? "notChecked" : !environment.Restored ? "no" : environment.OutboundAllowed ? "restoredOutboundOn" : "restored")
+        {
+            Identity = environment is { Checked: true, Stored: { } stored }
+                ? EnvironmentViews.Of(stored, environment.ConfiguredName!, environment.ConfiguredKind!, environment.Restored, environment.OutboundAllowed)
+                : null,
+            Connections = await storage.GetConnectionBudgetAsync(ct).ConfigureAwait(false),
+        };
+    }
+}
+
+[Operation("system.reset", Effect = Effect.Destructive, Scope = Scopes.Admin, Destructive = true,
+    Permissions = [Access.Permissions.SettingsManage, Access.Permissions.ContentDelete],
+    Summary = "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites and tokens: aronia reset, before the seed is applied again. Refused in every environment that isn't development.")]
+[HttpEndpoint("POST", "system/reset")]
+[OperationExample("Start the local database over", "{}")]
+[OperationReasons(RefusedReason.EnvironmentPolicy)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ResetContent : IOperation<ResetResult>;
+
+/// <summary>What <c>system.reset</c> removed: how many entries there were.</summary>
+public sealed record ResetResult(long Entries, bool DryRun);
+
+internal sealed class ResetContentHandler(HostInfo? host = null) : IOperationHandler<ResetContent, ResetResult>
+{
+    public async ValueTask<ResetResult> Handle(ResetContent op, OperationContext ctx, CancellationToken ct)
+    {
+        if (host?.Environment != "development")
+        {
+            throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"A reset deletes all content, so only a development environment allows it (this one is {host?.Environment ?? "production"}).",
+                "Reset a local development database instead; elsewhere, change content through changesets.");
+        }
+        var entries = await ctx.Content.ResetContentAsync(ct).ConfigureAwait(false);
+        return new ResetResult(entries, ctx.DryRun);
+    }
+}

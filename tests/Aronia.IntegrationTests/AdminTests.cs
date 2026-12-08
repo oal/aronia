@@ -1,0 +1,132 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Aronia.Admin;
+using Aronia.Mcp;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>M8-C: the host serves the review and approval UI at /admin (AddAdmin()): the embedded bundle, the SPA's pages, hardening.</summary>
+public sealed partial class RemoteMcpTests
+{
+    [Fact]
+    public async Task The_host_serves_the_review_ui_at_admin_with_hashed_immutable_assets_and_the_auth_pages_hardening()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Admin:PreviewUrl"] = "https://www.example.com/preview#token={token}" }, configure: c => c.AddMcp().AddAdmin());
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = setup.Host.Address };
+
+        using (var bare = await http.GetAsync("/admin", Ct))
+        {
+            Assert.Equal(HttpStatusCode.Found, bare.StatusCode);
+            Assert.Equal("/admin/", bare.Headers.Location!.OriginalString);
+        }
+
+        using (var root = await http.GetAsync("/admin/", Ct))
+        {
+            Assert.True(root.StatusCode == HttpStatusCode.OK, $"/admin/ answered {(int)root.StatusCode}");
+        }
+
+        // Every page of the UI's router is the index page (the approval URLs the CLI and MCP give open here).
+        using var page = await http.GetAsync($"/admin/changesets/{Guid.NewGuid()}", Ct);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal("text/html", page.Content.Headers.ContentType!.MediaType);
+        var csp = page.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.Contains("script-src 'self'", csp, StringComparison.Ordinal);
+        Assert.Contains("frame-ancestors 'none'", csp, StringComparison.Ordinal);
+        // M13-B: the preview pane frames the preview route's origin, and nothing else.
+        Assert.EndsWith("; frame-src https://www.example.com", csp, StringComparison.Ordinal);
+        Assert.DoesNotContain("unsafe-inline", csp, StringComparison.Ordinal);
+        Assert.Equal("DENY", page.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Equal("nosniff", page.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.True(page.Headers.CacheControl!.NoStore);
+        var html = await page.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("&quot;previewUrl&quot;:&quot;https://www.example.com/preview#token={token}&quot;", html, StringComparison.Ordinal);
+        // The shipped UI languages, from the core's one list (the page picks among them).
+        Assert.Contains("&quot;languages&quot;:[&quot;en&quot;,&quot;nb&quot;]", html, StringComparison.Ordinal);
+        // No inline style either: React Aria's pressable rule is in the stylesheet, and the page marks it present.
+        Assert.DoesNotMatch("<style[\\s>]", html);
+        Assert.Contains("id=\"react-aria-pressable-style\"", html, StringComparison.Ordinal);
+        // No inline script: every script has a src.
+        Assert.DoesNotMatch("<script(?![^>]*\\ssrc=)[^>]*>", html);
+        var script = Regex.Match(html, "src=\"(/admin/static/[^\"]+\\.js)\"").Groups[1].Value;
+        var style = Regex.Match(html, "href=\"(/admin/static/[^\"]+\\.css)\"").Groups[1].Value;
+        Assert.NotEmpty(script);
+        Assert.NotEmpty(style);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/admin/settings/passkeys", Ct)).StatusCode);
+        // The media library's address is a page of the router, not the bundle's files (M14-B).
+        using (var library = await http.GetAsync("/admin/assets?view=list", Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, library.StatusCode);
+            Assert.Contains("<div id=\"root\">", await library.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+
+        // Hashed files: cached for a year, immutable, with an ETag.
+        using var asset = await http.GetAsync(script, Ct);
+        Assert.Equal(HttpStatusCode.OK, asset.StatusCode);
+        Assert.Equal("text/javascript", asset.Content.Headers.ContentType!.MediaType);
+        Assert.Contains("immutable", asset.Headers.CacheControl!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromDays(365), asset.Headers.CacheControl.MaxAge);
+        using (var again = new HttpRequestMessage(HttpMethod.Get, script))
+        {
+            again.Headers.IfNoneMatch.Add(asset.Headers.ETag!);
+            Assert.Equal(HttpStatusCode.NotModified, (await http.SendAsync(again, Ct)).StatusCode);
+        }
+        using var css = await http.GetAsync(style, Ct);
+        Assert.Equal("text/css", css.Content.Headers.ContentType!.MediaType);
+        // Figtree comes with the bundle (M16-A): the stylesheet names its hashed files, served as fonts (font-src 'self').
+        var fonts = Regex.Matches(await css.Content.ReadAsStringAsync(Ct), "url\\(\"?(/admin/static/[^\")]+\\.woff2)").Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert.Equal(2, fonts.Count);
+        foreach (var font in fonts)
+        {
+            using var file = await http.GetAsync(font, Ct);
+            Assert.Equal(HttpStatusCode.OK, file.StatusCode);
+            Assert.Equal("font/woff2", file.Content.Headers.ContentType!.MediaType);
+        }
+        Assert.Contains("font-src 'self'", csp, StringComparison.Ordinal);
+        // A missing file is a 404, never the index page.
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/admin/static/missing.js", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Without_a_session_the_ui_asks_for_a_token_and_is_sent_to_sign_in_back_to_the_page()
+    {
+        // The MCP server's preview URL when the admin has none of its own; set to nothing, the page frames nothing.
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Mcp:PreviewUrl"] = "" }, configure: c => c.AddMcp().AddAdmin());
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = setup.Host.Address };
+        using (var page = await http.GetAsync("/admin/", Ct))
+        {
+            Assert.DoesNotContain("frame-src", page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        }
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/auth/session/token");
+        request.Headers.Add("Origin", setup.Host.Address!.GetLeftPart(UriPartial.Authority));
+        using var token = await http.SendAsync(request, Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, token.StatusCode);
+        Assert.Contains("/auth/signin", await token.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_preview_check_names_the_admins_origin_configured_or_else_the_issuers()
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Admin:Origin"] = "https://cms.example.com/" }, configure: c => c.AddMcp().AddAdmin());
+        var created = (await setup.Host.Authoring.PostJson("preview-tokens", new System.Text.Json.Nodes.JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json;
+        var session = (await setup.Host.Query.GetJson("preview", PreviewTests.With((string)created["secret"]!))).Expect(HttpStatusCode.OK);
+        Assert.Equal("https://cms.example.com", (string?)session.Json["adminOrigin"]);
+    }
+
+    [Fact]
+    public async Task Origins_are_scheme_punycode_host_and_port_without_user_info()
+    {
+        // M14-A: what a browser puts in event.origin and matches CSP sources against: no user info, the host in ASCII, the
+        // port only when it isn't the scheme's default.
+        await using var setup = await StartAsync(extra: new()
+        {
+            ["Aronia:Admin:Origin"] = "https://editor:secret@Bücher.Example.com:443/admin/",
+            ["Aronia:Admin:PreviewUrl"] = "https://user@Vorschau.Bücher.Example.com:8443/__aronia/preview?path=/#token={token}",
+        }, configure: c => c.AddMcp().AddAdmin());
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = setup.Host.Address };
+        using var page = await http.GetAsync("/admin/", Ct);
+        Assert.EndsWith("; frame-src https://vorschau.xn--bcher-kva.example.com:8443", page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        var created = (await setup.Host.Authoring.PostJson("preview-tokens", new System.Text.Json.Nodes.JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json;
+        var session = (await setup.Host.Query.GetJson("preview", PreviewTests.With((string)created["secret"]!))).Expect(HttpStatusCode.OK);
+        Assert.Equal("https://xn--bcher-kva.example.com", (string?)session.Json["adminOrigin"]);
+    }
+}

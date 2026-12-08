@@ -1,0 +1,173 @@
+// The diff names what changed by the model's labels, in the UI language: components by their type and summary, plain
+// objects as labelled fields, places inside a value by their fields' labels. Item keys appear only in tooltips.
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { JsonValue } from "@aronia-cms/client";
+import { FieldChanges } from "../src/components/FieldDiff.js";
+import { I18nProvider, type UiLanguage } from "../src/i18n/i18n.js";
+import { groupChanges, type Change } from "../src/model/diff.js";
+import { readForm } from "../src/model/form.js";
+
+afterEach(cleanup);
+
+const manifest: JsonValue = {
+  types: [
+    {
+      key: "landing",
+      kind: "entry",
+      label: "Landing page",
+      titleField: "title",
+      fields: [
+        { key: "title", kind: "text", label: "Title" },
+        { key: "seo", kind: "object", object: "Seo", label: "Search engines" },
+        { key: "sections", kind: "components", components: ["hero", "faq"], label: "Sections" },
+        { key: "file", kind: "blob", label: "File" },
+      ],
+    },
+    { key: "hero", kind: "component", label: "Hero", titleField: "headline", fields: [{ key: "headline", kind: "text", label: "Headline" }, { key: "tone", kind: "enum", enum: "Tone", label: "Tone" }] },
+    {
+      key: "faq",
+      kind: "component",
+      label: "FAQ",
+      titleField: "heading",
+      fields: [
+        { key: "heading", kind: "text", label: "Heading" },
+        { key: "items", kind: "objects", object: "Question", label: "Questions" },
+      ],
+    },
+  ],
+  objects: [
+    { name: "Seo", fields: [{ key: "metaTitle", kind: "text", label: "Meta title" }, { key: "noIndex", kind: "boolean", label: "Hide from search" }] },
+    { name: "Question", fields: [{ key: "question", kind: "text", label: "Question" }, { key: "answer", kind: "text", label: "Answer" }] },
+  ],
+  enums: [{ name: "Tone", values: ["calm", "loud"], labels: { calm: "Calm", loud: "Loud" } }],
+  labels: {
+    nb: {
+      landing: "Landingsside",
+      "landing.seo": "Søkemotorer",
+      "landing.sections": "Seksjoner",
+      hero: "Toppbanner",
+      "hero.headline": "Overskrift",
+      faq: "Spørsmål og svar",
+      "faq.heading": "Tittel",
+      "faq.items": "Spørsmål",
+      "Seo.metaTitle": "Metatittel",
+      "landing.seo.noIndex": "Skjul for søk",
+      "Question.question": "Spørsmålet",
+    },
+  },
+};
+
+const changes: Change[] = [
+  { path: "seo", before: { metaTitle: "Old meta", noIndex: false }, after: { metaTitle: "New meta", noIndex: true } },
+  { path: "sections[k:h1].headline", before: "Old headline", after: "New headline", component: "hero" },
+  { path: "sections[k:f1]", before: null, after: { key: "f1", type: "faq", fields: { heading: "Shipping", items: [{ key: "q1", fields: { question: "How long?", answer: "Two days" } }] } }, component: "faq" },
+  { path: "sections[k:f2].items[k:q9].answer", before: "Soon", after: "Tomorrow", component: "faq" },
+  { path: "sections[k:f2].items#order", before: [{ key: "q8" }, { key: "q9" }], after: [{ key: "q9" }, { key: "q8" }], component: null },
+];
+
+function show(lang: UiLanguage, list: Change[] = changes) {
+  const model = readForm(manifest, lang);
+  return render(
+    <I18nProvider lang={lang}>
+      {groupChanges(list).map((group) => (
+        <FieldChanges key={group.field} group={group} type="landing" model={model} titles={new Map()} />
+      ))}
+    </I18nProvider>,
+  );
+}
+
+/** Text a reader sees (tooltips aside): no item key, no raw field key, no JSON. */
+function expectNoKeys(text: string) {
+  for (const raw of ["h1", "f1", "f2", "q1", "q8", "q9", "metaTitle", "noIndex", "[k:", "{", "items", "sections"]) expect(text).not.toContain(raw);
+}
+
+describe("the diff's labels", () => {
+  it("shows an object's fields, components and places by their labels, never by keys", () => {
+    const { container } = show("en");
+    const seo = container.querySelector('[data-field="seo"]') as HTMLElement;
+    expect(within(seo).getByRole("heading", { level: 4 }).textContent).toContain("Search engines");
+    expect(within(seo).getAllByText("Meta title").length).toBe(2);
+    expect(within(seo).getByText("New meta")).toBeTruthy();
+    expect(within(seo).getAllByText("Hide from search").length).toBe(2);
+    expect(within(seo).getByText("Yes")).toBeTruthy();
+
+    const added = container.querySelector('[data-item="sections[k:f1]"]') as HTMLElement;
+    expect(within(added).getByText("FAQ")).toBeTruthy();
+    expect(within(added).getAllByText("Shipping").length).toBeGreaterThan(0);
+    expect(within(added).getByText("Questions")).toBeTruthy();
+    expect(within(added).getAllByText("How long?").length).toBeGreaterThan(0);
+    // The key stays available to developers, in the tooltip.
+    expect(added.querySelector('[title="key f1"]')).not.toBeNull();
+
+    // A place inside a nested list reads by its labels, with the item's type where the diff knows it.
+    const nested = container.querySelector('[data-item="sections[k:f2].items[k:q9]"]') as HTMLElement;
+    expect(nested.textContent).toContain("in Questions");
+    expect(within(nested).getByText("Answer")).toBeTruthy();
+    const order = container.querySelector('[data-order="sections[k:f2].items"]') as HTMLElement;
+    expect(order.textContent).toContain("Questions");
+
+    // A changed item is named by its title field's new value.
+    const changedHero = container.querySelector('[data-item="sections[k:h1]"] > p') as HTMLElement;
+    expect(changedHero.textContent).toContain("Hero");
+    expect(changedHero.textContent).toContain("New headline");
+
+    const text = (container.textContent ?? "").replace(/key \w+/g, "");
+    expectNoKeys(text);
+  });
+
+  it("shows a file's details in words, in the UI language, with its fingerprint shortened", () => {
+    const blob = (sha: string, name: string, size: number) => ({ sha256: sha, name, size, mediaType: "image/jpeg", width: 1600, height: 900, focalPoint: { x: 0.25, y: 0.5 } });
+    const fileChange: Change[] = [{ path: "file", before: blob("a".repeat(64), "old.jpg", 1_234_567), after: blob("b".repeat(64), "garden.jpg", 2_400_000) }];
+    const { container } = show("nb", fileChange);
+    const text = container.textContent ?? "";
+    for (const label of ["Filnavn", "Størrelse", "Bredde", "Høyde", "Type", "Fokuspunkt", "Fingeravtrykk"]) expect(text).toContain(label);
+    expect(text).toContain("garden.jpg");
+    expect(text).toContain("1600 piksler".replace("1600", (1600).toLocaleString("nb")));
+    expect(text).toContain("25 % fra venstre, 50 % ned");
+    expect(text).toMatch(/2[,.]4 MB|2[,.]3 MB/);
+    expect(text).not.toContain("b".repeat(64));
+    expect(container.querySelector(`code[title="${"b".repeat(64)}"]`)?.textContent).toBe("bbbbbbbb");
+    expect(text).not.toContain("sha256");
+    expect(text).not.toContain("{");
+  });
+
+  it("uses the model's translations in Norwegian", () => {
+    const { container } = show("nb");
+    const seo = container.querySelector('[data-field="seo"]') as HTMLElement;
+    expect(within(seo).getByRole("heading", { level: 4 }).textContent).toContain("Søkemotorer");
+    expect(within(seo).getAllByText("Metatittel").length).toBe(2);
+    // An object field's translation under the field it is used in.
+    expect(within(seo).getAllByText("Skjul for søk").length).toBe(2);
+    expect(within(seo).getByText("Ja")).toBeTruthy();
+
+    const added = container.querySelector('[data-item="sections[k:f1]"]') as HTMLElement;
+    expect(within(added).getByText("Spørsmål og svar")).toBeTruthy();
+    expect(within(added).getByText("Spørsmålet")).toBeTruthy();
+    const headline = container.querySelector('[data-item="sections[k:h1]"]') as HTMLElement;
+    expect(within(headline).getByText("Toppbanner")).toBeTruthy();
+    expect(within(headline).getByText("Overskrift")).toBeTruthy();
+    expectNoKeys((container.textContent ?? "").replace(/nøkkel \w+/g, ""));
+  });
+
+  it("shows a component list written whole by type, summary and labelled fields, enums by their labels", () => {
+    const { container } = show("en", [
+      {
+        path: "sections",
+        before: [{ key: "h1", type: "hero", fields: { headline: "Welcome", tone: "calm" } }],
+        after: [
+          { key: "h1", type: "hero", fields: { headline: "Welcome", tone: "loud" } },
+          { key: "f1", type: "faq", fields: { heading: "Returns", items: [] } },
+        ],
+      },
+    ]);
+    const field = container.querySelector('[data-field="sections"]') as HTMLElement;
+    expect(within(field).getAllByText("Hero").length).toBeGreaterThan(0);
+    expect(within(field).getAllByText("Welcome").length).toBeGreaterThan(0);
+    expect(within(field).getByText("Loud")).toBeTruthy();
+    expect(within(field).getByText("Calm")).toBeTruthy();
+    expect(within(field).getAllByText("Returns").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/"headline"/)).toBeNull();
+    expectNoKeys((container.textContent ?? "").replace(/key \w+/g, ""));
+  });
+});

@@ -1,0 +1,702 @@
+// The built-in editors for plain values (docs/spec/13-admin.md#field-editors): text in its formats, numbers, toggles,
+// dates and times, slugs, enums, lists, points and JSON, plus how any value reads when it is shown rather than edited
+// (a conflict's two sides, a field without an editor). Each is a `FieldEditorProps` component the registry names; none
+// decides a rule: a value the core can't take as typed (half a number, unparsed JSON) waits in the input, said so, and
+// is sent once it is one.
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import type { JsonValue } from "@aronia-cms/client";
+import { RichText } from "@aronia-cms/react";
+import type { BlockNode, RichText as RichTextValue } from "@aronia-cms/richtext";
+import { ComponentBox, FieldValue, JsonView, reviewMarks } from "../components/FieldDiff.js";
+import { useSite } from "../app.js";
+import { Button } from "../components/ui.js";
+import { useI18n } from "../i18n/i18n.js";
+import { canonical, isObject, isReference, isRichText } from "../model/diff.js";
+import { enumLabel, typeLabel, type FieldDef, type FormModel } from "../model/form.js";
+import { slugify } from "../model/slug.js";
+import { useForm } from "./context.js";
+import type { FieldEditorProps } from "./registry.js";
+
+/** A text input's value: a string, or empty for none. */
+function textOf(value: JsonValue | undefined): string {
+  return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
+}
+
+/** Empty text is null where the field takes null, else the empty string (the core counts it as missing). */
+function emptyText(field: FieldDef, text: string): JsonValue {
+  return text.length === 0 && field.nullable ? null : text;
+}
+
+/**
+ * Text the input holds while it isn't a value yet (a half-typed number, unparsed JSON), kept until the value from
+ * outside changes (a write's answer, someone else's change taken).
+ */
+function useDraftText(outside: string): [string, (text: string) => void] {
+  const [text, setText] = useState(outside);
+  const last = useRef(outside);
+  useEffect(() => {
+    if (outside !== last.current) {
+      last.current = outside;
+      setText(outside);
+    }
+  }, [outside]);
+  return [
+    text,
+    (next: string) => {
+      setText(next);
+    },
+  ];
+}
+
+function inputProps(p: FieldEditorProps) {
+  return {
+    id: p.id,
+    "aria-describedby": p.describedBy,
+    "aria-invalid": p.invalid || undefined,
+    readOnly: p.readOnly,
+    onBlur: p.onBlur,
+  };
+}
+
+const INPUT_TYPES: { readonly [format: string]: string } = { email: "email", url: "url", tel: "tel", uri: "url" };
+
+export function TextEditor(p: FieldEditorProps) {
+  const text = textOf(p.value);
+  const props = inputProps(p);
+  const max = p.field.constraints.maxLength;
+  // A value with line breaks gets a textarea even without [MultiLine]: an input shows its lines run together and drops
+  // the breaks on the next keystroke.
+  if (p.field.multiLine || text.includes("\n")) {
+    return (
+      <textarea
+        {...props}
+        className="input textarea"
+        rows={Math.min(8, Math.max(3, Math.ceil((max ?? 200) / 100)))}
+        value={text}
+        onChange={(e) => p.onChange(emptyText(p.field, e.target.value))}
+      />
+    );
+  }
+  return (
+    <input
+      {...props}
+      className="input"
+      type={INPUT_TYPES[p.field.format ?? ""] ?? "text"}
+      value={text}
+      spellCheck={p.field.format ? false : undefined}
+      onChange={(e) => p.onChange(emptyText(p.field, e.target.value))}
+    />
+  );
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+/** `[Format("color")]`: the text (any CSS color the model allows) with a picker beside it for hex colors. */
+export function ColorEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const text = textOf(p.value);
+  return (
+    <div className="color-editor">
+      <input
+        type="color"
+        className="color-swatch"
+        aria-label={t("editor.color.pick", { label: p.label })}
+        value={HEX.test(text) ? text.toLowerCase() : "#000000"}
+        disabled={p.readOnly}
+        onChange={(e) => p.onChange(e.target.value)}
+        onBlur={p.onBlur}
+      />
+      <input {...inputProps(p)} className="input" type="text" spellCheck={false} value={text} onChange={(e) => p.onChange(emptyText(p.field, e.target.value))} />
+    </div>
+  );
+}
+
+function InputError({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <p className="field-local-error" id={id} role="alert">
+      {children}
+    </p>
+  );
+}
+
+/** Joins the ids that describe a control, leaving out the empty ones. */
+function described(...ids: (string | null | undefined)[]): string | undefined {
+  const list = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
+  return list.length > 0 ? list.join(" ") : undefined;
+}
+
+const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+const DECIMAL = /^-?\d+(?:\.\d+)?$/;
+
+/** A number: typed as text (so a half-typed one stays), sent once it is a number; whole numbers for integer formats. */
+export function NumberEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const outside = typeof p.value === "number" ? String(p.value) : "";
+  const [text, setText] = useDraftText(outside);
+  const errorId = useId();
+  const whole = p.field.format === "int32" || p.field.format === "int64";
+  const trimmed = text.trim().replace(",", ".");
+  const bad = trimmed.length > 0 && (!NUMBER.test(trimmed) || (whole && !Number.isInteger(Number(trimmed))));
+  return (
+    <>
+      <input
+        {...inputProps(p)}
+        aria-invalid={p.invalid || bad || undefined}
+        aria-describedby={described(p.describedBy, bad ? errorId : null)}
+        className="input input-number"
+        type="text"
+        inputMode={whole ? "numeric" : "decimal"}
+        value={text}
+        onChange={(e) => {
+          const next = e.target.value;
+          setText(next);
+          const n = next.trim().replace(",", ".");
+          if (n.length === 0) p.onChange(null);
+          else if (NUMBER.test(n) && (!whole || Number.isInteger(Number(n)))) p.onChange(Number(n));
+        }}
+      />
+      {bad ? <InputError id={errorId}>{whole ? t("editor.number.whole") : t("editor.number.invalid")}</InputError> : null}
+    </>
+  );
+}
+
+/** A decimal keeps its string ("19.99"), so no digit is lost to floating point. */
+export function DecimalEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const outside = typeof p.value === "string" ? p.value : typeof p.value === "number" ? String(p.value) : "";
+  const [text, setText] = useDraftText(outside);
+  const errorId = useId();
+  const trimmed = text.trim().replace(",", ".");
+  const bad = trimmed.length > 0 && !DECIMAL.test(trimmed);
+  return (
+    <>
+      <input
+        {...inputProps(p)}
+        aria-invalid={p.invalid || bad || undefined}
+        aria-describedby={described(p.describedBy, bad ? errorId : null)}
+        className="input input-number"
+        type="text"
+        inputMode="decimal"
+        value={text}
+        onChange={(e) => {
+          const next = e.target.value;
+          setText(next);
+          const n = next.trim().replace(",", ".");
+          if (n.length === 0) p.onChange(null);
+          else if (DECIMAL.test(n)) p.onChange(n);
+        }}
+      />
+      {bad ? <InputError id={errorId}>{t("editor.decimal.invalid")}</InputError> : null}
+    </>
+  );
+}
+
+/** A toggle (a checkbox with the switch role). */
+export function BooleanEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const on = p.value === true;
+  return (
+    <label className="switch">
+      <input
+        id={p.id}
+        type="checkbox"
+        role="switch"
+        className="switch-input"
+        checked={on}
+        aria-describedby={p.describedBy}
+        disabled={p.readOnly}
+        onChange={(e) => {
+          p.onChange(e.target.checked);
+          p.onBlur();
+        }}
+      />
+      <span className="switch-track" aria-hidden="true">
+        <span className="switch-thumb" />
+      </span>
+      <span className="switch-state" aria-hidden="true">
+        {on ? t("editor.yes") : t("editor.no")}
+      </span>
+    </label>
+  );
+}
+
+export function DateEditor(p: FieldEditorProps) {
+  return <input {...inputProps(p)} className="input input-date" type="date" value={textOf(p.value)} onChange={(e) => p.onChange(e.target.value.length > 0 ? e.target.value : null)} />;
+}
+
+/** A time of day, stored as HH:mm:ss. */
+export function TimeEditor(p: FieldEditorProps) {
+  const text = textOf(p.value);
+  return (
+    <input
+      {...inputProps(p)}
+      className="input input-date"
+      type="time"
+      step={1}
+      value={text}
+      onChange={(e) => {
+        const v = e.target.value;
+        p.onChange(v.length === 0 ? null : v.length === 5 ? `${v}:00` : v);
+      }}
+    />
+  );
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** An instant (UTC) as the browser's local date and time, for a datetime-local input. */
+export function toLocalInput(value: JsonValue | undefined): string {
+  if (typeof value !== "string") return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** A datetime-local value (the browser's time zone) as an instant in UTC (`2027-03-01T08:30:00Z`). */
+export function fromLocalInput(text: string): string | null {
+  if (text.length === 0) return null;
+  const d = new Date(text);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** An instant: shown and typed in the browser's time zone, stored in UTC. */
+export function InstantEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const zoneId = useId();
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return (
+    <>
+      <input
+        {...inputProps(p)}
+        aria-describedby={described(p.describedBy, zoneId)}
+        className="input input-date"
+        type="datetime-local"
+        value={toLocalInput(p.value)}
+        onChange={(e) => p.onChange(fromLocalInput(e.target.value))}
+      />
+      <p className="field-hint" id={zoneId}>
+        {t("editor.instant.zone", { zone })}
+      </p>
+    </>
+  );
+}
+
+/** A slug: made from the title while the entry is new and the slug wasn't changed by hand; editable. */
+export function SlugEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const titleKey = ctx.model.types.get(ctx.entryType)?.titleField ?? null;
+  const title = titleKey ? ctx.session.values[titleKey] : undefined;
+  const fromTitle = typeof title === "string" ? slugify(title) : "";
+  const text = textOf(p.value);
+  const prefix = useSlugPrefix(ctx.site, ctx.session.sys.url);
+  return (
+    <div className="slug-editor">
+      <div className={`slug-box${p.readOnly ? " slug-box-readonly" : ""}${p.invalid ? " slug-box-invalid" : ""}`}>
+        {prefix ? (
+          <span className="slug-prefix" aria-hidden="true" title={prefix.host + prefix.dir}>
+            <span className="slug-host">{prefix.host}</span>
+            <span className="slug-dir">{prefix.dir}</span>
+          </span>
+        ) : null}
+        <input {...inputProps(p)} className="input slug-input" type="text" spellCheck={false} autoCapitalize="off" value={text} onChange={(e) => p.onChange(e.target.value)} />
+      </div>
+      {ctx.slugAuto && fromTitle.length > 0 ? (
+        <p className="field-hint">{t("editor.slug.auto")}</p>
+      ) : fromTitle.length > 0 && fromTitle !== text && !p.readOnly ? (
+        <Button size="sm" variant="quiet" onPress={() => p.onChange(fromTitle)}>
+          {t("editor.slug.fromTitle")}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * What comes before the slug in the page's address, shown in front of the field: the site's first host and the path of
+ * the page's place (its address without the slug). A page with no address yet shows none (where it will be isn't
+ * known until it has one). Short of room, the host gives way before the path.
+ */
+function useSlugPrefix(siteId: string | null, url: string | null): { host: string; dir: string } | null {
+  const { sites } = useSite();
+  const host = sites.find((s) => s.id === siteId)?.hosts[0] ?? null;
+  if (host === null || !url) return null;
+  try {
+    return { host, dir: new URL(url, `https://${host}`).pathname.replace(/[^/]*\/?$/, "") || "/" };
+  } catch {
+    return { host, dir: "/" };
+  }
+}
+
+/** An enum: radios for up to five members, else a select; the member labels from the manifest. */
+export function EnumEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const name = p.field.enum ?? "";
+  const members = ctx.model.enums.get(name)?.values ?? [];
+  const current = typeof p.value === "string" ? p.value : null;
+  const allowNone = p.field.nullable || !p.field.required;
+  const groupName = useId();
+  if (members.length <= 5) {
+    return (
+      <div className="radios" role="radiogroup" id={p.id} aria-describedby={p.describedBy} aria-label={p.label}>
+        {members.map((member) => (
+          <label key={member} className="radio">
+            <input
+              type="radio"
+              name={groupName}
+              value={member}
+              checked={current === member}
+              disabled={p.readOnly}
+              onChange={() => {
+                p.onChange(member);
+                p.onBlur();
+              }}
+            />
+            <span>{enumLabel(ctx.model, name, member)}</span>
+          </label>
+        ))}
+        {allowNone && p.field.nullable ? (
+          <label className="radio">
+            <input
+              type="radio"
+              name={groupName}
+              value=""
+              checked={current === null}
+              disabled={p.readOnly}
+              onChange={() => {
+                p.onChange(null);
+                p.onBlur();
+              }}
+            />
+            <span>{t("editor.enum.none")}</span>
+          </label>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <select
+      id={p.id}
+      className="input select"
+      aria-describedby={p.describedBy}
+      aria-invalid={p.invalid || undefined}
+      disabled={p.readOnly}
+      value={current ?? ""}
+      onChange={(e) => {
+        p.onChange(e.target.value.length > 0 ? e.target.value : null);
+        p.onBlur();
+      }}
+    >
+      {current === null || p.field.nullable ? <option value="">{t("editor.enum.none")}</option> : null}
+      {members.map((member) => (
+        <option key={member} value={member}>
+          {enumLabel(ctx.model, name, member)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The value of one list item typed as text: a number for number items, the text otherwise. */
+function listItem(kind: string, text: string): JsonValue | undefined {
+  if (kind === "number") return NUMBER.test(text.trim()) ? Number(text.trim()) : undefined;
+  return text;
+}
+
+const ITEM_INPUT: { readonly [kind: string]: string } = { date: "date", time: "time", number: "text" };
+
+/** A list of plain values: chips for short text, rows for anything else. */
+export function ListEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const items = Array.isArray(p.value) ? p.value : [];
+  const kind = p.field.item?.kind ?? "text";
+  const [adding, setAdding] = useState("");
+  const addId = useId();
+  const add = () => {
+    const value = listItem(kind, adding);
+    if (adding.trim().length === 0 || value === undefined) return;
+    p.onChange([...items, value]);
+    setAdding("");
+  };
+  const chips = kind === "text" && !p.field.item?.format;
+  return (
+    <div className="list-editor" id={p.id}>
+      {chips ? (
+        <ul className="chips" aria-label={p.label}>
+          {items.map((item, i) => (
+            <li key={`${i}-${canonical(item)}`} className="chip chip-removable">
+              <span>{textOf(item)}</span>
+              {p.readOnly ? null : (
+                <button
+                  type="button"
+                  className="chip-remove"
+                  aria-label={t("editor.list.removeValue", { value: textOf(item) })}
+                  onClick={() => {
+                    p.onChange(items.filter((_, j) => j !== i));
+                    p.onBlur();
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ol className="list-rows">
+          {items.map((item, i) => (
+            <li key={i} className="list-row">
+              <input
+                className="input"
+                type={ITEM_INPUT[kind] ?? "text"}
+                aria-label={t("editor.list.item", { label: p.label, position: i + 1 })}
+                readOnly={p.readOnly}
+                value={textOf(item)}
+                onChange={(e) => {
+                  const value = listItem(kind, e.target.value);
+                  if (value !== undefined) p.onChange(items.map((old, j) => (j === i ? value : old)));
+                }}
+                onBlur={p.onBlur}
+              />
+              {p.readOnly ? null : (
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  aria-label={t("editor.list.removeValue", { value: textOf(item) || String(i + 1) })}
+                  onPress={() => {
+                    p.onChange(items.filter((_, j) => j !== i));
+                    p.onBlur();
+                  }}
+                >
+                  {t("editor.remove")}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {p.readOnly ? null : (
+        <div className="list-add">
+          <label className="visually-hidden" htmlFor={addId}>
+            {t("editor.list.newValue", { label: p.label })}
+          </label>
+          <input
+            id={addId}
+            className="input"
+            type={ITEM_INPUT[kind] ?? "text"}
+            value={adding}
+            aria-describedby={p.describedBy}
+            onChange={(e) => setAdding(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add();
+              }
+            }}
+            onBlur={p.onBlur}
+          />
+          <Button size="sm" onPress={add}>
+            {t("editor.list.add")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A point: latitude and longitude, sent when both are numbers in range (or both empty, for none). */
+export function GeoEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const point = isObject(p.value) ? p.value : null;
+  const [lat, setLat] = useDraftText(typeof point?.["lat"] === "number" ? String(point["lat"]) : "");
+  const [lng, setLng] = useDraftText(typeof point?.["lng"] === "number" ? String(point["lng"]) : "");
+  const errorId = useId();
+  const lngId = `${p.id}-lng`;
+  const parse = (text: string, limit: number): number | null | undefined => {
+    const n = text.trim().replace(",", ".");
+    if (n.length === 0) return null;
+    if (!NUMBER.test(n)) return undefined;
+    const v = Number(n);
+    return Math.abs(v) <= limit ? v : undefined;
+  };
+  const a = parse(lat, 90);
+  const b = parse(lng, 180);
+  const bad = a === undefined || b === undefined;
+  const send = (latText: string, lngText: string) => {
+    const x = parse(latText, 90);
+    const y = parse(lngText, 180);
+    if (x === null && y === null) p.onChange(null);
+    else if (typeof x === "number" && typeof y === "number") p.onChange({ lat: x, lng: y });
+  };
+  return (
+    <div className="geo-editor">
+      <div className="geo-part">
+        <label className="field-sublabel" htmlFor={p.id}>
+          {t("editor.geo.lat")}
+        </label>
+        <input
+          id={p.id}
+          className="input input-number"
+          inputMode="decimal"
+          readOnly={p.readOnly}
+          aria-describedby={described(p.describedBy, bad ? errorId : null)}
+          aria-invalid={p.invalid || a === undefined || undefined}
+          value={lat}
+          onChange={(e) => {
+            setLat(e.target.value);
+            send(e.target.value, lng);
+          }}
+          onBlur={p.onBlur}
+        />
+      </div>
+      <div className="geo-part">
+        <label className="field-sublabel" htmlFor={lngId}>
+          {t("editor.geo.lng")}
+        </label>
+        <input
+          id={lngId}
+          className="input input-number"
+          inputMode="decimal"
+          readOnly={p.readOnly}
+          aria-describedby={described(p.describedBy, bad ? errorId : null)}
+          aria-invalid={p.invalid || b === undefined || undefined}
+          value={lng}
+          onChange={(e) => {
+            setLng(e.target.value);
+            send(lat, e.target.value);
+          }}
+          onBlur={p.onBlur}
+        />
+      </div>
+      {bad ? <InputError id={errorId}>{t("editor.geo.invalid")}</InputError> : null}
+    </div>
+  );
+}
+
+/** JSON in a code textarea, sent once it parses. */
+export function JsonEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const outside = p.value === null || p.value === undefined ? "" : JSON.stringify(p.value, null, 2);
+  const [text, setText] = useDraftText(outside);
+  const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+  return (
+    <>
+      <textarea
+        {...inputProps(p)}
+        aria-invalid={p.invalid || error !== null || undefined}
+        aria-describedby={described(p.describedBy, error ? errorId : null)}
+        className="input textarea code"
+        rows={Math.min(16, Math.max(4, text.split("\n").length))}
+        spellCheck={false}
+        value={text}
+        onChange={(e) => {
+          const next = e.target.value;
+          setText(next);
+          if (next.trim().length === 0) {
+            setError(null);
+            p.onChange(null);
+            return;
+          }
+          try {
+            const parsed = JSON.parse(next) as JsonValue;
+            setError(null);
+            p.onChange(parsed);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+          }
+        }}
+      />
+      {error ? <InputError id={errorId}>{t("editor.json.invalid", { message: error })}</InputError> : null}
+    </>
+  );
+}
+
+/** A value with no editor (a module's field type before it registers one): read-only JSON. */
+export function JsonReadOnly(p: FieldEditorProps) {
+  const text = p.value === null || p.value === undefined ? "" : JSON.stringify(p.value, null, 2);
+  return <textarea id={p.id} className="input textarea code" aria-describedby={p.describedBy} readOnly rows={Math.min(12, Math.max(2, text.split("\n").length))} value={text} />;
+}
+
+function richBlocks(value: RichTextValue, model: FormModel): ReactNode[] {
+  return (value.content as readonly { type: string; attrs?: unknown }[]).map((node, i) => {
+    if (node.type === "component") {
+      return (
+        <div key={i} className="rich-component">
+          <ComponentBox item={node.attrs as JsonValue} model={model} titles={new Map()} />
+        </div>
+      );
+    }
+    const doc: RichTextValue = { type: "doc", attrs: { schemaVersion: 1 }, content: [node as unknown as BlockNode] };
+    return <RichText key={i} value={doc} marks={reviewMarks} />;
+  });
+}
+
+/** Rich text as the site renders it, its components as boxes: while the editor loads, or when it couldn't. */
+export function RichTextReadOnly(p: FieldEditorProps & { note?: string }) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const value = isRichText(p.value) ? (p.value as unknown as RichTextValue) : null;
+  return (
+    <div className="rich-readonly" id={p.id} tabIndex={0} aria-describedby={described(p.describedBy, p.note ? `${p.id}-note` : null)}>
+      {value && value.content.length > 0 ? <div className="rich-text">{richBlocks(value, ctx.model)}</div> : <p className="muted">{t("editor.richText.empty")}</p>}
+      {p.note ? (
+        <p className="field-hint" id={`${p.id}-note`}>
+          {p.note}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function referenceTitle(value: JsonValue | undefined): string | null {
+  if (!isReference(value)) return null;
+  const sys = value["sys"];
+  return isObject(sys) && typeof sys["title"] === "string" ? sys["title"] : null;
+}
+
+/** A value shown, not edited: one side of a conflict. */
+export function ValuePreview({ field, value }: { field: FieldDef; value: JsonValue | undefined }) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  if (value === null || value === undefined || (Array.isArray(value) && value.length === 0)) return <span className="muted">{t("editor.empty")}</span>;
+  switch (field.kind) {
+    case "boolean":
+      return <span>{value === true ? t("editor.yes") : t("editor.no")}</span>;
+    case "enum":
+      return <span>{typeof value === "string" ? enumLabel(ctx.model, field.enum ?? "", value) : <JsonView value={value} />}</span>;
+    case "ref":
+    case "asset":
+      return <span>{referenceTitle(value) ?? (isReference(value) ? (ctx.titles.get(value.id)?.title ?? value.id) : "")}</span>;
+    case "refs":
+      return <span>{(Array.isArray(value) ? value : []).map((v) => referenceTitle(v) ?? (isReference(v) ? (ctx.titles.get(v.id)?.title ?? v.id) : "")).join(", ")}</span>;
+    case "link": {
+      if (!isObject(value)) return <JsonView value={value} />;
+      if (value["kind"] === "external") return <span>{textOf(value["href"])}</span>;
+      return <span>{referenceTitle(value["ref"]) ?? textOf(value["url"])}</span>;
+    }
+    case "components":
+    case "objects":
+      return (
+        <span>
+          {t("editor.items", { count: Array.isArray(value) ? value.length : 0 })}
+          {Array.isArray(value) && field.kind === "components"
+            ? ` (${value.map((i) => (isObject(i) && typeof i["type"] === "string" ? typeLabel(ctx.model, i["type"]) : "")).join(", ")})`
+            : ""}
+        </span>
+      );
+    case "richText":
+      return isRichText(value) ? <div className="rich-text">{richBlocks(value as unknown as RichTextValue, ctx.model)}</div> : <JsonView value={value} />;
+    case "instant":
+      return <span>{typeof value === "string" ? new Date(value).toLocaleString() : String(value)}</span>;
+    case "object":
+    case "component":
+      return <FieldValue value={value} def={field} model={ctx.model} />;
+    default:
+      return <JsonView value={value} />;
+  }
+}

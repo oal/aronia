@@ -1,0 +1,36 @@
+---
+// A rich-text field (docs/spec/07-frontend.md#rich-text): the same markup as toHtml, with each embedded component
+// rendered by its Astro component from `components` (one per component type the field allows; a component without one
+// renders nothing), and each top-level block with an override in `nodes` by that (it gets `node` and `html`, the markup
+// it would have had). Internal links render by their resolved URL, unsafe links as their text.
+import type { ComponentLike, RichText } from "@aronia-cms/richtext";
+import { richTextSegments } from "../dist/richtext.js";
+
+interface Props {
+  value: RichText<ComponentLike> | null | undefined;
+  /** The Astro component for each component type (`RichTextComponents<C>`): it gets `fields` and `node`. */
+  components?: Record<string, (props: never) => unknown>;
+  /** Overrides for top-level blocks (`RichTextNodes`): a code block with Astro's `<Code>`, say. */
+  nodes?: Record<string, ((props: never) => unknown) | undefined>;
+  /** Wraps the content in a `<div>` with this class; without it the content renders on its own. */
+  class?: string;
+}
+
+type Renderer = (props: { fields: ComponentLike["fields"]; node: unknown }) => unknown;
+type NodeRenderer = (props: { node: unknown; html: string }) => unknown;
+
+const { value, components = {}, nodes = {}, class: className } = Astro.props;
+const overridden = Object.keys(nodes).filter((type) => nodes[type] !== undefined);
+const parts = richTextSegments(value, overridden).map((segment) =>
+  segment.kind === "html"
+    ? { html: segment.html }
+    : segment.kind === "node"
+      ? { Override: nodes[segment.node.type] as NodeRenderer, node: segment.node, html: segment.html }
+      : { Component: components[segment.node.attrs.componentType] as Renderer | undefined, fields: segment.node.attrs.fields, node: segment.node },
+);
+const Wrapper = className === undefined ? Fragment : "div";
+---
+<Wrapper {...(className === undefined ? {} : { class: className })}>{parts.map((part) =>
+  "Override" in part ? <part.Override node={part.node} html={part.html} />
+    : "html" in part ? <Fragment set:html={part.html} />
+    : part.Component ? <part.Component fields={part.fields} node={part.node} /> : null)}</Wrapper>

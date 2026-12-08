@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- Uploads and image transforms (data/blobs) aren't part of the project: dotnet watch would restart the host on each. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Example.Model/Example.Model.csproj" />
+    <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Aronia.Postgres/Aronia.Postgres.csproj" />
+    <ProjectReference Include="../../src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
+    <ProjectReference Include="../../src/Aronia.Mcp/Aronia.Mcp.csproj" />
+    <ProjectReference Include="../../src/Aronia.Admin/Aronia.Admin.csproj" />
+    <ProjectReference Include="../../src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
+    <ProjectReference Include="../../src/Aronia.Blobs.S3/Aronia.Blobs.S3.csproj" />
+  </ItemGroup>
+</Project>

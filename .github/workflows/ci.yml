@@ -1,0 +1,129 @@
+name: CI
+
+# Manual only for now (Actions minutes are limited): run it from the Actions tab or with `gh workflow run CI`.
+# To run on every change again, add back:
+#   push:
+#     branches: [main]
+#   pull_request:
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  # MSBuild reads environment variables as properties: locked restores, deterministic builds, and a build error
+  # (ARONIA) when a committed aronia.schema.json is stale.
+  ContinuousIntegrationBuild: "true"
+  MSBUILDDISABLENODEREUSE: "1"
+  DOTNET_CLI_USE_MSBUILD_SERVER: "0"
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0; the pnpm version comes from packageManager in package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Restore (locked)
+        run: dotnet restore Aronia.slnx --locked-mode
+
+      - name: Build (zero warnings, stale-manifest check)
+        run: dotnet build Aronia.slnx --no-restore
+
+      - name: Test (Testcontainers uses the runner's Docker)
+        run: dotnet test Aronia.slnx --no-build
+
+      - name: OpenAPI is current (regenerated from the catalog, then diffed)
+        run: |
+          ARONIA_UPDATE_SNAPSHOTS=1 dotnet test tests/Aronia.IntegrationTests --no-build --filter "FullyQualifiedName~OpenApiTests.The_committed_openapi_document_is_current|FullyQualifiedName~OpenApiTests.The_committed_query_api_document_is_current"
+          git diff --exit-code -- docs/openapi/
+
+      - name: CLI reference and the sample's skill are current (regenerated, then diffed)
+        run: |
+          ARONIA_UPDATE_SNAPSHOTS=1 dotnet test tests/Aronia.Cli.IntegrationTests --no-build --filter "FullyQualifiedName~DocsTests.The_CLI_reference_is_current|FullyQualifiedName~DocsTests.The_samples_skill_is_current"
+          git diff --exit-code -- docs/reference/ samples/.claude/
+
+      - name: The CLI publishes as native AOT without warnings (its own lock file, locked)
+        run: dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror
+
+      - name: Generated TS types are current
+        working-directory: samples
+        run: dotnet run --no-build --project ../src/Aronia.Cli -- codegen --check --text
+
+      - name: Install npm packages
+        run: pnpm install --frozen-lockfile
+
+      - name: Build npm packages and the sample front end
+        run: pnpm build
+
+      - name: Test npm packages and the sample front end
+        run: pnpm test
+
+      - name: Build the admin's Storybook (its stories are rendered with axe in pnpm test)
+        run: pnpm --filter @aronia-cms/admin build-storybook
+
+      - name: M1 end to end
+        run: scripts/e2e-m1.sh
+
+      - name: M7 end to end (Claude signs in over OAuth, edits through the remote MCP server, the user publishes)
+        run: scripts/e2e-mcp.sh
+
+      - name: M8-C end to end (the review UI in headless Chromium with a virtual passkey; Playwright cached under the runner's temp)
+        env:
+          ARONIA_E2E_ADMIN_PLAYWRIGHT: ${{ runner.temp }}/playwright
+        run: scripts/e2e-admin.sh
+
+      - name: M10-B end to end (sync pull with scrub, conflicts and blob fall-through, restored mode and adopt, sync push awaiting approval)
+        run: scripts/e2e-sync.sh
+
+      - name: M10-C1 end to end (@aronia-cms/testing; the sample front end's Playwright suite, two workers, Chromium cached under the runner's temp)
+        env:
+          ARONIA_E2E_TESTING_PLAYWRIGHT: ${{ runner.temp }}/playwright
+        run: scripts/e2e-testing.sh
+
+      - name: M10-C2 CLI distribution (the native linux-x64 binary archived with its checksum, npx aronia-cms from packed tarballs, the Homebrew and winget manifests)
+        run: scripts/e2e-cli-dist.sh
+
+      - name: Aspire CLI (into a tool path, for aspire run in the template E2E)
+        run: dotnet tool install Aspire.Cli --version 13.6.5 --tool-path "$RUNNER_TEMP/aspire"
+
+      - name: M6 end to end (dotnet new aronia from packed packages, aspire run, preview, revalidation, aronia dev; the Astro starter under aronia dev)
+        env:
+          ARONIA_E2E_ASPIRE: ${{ runner.temp }}/aspire/aspire
+          ASPIRE_CLI_TELEMETRY_OPTOUT: "true"
+        run: scripts/e2e-template.sh
+
+      - name: Upload E2E logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-logs
+          path: |
+            artifacts/e2e-m1/
+            artifacts/e2e-mcp/*.log
+            artifacts/e2e-admin/*.log
+            artifacts/e2e-admin/shots/
+            artifacts/e2e-sync/*.log
+            artifacts/e2e-testing/*.log
+            artifacts/e2e-template/*.log
+            artifacts/e2e-cli-dist/*.log
+            artifacts/e2e-template/*.json
+          if-no-files-found: ignore

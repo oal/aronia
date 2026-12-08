@@ -1,0 +1,204 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createClient, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
+import { seoHead } from "../src/index.js";
+
+const headers = new Map<string, string>();
+let cookie: string | undefined;
+vi.mock("@tanstack/react-start/server", () => ({
+  getRequestHeader: (name: string) => (name === "cookie" ? cookie : undefined),
+  getRequestUrl: () => new URL("https://www.example.com/"),
+  getResponseHeader: (name: string) => headers.get(name),
+  setResponseHeader: (name: string, value: string) => void headers.set(name, value),
+}));
+const { loadPage, aroniaHandler, createTagCache, withRequest } = await import("../src/server.js");
+
+type Page = Entry<"landingPage", { heading: string }>;
+interface Schema {
+  types: { landingPage: Page };
+  pageTypes: "landingPage";
+  sites: { main: { locales: "en" | "nb" } };
+}
+
+const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: { nb: "/nb" }, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" };
+const token = "arp_abcdefghijklmnop";
+
+/** A CMS: resolve answers by path (and from the preview stack with the token), and the preview check knows one token. */
+const cms: typeof fetch = async (input, init) => {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  const preview = request.headers.get("authorization") === `Bearer ${token}`;
+  if (url.pathname === "/api/query/v1/preview") {
+    return preview
+      ? Response.json({ kind: "preview", site: "main", changesets: ["cs"], shared: false, expiresAt: null })
+      : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
+  }
+  if (url.pathname === "/api/query/v1/graphql") {
+    // A trusted document by id: its data, with the cache tags in the header and extensions.cacheTags.
+    const heading = preview ? "Draft home" : "Home";
+    return Response.json(
+      { data: { entry: { heading } }, extensions: { cacheTags: ["e:0195-home", "e:0195-author"] } },
+      { headers: { "Cache-Tag": "e:0195-home,e:0195-author", "content-type": "application/graphql-response+json" } },
+    );
+  }
+  const path = url.searchParams.get("path");
+  if (path === "/old") return Response.json({ kind: "redirect", location: "/", status: 301, meta: { cacheTags: ["r:main:en"] } });
+  if (path !== "/") return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
+  const heading = preview ? "Draft home" : "Home";
+  return Response.json(
+    { kind: "entry", entry: { id: "0195-home", type: "landingPage", locale: "en", sys, fields: { heading } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [], meta: { cacheTags: ["e:0195-home", "r:main:en"] } },
+    { headers: { "Cache-Tag": "e:0195-home,r:main:en" } },
+  );
+};
+
+const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms });
+const options = { baseUrl: "https://cms.example.com", fetch: cms };
+
+describe("loadPage", () => {
+  beforeEach(() => {
+    headers.clear();
+    cookie = undefined;
+  });
+
+  it("resolves a page with its cache tags and public caching", async () => {
+    const { page, preview } = await loadPage(client, "/", options);
+    expect(page.entry.fields.heading).toBe("Home");
+    expect(preview).toBeNull();
+    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
+    expect(headers.get("Cache-Control")).toContain("s-maxage");
+  });
+
+  it("reads the preview stack with the cookie's token, never cached", async () => {
+    cookie = `aronia_preview=${token}`;
+    const { page, preview } = await loadPage(client, "/", options);
+    expect(page.entry.fields.heading).toBe("Draft home");
+    expect(preview?.changesets).toEqual(["cs"]);
+    expect(headers.get("Cache-Control")).toBe("private, no-store");
+  });
+
+  it("throws the router's redirect and not-found, still tagging the miss", async () => {
+    await expect(loadPage(client, "/old", options)).rejects.toMatchObject({ options: { href: "/", statusCode: 301 } });
+    await expect(loadPage(client, "/missing", options)).rejects.toMatchObject({ isNotFound: true });
+    expect(headers.get("Cache-Tag")).toBe("r:main:en");
+  });
+});
+
+describe("withRequest", () => {
+  beforeEach(() => {
+    headers.clear();
+    cookie = undefined;
+  });
+
+  it("never caches an error: a server function that fails gets no-store", async () => {
+    const down: typeof fetch = async () => Response.json({ code: "unavailable", reason: "databaseUnavailable", title: "Down", status: 503 }, { status: 503 });
+    const broken = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: down });
+    await expect(loadPage(broken, "/", { baseUrl: "https://cms.example.com", fetch: down })).rejects.toBeTruthy();
+    expect(headers.get("Cache-Control")).toBe("no-store");
+    headers.clear();
+    await expect(withRequest(client, async () => { throw new Error("template failed"); }, options)).rejects.toThrow("template failed");
+    expect(headers.get("Cache-Control")).toBe("no-store");
+    // A not-found is cached (and tagged, so it is purged when the page appears).
+    headers.clear();
+    await expect(loadPage(client, "/missing", options)).rejects.toMatchObject({ isNotFound: true });
+    expect(headers.get("Cache-Control")).toContain("s-maxage");
+  });
+
+  it("merges the tags of every server function a page calls, and private, no-store wins", async () => {
+    await loadPage(client, "/", options);
+    await withRequest(client, async (c) => c.resolve("/missing").catch(() => null), options);
+    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
+    headers.set("Cache-Tag", "l:main:article:en");
+    await loadPage(client, "/", options);
+    expect(headers.get("Cache-Tag")).toBe("l:main:article:en,e:0195-home,r:main:en");
+    headers.set("Cache-Control", "private, no-store");
+    await loadPage(client, "/", options);
+    expect(headers.get("Cache-Control")).toBe("private, no-store");
+  });
+});
+
+describe("withRequest and GraphQL", () => {
+  beforeEach(() => {
+    headers.clear();
+    cookie = undefined;
+  });
+
+  const HomeQuery = { kind: "Document", definitions: [{ kind: "OperationDefinition", name: { value: "Home" } }] } as {
+    kind: string;
+    definitions: { kind: string; name: { value: string } }[];
+    __apiType?: (variables: { id: string }) => { entry: { heading: string | null } | null };
+  };
+  const documents = { Home: { id: "c".repeat(64), query: "query Home($id: ID!) { entry(id: $id) { ... on LandingPage { heading } } }" } };
+  const graphqlClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms, documents, trustedDocuments: true });
+
+  it("tags the page with a GraphQL call's cache tags beside its other calls', and reads the preview stack with the cookie's token", async () => {
+    await loadPage(graphqlClient, "/", options);
+    const data = await withRequest(graphqlClient, async (c) => (await c.graphql(HomeQuery, { id: "0195-home" })).data, options);
+    expect(data.entry?.heading).toBe("Home");
+    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en,e:0195-author");
+    expect(headers.get("Cache-Control")).toContain("s-maxage");
+
+    headers.clear();
+    cookie = `aronia_preview=${token}`;
+    const draft = await withRequest(graphqlClient, async (c) => (await c.graphql(HomeQuery, { id: "0195-home" })).data, options);
+    expect(draft.entry?.heading).toBe("Draft home");
+    expect(headers.get("Cache-Control")).toBe("private, no-store");
+  });
+});
+
+describe("aroniaHandler", () => {
+  const secret = "whsec_" + btoa("a-secret-of-thirty-two-bytes-ok!");
+
+  it("serves pages from the cache until a signed revalidate webhook purges their tags", async () => {
+    const cache = createTagCache();
+    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", revalidateSecret: secret, cache });
+    let version = 1;
+    const app = async () => new Response(`v${version}`, { headers: { "Cache-Tag": "e:0195-home,r:main:en" } });
+    const get = async () => (await handler(new Request("https://www.example.com/"), app)).text();
+    expect(await get()).toBe("v1");
+    version = 2;
+    expect(await get()).toBe("v1");
+
+    const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:0195-home"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = await handler(new Request("https://www.example.com/__aronia/revalidate", { method: "POST", body }), app);
+    expect(unsigned.status).toBe(401);
+    expect(await get()).toBe("v1");
+    const signed = await handler(
+      new Request("https://www.example.com/__aronia/revalidate", {
+        method: "POST",
+        body,
+        headers: { "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
+      }),
+      app,
+    );
+    expect(signed.status).toBe(204);
+    expect(await get()).toBe("v2");
+  });
+
+  it("mounts the preview routes, bypasses the cache in preview, and answers 404 for revalidation without a secret", async () => {
+    const cache = createTagCache();
+    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", cache, revalidateSecret: "" });
+    const bootstrap = await handler(new Request("https://www.example.com/__aronia/preview?path=/"), async () => new Response("app"));
+    expect(await bootstrap.text()).toContain("Opening preview");
+    await handler(new Request("https://www.example.com/", { headers: { cookie: `aronia_preview=${token}` } }), async () => new Response("draft", { headers: { "Cache-Tag": "e:1" } }));
+    expect(cache.size).toBe(0);
+    const previous = process.env["ARONIA_REVALIDATE_SECRET"];
+    delete process.env["ARONIA_REVALIDATE_SECRET"];
+    expect((await aroniaHandler({ cache })(new Request("https://www.example.com/__aronia/revalidate", { method: "POST" }), async () => new Response())).status).toBe(404);
+    if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
+  });
+});
+
+describe("seoHead", () => {
+  it("builds the title, description, canonical and hreflang links", () => {
+    const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+    expect(seoHead(page, { description: "Welcome", baseUrl: "https://www.example.com", xDefault: "en" })).toEqual({
+      meta: [{ title: "Home" }, { name: "description", content: "Welcome" }],
+      links: [
+        { rel: "canonical", href: "https://www.example.com/" },
+        { rel: "alternate", hrefLang: "en", href: "https://www.example.com/" },
+        { rel: "alternate", hrefLang: "nb", href: "https://www.example.com/nb" },
+        { rel: "alternate", hrefLang: "x-default", href: "https://www.example.com/" },
+      ],
+    });
+  });
+});

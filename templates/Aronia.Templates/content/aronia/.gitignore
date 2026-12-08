@@ -1,0 +1,10 @@
+bin/
+obj/
+node_modules/
+dist/
+.output/
+.tanstack/
+.vinxi/
+*.user
+data/
+.astro/

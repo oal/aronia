@@ -1,0 +1,183 @@
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, expect, it } from "vitest";
+import type { LoaderContext } from "astro/loaders";
+import { createClient, type Entry } from "@aronia-cms/client";
+import { aroniaLoader, type AroniaPage } from "../src/loader.js";
+import { FakeCms } from "./fake-cms.js";
+
+type Page = Entry<"landingPage", { heading: string; author: { id: string; sys: { title: string | null } } | null }>;
+interface Schema {
+  types: { landingPage: Page };
+  pageTypes: "landingPage";
+  sites: { main: { locales: "en" } };
+}
+
+/** The store and meta Astro keeps between builds, in memory. */
+function contextFor() {
+  const entries = new Map<string, { id: string; data: Record<string, unknown>; digest?: string | number }>();
+  const meta = new Map<string, string>();
+  const logs: string[] = [];
+  const context = {
+    collection: "pages",
+    store: {
+      get: (key: string) => entries.get(key),
+      entries: () => [...entries],
+      set: (entry: { id: string; data: Record<string, unknown>; digest?: string | number }) => (entries.set(entry.id, entry), true),
+      keys: () => [...entries.keys()],
+      delete: (key: string) => void entries.delete(key),
+      clear: () => entries.clear(),
+      has: (key: string) => entries.has(key),
+    },
+    meta: { get: (key: string) => meta.get(key), set: (key: string, value: string) => void meta.set(key, value), delete: (key: string) => void meta.delete(key), has: (key: string) => meta.has(key) },
+    logger: { info: (m: string) => logs.push(m), warn: (m: string) => logs.push(m), error: (m: string) => logs.push(m), debug: () => {} },
+    generateDigest: (data: unknown) => JSON.stringify(data).length,
+  } as unknown as LoaderContext;
+  const pages = () => [...entries.values()].map((e) => e.data as unknown as AroniaPage<Schema>);
+  return { context, pages, logs };
+}
+
+function site(): FakeCms {
+  const cms = new FakeCms();
+  cms.author("0195-kari", "Kari");
+  cms.put({ id: "0195-home", path: "/", heading: "Welcome", author: "0195-kari" });
+  cms.put({ id: "0195-about", path: "/about", heading: "About" });
+  cms.put({ id: "0195-old", path: "/old", heading: "Old news" });
+  return cms;
+}
+
+describe("aroniaLoader", () => {
+  it("loads every route the first time, then only what the change feed names", async () => {
+    const cms = site();
+    const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+    const { context, pages } = contextFor();
+    await loader.load(context);
+    expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about", "/old"]);
+    expect(pages().find((p) => p.path === "/")?.page.entry.fields.author?.sys.title).toBe("Kari");
+    expect(cms.requests.filter((r) => r.startsWith("/api/query/v1/sites/main/routes"))).toHaveLength(1);
+
+    // A page renamed and moved, one taken down, one published, and an author whose name a page shows.
+    cms.requests.length = 0;
+    cms.put({ id: "0195-about", path: "/about-us", heading: "About us" });
+    cms.remove("0195-old");
+    cms.put({ id: "0195-news", path: "/news", heading: "News" });
+    cms.author("0195-kari", "Kari Nordmann");
+    await loader.load(context);
+    expect(pages().map((p) => `${p.path} ${p.page.entry.fields.heading}`).sort()).toEqual(["/ Welcome", "/about-us About us", "/news News"]);
+    expect(pages().find((p) => p.path === "/")?.page.entry.fields.author?.sys.title).toBe("Kari Nordmann");
+    expect(cms.requests.some((r) => r.includes("/routes"))).toBe(false);
+    expect(cms.requests.filter((r) => r.startsWith("/api/query/v1/feed")).every((r) => r.includes("since="))).toBe(true);
+
+    // Nothing changed: nothing is resolved.
+    cms.requests.length = 0;
+    await loader.load(context);
+    expect(cms.requests.filter((r) => r.includes("/resolve"))).toHaveLength(0);
+  });
+
+  for (const named of [false, true]) {
+    it(`keeps and re-paths every descendant when a parent's route changes (descendants ${named ? "named" : "not named"} by the feed)`, async () => {
+      const cms = site();
+      cms.put({ id: "0195-docs", path: "/docs", heading: "Docs" });
+      cms.put({ id: "0195-start", path: "/docs/start", heading: "Start", parent: "0195-docs" });
+      cms.put({ id: "0195-deep", path: "/docs/start/deep", heading: "Deep", parent: "0195-start" });
+      const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+      const { context, pages } = contextFor();
+      await loader.load(context);
+      expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about", "/docs", "/docs/start", "/docs/start/deep", "/old"]);
+
+      // The parent's slug changes: its descendants move with it, and their old paths redirect.
+      cms.put({ id: "0195-docs", path: "/guides", heading: "Guides" });
+      cms.redirects.set("/docs", "/guides");
+      cms.repath("0195-start", "/guides/start", named);
+      cms.repath("0195-deep", "/guides/start/deep", named);
+      await loader.load(context);
+      expect(pages().map((p) => `${p.path} ${p.page.entry.fields.heading}`).sort()).toEqual(
+        ["/ Welcome", "/about About", "/guides Guides", "/guides/start Start", "/guides/start/deep Deep", "/old Old news"]);
+    });
+  }
+
+  it("follows the feed over several responses when one change names more entries than a response holds", async () => {
+    const cms = site();
+    cms.put({ id: "0195-docs", path: "/docs", heading: "Docs" });
+    const children = Array.from({ length: 10 }, (_, i) => `0195-child-${i}`);
+    for (const [i, id] of children.entries()) cms.put({ id, path: `/docs/page-${i}`, heading: `Page ${i}`, parent: "0195-docs" });
+    const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+    const { context, pages } = contextFor();
+    await loader.load(context);
+
+    // One slug change moves ten pages; the host names three entries per response (its cursor resumes inside the event).
+    cms.pageSize = 3;
+    cms.requests.length = 0;
+    cms.put({ id: "0195-docs", path: "/guides", heading: "Guides" });
+    cms.redirects.set("/docs", "/guides");
+    for (const [i, id] of children.entries()) cms.repath(id, `/guides/page-${i}`, true);
+    await loader.load(context);
+    expect(cms.requests.filter((r) => r.startsWith("/api/query/v1/feed")).length).toBeGreaterThanOrEqual(4);
+    expect(pages().filter((p) => p.id.startsWith("0195-child-")).map((p) => p.path).sort()).toEqual(children.map((_, i) => `/guides/page-${i}`).sort());
+    expect(pages().find((p) => p.id === "0195-docs")?.path).toBe("/guides");
+  });
+
+  it("reads every route again when the host refuses the stored cursor (a database reset)", async () => {
+    const cms = site();
+    const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+    const { context, pages, logs } = contextFor();
+    await loader.load(context);
+    cms.epoch = "b";
+    cms.remove("0195-old");
+    await loader.load(context);
+    expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about"]);
+    expect(logs.some((l) => l.includes("refused the stored cursor"))).toBe(true);
+  });
+});
+
+describe("a static Astro build over the loader", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "fixture");
+  const runner = join(dirname(fileURLToPath(import.meta.url)), "build-fixture.mjs");
+  const cms = site();
+  let server: { close(): void } | undefined;
+  afterAll(() => {
+    server?.close();
+    rmSync(join(root, "dist"), { recursive: true, force: true });
+    rmSync(join(root, "node_modules"), { recursive: true, force: true });
+    rmSync(join(root, ".astro"), { recursive: true, force: true });
+  });
+
+  // In another process, and awaited without blocking: the fake Query API answers from this one.
+  const build = (url: string) =>
+    new Promise<void>((resolve, reject) => {
+      const child = spawn(process.execPath, [runner, root], { env: { ...process.env, ARONIA_URL: url, ASTRO_TELEMETRY_DISABLED: "1" } });
+      let output = "";
+      child.stdout.on("data", (d: Buffer) => (output += d.toString()));
+      child.stderr.on("data", (d: Buffer) => (output += d.toString()));
+      child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`astro build failed:\n${output}`))));
+    });
+  const html = (path: string) => readFileSync(join(root, "dist", path, "index.html"), "utf8");
+
+  it("builds a page per route, then rebuilds from the change feed", async () => {
+    rmSync(join(root, "node_modules"), { recursive: true, force: true });
+    const listening = await cms.listen();
+    server = listening.server;
+    await build(listening.url);
+    expect(html("")).toContain("<h1>Welcome</h1>");
+    expect(html("")).toContain('<p class="author">Kari</p>');
+    expect(html("")).toContain('<div class="body"><p>About Welcome.</p><figure class="code" data-language="ts"><pre><code class="language-ts">let x = 1 &lt; 2;</code></pre></figure></div>');
+    expect(html("")).toContain('<link rel="canonical" href="/">');
+    expect(html("")).toMatch(/<picture><source type="image\/avif" srcset="[^"]+fmt=avif 750w"/);
+    // An editing attribute passed to the image lands on its <img>, so the preview can outline and open the field.
+    expect(html("")).toMatch(/<img class="[^"]*" data-aronia="fixture:en:hero"|<img data-aronia="fixture:en:hero"/);
+    expect(html("about")).toContain("<h1>About</h1>");
+    expect(html("old")).toContain("<h1>Old news</h1>");
+
+    cms.requests.length = 0;
+    cms.put({ id: "0195-about", path: "/about", heading: "About us" });
+    cms.remove("0195-old");
+    cms.author("0195-kari", "Kari Nordmann");
+    await build(listening.url);
+    expect(html("about")).toContain("<h1>About us</h1>");
+    expect(existsSync(join(root, "dist", "old"))).toBe(false);
+    expect(html("")).toContain('<p class="author">Kari Nordmann</p>');
+    expect(cms.requests.some((r) => r.includes("/routes"))).toBe(false);
+  }, 120_000);
+});

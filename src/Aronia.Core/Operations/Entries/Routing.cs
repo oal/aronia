@@ -1,0 +1,771 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+/// <summary>
+/// Routes from route patterns (docs/spec/03-content-model.md#routes, ADR 0016): planning a publish's routes against the
+/// future state, refusing collisions (subtree moves and anchor moves included), and writing them with their redirects.
+/// A tree page's route is a full path under its parent's; any other page's is its anchor (a mount page chosen in a site
+/// singleton, or a prefix ending in a referenced entry's slug) plus the rest, so moving an anchor changes one row.
+/// </summary>
+internal static class Routing
+{
+    /// <summary>How long a redirect from route history resolves (docs/spec/05-storage.md#retention-and-maintenance).</summary>
+    public static readonly TimeSpan RedirectRetention = TimeSpan.FromDays(3 * 365);
+
+    public static DateTimeOffset RedirectExpiry(OperationContext ctx) => ctx.Now + RedirectRetention;
+
+    /// <summary>The id of a stored reference value (<c>{ "id", "type" }</c>), or null.</summary>
+    public static Guid? RefId(JsonNode? value) =>
+        value is JsonObject reference && Guid.TryParse((string?)reference["id"], out var id) ? id : null;
+
+    // Planning
+
+    /// <summary>
+    /// Plans every route of a publish, in an order where each route can use the ones it depends on: tree pages from the
+    /// root down (their parent's route), then other pages (their mounts), then manual redirects. Collisions are checked
+    /// once everything is planned, and then the moves the publish causes (subtrees and anchors).
+    /// </summary>
+    public static async ValueTask PlanAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        // The publish's pages' stored routes, read at once (the moves and collisions below compare against them).
+        await state.PrefetchRoutesAsync(outcomes.Where(o => o.After.Type.IsPage).Select(o => o.After.Entry.Id), ct).ConfigureAwait(false);
+        var depths = new Dictionary<Guid, int>();
+        foreach (var outcome in outcomes.Where(o => o.After.Type.IsTreePage))
+        {
+            depths[outcome.After.Entry.Id] = await DepthAsync(state, outcome.After.Entry.Id, ct).ConfigureAwait(false);
+        }
+        var ordered = outcomes
+            .OrderBy(o => o.After.Type.IsTreePage ? 0 : o.After.Type.IsPage ? 1 : 2)
+            .ThenBy(o => depths.GetValueOrDefault(o.After.Entry.Id))
+            .ThenBy(o => o.After.Entry.Id)
+            .ToList();
+        foreach (var outcome in ordered)
+        {
+            if (outcome.After.Type.IsPage)
+            {
+                outcome.Routes = await Named(outcome, PlanEntryAsync(ctx, state, outcome.After, ct)).ConfigureAwait(false);
+            }
+        }
+        // Who holds each planned path in storage, read at once.
+        await state.PrefetchHoldersAsync(ordered.SelectMany(o => o.Routes).Where(r => r.Kind == RouteRow.Canonical).Select(r => (r.SiteId, r.Locale, r.Path)), ct)
+            .ConfigureAwait(false);
+        foreach (var outcome in ordered.Where(o => o.After.Type.IsPage))
+        {
+            await Named(outcome, CheckTakenAsync(state, outcome, ct)).ConfigureAwait(false);
+        }
+        foreach (var outcome in ordered.Where(o => o.After.Type.IsRedirect))
+        {
+            outcome.Redirects = await Named(outcome, PlanRedirectAsync(ctx, state, outcome.After, ct)).ConfigureAwait(false);
+        }
+        await CheckMovesAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A problem planning one entry's routes names that entry (as <see cref="Publisher.ValidateAsync"/> does).</summary>
+    private static async ValueTask<T> Named<T>(EntryOutcome outcome, ValueTask<T> planning)
+    {
+        try
+        {
+            return await planning.ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Entry is null)
+        {
+            throw new ProblemException(ex.Problem) { Entry = outcome.After.Entry.Id };
+        }
+    }
+
+    private static async ValueTask Named(EntryOutcome outcome, ValueTask planning)
+    {
+        try
+        {
+            await planning.ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Entry is null)
+        {
+            throw new ProblemException(ex.Problem) { Entry = outcome.After.Entry.Id };
+        }
+    }
+
+    /// <summary>How deep a page will sit in its tree (0 for a root), following overlaid after-states and stored placements.</summary>
+    private static async ValueTask<int> DepthAsync(FutureState state, Guid entryId, CancellationToken ct)
+    {
+        var depth = 0;
+        var seen = new HashSet<Guid> { entryId };
+        for (var (_, parent) = await state.ParentAsync(entryId, ct).ConfigureAwait(false); parent is { } id && seen.Add(id); (_, parent) = await state.ParentAsync(id, ct).ConfigureAwait(false))
+        {
+            depth++;
+        }
+        return depth;
+    }
+
+    /// <summary>
+    /// A page's routes in the future state: its canonical route in each locale where it will be live, and, when the
+    /// site's fallback-routing mode isn't <c>none</c>, a fallback route in each other locale whose chain reaches a live one.
+    /// </summary>
+    private static async ValueTask<List<RouteRow>> PlanEntryAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
+    {
+        var entry = after.Entry;
+        var routes = new List<RouteRow>();
+        if (entry.SiteId is not { } siteId || ctx.Schema.FindSite(siteId) is not { } site)
+        {
+            state.SetRoutes(entry.Id, routes);
+            return routes;
+        }
+        var live = state.LiveKeys(after).Select(k => k.Locale).ToHashSet(StringComparer.Ordinal);
+        foreach (var locale in site.Locales)
+        {
+            if (live.Contains(locale))
+            {
+                routes.Add((await PathAsync(ctx, state, after, site, locale, locale, fallback: false, ct).ConfigureAwait(false))!);
+            }
+            else if (site.FallbackRouting != FallbackRouting.None && site.Fallbacks(locale).FirstOrDefault(live.Contains) is { } source &&
+                await PathAsync(ctx, state, after, site, locale, source, fallback: true, ct).ConfigureAwait(false) is { } fallback)
+            {
+                routes.Add(fallback with { Kind = RouteRow.Fallback, Status = site.FallbackRouting == FallbackRouting.Redirect ? 302 : null });
+            }
+        }
+        state.SetRoutes(entry.Id, routes);
+        return routes;
+    }
+
+    /// <summary>
+    /// A page's path in a locale, from its values in <paramref name="valuesLocale"/> (the locale itself, or the live
+    /// fallback a fallback route serves). For a fallback route a missing parent or mount means no route; for a canonical
+    /// one it is a validation problem.
+    /// </summary>
+    private static async ValueTask<RouteRow?> PathAsync(OperationContext ctx, FutureState state, LoadedEntry after, SiteDefinition site, string locale, string valuesLocale,
+        bool fallback, CancellationToken ct)
+    {
+        var entry = after.Entry;
+        var type = after.Type;
+        var route = type.Route!;
+        var values = type.Upgrade(Publishing.PublishedValues(after, valuesLocale));
+        var slug = (string?)values["slug"] ?? "";
+        var prefix = site.PathPrefix(locale);
+        RouteRow Make(string path) => new(site.Id, locale, path, entry.Id, RouteRow.Canonical, ctx.Now);
+
+        if (route.IsTree)
+        {
+            if (after.CurrentParent is not { } parentId)
+            {
+                return Make(RoutePaths.TreePath(site, locale, null, slug));
+            }
+            var parentRoute = await state.CanonicalRouteAsync(site.Id, locale, parentId, ct).ConfigureAwait(false)
+                ?? (fallback ? await state.FallbackRouteAsync(site.Id, locale, parentId, ct).ConfigureAwait(false) : null);
+            if (parentRoute is null)
+            {
+                return fallback ? null : throw Fail.Validation(ValidationReason.ParentNotLive, "The entry can't be published",
+                    $"The parent page '{parentId}' of '{entry.Id}' isn't published in '{locale}', so the page would have no URL there.",
+                    "Publish the parent first (in this locale).",
+                    [new ProblemError("/sys/parent", "parentNotLive", $"The parent page isn't published in '{locale}'")],
+                    new ProblemFix("entries.publish", new JsonObject { ["entry"] = parentId.ToString() }));
+            }
+            return Make(RoutePaths.TreePath(site, locale, parentRoute.Path, slug));
+        }
+
+        string? anchorPath = null;
+        Guid? anchorEntry = null;
+        if (route.Mount is { } mount)
+        {
+            var mounted = await state.MountAsync(site, locale, mount.SettingsType!, mount.Field!, ct).ConfigureAwait(false);
+            if (mounted is null)
+            {
+                return fallback ? null : throw Fail.Validation(ValidationReason.MountNotLive, "The entry can't be published",
+                    $"'{type.Key}' pages are mounted under the page '{mount.SettingsType}.{mount.Field}' points to in '{site.Id}', and in '{locale}' there is none " +
+                    "(the setting is empty or not published, or its page isn't published in the locale).",
+                    $"Publish the site's '{mount.SettingsType}' with '{mount.Field}' set to a published page.",
+                    [new ProblemError("/sys/url", "mountNotLive", $"No mount page in '{locale}'")]);
+            }
+            anchorPath = mounted.Value.Path;
+        }
+        else if (route.Reference is { } reference)
+        {
+            anchorEntry = RefId(values[reference.Field!]);
+            anchorPath = anchorEntry is { } target ? await ReferencePrefixAsync(ctx, state, site, locale, route.AnchorKey!, target, ct).ConfigureAwait(false) : null;
+            if (anchorPath is null)
+            {
+                return fallback ? null : throw Fail.Validation(ValidationReason.RequiredRefNotLive, "The entry can't be published",
+                    $"The route of '{entry.Id}' takes '{reference.TargetField}' from the entry '{reference.Field}' points to, which has none in '{locale}'.",
+                    $"Set '{reference.Field}' to a published entry with a '{reference.TargetField}'.",
+                    [new ProblemError("/fields/" + reference.Field, "requiredRefNotLive", $"No '{reference.TargetField}' in '{locale}'")]);
+            }
+        }
+
+        var rest = new List<string>();
+        foreach (var token in route.AfterAnchor)
+        {
+            switch (token.Kind)
+            {
+                case RouteTokenKind.Literal:
+                    rest.Add(token.Text!);
+                    break;
+                case RouteTokenKind.Slug:
+                    rest.Add(slug);
+                    break;
+                case RouteTokenKind.Field:
+                    var segment = Segment(type.FindField(token.Field!), values[token.Field!], token.Format);
+                    if (segment is null)
+                    {
+                        return fallback ? null : throw Fail.Validation(ValidationReason.RequiredMissing, "The entry can't be published",
+                            $"The route of '{entry.Id}' takes a segment from '{token.Field}', which has no value that can be part of a path in '{valuesLocale}'.",
+                            $"Set '{token.Field}'.", [new ProblemError("/fields/" + token.Field, "requiredMissing", "Needed for the URL")]);
+                    }
+                    rest.Add(segment);
+                    break;
+            }
+        }
+        var restPath = string.Join('/', rest);
+        if (anchorPath is null)
+        {
+            return Make((prefix.Length == 0 ? "" : prefix) + "/" + restPath);
+        }
+        return Make(RouteRow.Join(anchorPath, restPath)) with { AnchorKey = route.AnchorKey, AnchorEntryId = anchorEntry, AnchorPath = anchorPath };
+    }
+
+    /// <summary>A reference prefix's path in a locale: the site prefix, the literals before the segment, and the referenced entry's field.</summary>
+    public static async ValueTask<string?> ReferencePrefixAsync(OperationContext ctx, FutureState state, SiteDefinition site, string locale, string key, Guid target,
+        CancellationToken ct)
+    {
+        var type = ctx.Schema.Types.FirstOrDefault(t => t.Route?.AnchorKey == key);
+        if (type?.Route?.Reference is not { } reference)
+        {
+            return null;
+        }
+        var value = await state.PublishedValueAsync(target, site, locale, reference.TargetField!, ct).ConfigureAwait(false);
+        if (Slugify(value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null) is not { } segment)
+        {
+            return null;
+        }
+        var parts = type.Route.BeforeAnchor.Select(t => t.Text!).Append(segment);
+        return site.PathPrefix(locale) + "/" + string.Join('/', parts);
+    }
+
+    /// <summary>A field value as path segments: a date in its format, a number, an enum member, a slug, or text made into a slug.</summary>
+    public static string? Segment(FieldSchema? field, JsonNode? value, string? format)
+    {
+        if (field is null || value is not JsonValue v)
+        {
+            return null;
+        }
+        switch (field.Kind)
+        {
+            case FieldKind.Date when format is not null && DateOnly.TryParseExact(v.GetValue<string>(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date):
+                return format.Replace("yyyy", date.Year.ToString("D4", CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                    .Replace("MM", date.Month.ToString("D2", CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                    .Replace("dd", date.Day.ToString("D2", CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            case FieldKind.Number:
+                return v.ToJsonString();
+            case FieldKind.Enum or FieldKind.Slug:
+                return v.GetValue<string>() is { Length: > 0 } key ? key : null;
+            case FieldKind.Text:
+                return Slugify(v.GetValue<string>());
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>Text as a path segment: lowercase letters and digits, everything else a single hyphen.</summary>
+    public static string? Slugify(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        var result = new StringBuilder();
+        foreach (var c in text.Normalize(NormalizationForm.FormKD).ToLowerInvariant())
+        {
+            if (c is >= 'a' and <= 'z' or >= '0' and <= '9')
+            {
+                result.Append(c);
+            }
+            else if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark && result.Length > 0 && result[^1] != '-')
+            {
+                result.Append('-');
+            }
+        }
+        var slug = result.ToString().Trim('-');
+        return slug.Length == 0 ? null : slug;
+    }
+
+    /// <summary>Refuses a planned canonical route whose full path another entry will hold.</summary>
+    private static async ValueTask CheckTakenAsync(FutureState state, EntryOutcome outcome, CancellationToken ct)
+    {
+        var after = outcome.After;
+        foreach (var route in outcome.Routes.Where(r => r.Kind == RouteRow.Canonical))
+        {
+            if (await state.RouteHolderAsync(route.SiteId, route.Locale, route.Path, after.Entry.Id, ct).ConfigureAwait(false) is { } holder)
+            {
+                var root = after.Type.IsTreePage && after.CurrentParent is null;
+                throw RouteTaken(route, holder, after.Entry.Id,
+                    root ? $"The site '{route.SiteId}' already has a root page at '{route.Path}' (entry '{holder}')."
+                        : $"The path '{route.Path}' in '{route.SiteId}' ({route.Locale}) already belongs to entry '{holder}'.",
+                    root ? "Give this page a parent." : "Change the slug, or move the page.",
+                    root ? "/sys/parent" : "/fields/slug");
+            }
+        }
+    }
+
+    private static ProblemException RouteTaken(RouteRow route, Guid holder, Guid entry, string detail, string hint, string pointer) =>
+        Fail.Conflict(ConflictReason.RouteTaken, detail, hint,
+            [new ProblemError(pointer, "routeTaken", $"'{route.Path}' is taken")],
+            new JsonObject
+            {
+                ["path"] = route.Path,
+                ["site"] = route.SiteId,
+                ["locale"] = route.Locale,
+                ["entry"] = entry.ToString(),
+                ["conflictingEntry"] = holder.ToString(),
+            });
+
+    /// <summary>
+    /// The routes a publish moves without planning them: the stored descendants of a tree page whose path changes, and the
+    /// routes below an anchor whose path changes (one row, but their full paths still mustn't collide). A mount that
+    /// disappears while routes below it stay live is refused.
+    /// </summary>
+    private static async ValueTask CheckMovesAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        // Subtrees: each stored descendant's new path, read for the whole subtree in one query.
+        var claimed = new Dictionary<(string, string, string), Guid>();
+        foreach (var outcome in outcomes.Where(o => o.After.Type.IsTreePage && o.After.Entry.SiteId is not null))
+        {
+            var entry = outcome.After.Entry;
+            foreach (var planned in outcome.Routes.Where(r => r.Kind == RouteRow.Canonical))
+            {
+                var stored = await state.StoredCanonicalRouteAsync(planned.SiteId, planned.Locale, entry.Id, ct).ConfigureAwait(false);
+                if (stored is null || stored.Path == planned.Path)
+                {
+                    continue;
+                }
+                foreach (var descendant in await ctx.Content.GetMovedDescendantsAsync(entry.Id, planned.SiteId, planned.Locale, stored.Path, planned.Path, ct).ConfigureAwait(false))
+                {
+                    if (state.Entries.ContainsKey(descendant.EntryId) || MovesWithNearerAncestor(state, descendant, entry.Id))
+                    {
+                        continue;
+                    }
+                    var moved = new RouteRow(planned.SiteId, planned.Locale, descendant.NewPath, descendant.EntryId, RouteRow.Canonical, ctx.Now);
+                    Guid? holder = null;
+                    if (descendant.Holder is { } stays && !state.Entries.ContainsKey(stays) && state.PlannedRoutes(stays) is null &&
+                        (await state.CanonicalRouteAsync(moved.SiteId, moved.Locale, stays, ct).ConfigureAwait(false))?.Path == moved.Path)
+                    {
+                        holder = stays;
+                    }
+                    holder ??= state.PlannedHolder(moved.SiteId, moved.Locale, moved.Path, descendant.EntryId);
+                    if (holder is null && claimed.TryGetValue((moved.SiteId, moved.Locale, moved.Path), out var other))
+                    {
+                        holder = other;
+                    }
+                    if (holder is { } taken)
+                    {
+                        throw RouteTaken(moved, taken, descendant.EntryId,
+                            $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to '{moved.Path}' in '{moved.SiteId}' ({moved.Locale}), which belongs to entry '{taken}'.",
+                            "Change one of the slugs, or move the pages apart.", "/sys/url");
+                    }
+                    claimed[(moved.SiteId, moved.Locale, moved.Path)] = descendant.EntryId;
+                }
+            }
+        }
+
+        // Mounts: recomputed when the publish changes a tree page or a singleton of the site.
+        var sites = outcomes
+            .Where(o => o.After.Entry.SiteId is not null && (o.After.Type.IsTreePage || o.After.Type.IsSingleton))
+            .Select(o => o.After.Entry.SiteId!)
+            .Distinct(StringComparer.Ordinal)
+            .Select(id => ctx.Schema.FindSite(id))
+            .OfType<SiteDefinition>()
+            .ToList();
+        foreach (var site in sites)
+        {
+            foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Mount))
+            {
+                if (!RouteSchema.TryParseMountKey(anchor.AnchorKey!, out var settingsType, out var field))
+                {
+                    continue;
+                }
+                var future = await state.MountAsync(site, anchor.Locale, settingsType, field, ct).ConfigureAwait(false);
+                if (future is null)
+                {
+                    var below = (await ctx.Content.GetAnchoredEntriesAsync(site.Id, anchor.Locale, anchor.AnchorKey!, null, 6, ct).ConfigureAwait(false))
+                        .Where(id => !state.Entries.ContainsKey(id))
+                        .ToList();
+                    if (below.Count > 0)
+                    {
+                        throw Fail.Validation(ValidationReason.MountInUse, "The change would unmount live pages",
+                            $"Published pages are mounted under '{anchor.Path}' ({settingsType}.{field}) in '{site.Id}' ({anchor.Locale}): {string.Join(", ", below)}" +
+                            (below.Count > 5 ? " and more" : "") + ". Without the mount page they would have no URL.",
+                            $"Point '{settingsType}.{field}' to another published page instead, or unpublish those pages first.",
+                            [.. below.Select((id, i) => new ProblemError($"/mounted/{i}", "mountInUse", $"Entry '{id}' is mounted there"))]);
+                    }
+                    continue;
+                }
+                if (future.Value.Path != anchor.Path)
+                {
+                    await CheckAnchorMoveAsync(ctx, state, anchor, future.Value.Path, ct).ConfigureAwait(false);
+                    foreach (var cause in outcomes.Where(o => o.After.Entry.SiteId == site.Id && (o.After.Type.IsTreePage || o.After.Type.IsSingleton)))
+                    {
+                        cause.AddMovedAnchor(anchor);
+                    }
+                }
+            }
+        }
+
+        // Reference prefixes keyed by an entry the publish changes (a category's slug).
+        var claims = new List<(string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer)>();
+        var anchorsOf = await ctx.Content.GetAnchorsOfEntriesAsync([.. outcomes.Select(o => o.After.Entry.Id).Distinct()], ct).ConfigureAwait(false);
+        foreach (var outcome in outcomes)
+        {
+            foreach (var anchor in anchorsOf[outcome.After.Entry.Id])
+            {
+                var future = await state.AnchorPathAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, anchor.Path, ct).ConfigureAwait(false);
+                if (future is not null && future != anchor.Path)
+                {
+                    await CheckAnchorMoveAsync(ctx, state, anchor, future, ct).ConfigureAwait(false);
+                    outcome.AddMovedAnchor(anchor);
+                    claims.Add((anchor.SiteId, anchor.Locale, anchor.AnchorKey!, future, anchor.AnchorEntryId!.Value, outcome.After.Entry.Id, "/fields/" + ReferenceTargetField(ctx, anchor.AnchorKey!)));
+                }
+            }
+        }
+
+        // Reference prefixes the publish's pages hang off.
+        foreach (var outcome in outcomes)
+        {
+            foreach (var route in outcome.Routes.Where(r => r.Kind == RouteRow.Canonical && r.AnchorEntryId is not null && r.AnchorPath is not null))
+            {
+                claims.Add((route.SiteId, route.Locale, route.AnchorKey!, route.AnchorPath!, route.AnchorEntryId!.Value, outcome.After.Entry.Id,
+                    "/fields/" + (outcome.After.Type.Route?.Reference?.Field ?? "slug")));
+            }
+        }
+        await CheckAnchorClaimsAsync(state, claims, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Whether a stored descendant's path is decided by an ancestor nearer than <paramref name="movedEntry"/> that the publish also routes.</summary>
+    private static bool MovesWithNearerAncestor(FutureState state, MovedDescendant descendant, Guid movedEntry)
+    {
+        var ids = descendant.TreePath.Split('/');
+        var start = Array.IndexOf(ids, movedEntry.ToString());
+        for (var i = start + 1; i < ids.Length - 1; i++)
+        {
+            if (Guid.TryParse(ids[i], out var ancestor) && state.PlannedRoutes(ancestor) is not null)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>The field of the referenced entry a reference prefix's segment comes from (a category's <c>slug</c>).</summary>
+    private static string ReferenceTargetField(OperationContext ctx, string key) =>
+        ctx.Schema.Types.FirstOrDefault(t => t.Route?.AnchorKey == key)?.Route?.Reference?.TargetField ?? "slug";
+
+    /// <summary>
+    /// Refuses two reference prefixes of one key on one path: two categories with the same slug would put their products
+    /// on the same URLs. A claim is a prefix the publish moves an anchor to, or one a planned route hangs off; it collides
+    /// with another claim, or with a stored anchor of another entry that will still be there.
+    /// </summary>
+    private static async ValueTask CheckAnchorClaimsAsync(FutureState state, List<(string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer)> claims,
+        CancellationToken ct)
+    {
+        var seen = new Dictionary<(string, string, string, string), (Guid Anchor, Guid Claimant)>();
+        foreach (var claim in claims)
+        {
+            var key = (claim.Site, claim.Locale, claim.Key, claim.Path);
+            if (seen.TryGetValue(key, out var other) && other.Anchor != claim.Anchor)
+            {
+                throw AnchorTaken(claim, other.Anchor);
+            }
+            seen[key] = (claim.Anchor, claim.Claimant);
+        }
+        foreach (var claim in claims.DistinctBy(c => (c.Site, c.Locale, c.Key, c.Path, c.Anchor)))
+        {
+            foreach (var stored in await state.Context.Content.FindAnchorsAtAsync(claim.Site, claim.Locale, claim.Key, claim.Path, ct).ConfigureAwait(false))
+            {
+                if (stored.AnchorEntryId is not { } holder || holder == claim.Anchor)
+                {
+                    continue;
+                }
+                if (state.Entries.ContainsKey(holder) &&
+                    await state.AnchorPathAsync(stored.SiteId, stored.Locale, stored.AnchorKey!, holder, stored.Path, ct).ConfigureAwait(false) != claim.Path)
+                {
+                    continue;
+                }
+                throw AnchorTaken(claim, holder);
+            }
+        }
+    }
+
+    private static ProblemException AnchorTaken((string Site, string Locale, string Key, string Path, Guid Anchor, Guid Claimant, string Pointer) claim, Guid holder) =>
+        RouteTaken(new RouteRow(claim.Site, claim.Locale, claim.Path, claim.Claimant, RouteRow.Anchor, DateTimeOffset.MinValue), holder, claim.Claimant,
+            $"'{claim.Path}' in '{claim.Site}' ({claim.Locale}) is already the prefix of the pages below entry '{holder}', so entry '{claim.Anchor}' can't use it too: their pages would share URLs.",
+            "Give one of them another slug.", claim.Pointer);
+
+    /// <summary>Refuses an anchor move that would put a route below it on a full path a tree page keeps.</summary>
+    private static async ValueTask CheckAnchorMoveAsync(OperationContext ctx, FutureState state, RouteRow anchor, string newPath, CancellationToken ct)
+    {
+        foreach (var (tree, anchored, path) in await ctx.Content.FindAnchorCollisionsAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, newPath, ct).ConfigureAwait(false))
+        {
+            if (state.Entries.ContainsKey(anchored) || state.Entries.ContainsKey(tree) ||
+                (await state.CanonicalRouteAsync(anchor.SiteId, anchor.Locale, tree, ct).ConfigureAwait(false))?.Path != path)
+            {
+                continue;
+            }
+            var route = new RouteRow(anchor.SiteId, anchor.Locale, path, anchored, RouteRow.Canonical, ctx.Now);
+            throw RouteTaken(route, tree, anchored,
+                $"Moving the anchor '{anchor.Path}' to '{newPath}' in '{anchor.SiteId}' ({anchor.Locale}) moves entry '{anchored}' to '{path}', which belongs to entry '{tree}'.",
+                "Change the slug of one of them, or choose another place for the anchor.", "/sys/url");
+        }
+
+        // Full paths this publish plans below the anchor's new path (a tree page published there in the same change).
+        var below = newPath == "/" ? "/" : newPath + "/";
+        var planned = state.AllPlannedRoutes
+            .Where(r => r.Kind == RouteRow.Canonical && r.AnchorKey is null && r.SiteId == anchor.SiteId && r.Locale == anchor.Locale && r.Path.StartsWith(below, StringComparison.Ordinal))
+            .ToList();
+        if (planned.Count == 0 || anchor.Id is not { } anchorId)
+        {
+            return;
+        }
+        foreach (var (anchored, rest) in await ctx.Content.FindAnchoredAtAsync(anchorId, [.. planned.Select(r => RouteRow.RelativeTo(newPath, r.Path)).Distinct()], ct).ConfigureAwait(false))
+        {
+            if (state.Entries.ContainsKey(anchored))
+            {
+                continue;
+            }
+            var holder = planned.First(r => RouteRow.RelativeTo(newPath, r.Path) == rest);
+            throw RouteTaken(holder with { EntryId = anchored }, holder.EntryId, anchored,
+                $"Moving the anchor '{anchor.Path}' to '{newPath}' in '{anchor.SiteId}' ({anchor.Locale}) moves entry '{anchored}' to '{holder.Path}', where this change publishes entry '{holder.EntryId}'.",
+                "Change the slug of one of them, or choose another place for the anchor.", "/sys/url");
+        }
+    }
+
+    // Manual redirects
+
+    /// <summary>
+    /// The redirect route a published manual redirect entry declares: its from-path (or prefix, with <c>/*</c>) in its
+    /// site, to its target's current URL (or an external URL). Refused when a live page holds the path or it would loop.
+    /// </summary>
+    private static async ValueTask<IReadOnlyList<RouteRow>> PlanRedirectAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
+    {
+        var entry = after.Entry;
+        if (state.LiveKeys(after).Count == 0 || entry.SiteId is not { } siteId || ctx.Schema.FindSite(siteId) is not { } site)
+        {
+            state.SetRedirects(entry.Id, []);
+            return [];
+        }
+        var values = after.Type.Upgrade(Publishing.PublishedValues(after, site.DefaultLocale));
+        var from = ((string?)values["from"] ?? "").Trim();
+        var prefix = from.EndsWith("/*", StringComparison.Ordinal);
+        var path = RoutePaths.Normalize(prefix ? from[..^2] : from);
+        if (path is null || !from.StartsWith('/'))
+        {
+            throw Invalid("/fields/from", $"'from' is '{from}'; it must be a path such as '/old-page' (or '/old-blog/*' for everything under a prefix).");
+        }
+        var status = values["status"] is JsonValue s ? (int)FieldValues.AsDouble(s) : 301;
+        if (status is not (301 or 302 or 307 or 308))
+        {
+            throw Invalid("/fields/status", $"'status' is {status}; a redirect is 301, 302, 307 or 308.");
+        }
+        var locale = site.LocaleOfPath(path);
+        var row = new RouteRow(site.Id, locale, path, entry.Id, prefix ? RouteRow.PrefixRedirect : RouteRow.Redirect, ctx.Now)
+        {
+            Status = status,
+            SourceEntryId = entry.Id,
+        };
+
+        string? target;
+        if (values["to"] is JsonObject link && (string?)link["kind"] == "internal" && RefId(link["ref"]) is { } targetId)
+        {
+            target = (await state.CanonicalRouteAsync(site.Id, locale, targetId, ct).ConfigureAwait(false)
+                ?? await FirstLiveRouteAsync(state, site, locale, targetId, ct).ConfigureAwait(false))?.Path;
+            if (target is null)
+            {
+                throw Invalid("/fields/to", $"The redirect's target '{targetId}' has no URL in '{site.Id}'.");
+            }
+            row = row with { EntryId = targetId };
+        }
+        else
+        {
+            target = (string?)(values["to"] as JsonObject)?["href"];
+            row = row with { Location = target };
+        }
+
+        // A loop: the target is the redirected path (or below a redirected prefix), directly or through other manual redirects.
+        var manual = (await ctx.Content.GetManualRedirectsAsync(site.Id, ct).ConfigureAwait(false))
+            .Where(r => r.SourceEntryId is { } source && !state.Entries.ContainsKey(source))
+            .Concat(state.PlannedRedirects.Where(p => p.Key != entry.Id).SelectMany(p => p.Value))
+            .ToList();
+        if (manual.FirstOrDefault(r => r.Locale == locale && r.Path == path && (r.Kind == RouteRow.PrefixRedirect) == prefix) is { SourceEntryId: { } duplicate })
+        {
+            throw Fail.Conflict(ConflictReason.RouteTaken, $"The redirect '{duplicate}' already redirects '{from}' in '{site.Id}'; two redirects from one path would leave it to chance which applies.",
+                "Change that redirect instead, or unpublish it first.", [new ProblemError("/fields/from", "routeTaken", $"'{from}' is already redirected")],
+                new JsonObject { ["path"] = path, ["site"] = site.Id, ["locale"] = locale, ["entry"] = entry.Id.ToString(), ["conflictingEntry"] = duplicate.ToString() });
+        }
+
+        if (!prefix && await state.RouteHolderAsync(site.Id, locale, path, Guid.Empty, ct).ConfigureAwait(false) is { } holder)
+        {
+            throw Fail.Conflict(ConflictReason.RouteTaken, $"The page '{holder}' is published at '{path}', so a redirect from there would never apply.",
+                "Redirect another path, or unpublish or move that page.", [new ProblemError("/fields/from", "routeTaken", $"'{path}' is a page")]);
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var next = target; next is not null && next.StartsWith('/') && seen.Add(next);)
+        {
+            var normalized = RoutePaths.Normalize(next) ?? next;
+            if (normalized == path || (prefix && normalized.StartsWith(path == "/" ? "/" : path + "/", StringComparison.Ordinal)))
+            {
+                throw Fail.Validation(ValidationReason.RedirectLoop, "The redirect would loop",
+                    $"'{from}' would redirect to '{target}', which leads back to '{path}'.",
+                    "Point the redirect at a page that isn't redirected back.", [new ProblemError("/fields/to", "redirectLoop", "The redirect leads back to itself")]);
+            }
+            var hop = manual.FirstOrDefault(r => r.Kind == RouteRow.Redirect && r.Path == normalized);
+            next = hop is null ? null : hop.Location ?? (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
+        }
+        IReadOnlyList<RouteRow> rows = [row];
+        state.SetRedirects(entry.Id, rows);
+        return rows;
+    }
+
+    private static async ValueTask<RouteRow?> FirstLiveRouteAsync(FutureState state, SiteDefinition site, string locale, Guid entryId, CancellationToken ct)
+    {
+        foreach (var candidate in site.FallbackChain(locale))
+        {
+            if (await state.CanonicalRouteAsync(site.Id, candidate, entryId, ct).ConfigureAwait(false) is { } route)
+            {
+                return route;
+            }
+        }
+        return null;
+    }
+
+    private static ProblemException Invalid(string pointer, string message) =>
+        Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid", message, null, [new ProblemError(pointer, "fieldInvalid", message)]);
+
+    // Writing
+
+    /// <summary>The result of writing an entry's routes.</summary>
+    public sealed record RouteChanges(IReadOnlyList<Guid> Moved, IReadOnlyList<string> CacheTags);
+
+    /// <summary>
+    /// Writes an entry's routes: removes the ones it no longer has, inserts the new ones, keeps each changed or removed
+    /// canonical path as a redirect for the retention period, and moves a tree page's descendants with it.
+    /// </summary>
+    public static async ValueTask<RouteChanges> WriteRoutesAsync(OperationContext ctx, LoadedEntry after, IReadOnlyList<RouteRow> planned, IReadOnlyList<RouteRow> existing,
+        CancellationToken ct)
+    {
+        var entryId = after.Entry.Id;
+        static bool Same(RouteRow a, RouteRow b) =>
+            a.SiteId == b.SiteId && a.Locale == b.Locale && a.Kind == b.Kind && a.Path == b.Path && a.AnchorKey == b.AnchorKey && a.AnchorEntryId == b.AnchorEntryId &&
+            a.Status == b.Status;
+        var tags = new List<string>();
+        var moved = new HashSet<Guid>();
+        var expiry = RedirectExpiry(ctx);
+
+        foreach (var old in existing.Where(e => !planned.Any(p => Same(p, e))))
+        {
+            await ctx.Content.DeleteEntryRouteAsync(old.SiteId, old.Locale, entryId, old.Kind, ct).ConfigureAwait(false);
+        }
+        foreach (var route in planned.Where(p => !existing.Any(e => Same(p, e))))
+        {
+            await ctx.Content.InsertEntryRouteAsync(route, ct).ConfigureAwait(false);
+        }
+
+        foreach (var key in existing.Concat(planned).Select(r => (r.SiteId, r.Locale)).Distinct())
+        {
+            var before = existing.Where(r => r.SiteId == key.SiteId && r.Locale == key.Locale).ToList();
+            var now = planned.Where(r => r.SiteId == key.SiteId && r.Locale == key.Locale).ToList();
+            var oldCanonical = before.FirstOrDefault(r => r.Kind == RouteRow.Canonical);
+            var newCanonical = now.FirstOrDefault(r => r.Kind == RouteRow.Canonical);
+            if (oldCanonical is not null && oldCanonical.Path != newCanonical?.Path)
+            {
+                // Route history: the old URL keeps working (or reports that the page is gone while it isn't live).
+                await ctx.Content.InsertRedirectAsync(new RouteRow(key.SiteId, key.Locale, oldCanonical.Path, entryId, RouteRow.Redirect, ctx.Now)
+                {
+                    Status = 301,
+                    ExpiresAt = expiry,
+                }, ct).ConfigureAwait(false);
+            }
+            var oldPath = (oldCanonical ?? before.FirstOrDefault())?.Path;
+            var newPath = (newCanonical ?? now.FirstOrDefault())?.Path;
+            if (oldPath != newPath)
+            {
+                tags.Add($"r:{key.SiteId}:{key.Locale}");
+            }
+            if (after.Type.IsTreePage && oldPath is not null && newPath is not null && oldPath != newPath)
+            {
+                moved.UnionWith(await ctx.Content.MoveDescendantRoutesAsync(key.SiteId, key.Locale, entryId, oldPath, newPath, ctx.Now, expiry, ct).ConfigureAwait(false));
+            }
+        }
+        // Descendants whose URLs moved changed their published documents too.
+        tags.AddRange(moved.Order().Select(id => $"e:{id}"));
+        return new RouteChanges([.. moved.Order()], tags);
+    }
+
+    /// <summary>
+    /// Brings the anchors in line with what was just written: each site's mounts (one row per mount key and locale, moved
+    /// in place with one prefix redirect, removed when nothing is below them), and the reference prefixes keyed by the
+    /// given entries. Returns the mount keys whose path changed.
+    /// </summary>
+    public static async ValueTask<IReadOnlyList<string>> SyncAnchorsAsync(OperationContext ctx, IReadOnlyCollection<string> siteIds, IReadOnlyCollection<Guid> entries,
+        IReadOnlyCollection<(string Site, string Locale, string Key, Guid Entry)> released, CancellationToken ct)
+    {
+        var state = new FutureState(ctx);
+        var expiry = RedirectExpiry(ctx);
+        var changed = new List<string>();
+        var mounts = ctx.Schema.Types.Where(t => t.Route?.Mount is not null).Select(t => (Key: t.Route!.AnchorKey!, Token: t.Route.Mount!)).DistinctBy(m => m.Key).ToList();
+        foreach (var site in siteIds.Select(id => ctx.Schema.FindSite(id)).OfType<SiteDefinition>())
+        {
+            if (mounts.Count == 0)
+            {
+                continue;
+            }
+            var stored = await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false);
+            foreach (var (key, token) in mounts)
+            {
+                foreach (var locale in site.Locales)
+                {
+                    var current = stored.FirstOrDefault(a => a.Kind == RouteRow.Mount && a.AnchorKey == key && a.Locale == locale);
+                    if (await state.MountAsync(site, locale, token.SettingsType!, token.Field!, ct).ConfigureAwait(false) is { } desired)
+                    {
+                        var was = await ctx.Content.SetAnchorAsync(new RouteRow(site.Id, locale, desired.Path, desired.Page, RouteRow.Mount, ctx.Now) { AnchorKey = key }, expiry, ct)
+                            .ConfigureAwait(false);
+                        if (was is not null && was != desired.Path)
+                        {
+                            changed.Add(key);
+                        }
+                    }
+                    else if (current is not null)
+                    {
+                        await ctx.Content.DeleteAnchorIfUnusedAsync(site.Id, locale, RouteRow.Mount, key, null, ct).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+        var anchorsOf = entries.Count == 0 ? null : await ctx.Content.GetAnchorsOfEntriesAsync([.. entries.Distinct()], ct).ConfigureAwait(false);
+        foreach (var entryId in entries)
+        {
+            foreach (var anchor in anchorsOf![entryId])
+            {
+                var site = ctx.Schema.FindSite(anchor.SiteId);
+                var desired = site is null ? null : await ReferencePrefixAsync(ctx, state, site, anchor.Locale, anchor.AnchorKey!, entryId, ct).ConfigureAwait(false);
+                if (desired is null)
+                {
+                    await ctx.Content.DeleteAnchorIfUnusedAsync(anchor.SiteId, anchor.Locale, RouteRow.Anchor, anchor.AnchorKey!, entryId, ct).ConfigureAwait(false);
+                }
+                else if (desired != anchor.Path)
+                {
+                    await ctx.Content.SetAnchorAsync(anchor with { Path = desired, CreatedAt = ctx.Now }, expiry, ct).ConfigureAwait(false);
+                    changed.Add(anchor.AnchorKey!);
+                }
+            }
+        }
+        foreach (var (site, locale, key, entry) in released.Distinct())
+        {
+            await ctx.Content.DeleteAnchorIfUnusedAsync(site, locale, RouteRow.Anchor, key, entry, ct).ConfigureAwait(false);
+        }
+        return [.. changed.Distinct(StringComparer.Ordinal)];
+    }
+}

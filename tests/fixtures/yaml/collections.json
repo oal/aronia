@@ -1,0 +1,28 @@
+{
+  "list": [
+    "a",
+    "b",
+    [
+      "nested",
+      "n2"
+    ]
+  ],
+  "k": [
+    "a",
+    [
+      "b",
+      "c"
+    ],
+    {
+      "d": "e"
+    }
+  ],
+  "m": {
+    "url": "http://x.example.com/a?b=c"
+  },
+  "q": "it's",
+  "j": "say \"hi\" it's",
+  "c1": "b",
+  "c2": "d#nocomment",
+  "q k": 1
+}

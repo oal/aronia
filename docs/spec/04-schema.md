@@ -1,0 +1,656 @@
+# 04 Schema
+
+Content types are C# code in the project's repository ([ADR 0001](../adr/0001-code-first-content-types.md)). A source
+generator turns them into a registry, serializers, validators and typed field paths. The build emits a **schema
+manifest** that is committed, so every change to the model shows up as a reviewable diff. The database records which
+manifest it has applied. It never stores the model itself.
+
+**No string references between model elements.** The only strings in a model are its own persistent keys: a type's
+key (`[Page("article")]`) and rename hints (`[RenamedFrom("oldName")]`). Those must survive refactoring, so they
+can't be symbol names. Everything that points at another type, field, permission or route segment is a C# symbol,
+so renaming in the IDE updates it and the compiler checks it.
+
+## Defining content types
+
+```csharp
+namespace Example.Model;
+
+[Page("article"), Localized]                     // fields are localized unless marked [Invariant]
+public sealed partial record Article : IPage<Article>
+{
+    // A collection: mounted under the page site settings point to, not placed in the tree
+    public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()
+        .MountedAt<SiteSettings>(s => s.NewsPage)
+        .Segment(a => a.PublishedOn, "yyyy")
+        .Slug();
+
+    [Title, MaxLength(120)]
+    public required string Heading { get; init; }
+
+    [MaxLength(300), Searchable(SearchWeight.B)]
+    public string? Summary { get; init; }
+
+    public RichText Body { get; init; } = RichText.Empty;
+
+    public Asset<Image>? Hero { get; init; }
+
+    [Invariant, Filterable, Sortable]
+    public required DateOnly PublishedOn { get; init; }
+
+    [Invariant] public Ref<Author>? Author { get; init; }
+
+    [Invariant, Filterable] public Refs<Tag> Tags { get; init; } = [];
+
+    [Invariant, MaxItems(5)] public Refs<Article> Related { get; init; } = [];
+
+    public Components<ISection> Sections { get; init; } = [];
+
+    [AllowComponents<CallToAction, Quote>]       // an explicit union when the types share no interface
+    public Components<IComponent> Sidebar { get; init; } = [];
+
+    [RequiresPermission<SeoPermission>]
+    public SeoMeta Seo { get; init; } = new();
+
+    [Computed]                                   // computed at publish time, returned and typed
+    public int ReadingMinutes => Body.WordCount() / 220;
+}
+
+[Page("newsPage")]
+[ChildTypes<LandingPage>]                        // tree children; articles are a mounted collection instead
+public sealed partial record NewsPage : IPage<NewsPage>   // default route: RoutePattern.For<T>().Parent().Slug()
+{
+    [Title] public required string Heading { get; init; }
+}
+
+[Entry("author")]
+public sealed partial record Author : IEntry
+{
+    [Title] public required string Name { get; init; }
+    [Localized] public string? Bio { get; init; }
+    public Asset<Image>? Portrait { get; init; }
+}
+
+[Entry("tag")]                                   // a taxonomy is just an entry type implementing ITerm
+public sealed partial record Tag : ITerm<Tag>    // ITerm<T> adds an optional parent term (hierarchical taxonomies)
+{
+    [Title, Localized] public required string Label { get; init; }
+}
+
+public interface ISection : IComponent;
+
+[Component("hero", Standalone = true)]           // may be embedded, or exist as a shared entry
+public sealed partial record Hero : ISection
+{
+    public required string Headline { get; init; }
+    public Link? CallToAction { get; init; }
+    public Asset<Image>? Background { get; init; }
+}
+
+[Component("faq")]
+public sealed partial record Faq : ISection
+{
+    public Components<FaqItem> Items { get; init; } = [];
+}
+
+[Component("faqItem")]
+public sealed partial record FaqItem : IComponent
+{
+    public required string Question { get; init; }
+    public required RichText Answer { get; init; }
+}
+
+public sealed partial record SeoMeta            // a plain object: embedded, not polymorphic, no own type name
+{
+    [MaxLength(60)] public string? Title { get; init; }
+    [MaxLength(160)] public string? Description { get; init; }
+    public bool NoIndex { get; init; }
+}
+
+[Entry("siteSettings"), Singleton]
+public sealed partial record SiteSettings : IEntry
+{
+    public Ref<IPage>? NotFoundPage { get; init; }            // IPage is the non-generic base of IPage<T>
+    public required Ref<NewsPage> NewsPage { get; init; }     // where articles are mounted
+}
+
+public sealed class SeoPermission : IPermission;  // permissions are types, not strings
+```
+
+### Rules the generator derives from the code
+
+- **Nullability is optionality.**
+  - `string` with `required` is a required field.
+  - `string?` is optional.
+  - A non-nullable property with an initializer is optional and has that default.
+
+  The generated TypeScript follows this exactly, so published types aren't optional everywhere. A wire schema that declares nothing as
+  required gives generated types that are optional everywhere.
+- **The attribute and interface decide the kind:**
+
+  | Declaration | Kind |
+  |---|---|
+  | `[Page("…")]` on an `IPage<T>` (which extends the non-generic `IPage`) | Routable. Its static `Route` decides its URL ([route patterns](03-content-model.md#route-patterns)). The default is a tree page under its parent. |
+  | `[Entry("…")]` on an `IEntry` | Not routable. Every page is also an entry. `[Entry]` declares one that isn't a page. |
+  | `[Component("…")]` on an `IComponent` | A component type. `Standalone = true` lets it also exist as a shared entry. |
+  | `[Asset("…")]` on `IImage`, `IVideo`, `IAudio` or `IFile` | An asset type with extra fields (built-in `Image`, `Video`, `Audio` and `File` cover the common case) |
+  | An entry type implementing `ITerm<T>` | A taxonomy term type (tags, categories). It can be hierarchical. |
+  | `[Singleton]` on an entry type | Exactly one entry per site |
+- **Tree rules are generic attributes:**
+  - `[ChildTypes<…>]` on the parent;
+  - `[ParentTypes<…>]` on the child;
+  - `[LeafPage]` for pages that take no children.
+
+  Marker interfaces expand to every type implementing them. With no rule, any page may be a child. Modules add
+  rules to types they don't own with a typed host builder:
+  `cms.ConfigureModel<NewsPage>(m => m.AllowChild<PodcastEpisode>())`.
+- **Component unions** come from the interface in `Components<T>`, or from `[AllowComponents<…>]` when the types
+  share no interface.
+- **Keys** are stable identifiers. A type's key comes from its attribute (`"article"`). A field's key comes from its
+  property in camelCase. Renaming a C# property needs `[RenamedFrom("oldName")]` (see
+  [Migrations](#schema-migrations)), so a refactor can never silently drop data.
+- **Drafts may be incomplete.** Required fields and constraints are enforced when a publish is validated. Saving a
+  draft only warns. So the generated authoring types are partial (`Draft<Article>`), while published types are
+  complete (`Article`).
+
+## Field types
+
+| C# | Kind | Returned as (TS) | Notes |
+|---|---|---|---|
+| `string` | `text` | `string` | `[MultiLine]` and `[Format("email")]` etc. are editing hints (v2, [Editor and query metadata](#editor-and-query-metadata)) |
+| `int`, `long`, `double` | `number` | `number` | `long` beyond 2^53 is returned as a string, flagged by the analyzer |
+| `decimal` | `decimal` | `string` | Precision-safe |
+| `bool` | `boolean` | `boolean` | |
+| `DateOnly`, `TimeOnly`, `DateTimeOffset` | `date`, `time`, `instant` | `string` (branded `IsoDate` etc.) | Instants are UTC (`…Z`) |
+| `enum` | `enum` | string literal union | Enum member names in camelCase; `[RenamedFrom]` works on members |
+| `Slug` | `slug` | `string` | Pages have a built-in localized `slug` |
+| `Link` | `link` | `Link` (internal with resolved `url`, or external) | Safe schemes only (`https`, `http`, `mailto`, `tel`, relative) |
+| `RichText` | `richText` | ProseMirror-shaped JSON, typed with the nodes, marks and components it allows | See [07 Frontend](07-frontend.md#rich-text) |
+| `Ref<T>` / `Refs<T>` | `ref` / `refs` | A stub `{ id, type, sys: { title, url } }`, or the full entry when selected | `T` can be an interface |
+| `Asset<T>` | `asset` | An asset stub with `url`, dimensions, focal point, `alt`, placeholder and any requested preset URLs | A `Ref` to an asset type |
+| `Component<T>` / `Components<T>` | `component` / `components` | A discriminated union on `type`, each item with `key` | |
+| A plain record | `object` | An object type | Lists of objects get keys automatically |
+| `IReadOnlyList<primitive>` | `list` | `T[]` | Empty lists are `[]`, never `null`. Items are never null. Constraints other than `[MaxItems]` apply to each item. |
+| `GeoPoint` | `geo` | `{ lat, lng }` | |
+| `JsonElement` | `json` | `JsonValue` | An escape hatch. The analyzer warns and agents are told to avoid it. |
+
+Custom field types can be added by modules ([10 Platform](10-platform.md#modules)). Each provides a C# type, a
+JSON shape, a TS type, a validator and, from v2, an editor in the admin's editor registry ([13](13-admin.md#field-editors)).
+
+### Built-in content types
+
+Common editorial structures are ordinary entry types that ship with Aronia, not separate subsystems with their own
+tables. Dedicated taxonomy and navigation tables would be a second model to maintain; Aronia has none.
+
+| Built-in | What it is |
+|---|---|
+| `Image`, `Video`, `Audio`, `File` | Asset types |
+| `ITerm<T>` | The interface for taxonomy term types (`Tag`, `Category`, …), with an optional parent term |
+| `Menu` | A site singleton per menu key, holding `Components<MenuItem>` (a `Link`, a label and nested items). Labels are localized like any field. |
+| `Redirect` | A manual redirect: a from-path or pattern, a `Link` target and a status code |
+
+## Validation
+
+There are three layers, all in C#. Each runs in the domain core, so every surface enforces them.
+
+1. **Declarative attributes:**
+   - `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`;
+   - `[Unique]` (unique per site, type and locale among live entries);
+   - the tree rules (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) and `[AllowedIn<…>]` (which sites);
+   - the nullability rules above.
+2. **Type validators:** `IValidator<Article>`, resolved from DI. They can query the CMS and return field-scoped
+   problems with JSON Pointers.
+3. **Changeset validators:** `IChangesetValidator`, for rules that span entries ("a campaign's landing page and
+   its teaser publish together").
+
+Validation problems are structured (`path`, `code`, `message`, `severity`). They are the same in the CLI, MCP, the
+API and the admin. There is no admin-authored JavaScript validation (an embedded script engine is a lasting
+DoS and security liability).
+
+### Editor and query metadata
+
+These attributes don't change the data shape:
+
+| Attribute | Purpose |
+|---|---|
+| `[Display(Name, Description, Group, Order)]` | *v2 (M11)*: labels, help text and grouping for the admin, on types, fields and enum members, as the default labels. A group is named by its `Group` string (also its label), and groups are ordered by their first field. Translations are `.resx` files in the model project (`Labels.nb.resx`); the generator writes them into the manifest, an unknown key is an error and a missing translation a warning ([13](13-admin.md#languages)). *As built (M11-A)*: `[Display("Heading")]` is `[Display(Name = "Heading")]`. A type takes `Name` and `Description`, a field all four (on a plain object's fields too, and on a list of objects), an enum member only `Name`; anything else is `ARN0030` (a type's `Group` or `Order`, a site's or a plain object class's `[Display]`, a computed property's, an empty text). The keys are `{type}` and `{type}:description`, `{type}.{field}` and `{type}.{field}:description`, `{object}.{field}` (and `:description`) for a plain object's fields wherever it is used, `{type}.{field}.{field}` for one use of them (the admin looks it up before `{object}.{field}`), `group:{name}` and `{enum}.{member}` (the enum's C# name, the member's key). Descriptions and groups are marked with `:`, which no key holds, so a field keyed `description` (or a type keyed `group`) has a label of its own. Every manifest type and field has keys, built-in ones (`article.slug`, `image.alt`) included. The files are named `Labels.{language}.resx` (a language code such as `nb` or `pt-BR`); a key the model doesn't have, a key twice, an empty text, a non-string resource or a file that doesn't parse is `ARN0031`, and a `[Display]` text a file doesn't translate is the warning `ARN0032` (one per file, listing the keys). The Aronia build passes the files to the generator as additional files and keeps them out of the project's resources (no satellite assemblies). Aronia's `DisplayAttribute` shares its name with `System.ComponentModel.DataAnnotations`' (as `MaxLength` and `Range` do): a model file importing both names it with an alias (`using DisplayAttribute = Aronia.DisplayAttribute;`); the generator reads only Aronia's own |
+| `[Hidden]`, `[ReadOnly]` | *v2 (M11)*: hidden or read-only in the admin (the API still reads and writes them). *As built (M11-A)*: on fields; `Aronia.ReadOnlyAttribute`, not `System.ComponentModel`'s |
+| `[MultiLine]`, `[Format("email" \| "url" \| "color" \| …)]` | *v2 (M11)*: editing hints for text fields: a textarea, and the input's type. `[Format]` is checked on write as a warning, and refused at publish. *As built (M11-A)*: `[MultiLine]` on text; `[Format]` on text or a list of text (each item), with `TextFormats.Email` (one `@` with text on both sides, a dot in the domain, no whitespace), `TextFormats.Url` (an absolute `https` or `http` URL with a host) or `TextFormats.Color` (`#rgb` or `#rrggbb`, hexadecimal); any other value or kind is `ARN0030`. The check is a validation constraint like `[Pattern]` (`fieldInvalid`), and adding a format to a field is a checked `alterField` plan step (published values that break it stay until published again) |
+| `[RequiresPermission<TPermission>]` | Field-level edit permission, enforced in the core. Permissions are `IPermission` types. |
+| `[Searchable(Weight)]` | Full-text weight (`SearchWeight.A`–`D`, default `B`; the title is always `A`). As built (M4-B): text, slug and rich-text fields of an entry type, not inside components or plain objects (ARN0007 otherwise); the manifest records `searchable: "B"` |
+| `[PersonalData]` | *M10-B*: the field holds personal data (an email address, a phone number, a person's name); `aronia sync pull --scrub` replaces its values when content is copied into another environment ([11](11-dx-testing.md#environment-sync)). An entry type's own fields only, not inside components or plain objects (ARN0028 otherwise); the manifest records `personalData: true` and codegen notes it in the field's comment. Marking a field changes the manifest's hash and no storage (no plan step). *M10-B2*: scrubbing only gives values that publish. An optional field becomes null (its default when it can't be null, an empty list for a list); a required text or slug field becomes `[PersonalData(Placeholder = "user-{hash}@example.invalid")]`'s placeholder when one is declared (`{hash}` is 8 hex characters, the same for the same entry and field; the manifest records `personalDataPlaceholder`), else `scrubbed-{8 hex}`. ARN0029 refuses what that wouldn't meet: a required field of another kind; a required text field with `[Pattern]`, a `[MinLength]` over 17 or a `[MaxLength]` under 17 and no placeholder; a placeholder on a field that isn't text, or one that misses the field's length, pattern or slug format; a `[Unique]` field's placeholder without `{hash}`. *M10-C1*: a placeholder is checked with `{hash}` as several values (all digits, all letters, mixed), its length counted in text elements as publishing counts it, and an empty placeholder on a required field is refused |
+| `[Filterable]`, `[Sortable]` | Allowed in Query API `where` and `sort` (REST and GraphQL); generates an index |
+| `[Computed]` | Computed properties included in published documents |
+| `[AiInstructions("…")]` | Guidance surfaced to agents in the schema description and MCP tool hints |
+
+## The schema manifest
+
+- The build (an MSBuild target in `Aronia.Abstractions`) writes `aronia.schema.json` next to the model project.
+  It is committed. **The build fails when the committed manifest is stale**, the way a lockfile check does.
+  - The source generator emits the manifest as a constant on the model class (`SiteModel.ManifestJson`, with
+    `SiteModel.ManifestHash`). The target copies that constant into `aronia.schema.json` after every compile, so the
+    runtime, the database and the committed file always hold the same text.
+  - A local build rewrites the file when it changed. With `AroniaVerifyManifest=true` (the default when
+    `ContinuousIntegrationBuild=true`) a stale file fails the build instead (error `ARONIA`).
+  - *M9-B1:* the same target writes **`aronia.graphql`** beside it, the read-only GraphQL schema the generator writes
+    from the manifest (a constant in `aronia.graphql.g.cs`, verified the same way). One writer
+    (`src/Aronia.GraphQL/Sdl`, compiled into the generator too) writes it there and in the host, so the committed file is
+    exactly what `/api/query/v1/graphql` serves ([06](06-api.md#graphql)). Commit it with the manifest.
+- The manifest is the language-neutral contract. It contains:
+  - types, fields, kinds, nullability and defaults;
+  - localization;
+  - constraints;
+  - component unions;
+  - tree rules;
+  - sites and locales;
+  - route patterns (in a normalised token form);
+  - filterable and sortable fields;
+  - computed fields;
+  - image presets;
+  - the rename history.
+- Derived artifacts are generated from it:
+  - JSON Schema 2020-12 per type (for agents and validators);
+  - TS types and the query builder (`aronia codegen`);
+  - the GraphQL SDL (*M9-B1*: committed as `aronia.graphql` by the build);
+  - the MCP schema resources;
+  - the `llms.txt` model section.
+- **Front ends in other repositories** don't need the C# code. `aronia schema pull` fetches the manifest from a
+  running environment, or they take it from a package or artifact. Codegen never needs a running server when the
+  manifest is at hand. Typegen that needs a live server is fragile.
+
+### Manifest format (version 1)
+
+This is the format the generator writes today. It holds what the current content model can express (see
+[What this version supports](#what-this-version-supports)); members are added (tree rules, filterable and sortable
+flags, computed fields, presets and the rename history arrived this way) without changing the ones below. Consumers must ignore
+members they don't know. `formatVersion` changes only for an incompatible change: M2 added type kinds, field kinds
+and members (marked *M2* below) and kept version 1, because a consumer that doesn't know a kind already stops
+(codegen's `unsupportedFieldKind`, the core's `InvalidManifestException`) instead of misreading it. Kind-specific
+members appear only on the kinds they belong to, and `objects` only when the model has plain objects, so a model
+that uses none of them has the same manifest as before.
+
+```json
+{
+  "formatVersion": 1,
+  "hash": "sha256:6519d695…",
+  "sites": [
+    { "id": "main", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "singleLocale" }
+  ],
+  "types": [
+    {
+      "key": "article",
+      "name": "Article",
+      "kind": "page",
+      "localized": false,
+      "titleField": "heading",
+      "route": { "tokens": ["parent", "slug"], "tree": true },
+      "fields": [
+        { "key": "slug", "kind": "slug", "format": null, "required": true, "nullable": false, "localized": false,
+          "default": null, "constraints": {}, "builtIn": true },
+        { "key": "heading", "kind": "text", "format": null, "required": true, "nullable": false, "localized": false,
+          "default": null, "constraints": { "maxLength": 120 }, "builtIn": false },
+        { "key": "summary", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false,
+          "default": null, "constraints": { "maxLength": 300 }, "builtIn": false },
+        { "key": "body", "kind": "richText", "format": null, "required": false, "nullable": false, "localized": false,
+          "default": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [] }, "constraints": {}, "builtIn": false },
+        { "key": "publishedOn", "kind": "date", "format": null, "required": true, "nullable": false, "localized": false,
+          "default": null, "constraints": {}, "builtIn": false }
+      ]
+    }
+  ]
+}
+```
+
+| Member | Meaning |
+|---|---|
+| `formatVersion` | `1` |
+| `hash` | `sha256:` and the lowercase hex SHA-256 of the manifest rendered **without** the `hash` member. Every Query API response carries it as `Aronia-Schema`, and `schema_revisions` records it. |
+| `sites[]` | Sites declared in the model assembly, sorted by `id`. `locales` in declared order; the first is `defaultLocale`. `urlStrategy` is `singleLocale` (no prefix: `/hello`), `localePrefix` (`/en/hello`) or *M2* `localePrefixExceptDefault` (`/hello` and `/nb/hei`). |
+| `presets` | *M4*, when the model declares any: named image presets, `{ name, width?, height?, fit, formats }` (`fit`: `cover`, `contain`, `fill`, `inside`; *M6* `formats`: `webp`, `jpeg`, `png`, the first the default), from `[ImagePreset("card", Width = 640, Height = 360)]` on the model class; requested in `select` as `hero:card` |
+| `sites[].fallbackRouting`, `sites[].fieldFallback` | *M2*, when set: the fallback-routing mode (`redirect` or `canonical`; absent for `none`) and field fallback (`true`) ([03](03-content-model.md#fallback-and-routes)) |
+| `sites[].fallbacks` | *M2.* Each locale's fallback chain: the locales after it, in order (`"nb-NO": ["nb", "en"]`). Declared with `[Fallback("nb-NO", "nb", "en")]` on the site class; without one a locale falls back to the default locale. Written only when the site declares a `[Fallback]` (then for every locale), so a site without one keeps its manifest. |
+| `types[]` | Content types and component types, sorted by `key`. |
+| `types[].key` | The persistent key from `[Page("…")]`, `[Entry("…")]`, `[Component("…")]` or `[Asset("…")]` |
+| `types[].name` | The C# type name, for generated type names (`Article`) |
+| `types[].kind` | `page` (routable), `entry`, *M2* `component` or *M2* `asset` |
+| `types[].localized` | The type's default for its fields (`[Localized]` on the type). |
+| `types[].titleField` | The key of the `[Title]` field, or `null` |
+| `types[].route` | Pages only (`null` otherwise): the route pattern as `tokens`, and `tree: true` when the pattern uses `parent`. Tokens: `parent`, `slug`, *M2* `literal:{segment}`, `field:{key}` (`field:{key}:{format}` for a date), `ref:{field}:{targetField}` (a segment from the entry a required reference points to) and `mount:{settingsType}:{field}` (the page a singleton's reference points to). Without a declared `Route`, a page's tokens are `["parent", "slug"]`. |
+| `types[].standalone` | *M2*, components only: `Standalone = true`, so the component type can also exist as a shared entry |
+| `types[].plural` | When declared: `Plural = "people"` on `[Page]`, `[Entry]`, `[Asset]` or `[Component]`, the name GraphQL gives the type's listing (a key-shaped word, `ARN0008` otherwise) |
+| `types[].assetKind` | *M2*, assets only: `image`, `video`, `audio` or `file` |
+| `types[].childTypes`, `types[].parentTypes` | *M2*, pages that declare them: the page type keys allowed as tree children (`[ChildTypes<…>]`) or as the tree parent (`[ParentTypes<…>]`), marker interfaces expanded |
+| `types[].leaf` | *M2*, `true` on a `[LeafPage]` |
+| `types[].allowedSites` | *M2*, when declared: the site ids entries of the type may belong to (`[AllowedIn<…>]`) |
+| `types[].term` | *M2*, `true` on an `ITerm<T>` type, whose fields start with the built-in `parent` (`ref` to the type itself) |
+| `types[].singleton`, `types[].singletonKey` | *M2*, when declared: one entry per site (`[Singleton]`), and the key field of a keyed singleton (`[Singleton(Key = "key")]`, one per site and value) |
+| `types[].redirects` | *M2*, `true` on the built-in `Redirect` type, whose published entries are manual redirect routes |
+| `types[].computed` | *M2*, when declared: computed values (`[Computed]`), each with `key`, `kind`, `format`, `nullable` (and `enum` or `item`) |
+| `types[].renamedFrom` | *M2*, when declared: the type's earlier keys (`[RenamedFrom("label")]` on the class) |
+| `types[].retired` | *M2*, `true` on a `[Retired]` type: no new entries, its entries still served until it is pruned |
+| `types[].fields[]` | Fields in declaration order. Pages start with the built-in `slug`. |
+| `fields[].key` | The property name in camelCase, the same rule as the wire's JSON naming |
+| `fields[].kind` | `text`, `number`, `boolean`, `date`, `time`, `instant`, `richText`, `slug`, and *M2* `link`, `ref`, `refs`, `asset`, `component`, `components`, `object`, `objects` (a list of plain objects), `decimal`, `enum`, `list`, `geo`, `json`, and *M6* `blob` (asset types' file) |
+| `fields[].format` | For `number`: `int32`, `int64` (within ±2^53) or `float64`. *v2 (M11)*: for `text`, the `[Format]` hint (`email`, `url`, `color`; *as built (M11-A)* also `item.format` for a list of text). `null` otherwise. A version of Aronia that doesn't know a format refuses the manifest (`InvalidManifestException`), as for a kind. |
+| `types[].label`, `types[].description`, `fields[].label`, `fields[].description`, `fields[].group`, `fields[].order`, `fields[].hidden`, `fields[].readOnly`, `fields[].multiLine`, `enums[].labels` (member key → label), `labels` | *v2 (M11)*, when declared: the editor attributes' default text, and `labels: { "{language}": { "{key}": "…" } }` with the `.resx` translations ([Editor and query metadata](#editor-and-query-metadata)). They change the hash and no storage. *As built (M11-A)*: each is written only when declared (a model without the attributes and files keeps its manifest byte for byte); a type's after its other members, before `fields`; a field's after its other members; `enums[].labels` for the members that have one; `labels` last, languages and keys in ordinal order, only languages with translations. Codegen puts a field's description first in its TSDoc comment and notes a text format; the GraphQL schema doesn't carry them. The schema planner ignores them (no plan step) |
+| `fields[].required` | Must have a value to publish: not null, and not an empty string, an empty rich-text document or an empty list. Drafts may leave it empty. |
+| `fields[].nullable` | May be `null` in published content. Generated published types are `T \| null` exactly when this is `true`; a required field is never nullable. Lists are never null. |
+| `fields[].localized` | One value per locale, kept in the locale's variant; `false` keeps it in the invariant part. `[Localized]` and `[Invariant]` override the type's default. Fields of plain objects and of component types that aren't standalone are never localized (`ARN0021`); a standalone component type's are, for its shared entries. Embedded, a component's fields belong to the part of the field that holds it. |
+| `fields[].default` | The value a field has when nothing set it, in wire form (`"Welcome"`, `0`, `false`, the empty rich-text document, `[]` for lists, an object of its fields' defaults for a plain object with `= new()`), or `null` when the field has no default (required and nullable fields). |
+| `fields[].constraints` | Only the declared ones: `minLength`, `maxLength` (text, in characters), `min`, `max` (numbers and decimals), *M2* `pattern` (text, a .NET regular expression), `maxItems` (`refs`, `components` and `list`), `unique: true` (text, number, decimal, enum, slug or date fields of entry types). On a `list`, all but `maxItems` apply to each item. Enforced when a publish is validated. |
+| `fields[].builtIn` | `true` for fields Aronia adds (the page `slug`), which have no C# property |
+| `fields[].targets` | *M2*, `ref`, `refs` and `asset` only: the type keys the reference may point to. An interface (`Ref<IPage>`) expands to every type implementing it. |
+| `fields[].components` | *M2*, `component`, `components` and (when it allows any) `richText`: the component type keys allowed, from the interface in `Components<T>`/`RichText<T>` or from `[AllowComponents<…>]` |
+| `fields[].object` | *M2*, `object` and `objects`: the plain object's name in `objects[]` |
+| `fields[].interface` | *M9-B1*, a reference or component field declared with an interface (`Ref<IPage>`, `Components<ISection>`; not `IEntry`, `IComponent` or an `[AllowComponents<…>]` set): its name in `interfaces[]` |
+| `fields[].allow` | *M2*, `richText` with `[RichText(Allow = …)]`: the `nodes` and `marks` the field allows (text, list items, table rows and cells come with their parents) |
+| `fields[].enum` | *M2*, `enum` only: the enum's name in `enums[]` |
+| `fields[].item` | *M2*, `list` only: the items' `kind`, `format` (and `enum`) |
+| `fields[].requiresPermission` | *M2*, when declared: the `IPermission` type's name |
+| `fields[].renamedFrom` | *M2*, when declared: the field's earlier keys (`[RenamedFrom("title")]`); stored values under them read as the field, and the Query API and codegen serve them as deprecated aliases |
+| `fields[].retired` | *M2*, `true` on a `[Retired]` field: read-only, still served and marked deprecated, never required |
+| `fields[].filterable`, `fields[].sortable` | *M2*, `true` with `[Filterable]`/`[Sortable]`: the schema plan keeps an expression index for the field (`ARN0007` for kinds that can't be indexed) |
+| `interfaces[]` | *M9-B1*, when fields are declared with interfaces: each interface (other than `IEntry`) a `Ref<T>`, `Refs<T>`, `Asset<T>`, `Component<T>` or `Components<T>` field names, sorted by `name` (its C# name; two of one name in different namespaces is `ARN0027`), with `kind` (`entry`, or `component` for a component field's), `types` (the type keys implementing it) and `fields` (the keys every one of them has with the same kind and shape). GraphQL makes an entry interface an interface with those fields and a component interface a union. |
+| `enums[]` | *M2*: enum types used by fields, sorted by `name`, each with `values` (member keys in declaration order) and, when members were renamed, `renamedFrom` (earlier keys by current key) |
+| `objects[]` | *M2*: plain object types (records without a type key, such as `SeoMeta`), sorted by `name`, each with `name` (the C# name, unique in the model, `ARN0022`) and `fields[]` as above |
+
+**Wire forms per kind**, used for defaults here and for values on every API:
+
+| Kind | JSON | Notes |
+|---|---|---|
+| `text`, `slug` | string | A slug is lowercase letters and digits separated by single hyphens (`hello-world`), checked at publish |
+| `number` | number | `int32` and `int64` are whole numbers |
+| `boolean` | `true` / `false` | |
+| `date` | `"YYYY-MM-DD"` | |
+| `time` | `"HH:mm:ss"` | Fractions only when present (`"09:30:15.5"`). `"HH:mm"` is accepted as input. |
+| `instant` | `"2027-03-01T09:30:00Z"` | Input needs an offset; it is stored and returned in UTC with `Z` |
+| `richText` | ProseMirror-shaped document | [07 Frontend](07-frontend.md#rich-text). Internal links store `{ "ref": { "id", "type" } }`. |
+| `ref`, `asset` | `{ "id": "…", "type": "author" }` | Input also accepts a plain id or a returned stub (`sys` is ignored). Returned as a [stub](06-api.md#entries-components-and-references-on-the-wire). |
+| `refs` | a list of references | Never null; `[]` when empty |
+| `link` | `{ "kind": "internal", "ref": {…}, "anchor": null, "query": null }` or `{ "kind": "external", "href": "https://…" }` | Returned with a resolved `url` (and the internal link's `ref` as a stub); `url` is ignored on input |
+| `component` | `{ "key": "7Hq2", "type": "hero", "fields": {…} }`, or `{ "key", "type", "ref": "…" }` for a shared one | Returned as `{ key, type, sys: { ref }, fields }`, a shared component resolved to its entry's fields |
+| `objects` | a list of `{ "key": "a1B2", "fields": {…} }` | Never null. Keys are generated when missing and unique within the part, like components'. A patch sends the list whole (paths into items by key come later). |
+| `components` | a list of components | Never null |
+| `object` | an object with every field of the plain object | Missing fields take their defaults on input |
+
+### What this version supports
+
+The model the generator accepts today is the M1 slice plus M2's model breadth; the rest of this page describes where
+it is going.
+
+- **Kinds:** `string`, `int`, `long`, `double`, `decimal`, `bool`, `DateOnly`, `TimeOnly`, `DateTimeOffset`, enums,
+  `Slug`, `GeoPoint`, `JsonElement` (`ARN0023` warns; silence it per project with `NoWarn` when it is deliberate),
+  `RichText` and `RichText<T>` (with component nodes), `Link`, `Ref<T>`, `Refs<T>`, `Asset<T>`, `Component<T>`,
+  `Components<T>`, `IReadOnlyList<T>` of the primitives (strings, numbers, decimals, booleans, dates and times, enums,
+  `Slug`, `GeoPoint`), plain records declared in the model assembly (nullable or not), and `IReadOnlyList<T>` of a
+  plain record (the `objects` kind; lists are never nullable). Anything else is `ARN0001`. The C# value of a list of
+  plain objects has no keys: a typed write gives its items new ones.
+- **Wire forms of the M2-C kinds:** `decimal` is a string in invariant culture without an exponent or trailing zeros
+  (`"19.9"`; a JSON number is accepted as input; a value with more significant digits than `decimal` holds, 28, is
+  refused rather than rounded, and `[Range]` compares decimals exactly); `enum` is a member's key, its camelCase name or its `[EnumKey("csharp")]`; `geo` is
+  `{ "lat", "lng" }` in range; `json` is any JSON value (JSON's `null` is no value); `list` is an array of item values.
+  A component node in rich text is `{ "type": "component", "attrs": { "key", "componentType", "fields" } }` at the top
+  level of the document.
+- **Attributes:** `[Page]`, `[Entry]`, `[Component]` (with `Standalone`), `[Asset]`, `[Site]` and `[Fallback]`,
+  `[Title]`, `[Localized]`, `[Invariant]`, `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`,
+  `[Unique]`, `[AllowComponents<…>]` (up to six types; on component fields and rich text), `[ChildTypes<…>]` and
+  `[ParentTypes<…>]` (up to four types, repeatable), `[LeafPage]`, `[AllowedIn<…>]` (sites), `[Computed]`,
+  `[Singleton]` (with `Key`), `[RichText(Allow = …)]`, `[Site(…, FallbackRouting = …, FieldFallback = …)]`,
+  `[RenamedFrom]` (on enum members: stored values and input with an earlier key read and save as the current key; on
+  fields and types: see [Schema migrations](#schema-migrations)), `[Retired]`, `[Filterable]`, `[Sortable]` and
+  `[RequiresPermission<T>]` (recorded in the manifest; enforced with authorization, M3). Interfaces: `ITerm<T>` (a built-in `parent`) and
+  `IPermission`. A standalone component type may be `[Localized]`.
+- **C# values:** `Ref<T>`/`Asset<T>` hold an id (`new Ref<Author>(id)`, or a `Guid` directly); `Refs<T>` and
+  `Components<T>` are collections (`[]`, `[id1, id2]`); a component is `new Component<ISection>(new Hero { … })`
+  (an optional key as the second argument) or `Component<ISection>.Shared<Hero>(entryId)`; `Link.Internal(id,
+  anchor, query)` or `Link.External(href)`. The generated serializers write these in the stored form above; the
+  domain core fills in reference types and component keys when they are saved.
+- **Built-in asset types** live in `Aronia.Assets` (`Image`, `Video`, `Audio`, `File`; their own namespace so `File`
+  never shadows `System.IO.File`). A model's manifest includes one when a field references it or an interface it
+  implements (`Asset<Image>`, `Asset<IImage>`). They carry localized `alt`/`title` and `caption` fields and, as built
+  (M6-A), the invariant `blob` field: C# `AssetBlob` (`Sha256`, `Name`, `FocalPoint`, and `MediaType`, `Size`,
+  `Width`, `Height`, `Duration` filled in from the upload), manifest kind `blob`, TS `Aronia.AssetBlob`. Only asset
+  types hold one, named `Blob` (ARN0011). `[ImagePreset]` takes `Formats` (`ImageFormat.Webp`, `Jpeg`, `Png`; WebP then
+  JPEG by default), and the manifest's presets carry `formats`.
+- **Localization:** a type with localized fields has an invariant part and a variant per locale
+  ([03](03-content-model.md#invariant-part-and-variants)); a type without them has only an invariant part, served in
+  every locale of its sites. The built-in `slug` follows the type's localization.
+- **Routes:** every builder step of [route patterns](03-content-model.md#route-patterns): tree pages
+  (`.Parent().Slug()`, also the default), mounts (`.MountedAt<TSettings>(s => s.Page)`, where `TSettings` is a
+  `[Singleton]` entry type and the field a `Ref<T>` to tree pages), literals, field segments and segments from a
+  referenced entry ([03, as built](03-content-model.md#as-built-m2-d)). A site has one root page, at the locale prefix
+  (`/`, `/en`, or `/` for the default locale with `localePrefixExceptDefault`).
+- **Rich text:** `[RichText(Allow = RichTextFeatures.Paragraph | RichTextFeatures.Bold | …)]` restricts a field's
+  nodes and marks (`RichTextFeatures.Basic` is paragraphs, bold, italic and links); anything else is refused when saved
+  (`fieldInvalid`, pointing at the node or mark).
+- **Built-in navigation types** (`Aronia.Navigation`): `Redirect` (manual redirects) and `Menu` (a keyed singleton
+  with nested `MenuItem` components) are part of every model with page types, unless it declares a type with their key.
+- **Sites** are declared in the model assembly (`[Site("main", "en")] public sealed partial class MainSite : ISite;`),
+  so the manifest can list them. The host serves them with `AddSite<MainSite>()`; host names stay in configuration.
+- **The model class:** one per model assembly, `public sealed partial class SiteModel : IContentModel;`. The
+  generator implements it with the manifest, the registry and per-type serializers (component types included:
+  `SiteModel.Model.Find<Hero>()`), with no runtime reflection.
+- **Schema plans** (M2-E) cover every step below, with each step's data actions, an analysis of stored content and
+  the environment policy for destructive steps; see [Applying plans](#applying-plans) for what is built.
+
+## Schema migrations
+
+The database stores the history of applied manifests (`schema_revisions`). A **schema plan** is the diff between the
+applied manifest and the code's manifest.
+
+| Change | Plan step | Data effect | For consumers |
+|---|---|---|---|
+| Add type, add optional field | `addType`, `addField` | None (indexes for `[Filterable]`/`[Sortable]` fields are created) | Safe |
+| Add required field | `addField` + default | Needs a default (applied when reading old versions) or a content migration that backfills it | Safe |
+| Make an optional field required | `require` | Publishing validates it from then on. Existing published values may still be null until a migration backfills them. | Breaking |
+| Rename a field (`[RenamedFrom]`) | `rename` | None. Stored values are read through the key history. | Safe while `[RenamedFrom]` stays: the old key is served as a deprecated alias (nested fields of objects and components too). Removing the attribute is breaking; that `alterField` step rewrites drafts and documents under the new key, and versions stay readable through the history. |
+| Rename a type (`[RenamedFrom]`) | `rename` | Entries, documents and anchor keys move to the new key, and its field indexes are recreated. A component type's embedded instances are rewritten in drafts and read through the history in versions. | Breaking: documents, reference stubs and embedded components carry the type key. Input may name the old key while `[RenamedFrom]` stays. |
+| Any kind change (`string → richText`, `Ref → Refs`, split, merge) | Add a new field, a `ContentMigration`, then `retire` the old one | New drafts in a migration changeset. Lossless kind changes may become automatic read-time conversions after v1. | Safe, if done as expand/contract |
+| `invariant → localized` | `localize` | Reads fall back to the invariant value (published, and an unpublished draft change) until a variant sets its own. When the type gains its first localized field, every entry gets a variant per locale holding the values, published where the entry is (`createVariants`) | Safe |
+| `localized → invariant` | needs a `ContentMigration` | Choose which locale's value wins | Safe |
+| Retire a field (`[Retired]`) | `retire` | The data stays. The field is read-only and still served, marked deprecated. | Safe until pruned |
+| Retire a type (`[Retired]`) | `retire` | No new entries. Refused while live entries exist (unpublish them, or delete them with a migration, first). | Safe until pruned |
+| Remove a field or type from the code | `prune` | Removes the field's values from drafts and documents (versions keep their history, and reads and writes drop the pruned key) and its reference-index rows; a type needs no active entries. A component type's or plain object type's field goes from every embedded instance too. Not destructive when nothing is stored, nested values included. A field added later under the same key starts empty. | Breaking |
+| Add or remove `[Filterable]`/`[Sortable]` | `index` | Creates or drops the expression index while the plan is applied. Building large indexes concurrently as a background job comes after v1. | Removing is breaking for queries that filter or sort on it |
+| Change a route pattern | `route` | Recomputes the route of every live page of the type through the publishing pipeline: collisions are refused, old paths become redirects, reference prefixes move in one row each. Switching between tree pages and a collection needs a migration. | Safe (old URLs redirect) |
+| Tighten a constraint, allowed types or nodes, enum members, tree rules or allowed sites | `alterField`, `alterType` | None: the plan lists the published entries the new rules refuse (`affected`, `affectedCount`; for a new `[Unique]`, the entries sharing a value); they keep their values until published again | Safe, except removed enum members and types (breaking) |
+| Make a type a singleton | `alterType` | Records each entry's singleton key; refused while a site has more than one (the entries are listed) | Safe |
+| Change computed values or the title field | `alterType` | Projects the type's published and draft documents again | Removing a computed value is breaking |
+| Change a site's fallback-routing mode or fallback chains | `alterSite` | Recomputes the site's routes (fallback routes appear or go) | Safe |
+
+### Expand/contract for consumers
+
+Front ends are deployed separately, with types generated from an older manifest, so a change that is safe for storage
+can still break them. Schema changes therefore follow expand/contract ([ADR 0021](../adr/0021-schema-expand-contract.md)):
+
+- Every plan step is classified as `consumerSafe` or `consumerBreaking` (the last column above). `aronia schema plan`
+  shows the classification next to the data effect, and the environment policy can require approval for breaking
+  steps.
+- Renamed keys stay available as deprecated aliases, and retired fields stay readable and deprecated, so a front end
+  built against the previous manifest keeps working until the developer contracts.
+- Codegen marks deprecated fields `@deprecated`, so editors and linters show what to move off.
+- Every Query API response carries a `Aronia-Schema` header with the manifest hash that shaped it.
+
+### Reading old versions
+
+Versions are never rewritten. Each version records the schema hash it was written under. Reading it applies the
+**rename map and defaults** from the manifest history.
+
+The rename map is the **key history**: each schema revision records it (`schema_revisions.history`), cumulatively,
+with every earlier key of a type, a field (of a type or a plain object) and an enum member, the field keys that were
+pruned, and keys added again after a prune (with the revision that added them). It is the one record that reads,
+writes, alias serving and the planner use, so removing a `[RenamedFrom]` never hides a value stored under the old key,
+a pruned value never comes back on the next publish, and a field added under a pruned key never inherits the old
+values (a version written before the revision that added it doesn't count for it). Pruning a field prunes its
+earlier keys with it (they no longer read as anything), and the same holds inside plain objects and components, whose
+types keep their own pruned keys and re-added keys (as built, M3). `[RenamedFrom]` itself decides
+only how long the old key is served as an alias and accepted in input. That is all v1 does at read time, and it's a cheap lookup.
+Anything that changes a value's shape goes through a content migration. Schema migrations that rewrite published
+bodies in place break the immutability of versions.
+
+Published and draft documents are derived data. After a schema change they are rebuilt in the background, and each
+document records its schema hash. Until a document is rebuilt, the Query API upgrades it when reading, with the same
+rename map and defaults, so responses always have the shape of the **latest applied manifest**. The manifest history
+is data in `schema_revisions`, so every replica can do this, including one still running older code. `[Computed]`
+values keep their previous value until the rebuild.
+
+### Content migrations
+
+```csharp
+public sealed class SplitAuthorName() : ContentMigration<Author>("2027-03-split-author-name")
+{
+    public override void Migrate(Author current, EntryPlan<Author> plan) =>
+        plan.Set(a => a.Name, current.Name.Trim());
+}
+
+builder.AddAronia(cms => cms.AddContentModel<SiteModel>().AddSite<MainSite>().AddContentMigration<SplitAuthorName>());
+```
+
+A content migration produces drafts in a named **migration changeset** through the same typed plan builder that
+module tools and tests use ([08 Agents](08-agents.md#typed-plans-in-c)). That changeset is validated, previewable,
+and needs approval where the policy requires it, then publishes like any other. It is deterministic, so a dry run
+shows exactly what will change. A migration never mutates history and never bypasses validation.
+
+As built (M2-E): the id is the base class's constructor argument (an attribute would need reflection over the
+migration class). `migrations.run` (`POST migrations/{id}/run`, with `publish`) calls `Migrate` for every published entry
+of the type (once per published variant for a type with localized fields; invariant fields are set from the first
+locale), writes the resulting `set` steps into the changeset `UUIDv5(migrations, id)` of kind `migration` through
+`plans.apply`, and publishes it when asked. A migration whose changeset published is recorded in `content_migrations`
+and doesn't run again (`alreadyApplied`); one that didn't publish writes into the same open changeset when run again.
+
+### Applying plans
+
+- **Development:** non-destructive plans are applied automatically at startup and on hot reload. Destructive steps
+  wait for `aronia schema apply --allow-destructive` (it asks in a terminal and refuses with `needs_confirmation`
+  everywhere else).
+- **Other environments:** non-destructive steps are applied at startup (expand). Retiring is safe for old code
+  that is still running in a rolling deploy, because the data stays. Destructive steps (`prune`, and migrations
+  that delete) run only as an approved plan with `aronia schema apply --plan <id>`. Approval binds to the plan's
+  hash.
+- **Startup never guesses.** If the code needs a step it isn't allowed to apply, the host refuses to start. The
+  message names the step and the command to run.
+- **Rolling deploys.** The first replica with new code applies the allowed steps under an advisory lock. A replica
+  whose code manifest is an **ancestor** of the applied manifest (an older replica restarting mid-deploy) starts
+  normally, as long as every step in between is expand-compatible: `addType`, `addField`, a field `rename`, `retire`,
+  `localize` or an added `index`. A replica refuses to start (`unavailable`/`schemaAhead`, naming the changes) when its
+  manifest has diverged from the applied history, or when a step it needs isn't applied.
+  - **An older replica never erases newer data.** Reads hide fields its manifest doesn't know; writes carry them
+    through unchanged: drafts keep their values (and keep them marked as changed), and a publish keeps them in the
+    version. A published document carrying such fields is stamped with the applied manifest's hash, so replicas on
+    that manifest serve it as is. A field the newer manifest renamed is read from its new key, and writing it is
+    refused (`schemaAhead`), so the older code can't leave a stale value under the old key.
+  - A type rename isn't expand-compatible: applying it moves stored entries to the new key, which the older code
+    doesn't know.
+- **As built (M2-E).** `schema.plan` returns the steps with their classification (`consumerSafe`, `destructive`,
+  `expandCompatible`, `supported`), their data `actions` and what the analysis of stored content found (`affected`,
+  `affectedCount`); a step that can't apply because of stored content (a singleton with duplicates, retiring a type with
+  live entries, pruning a type with entries) is `supported: false` with the reason. `schema.apply` (with `expectedHash`
+  and `allowDestructive`) refuses unsupported steps (`usage`/`notSupported`), then destructive ones: in development
+  without `allowDestructive` with `needs_confirmation`/`destructiveSteps` (in every environment). As built (M8-B2), outside
+  development destructive steps apply only as an **approved plan**: `schema.plan` returns the plan's `planHash` (SHA-256
+  over the manifests it goes from and to and each step's kind, names, description and whether it is destructive; not the
+  analysis counts) with `approved` and `approvalPath` (`/admin/schema/plans/{hash}`, the approval page M8-C serves);
+  `schema.approve` (`POST /schema/plan/approve`, `planHash`) records a person's approval of exactly that hash (only a
+  person in a first-party session with a recent step-up, as for changesets, [09](09-security.md#approvals); refused with
+  `contentChanged` when the plan changed since; `schema.planApproved`); and `schema.apply` with `allowDestructive` (and
+  `plan`, the approved hash: `aronia schema apply --plan <hash>`) runs only when an approval of the current plan's hash
+  exists and its approver can still apply schema plans (checked again). Without one it is `refused`/`approvalRequired`
+  (with `planHash` and `approvalPath`); when `plan` names another hash, or a plan from the same applied manifest was
+  approved but not this one, `conflict`/`approvalStale`. In development `allowDestructive` alone is enough. This replaced
+  M3's stand-in (the confirm token of a dry run), which replaced M2-E's `Aronia:Schema:AllowDestructive`; an agent
+  client still confirms `schema.apply` with its dry run's token (the confirmation policy, which is not a boundary). A host whose plan needs destructive
+  steps starts with the schema pending in every environment (reads work, writes are `unavailable`/`schemaPending`)
+  until that apply. While it is pending, the Query API reads with the newest applied manifest (documents keep the
+  shape they were stored in, and `Aronia-Schema` names that manifest), not with the code's manifest over data its plan
+  hasn't migrated; the readiness signal is `schemaPending` in the Authoring API's `/meta` and the Query API's `/health`. It then takes the publish lock, locks every entry its actions touch in one statement
+  (before its first write), runs the actions in order (indexes; stored type keys; routes recomputed through the
+  publishing pipeline, with their events; documents projected again; prunes; singleton keys), and records the revision
+  with the plan and a `schema.applied` event carrying the tags of anchors it moved. Actions over entries work through
+  them in batches of 500, the seam where M3's resumable runs split a plan across transactions. A development host
+  whose plan waits for a destructive step starts anyway with the schema pending: reads work, writes are refused
+  (`schemaPending`) until the apply.
+  - Read-time renames: stored values under a field's earlier key read as the field (in documents, drafts and versions,
+    nested objects and components too), a write saves them under the current key, and input may still name the earlier
+    key. The Query API serves the earlier key beside the current one with the same value while `[RenamedFrom]` stays;
+    codegen declares it `@deprecated`. A type rename moves entries, documents and anchor keys to the new key, and
+    input may still name the earlier key.
+  - Localizing: a variant reads the value the invariant part held before the field was localized (the invariant part
+    keeps it) until the variant sets its own; publishing the variant writes the value it shows. A variant added after
+    the change (without a locale to copy from) starts from that value too (M2-F).
+  - Indexes are named `aronia_f_{type}_{field}` on `published_documents`: btree on `(site_id, locale, value)` for
+    scalars, GIN (`jsonb_path_ops`) for references and lists, partial on the type.
+- **As built (M2-F): data-safe application.**
+  - Every revision stores the key history (above); the apply folds the plan's renames and prunes into it and reads
+    through it while it analyses and applies, and every host reads through the latest revision's history from startup.
+  - A type that gains its first localized field gets `createVariants`: each entry gets a variant per locale holding the
+    localized fields' values from the invariant part, as a published variant version where the invariant part is
+    published (an unpublished entry's last version, unpublished), and variant drafts in each layer whose invariant draft
+    changes a localized field (or where the entry was never published); the invariant drafts stop listing those fields.
+    Schema actions reshape stored state without changing published values, so they write versions and documents
+    directly rather than through the publishing pipeline.
+  - `rewriteDrafts` saves every draft of a type's entries in the current shape (earlier keys moved, embedded components
+    under their current type key, pruned values dropped); it runs, with `rebuildDocuments`, for the contract step of a
+    field rename, for a component type's rename, and for prunes of component and object fields in every type that
+    embeds them. Stored values are detected with SQL/JSON paths over every version and draft. It re-indexes the
+    drafts' and published versions' references, so a pruned nested reference leaves the reference index. Schema
+    actions that project published documents again (`pruneField`, `rebuildDocuments`, `createVariants`) name every
+    re-projected entry (`e:{id}`) in the `schema.applied` event's cache tags.
+  - `createVariants` and `rewriteDrafts` rewrite drafts in every layer, scheduled changesets included, without
+    changing what they publish; their content hash changes. (Relevant to v1 approvals, which bind to that hash: a
+    schema apply drops approvals of the changesets it rewrote.)
+  - A type rename drops the old type's field indexes and creates the new one's, and references or component fields
+    naming its old key aren't reported as narrowed. `schema.plan` and `schema.apply` compare the indexes that exist with
+    the ones the model needs and plan the repair, also when the schema is otherwise up to date.
+  - The apply takes the publish lock before the analysis, so nothing it checked (a type being retired, duplicates,
+    stored values) changes before its actions run. "Live" in the analysis is 03's: live in some locale.
+  - Content migrations read entries leniently: a required field without a value reads as null (or a value type's
+    default), so a migration can backfill it; entries that can't be read at all are listed in `skipped` with the reason.
+    A plan or migration that changes nothing leaves no changeset behind (`changeset: null`).
+- **No drift by construction.** The code is the model. Anything retired is listed explicitly by
+  `aronia schema status` and can be pruned. Nothing is orphaned silently the way types synced silently at startup are, and
+  no source scanner is needed to find out what the model is.
+
+## Analyzers
+
+The generator reports model errors at compile time. Examples:
+
+| Id | Problem |
+|---|---|
+| `ARN0001` | Unsupported field type |
+| `ARN0002` | Two types share a key |
+| `ARN0003` | A property disappeared and a compatible one appeared: did you mean `[RenamedFrom]`? |
+| `ARN0004` | A required field was added with no default and no migration, on a type the committed manifest says is in use |
+| `ARN0005` | A tree rule (`[ChildTypes<…>]`, `[ParentTypes<…>]`) names a type that isn't a tree page, or is on a type that isn't a page |
+| `ARN0006` | A component interface or `[AllowComponents<…>]` set has no component types, or names a type that isn't a component assignable to the field's type |
+| `ARN0007` | A `[Filterable]` field's kind can't be indexed |
+| `ARN0008` | A key isn't a valid identifier for every generated target (TS, GraphQL, JSON Pointer, CLI) |
+| `ARN0009` | A route pattern uses an optional field, a non-routable mount, more than one anchor (`.MountedAt` plus a reference segment, or two reference segments), or produces paths that can collide. As built: a step that isn't a builder step; a pattern that doesn't end with one `.Slug()`; a tree pattern other than `.Parent().Slug()`; `.MountedAt` after another step, on a type that isn't a `[Singleton]` (without a key), or on a field that isn't a `Ref<T>` to tree pages; anything but literals before a reference segment; a segment field that is optional or of another kind, a date without a `yyyy`/`MM`/`dd` format; a reference segment's target without the field as required text or slug; a literal that isn't lowercase letters, digits and hyphens |
+| `ARN0010` | `[LeafPage]` is combined with `[ChildTypes<…>]`, or a collection (a page that isn't a tree page) declares tree rules |
+| `ARN0011` | A type declared with `[Page]` doesn't implement `IPage<Self>`, one declared with `[Entry]` doesn't implement `IEntry` (or is a page or an asset), one declared with `[Component]` doesn't implement `IComponent` (or is an entry), or one declared with `[Asset]` doesn't implement exactly one asset interface |
+| `ARN0012` | An optional field has no default the manifest can record (mark it `required`, make it nullable, or give it a constant initializer) |
+| `ARN0013` | A constraint doesn't apply to the field's kind (`[MaxLength]` on a number, `[MaxItems]` on a single value, `[Unique]` on rich text or inside a component, an invalid `[Pattern]`) |
+| `ARN0014` | `[Title]` is on a field that isn't text, or on more than one field |
+| `ARN0015` | A field uses a reserved key (`slug` on a page) |
+| `ARN0016` | A content type can't be constructed (no accessible parameterless constructor, or a positional record) |
+| `ARN0017` | A site declaration is invalid (id, locales, URL strategy, or not a partial `ISite` class) |
+| `ARN0018` | Content types are declared but the assembly has no content model class (a warning; no manifest is written) |
+| `ARN0019` | An assembly declares more than one content model class |
+| `ARN0020` | A reference's target isn't an entry type (a component type in `Ref<T>`), or no type in the model is or implements it |
+| `ARN0021` | `[Localized]` or `[Invariant]` doesn't apply: on a component type that isn't standalone or a field of one, on a plain object's field, or both on one field |
+| `ARN0022` | A plain object type can't be a field: it contains itself, can't be constructed, or shares its name with another plain object |
+| `ARN0023` | A field is a `JsonElement` (a warning: an escape hatch with no schema) |
+| `ARN0024` | An enum type can't be a field: `[Flags]`, two members with one value, no members, or its name is taken by another enum |
+| `ARN0025` | A `[Computed]` property isn't a public get-only primitive (or list of them) on an entry type, or its key is taken |
+| `ARN0026` | `[Singleton]` is on a type that isn't an entry or page type, or its `Key` doesn't name a required, invariant text field |
+| `ARN0027` | *M9-B1*: a generated name is taken: two interfaces share a C# name, or a GraphQL name the schema derives (a type's `…Where`, `…Sort` or `…Connection`, a component field's union, a root field) would name two things, or a field's key is one its GraphQL type uses itself (`id`, `locale`, `sys`, an asset's `url`…, a component's `key`). See [06](06-api.md#graphql)'s naming rule. |
+| `ARN0028` | *M10-B*: `[PersonalData]` is on a field inside a component or plain object; mark the entry type's own field |
+| `ARN0029` | *M10-B2*: sync's scrub couldn't give a `[PersonalData]` field a value that publishes: a required field that isn't text, a required text field whose pattern or lengths `scrubbed-{8 hex}` can't meet (declare a `Placeholder`), or a placeholder that misses the field's constraints (or has no `{hash}` on a `[Unique]` field) |
+| `ARN0030` | *M11-A*: an editor attribute doesn't apply: `[MultiLine]` on a field that isn't text, `[Format]` on one that isn't text (or a list of text) or with a format Aronia doesn't know, `[Display]` with `Group` or `Order` on a type, with more than `Name` on an enum member, on a site, a plain object class or a computed property (any editor attribute there), or with an empty text |
+| `ARN0031` | *M11-A*: a label translation is invalid: a `Labels.{language}.resx` key the model doesn't have, a key twice, an empty text, a non-string resource, a file that isn't valid XML or whose name isn't a language code, or two files for one language |
+| `ARN0032` | *M11-A*: a labels file doesn't translate every `[Display]` text (a warning, one per file; the default text shows instead) |
+
+A component type deriving from another allowed one (`[Component] BigPromo : Promo` in `Components<Promo>`) is
+allowed: the generated serializers test the most derived type first.
+
+The operation catalog generator has its own diagnostics: `ARN0101` (an operation has no handler), `ARN0102` (more
+than one handler), `ARN0103` (two operations share a name) and `ARN0104` (`[Operation]` on a type that isn't an
+`IOperation<TResult>`).

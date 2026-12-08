@@ -1,0 +1,851 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Json;
+
+namespace Aronia.Schema;
+
+public enum FieldKind
+{
+    Text,
+    Number,
+    Boolean,
+    Date,
+    Time,
+    Instant,
+    RichText,
+    Slug,
+    Link,
+    Ref,
+    Refs,
+    Asset,
+    Component,
+    Components,
+    Object,
+    Decimal,
+    Enum,
+
+    /// <summary>A list of plain objects, each with a key: <c>[{ "key", "fields" }]</c>.</summary>
+    Objects,
+    List,
+    Geo,
+    Json,
+
+    /// <summary>An asset's blob: <c>{ "sha256", "name", "focalPoint", "mediaType", "size", "width", "height", "duration" }</c>.</summary>
+    Blob,
+}
+
+public enum NumberFormat
+{
+    None,
+    Int32,
+    Int64,
+    Float64,
+}
+
+public enum ContentTypeKind
+{
+    Page,
+    Entry,
+    Component,
+    Asset,
+}
+
+/// <summary>A field as the domain core uses it, parsed from the manifest.</summary>
+public sealed class FieldSchema
+{
+    internal FieldSchema(ManifestField field, string owner)
+    {
+        Manifest = field;
+        Key = field.Key;
+        Owner = owner;
+        Kind = field.Kind switch
+        {
+            "text" => FieldKind.Text,
+            "number" => FieldKind.Number,
+            "boolean" => FieldKind.Boolean,
+            "date" => FieldKind.Date,
+            "time" => FieldKind.Time,
+            "instant" => FieldKind.Instant,
+            "richText" => FieldKind.RichText,
+            "slug" => FieldKind.Slug,
+            "link" => FieldKind.Link,
+            "ref" => FieldKind.Ref,
+            "refs" => FieldKind.Refs,
+            "asset" => FieldKind.Asset,
+            "component" => FieldKind.Component,
+            "components" => FieldKind.Components,
+            "object" => FieldKind.Object,
+            "objects" => FieldKind.Objects,
+            "decimal" => FieldKind.Decimal,
+            "enum" => FieldKind.Enum,
+            "list" => FieldKind.List,
+            "geo" => FieldKind.Geo,
+            "blob" => FieldKind.Blob,
+            "json" => FieldKind.Json,
+            _ => throw new InvalidManifestException($"The field '{owner}.{field.Key}' has kind '{field.Kind}', which this version of Aronia doesn't know."),
+        };
+        if (Kind == FieldKind.Text && field.Format is not null)
+        {
+            // [Format] on a text field: a hint for the admin's input, and a check (docs/spec/04-schema.md#editor-and-query-metadata).
+            TextFormat = field.Format is TextFormats.Email or TextFormats.Url or TextFormats.Color
+                ? field.Format
+                : throw new InvalidManifestException($"The text field '{owner}.{field.Key}' has format '{field.Format}', which this version of Aronia doesn't know.");
+        }
+        Format = Kind == FieldKind.Text ? NumberFormat.None : field.Format switch
+        {
+            null => NumberFormat.None,
+            "int32" => NumberFormat.Int32,
+            "int64" => NumberFormat.Int64,
+            "float64" => NumberFormat.Float64,
+            _ => throw new InvalidManifestException($"The field '{owner}.{field.Key}' has format '{field.Format}', which this version of Aronia doesn't know."),
+        };
+        if (Kind == FieldKind.Number && Format == NumberFormat.None)
+        {
+            throw new InvalidManifestException($"The number field '{owner}.{field.Key}' has no format.");
+        }
+        Targets = field.Targets ?? [];
+        Components = field.Components ?? [];
+        if (Kind is FieldKind.Ref or FieldKind.Refs or FieldKind.Asset && Targets.Count == 0)
+        {
+            throw new InvalidManifestException($"The reference field '{owner}.{field.Key}' has no targets.");
+        }
+        if (Kind is FieldKind.Component or FieldKind.Components && Components.Count == 0)
+        {
+            throw new InvalidManifestException($"The component field '{owner}.{field.Key}' allows no component types.");
+        }
+        if (Kind is FieldKind.Object or FieldKind.Objects && field.Object is null)
+        {
+            throw new InvalidManifestException($"The object field '{owner}.{field.Key}' names no object type.");
+        }
+        if (Kind == FieldKind.Enum && field.Enum is null)
+        {
+            throw new InvalidManifestException($"The enum field '{owner}.{field.Key}' names no enum type.");
+        }
+        if (Kind == FieldKind.List)
+        {
+            var item = field.Item ?? throw new InvalidManifestException($"The list field '{owner}.{field.Key}' has no item kind.");
+            // Items are checked like a field of their kind; constraints other than maxItems apply to each item.
+            Item = new FieldSchema(new ManifestField
+            {
+                Key = field.Key,
+                Kind = item.Kind,
+                Format = item.Format,
+                Enum = item.Enum,
+                Constraints = field.Constraints is { } c ? c with { MaxItems = null, Unique = false } : null,
+            }, owner);
+            if (Item.Kind is FieldKind.List or FieldKind.Link or FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Component or FieldKind.Components
+                or FieldKind.Object or FieldKind.RichText or FieldKind.Json)
+            {
+                throw new InvalidManifestException($"The list field '{owner}.{field.Key}' has items of kind '{item.Kind}'; lists hold primitives.");
+            }
+        }
+    }
+
+    /// <summary>A computed value's shape, parsed as a field.</summary>
+    internal FieldSchema(ManifestComputed computed, string owner)
+        : this(new ManifestField { Key = computed.Key, Kind = computed.Kind, Format = computed.Format, Nullable = computed.Nullable, Enum = computed.Enum, Item = computed.Item }, owner)
+    {
+    }
+
+    /// <summary>A <c>list</c> field's items, as a field of their kind.</summary>
+    public FieldSchema? Item { get; }
+
+    /// <summary>A text field's <c>[Format]</c> (<see cref="TextFormats"/>: <c>email</c>, <c>url</c>, <c>color</c>), or null.</summary>
+    public string? TextFormat { get; }
+
+    /// <summary>An <c>enum</c> field's (or a list of enums' items') allowed keys.</summary>
+    public IReadOnlyList<string> EnumValues { get; internal set; } = [];
+
+    /// <summary>
+    /// An <c>enum</c> field's (or a list of enums' items') renamed members: each earlier key (<c>[RenamedFrom]</c>) by the
+    /// current key it reads as. Stored values are read, and input is normalised, through it.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> EnumRenames { get; internal set; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The member renames the manifest itself declares; <see cref="EnumRenames"/> adds the key history's.</summary>
+    internal IReadOnlyDictionary<string, string> DeclaredEnumRenames { get; set; } = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The schema the field belongs to (for component types inside values); set once the schema is built.</summary>
+    internal ContentSchema? Schema { get; set; }
+
+    /// <summary>
+    /// A stored value read in the current shape: renamed enum members become their current keys, in lists, plain
+    /// objects and components too. Returns the value itself when nothing needs renaming.
+    /// </summary>
+    public JsonNode? UpgradeValue(JsonNode? value)
+    {
+        if (value is null || Schema is not { NeedsValueUpgrade: true } schema)
+        {
+            return value;
+        }
+        switch (Kind)
+        {
+            case FieldKind.Enum when value is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.String &&
+                EnumRenames.TryGetValue(v.GetValue<string>(), out var current):
+                return JsonValue.Create(current);
+            case FieldKind.List when value is JsonArray items && Item is { Kind: FieldKind.Enum } item && item.EnumRenames.Count > 0:
+                return new JsonArray([.. items.Select(i => item.UpgradeValue(i?.DeepClone()))]);
+            case FieldKind.Object when value is JsonObject obj && Object is { } objectSchema:
+                return UpgradeFields(objectSchema, obj);
+            case FieldKind.Objects when value is JsonArray objects && Object is { } itemSchema:
+                return new JsonArray([.. objects.Select(i => i is JsonObject item && item["fields"] is JsonObject fields
+                    ? new JsonObject { ["key"] = item["key"]?.DeepClone(), ["fields"] = UpgradeFields(itemSchema, fields) }
+                    : i?.DeepClone())]);
+            case FieldKind.Component when value is JsonObject component:
+                return UpgradeComponent(schema, component);
+            case FieldKind.Components when value is JsonArray list:
+                return new JsonArray([.. list.Select(i => i is JsonObject c ? UpgradeComponent(schema, c) : i?.DeepClone())]);
+            default:
+                return value;
+        }
+    }
+
+    /// <summary>
+    /// A nested value set (a plain object's or a component's fields) in the current shape: values under an earlier key
+    /// move to the current key, pruned keys go, and keys the manifest doesn't know (a newer replica's) are carried.
+    /// </summary>
+    private static JsonObject UpgradeFields(IFieldSet set, JsonObject values)
+    {
+        var result = new JsonObject();
+        foreach (var (key, value) in values)
+        {
+            if (set.FindField(key) is { } field)
+            {
+                result[key] = field.UpgradeValue(value?.DeepClone());
+            }
+            else if (set.Fields.FirstOrDefault(f => f.EarlierKeys.Contains(key)) is { } renamed)
+            {
+                if (!values.ContainsKey(renamed.Key))
+                {
+                    result[renamed.Key] = renamed.UpgradeValue(value?.DeepClone());
+                }
+            }
+            else if (!IsPrunedIn(set, key))
+            {
+                result[key] = value?.DeepClone();
+            }
+        }
+        return result;
+    }
+
+    private static bool IsPrunedIn(IFieldSet set, string key) => set switch
+    {
+        ContentTypeSchema type => type.IsPrunedKey(key),
+        ObjectSchema obj => obj.PrunedKeys.Contains(key),
+        PartSchema part => part.Type.IsPrunedKey(key),
+        _ => false,
+    };
+
+    /// <summary>An embedded component in the current shape: a renamed component type's earlier key becomes its current one.</summary>
+    private static JsonObject UpgradeComponent(ContentSchema schema, JsonObject component)
+    {
+        var result = (JsonObject)component.DeepClone();
+        if ((string?)component["type"] is { } type && schema.FindTypeOrAlias(type) is { IsComponent: true } componentType)
+        {
+            result["type"] = componentType.Key;
+            if (component["fields"] is JsonObject fields)
+            {
+                result["fields"] = UpgradeFields(componentType, fields);
+            }
+        }
+        return result;
+    }
+
+    public ManifestField Manifest { get; }
+
+    public string Key { get; }
+
+    /// <summary>Earlier keys the code declares (<c>[RenamedFrom]</c>): served as deprecated aliases while the attribute stays.</summary>
+    public IReadOnlyList<string> RenamedFrom => Manifest.RenamedFrom ?? [];
+
+    private IReadOnlyList<string>? _earlierKeys;
+
+    /// <summary>
+    /// Every earlier key stored values may be under: <see cref="RenamedFrom"/> and the key history's renames
+    /// (<see cref="SchemaHistory"/>), which outlive the attribute.
+    /// </summary>
+    public IReadOnlyList<string> EarlierKeys
+    {
+        get => _earlierKeys ?? RenamedFrom;
+        internal set => _earlierKeys = value;
+    }
+
+    /// <summary>
+    /// On a replica running an older manifest beside a newer one (a rolling deploy): the keys the newer manifest renamed
+    /// this field to. Values stored under them read as this field, and writes to it are refused, so the older code can't
+    /// leave a stale value under its own key.
+    /// </summary>
+    public IReadOnlyList<string> NewerKeys { get; internal set; } = [];
+
+    /// <summary>A retired field: still read and served, but read-only.</summary>
+    public bool Retired => Manifest.Retired;
+
+    /// <summary>The keys a stored value of this field may be under, in order of preference.</summary>
+    public IEnumerable<string> ReadKeys
+    {
+        get
+        {
+            yield return Key;
+            foreach (var key in NewerKeys)
+            {
+                yield return key;
+            }
+            foreach (var key in EarlierKeys)
+            {
+                yield return key;
+            }
+        }
+    }
+
+    /// <summary>The stored value of this field in <paramref name="stored"/>, under its key or an earlier (or newer) one.</summary>
+    public bool TryRead(JsonObject? stored, out JsonNode? value)
+    {
+        if (stored is not null)
+        {
+            foreach (var key in ReadKeys)
+            {
+                if (stored.TryGetPropertyValue(key, out value))
+                {
+                    return true;
+                }
+            }
+        }
+        value = null;
+        return false;
+    }
+
+    /// <summary>The type or object that declares the field, for messages.</summary>
+    public string Owner { get; }
+
+    public FieldKind Kind { get; }
+
+    public NumberFormat Format { get; }
+
+    /// <summary>Must have a non-empty value to publish. A retired field is never required: it can't be written.</summary>
+    public bool Required => Manifest.Required && !Manifest.Retired;
+
+    /// <summary>May be null in published content.</summary>
+    public bool Nullable => Manifest.Nullable;
+
+    /// <summary>One value per locale (stored in variants), or one shared by all locales (the invariant part).</summary>
+    public bool Localized => Manifest.Localized;
+
+    public bool BuiltIn => Manifest.BuiltIn;
+
+    public ManifestConstraints Constraints => Manifest.Constraints ?? ManifestConstraints.None;
+
+    /// <summary>The type keys a <c>ref</c>, <c>refs</c> or <c>asset</c> field may point to.</summary>
+    public IReadOnlyList<string> Targets { get; }
+
+    /// <summary>The component type keys a <c>component</c> or <c>components</c> field allows.</summary>
+    public IReadOnlyList<string> Components { get; }
+
+    /// <summary>The plain object type of an <c>object</c> field.</summary>
+    public ObjectSchema? Object { get; internal set; }
+
+    public bool IsList => Kind is FieldKind.Refs or FieldKind.Components or FieldKind.List or FieldKind.Objects;
+
+    /// <summary>The value a field takes when nothing set it: the manifest default, or null.</summary>
+    public JsonNode? CreateDefault() => Manifest.Default?.DeepClone() ?? (IsList ? new JsonArray() : null);
+
+    /// <summary>Whether a draft may hold null: the field is nullable, or required (drafts may be incomplete).</summary>
+    public bool AcceptsNull => Nullable || Required || Manifest.Default is null;
+}
+
+/// <summary>A set of fields: a content type, a component type, a plain object, or one part of a content type.</summary>
+public interface IFieldSet
+{
+    IReadOnlyList<FieldSchema> Fields { get; }
+
+    FieldSchema? FindField(string key);
+}
+
+/// <summary>A plain object type (a record with fields and no type key), parsed from the manifest.</summary>
+public sealed class ObjectSchema : IFieldSet
+{
+    private readonly Dictionary<string, FieldSchema> _fieldsByKey;
+
+    internal ObjectSchema(ManifestObject obj)
+    {
+        Name = obj.Name;
+        Fields = [.. (obj.Fields ?? []).Select(f => new FieldSchema(f, obj.Name))];
+        _fieldsByKey = Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
+    }
+
+    public string Name { get; }
+
+    public IReadOnlyList<FieldSchema> Fields { get; }
+
+    public FieldSchema? FindField(string key) => _fieldsByKey.GetValueOrDefault(key);
+
+    /// <summary>Field keys the key history says were pruned: their stored values are dropped when read and written.</summary>
+    public IReadOnlySet<string> PrunedKeys { get; internal set; } = new HashSet<string>();
+}
+
+/// <summary>
+/// One part of a content type: the invariant part (fields shared by every locale) or a variant (the localized fields,
+/// one value per locale). A type without localized fields keeps every field in its invariant part and has no variants.
+/// </summary>
+public sealed class PartSchema : IFieldSet
+{
+    private readonly Dictionary<string, FieldSchema> _fieldsByKey;
+
+    internal PartSchema(ContentTypeSchema type, bool invariant, IReadOnlyList<FieldSchema> fields)
+    {
+        Type = type;
+        IsInvariant = invariant;
+        Fields = fields;
+        _fieldsByKey = fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
+    }
+
+    public ContentTypeSchema Type { get; }
+
+    public bool IsInvariant { get; }
+
+    public IReadOnlyList<FieldSchema> Fields { get; }
+
+    public FieldSchema? FindField(string key) => _fieldsByKey.GetValueOrDefault(key);
+
+    /// <summary>A full snapshot of this part with every field at its default.</summary>
+    public JsonObject CreateDefaults()
+    {
+        var result = new JsonObject();
+        foreach (var field in Fields)
+        {
+            result[field.Key] = field.CreateDefault();
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Brings stored values to this part's shape for reading: every field present in schema order, missing ones at
+    /// their default. Keys the type doesn't know are left out of the read, never out of storage (see <see cref="Carry"/>).
+    /// </summary>
+    public JsonObject Upgrade(JsonObject? stored)
+    {
+        var result = new JsonObject();
+        foreach (var field in Fields)
+        {
+            result[field.Key] = field.TryRead(stored, out var value)
+                ? field.UpgradeValue(value?.DeepClone())
+                : field.CreateDefault();
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// <paramref name="known"/> (values for this part's fields) plus every key of <paramref name="stored"/> that the
+    /// type doesn't know. A replica running an older manifest beside a newer one must never erase the newer fields'
+    /// values when it writes.
+    /// </summary>
+    public JsonObject Carry(JsonObject known, JsonObject? stored)
+    {
+        var result = (JsonObject)known.DeepClone();
+        foreach (var (key, value) in stored ?? [])
+        {
+            if (result.ContainsKey(key) || Type.IsEarlierKey(key) || Type.IsPrunedKey(key))
+            {
+                // A renamed field's value is written under its current key; the earlier key goes, and so do pruned fields' values.
+                continue;
+            }
+            // Unknown keys are carried; so is a localized field's value in the invariant part, written before the field
+            // was localized: variants that haven't set their own read it.
+            if (Type.FindField(key) is not { } field || (IsInvariant && field.Localized))
+            {
+                result[key] = value?.DeepClone();
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Whether stored values hold keys the type doesn't know.</summary>
+    public bool HasUnknown(JsonObject stored) => stored.Any(p => Type.IsUnknownKey(p.Key));
+
+    /// <summary>The fields whose values differ between two snapshots of this part, in schema order.</summary>
+    public List<string> ChangedFields(JsonObject draft, JsonObject baseFields) =>
+        [.. Fields.Where(f => !JsonNode.DeepEquals(draft[f.Key], baseFields[f.Key])).Select(f => f.Key)];
+}
+
+/// <summary>A content type (or a component type) as the domain core uses it, parsed from the manifest.</summary>
+public sealed class ContentTypeSchema : IFieldSet
+{
+    private readonly Dictionary<string, FieldSchema> _fieldsByKey;
+
+    internal ContentTypeSchema(ManifestType type)
+    {
+        Manifest = type;
+        Kind = type.Kind switch
+        {
+            "page" => ContentTypeKind.Page,
+            "entry" => ContentTypeKind.Entry,
+            "component" => ContentTypeKind.Component,
+            "asset" => ContentTypeKind.Asset,
+            _ => throw new InvalidManifestException($"The type '{type.Key}' has kind '{type.Kind}', which this version of Aronia doesn't know."),
+        };
+        Fields = [.. (type.Fields ?? []).Select(f => new FieldSchema(f, type.Key))];
+        _fieldsByKey = Fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
+        Computed = [.. (type.Computed ?? []).Select(c => new FieldSchema(c, type.Key))];
+        if (Kind == ContentTypeKind.Page)
+        {
+            Route = RouteSchema.Parse(type.Key, type.Route?.Tokens is { Count: > 0 } tokens ? tokens : ["parent", "slug"]);
+        }
+        if (Kind == ContentTypeKind.Component && !Standalone && Fields.Any(f => f.Localized))
+        {
+            throw new InvalidManifestException($"The component type '{type.Key}' has localized fields, but only a standalone component type (which can be an entry) is localized.");
+        }
+        Invariant = new PartSchema(this, invariant: true, [.. Fields.Where(f => !f.Localized)]);
+        Variant = new PartSchema(this, invariant: false, [.. Fields.Where(f => f.Localized)]);
+    }
+
+    public ManifestType Manifest { get; }
+
+    /// <summary>The schema the type belongs to.</summary>
+    internal ContentSchema? Schema { get; set; }
+
+    public string Key => Manifest.Key;
+
+    /// <summary>Earlier keys of the type (<c>[RenamedFrom]</c>).</summary>
+    public IReadOnlyList<string> RenamedFrom => Manifest.RenamedFrom ?? [];
+
+    /// <summary>A retired type: its entries are served, but no new ones are created.</summary>
+    public bool Retired => Manifest.Retired;
+
+    /// <summary>Whether <paramref name="key"/> is an earlier key of one of the type's fields (and not a field itself).</summary>
+    public bool IsEarlierKey(string key) => FindField(key) is null && Fields.Any(f => f.EarlierKeys.Contains(key) || f.NewerKeys.Contains(key));
+
+    /// <summary>The field an earlier key (or, on an older replica, a newer key) reads as.</summary>
+    public FieldSchema? FindByAlias(string key) => FindField(key) ?? Fields.FirstOrDefault(f => f.EarlierKeys.Contains(key));
+
+    /// <summary>Field keys the key history says were pruned from the type.</summary>
+    public IReadOnlySet<string> PrunedKeys { get; internal set; } = new HashSet<string>();
+
+    /// <summary>Whether <paramref name="key"/> is a pruned field's key (and not a field now): its stored values are dropped.</summary>
+    public bool IsPrunedKey(string key) => PrunedKeys.Contains(key) && FindField(key) is null;
+
+    /// <summary>
+    /// Whether stored values under <paramref name="key"/> belong to a field this manifest doesn't know (a newer replica's),
+    /// so writes carry them: not a field, an earlier key or a pruned key.
+    /// </summary>
+    public bool IsUnknownKey(string key) => FindField(key) is null && !IsEarlierKey(key) && !IsPrunedKey(key);
+
+    public ContentTypeKind Kind { get; }
+
+    public bool IsPage => Kind == ContentTypeKind.Page;
+
+    /// <summary>A page type's route pattern; null for other types.</summary>
+    public RouteSchema? Route { get; }
+
+    /// <summary>A page placed in its site's tree (its pattern uses <c>.Parent()</c>).</summary>
+    public bool IsTreePage => Route is { IsTree: true };
+
+    /// <summary>Exactly one entry of the type per site (per value of <see cref="SingletonKey"/> when it has one).</summary>
+    public bool IsSingleton => Manifest.Singleton;
+
+    /// <summary>The field whose value names a keyed singleton within its site (a menu's <c>key</c>).</summary>
+    public string? SingletonKey => Manifest.SingletonKey;
+
+    /// <summary>The built-in redirect type: each published entry is a manual redirect route.</summary>
+    public bool IsRedirect => Manifest.Redirects;
+
+    /// <summary>Entries of the type belong to a site: pages, singletons and redirects.</summary>
+    public bool SiteScoped => IsPage || IsSingleton || IsRedirect;
+
+    public bool IsComponent => Kind == ContentTypeKind.Component;
+
+    /// <summary>A component type that may also exist as a shared entry.</summary>
+    public bool Standalone => Manifest.Standalone;
+
+    /// <summary>Whether entries of this type can exist: pages, entries, assets and standalone component types.</summary>
+    public bool CanBeEntry => Kind != ContentTypeKind.Component || Standalone;
+
+    public string? TitleField => Manifest.TitleField;
+
+    public IReadOnlyList<FieldSchema> Fields { get; }
+
+    /// <summary>Values computed from the fields when an entry is published (<c>[Computed]</c>), returned with them.</summary>
+    public IReadOnlyList<FieldSchema> Computed { get; }
+
+    /// <summary>A taxonomy term type, with a built-in <c>parent</c> reference to another term of its type.</summary>
+    public bool IsTerm => Manifest.Term;
+
+    /// <summary>The sites entries of the type may belong to; null for every site.</summary>
+    public IReadOnlyList<string>? AllowedSites => Manifest.AllowedSites;
+
+    /// <summary>Whether a page of type <paramref name="child"/> may be a tree child of this page type.</summary>
+    public bool AllowsChild(ContentTypeSchema child) =>
+        IsTreePage && child.IsTreePage && !Manifest.Leaf && (Manifest.ChildTypes is null || Manifest.ChildTypes.Contains(child.Key)) &&
+        (child.Manifest.ParentTypes is null || child.Manifest.ParentTypes.Contains(Key));
+
+    /// <summary>Whether a page of this type may be a site's root page (a parent is required when it declares parent types).</summary>
+    public bool AllowsRoot => Manifest.ParentTypes is null;
+
+    /// <summary>Whether the type has variants: some of its fields are localized.</summary>
+    public bool HasVariants => Variant.Fields.Count > 0;
+
+    /// <summary>The invariant part's fields: every field that isn't localized.</summary>
+    public PartSchema Invariant { get; }
+
+    /// <summary>A variant's fields: the localized fields. Empty when the type has no variants.</summary>
+    public PartSchema Variant { get; }
+
+    public PartSchema Part(bool invariant) => invariant ? Invariant : Variant;
+
+    public FieldSchema? FindField(string key) => _fieldsByKey.GetValueOrDefault(key);
+
+    /// <summary>A full snapshot with every field at its default.</summary>
+    public JsonObject CreateDefaults()
+    {
+        var result = new JsonObject();
+        foreach (var field in Fields)
+        {
+            result[field.Key] = field.CreateDefault();
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Brings stored field values to this type's shape for reading: every field present in schema order, missing ones
+    /// at their default.
+    /// </summary>
+    public JsonObject Upgrade(JsonObject? stored)
+    {
+        var result = new JsonObject();
+        foreach (var field in Fields)
+        {
+            result[field.Key] = field.TryRead(stored, out var value)
+                ? field.UpgradeValue(value?.DeepClone())
+                : field.CreateDefault();
+        }
+        return result;
+    }
+}
+
+/// <summary>The content model as the domain core uses it: types, objects and sites, parsed from one manifest.</summary>
+public sealed class ContentSchema
+{
+    private readonly Dictionary<string, ContentTypeSchema> _types;
+    private readonly Dictionary<string, ObjectSchema> _objects;
+    private readonly Dictionary<string, SiteDefinition> _sites;
+
+    private ContentSchema(ManifestDocument manifest, string json)
+    {
+        if (manifest.FormatVersion != 1)
+        {
+            throw new InvalidManifestException($"The manifest has format version {manifest.FormatVersion}; this version of Aronia reads version 1.");
+        }
+        Manifest = manifest;
+        Json = json;
+        Objects = [.. (manifest.Objects ?? []).Select(o => new ObjectSchema(o))];
+        _objects = Objects.ToDictionary(o => o.Name, StringComparer.Ordinal);
+        Types = [.. (manifest.Types ?? []).Select(t => new ContentTypeSchema(t))];
+        _types = Types.ToDictionary(t => t.Key, StringComparer.Ordinal);
+        var enums = (manifest.Enums ?? []).ToDictionary(e => e.Name, StringComparer.Ordinal);
+        foreach (var field in Types.SelectMany(t => t.Fields.Concat(t.Computed)).Concat(Objects.SelectMany(o => o.Fields)))
+        {
+            field.Schema = this;
+            if (field.Item is { } listItem)
+            {
+                listItem.Schema = this;
+            }
+            foreach (var withEnum in new[] { field, field.Item }.Where(f => f is { Kind: FieldKind.Enum }))
+            {
+                var declared = enums.GetValueOrDefault(withEnum!.Manifest.Enum!);
+                withEnum.EnumValues = declared?.Values
+                    ?? throw new InvalidManifestException($"The field '{field.Owner}.{field.Key}' names the enum '{withEnum.Manifest.Enum}', which the manifest doesn't declare.");
+                var renames = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (current, earlier) in declared.RenamedFrom ?? new Dictionary<string, IReadOnlyList<string>>())
+                {
+                    foreach (var old in earlier.Where(o => !declared.Values.Contains(o)))
+                    {
+                        renames[old] = current;
+                    }
+                }
+                withEnum.EnumRenames = renames;
+                withEnum.DeclaredEnumRenames = renames;
+                HasEnumRenames |= renames.Count > 0;
+                if (field.Item == withEnum)
+                {
+                    field.EnumValues = withEnum.EnumValues;
+                }
+            }
+            if (field.Kind is FieldKind.Object or FieldKind.Objects)
+            {
+                field.Object = _objects.GetValueOrDefault(field.Manifest.Object!)
+                    ?? throw new InvalidManifestException($"The field '{field.Owner}.{field.Key}' names the object type '{field.Manifest.Object}', which the manifest doesn't declare.");
+            }
+            foreach (var key in field.Components)
+            {
+                if (_types.GetValueOrDefault(key) is not { IsComponent: true })
+                {
+                    throw new InvalidManifestException($"The field '{field.Owner}.{field.Key}' allows '{key}', which isn't a component type.");
+                }
+            }
+            foreach (var key in field.Targets)
+            {
+                if (_types.GetValueOrDefault(key) is not { CanBeEntry: true })
+                {
+                    throw new InvalidManifestException($"The field '{field.Owner}.{field.Key}' points to '{key}', which isn't an entry type.");
+                }
+            }
+        }
+        Sites = [.. (manifest.Sites ?? []).Select(s => new SiteDefinition(
+            s.Id,
+            s.Locales,
+            s.UrlStrategy switch
+            {
+                "localePrefix" => UrlStrategy.LocalePrefix,
+                "localePrefixExceptDefault" => UrlStrategy.LocalePrefixExceptDefault,
+                _ => UrlStrategy.SingleLocale,
+            },
+            s.Fallbacks)
+        {
+            FallbackRouting = s.FallbackRouting switch
+            {
+                "redirect" => FallbackRouting.Redirect,
+                "canonical" => FallbackRouting.Canonical,
+                _ => FallbackRouting.None,
+            },
+            FieldFallback = s.FieldFallback,
+        })];
+        _sites = Sites.ToDictionary(s => s.Id, StringComparer.Ordinal);
+        _nestedRenames = Objects.Any(o => o.Fields.Any(f => f.RenamedFrom.Count > 0)) || Types.Any(t => t.IsComponent && t.Fields.Any(f => f.RenamedFrom.Count > 0));
+        foreach (var type in Types)
+        {
+            type.Schema = this;
+        }
+        _typeAliases = TypeAliases(SchemaHistory.Empty);
+    }
+
+    private volatile Dictionary<string, ContentTypeSchema> _typeAliases;
+
+    private Dictionary<string, ContentTypeSchema> TypeAliases(SchemaHistory history)
+    {
+        var aliases = new Dictionary<string, ContentTypeSchema>(StringComparer.Ordinal);
+        foreach (var (earlier, current) in history.Data.Types ?? [])
+        {
+            if (!_types.ContainsKey(earlier) && _types.GetValueOrDefault(current) is { } type)
+            {
+                aliases[earlier] = type;
+            }
+        }
+        foreach (var type in Types)
+        {
+            foreach (var earlier in type.RenamedFrom.Where(k => !_types.ContainsKey(k)))
+            {
+                aliases[earlier] = type;
+            }
+        }
+        return aliases;
+    }
+
+    /// <summary>
+    /// A type by its current key, or by an earlier one (<c>[RenamedFrom]</c>, or the key history's) for input and stored
+    /// component values that still name it.
+    /// </summary>
+    public ContentTypeSchema? FindTypeOrAlias(string key) => FindType(key) ?? _typeAliases.GetValueOrDefault(key);
+
+    public ManifestDocument Manifest { get; }
+
+    /// <summary>Whether any enum member was renamed, so stored values are read through the renames.</summary>
+    public bool HasEnumRenames { get; private set; }
+
+    /// <summary>
+    /// Whether nested values need upgrading when read: renamed enum members, renamed fields of objects and components,
+    /// renamed component types, or anything in the key history.
+    /// </summary>
+    public bool NeedsValueUpgrade => HasEnumRenames || _nestedRenames || _typeAliases.Count > 0 || !History.IsEmpty;
+
+    private readonly bool _nestedRenames;
+
+    /// <summary>The key history of the applied manifests (<see cref="SchemaHistory"/>); empty until the schema is applied.</summary>
+    public SchemaHistory History { get; private set; } = SchemaHistory.Empty;
+
+    /// <summary>
+    /// Reads stored values through <paramref name="history"/> from now on: earlier keys of fields and component types,
+    /// enum member renames, and pruned keys. Called when the schema is applied (and before a plan's actions run).
+    /// </summary>
+    internal void AttachHistory(SchemaHistory history)
+    {
+        foreach (var type in Types)
+        {
+            var renames = history.Data.Fields?.GetValueOrDefault(type.Key);
+            foreach (var field in type.Fields)
+            {
+                field.EarlierKeys = Earlier(field, renames, k => type.FindField(k) is null);
+            }
+            type.PrunedKeys = new HashSet<string>(((IEnumerable<string>?)history.Data.Pruned?.GetValueOrDefault(type.Key)?.Keys ?? []).Where(k => type.FindField(k) is null), StringComparer.Ordinal);
+        }
+        foreach (var obj in Objects)
+        {
+            var renames = history.Data.ObjectFields?.GetValueOrDefault(obj.Name);
+            foreach (var field in obj.Fields)
+            {
+                field.EarlierKeys = Earlier(field, renames, k => obj.FindField(k) is null);
+            }
+            obj.PrunedKeys = new HashSet<string>(((IEnumerable<string>?)history.Data.ObjectPruned?.GetValueOrDefault(obj.Name)?.Keys ?? []).Where(k => obj.FindField(k) is null), StringComparer.Ordinal);
+        }
+        foreach (var field in Types.SelectMany(t => t.Fields.Concat(t.Computed)).Concat(Objects.SelectMany(o => o.Fields)))
+        {
+            foreach (var withEnum in new[] { field, field.Item }.Where(f => f is { Kind: FieldKind.Enum }))
+            {
+                var merged = new Dictionary<string, string>(withEnum!.DeclaredEnumRenames, StringComparer.Ordinal);
+                foreach (var (old, current) in history.Data.Enums?.GetValueOrDefault(withEnum.Manifest.Enum!) ?? [])
+                {
+                    if (!withEnum.EnumValues.Contains(old) && withEnum.EnumValues.Contains(current))
+                    {
+                        merged.TryAdd(old, current);
+                    }
+                }
+                withEnum.EnumRenames = merged;
+                HasEnumRenames |= merged.Count > 0;
+            }
+        }
+        _typeAliases = TypeAliases(history);
+        History = history;
+    }
+
+    private static IReadOnlyList<string> Earlier(FieldSchema field, Dictionary<string, string>? renames, Func<string, bool> free)
+    {
+        if (renames is null)
+        {
+            return field.RenamedFrom;
+        }
+        return [.. field.RenamedFrom.Concat(renames.Where(p => p.Value == field.Key && free(p.Key)).Select(p => p.Key)).Distinct(StringComparer.Ordinal)];
+    }
+
+    /// <summary>The manifest text this schema was parsed from.</summary>
+    public string Json { get; }
+
+    public string Hash => Manifest.Hash;
+
+    public IReadOnlyList<ContentTypeSchema> Types { get; }
+
+    public IReadOnlyList<ObjectSchema> Objects { get; }
+
+    public IReadOnlyList<SiteDefinition> Sites { get; }
+
+    public ContentTypeSchema? FindType(string key) => _types.GetValueOrDefault(key);
+
+    public SiteDefinition? FindSite(string id) => _sites.GetValueOrDefault(id);
+
+    /// <summary>Every locale of every site, in site order: the locales a shared entry can have variants in.</summary>
+    public IReadOnlyList<string> AllLocales => [.. Sites.SelectMany(s => s.Locales).Distinct(StringComparer.Ordinal)];
+
+    public static ContentSchema Parse(string json)
+    {
+        ManifestDocument? manifest;
+        try
+        {
+            manifest = JsonSerializer.Deserialize(json, AroniaJson.Context.ManifestDocument);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidManifestException($"The manifest isn't valid JSON for format version 1: {ex.Message}");
+        }
+        return new ContentSchema(manifest ?? throw new InvalidManifestException("The manifest is empty."), json);
+    }
+
+    public static ContentSchema From(ContentModel model) => Parse(model.ManifestJson);
+}
+
+public sealed class InvalidManifestException(string message) : Exception(message);

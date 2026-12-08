@@ -1,0 +1,33 @@
+{
+  "name": "aroniastarter-web",
+  "private": true,
+  "type": "module",
+  "description": "The front end: TanStack Start with one catch-all route over the Aronia Query API, preview and revalidation.",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "start": "srvx serve --prod --entry ./dist/server/server.js --static ../client",
+    "typecheck": "tsc --noEmit",
+    "codegen": "dotnet aronia codegen"
+  },
+  "dependencies": {
+    "@aronia-cms/client": "0.0.0-aronia",
+    "@aronia-cms/preview": "0.0.0-aronia",
+    "@aronia-cms/react": "0.0.0-aronia",
+    "@aronia-cms/richtext": "0.0.0-aronia",
+    "@aronia-cms/tanstack-start": "0.0.0-aronia",
+    "@tanstack/react-router": "1.170.46",
+    "@tanstack/react-start": "1.169.7",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "srvx": "1.0.8"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

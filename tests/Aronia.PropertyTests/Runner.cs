@@ -1,0 +1,1002 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Aronia.AspNetCore;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Entries;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.PropertyTests;
+
+/// <summary>
+/// Runs a generated program against a real host and checks it against <see cref="NoteModel"/> after every step: what
+/// every operation is refused with, the published values per locale, every layer's view, every draft's conflict
+/// markers, and the storage invariants in <see cref="Invariants"/>. Each run creates its own entries and changesets, so
+/// runs share one host and database. Every write runs as the local developer (the writer); another editor
+/// (<see cref="OtherEditor"/>) takes and releases edit leases, whose <c>leasedBy</c> warnings (or, on a host with
+/// blocking leases, <c>draftLeased</c> refusals) the model predicts.
+/// </summary>
+public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = false)
+{
+    /// <summary>The editor who holds leases beside the writer (granted the editor role by <see cref="StartHostAsync"/>).</summary>
+    public const string OtherEditor = "kari@example.com";
+
+    private int _scheduled;
+
+    private HttpClient? _other;
+
+    /// <summary>Each actor's id as lease answers name it, once seen holding one.</summary>
+    private readonly Dictionary<int, string> _holders = [];
+
+    /// <summary>The throwaway entries CreateIn made (those an abandon removed among them): the draft search check covers them.</summary>
+    private readonly List<Guid> _scratch = [];
+
+    /// <summary>The never-published notes SharedOnly made in the shared draft (each run's own).</summary>
+    private readonly List<Guid> _sharedOnly = [];
+
+    /// <summary>The run's word in its shared-draft-only notes' titles, so a listing filtered by it holds only those.</summary>
+    private string _tag = NewTag();
+
+    private static string NewTag() => "run" + new string([.. Guid.NewGuid().ToString("N")[..10].Select(c => (char)('a' + Convert.ToInt32(c.ToString(), 16)))]);
+
+    public async Task RunAsync(IReadOnlyList<Command> program)
+    {
+        _sharedOnly.Clear();
+        _tag = NewTag();
+        var entries = new Guid[Programs.Entries];
+        for (var e = 0; e < entries.Length; e++)
+        {
+            var created = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+            {
+                ["type"] = "note", ["locale"] = "en", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = "Start" },
+            }, HttpStatusCode.Created);
+            entries[e] = Guid.Parse((string)created["entry"]!["id"]!);
+            await SendAsync(HttpMethod.Post, $"entries/{entries[e]}/publish", null, HttpStatusCode.OK);
+        }
+        var order = Enumerable.Range(0, entries.Length).OrderBy(i => entries[i]).ToList();
+        var model = new NoteModel(Programs.Entries, Programs.Changesets, order) { Blocking = blockingLeases };
+        var changesets = new Guid[Programs.Changesets];
+        for (var c = 0; c < changesets.Length; c++)
+        {
+            changesets[c] = await NewChangesetAsync();
+        }
+
+        var invariants = new Invariants(host.ConnectionString, entries);
+        await invariants.CheckAsync();
+        try
+        {
+            for (var step = 0; step < program.Count; step++)
+            {
+                var command = program[step];
+                try
+                {
+                    await ExecuteAsync(command, model, entries, changesets);
+                    await CompareAsync(model, entries, changesets);
+                    await invariants.CheckAsync();
+                    await IndexAsync(entries);
+                    await CheckSharedSummariesAsync(changesets);
+                }
+                catch (Exception ex) when (ex is not PropertyFailure)
+                {
+                    throw new PropertyFailure($"Step {step} ({command}) failed: {ex.Message}", ex);
+                }
+            }
+        }
+        finally
+        {
+            // Nothing scheduled outlives the run.
+            host.Clock.Advance(TimeSpan.FromHours(2));
+            await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+        }
+    }
+
+    /// <summary>
+    /// Runs rounds of commands, each round's commands at the same time. Aronia must behave as if they ran one after
+    /// another in some order (linearizability): the model, run in one of the round's orders, predicts every command's
+    /// outcome and the state afterwards. The storage invariants hold after every round.
+    /// </summary>
+    public async Task RunConcurrentAsync(IReadOnlyList<Command[]> rounds)
+    {
+        var entries = new Guid[Programs.Entries];
+        for (var e = 0; e < entries.Length; e++)
+        {
+            var created = await SendAsync(HttpMethod.Post, "entries", new JsonObject
+            {
+                ["type"] = "note", ["locale"] = "en", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = "Start" },
+            }, HttpStatusCode.Created);
+            entries[e] = Guid.Parse((string)created["entry"]!["id"]!);
+            await SendAsync(HttpMethod.Post, $"entries/{entries[e]}/publish", null, HttpStatusCode.OK);
+        }
+        // Every model state that explains what happened so far. Two orders of a round can both match every outcome and
+        // every observed value, yet differ in what isn't observed; the next rounds tell them apart.
+        List<NoteModel> models = [new NoteModel(Programs.Entries, Programs.Changesets, [.. Enumerable.Range(0, entries.Length).OrderBy(i => entries[i])])];
+        var changesets = new Guid[Programs.Changesets];
+        for (var c = 0; c < changesets.Length; c++)
+        {
+            changesets[c] = await NewChangesetAsync();
+        }
+        var invariants = new Invariants(host.ConnectionString, entries);
+        try
+        {
+            for (var index = 0; index < rounds.Count; index++)
+            {
+                var round = rounds[index];
+                try
+                {
+                    if (round is [var single] && single is not RunDue && models.Count == 1)
+                    {
+                        await ExecuteAsync(single, models[0], entries, changesets);
+                        await CompareAsync(models[0], entries, changesets);
+                    }
+                    else if (round is [ResolveAll resolve] && Conflicted(models[0], resolve) is null)
+                    {
+                        // Nothing to resolve (every candidate has the same markers: they were all compared).
+                    }
+                    else
+                    {
+                        models = await RunRoundAsync(round, models, entries, changesets);
+                    }
+                    await invariants.CheckAsync();
+                    await invariants.CheckScheduledAsync(host.Clock.GetUtcNow(), round.Any(c => c is RunDue or Tick));
+                    await IndexAsync(entries);
+                }
+                catch (Exception ex) when (ex is not PropertyFailure)
+                {
+                    throw new PropertyFailure($"Round {index} ({string.Join("; ", round.Select(c => c.ToString()))}) failed: {ex.Message}", ex);
+                }
+            }
+        }
+        finally
+        {
+            host.Clock.Advance(TimeSpan.FromHours(2));
+            await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+        }
+    }
+
+    private static NoteModel.Draft? Conflicted(NoteModel model, ResolveAll r)
+    {
+        var part = model.Entries[r.Entry].Parts[r.Part];
+        var draft = r.Slot is { } c ? part.Changesets.GetValueOrDefault(c) : part.Shared;
+        return draft is { Conflicts.Count: > 0 } ? draft : null;
+    }
+
+    /// <summary>A step of a round as the model takes it: a command, or the worker publishing one due changeset.</summary>
+    private readonly record struct RoundStep(int Command, int Tick);
+
+    private async Task<List<NoteModel>> RunRoundAsync(Command[] round, List<NoteModel> models, Guid[] entries, Guid[] changesets)
+    {
+        if (round.Any(c => c is RunDue or Tick))
+        {
+            host.Clock.Advance(TimeSpan.FromHours(2));
+        }
+        var requests = round.Select(c => Request(c, models[0], entries, changesets)).ToList();
+        var outcomes = await Task.WhenAll(requests.Select(async Task<(HttpStatusCode Status, string? Reason, string Text)> (r) =>
+        {
+            if (r is null)
+            {
+                await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+                return (HttpStatusCode.OK, null, "");
+            }
+            using var response = await SendRawAsync(r.Value.Method, r.Value.Path, r.Value.Body);
+            var text = await response.Content.ReadAsStringAsync();
+            var reason = response.IsSuccessStatusCode || text.Length == 0 ? null : (string?)JsonNode.Parse(text)?["reason"];
+            return (response.StatusCode, reason, text);
+        }));
+        for (var i = 0; i < outcomes.Length; i++)
+        {
+            if ((int)outcomes[i].Status >= 500)
+            {
+                throw new PropertyFailure($"{round[i]} answered {(int)outcomes[i].Status}: {outcomes[i].Text}");
+            }
+        }
+
+        // Published and abandoned changesets are done: their slots get fresh ones, as the model's do.
+        for (var c = 0; c < changesets.Length; c++)
+        {
+            if (await QueryAsync("SELECT state FROM aronia.changesets WHERE id = $1", changesets[c]) is "published" or "abandoned")
+            {
+                changesets[c] = await NewChangesetAsync();
+            }
+        }
+
+        // The worker publishes each due changeset in a transaction of its own, so its steps interleave with the others'.
+        var steps = new List<RoundStep>();
+        for (var i = 0; i < round.Length; i++)
+        {
+            if (round[i] is RunDue or Tick)
+            {
+                steps.AddRange(Enumerable.Range(0, Programs.Changesets).Select(t => new RoundStep(i, t)));
+            }
+            else
+            {
+                steps.Add(new RoundStep(i, -1));
+            }
+        }
+
+        PropertyFailure? last = null;
+        var survivors = new Dictionary<string, NoteModel>(StringComparer.Ordinal);
+        foreach (var model in models)
+        {
+            foreach (var order in Permutations(steps.Count))
+            {
+                // The worker's steps run in due order: only orders that keep them in sequence.
+                if (!InTickOrder(order, steps))
+                {
+                    continue;
+                }
+                var candidate = model.Clone();
+                // A changeset published or abandoned in the round stays the round's changeset for that slot: later commands on
+                // the slot find it no longer open (the model's slot is a fresh changeset only after the round).
+                var closed = new HashSet<int>();
+                bool Step(int s)
+                {
+                    var (i, tick) = steps[s];
+                    if (tick >= 0)
+                    {
+                        candidate.TickOne();
+                        return true;
+                    }
+                    var command = round[i];
+                    if (SlotOf(command) is { } slot && closed.Contains(slot))
+                    {
+                        return Matches("changesetNotOpen", outcomes[i].Status, outcomes[i].Reason);
+                    }
+                    var expected = Apply(candidate, command);
+                    if (expected is null && command is PublishChangeset or AbandonChangeset)
+                    {
+                        closed.Add(SlotOf(command)!.Value);
+                    }
+                    return Matches(expected, outcomes[i].Status, outcomes[i].Reason);
+                }
+                if (!order.All(Step) || survivors.ContainsKey(candidate.Fingerprint()))
+                {
+                    continue;
+                }
+                try
+                {
+                    await CompareAsync(candidate, entries, changesets);
+                    survivors[candidate.Fingerprint()] = candidate;
+                }
+                catch (PropertyFailure failure)
+                {
+                    last = failure;
+                }
+            }
+        }
+        if (survivors.Count > 0)
+        {
+            return [.. survivors.Values];
+        }
+        throw new PropertyFailure(
+            "No order of the round explains what happened: " + string.Join("; ", round.Select((c, i) => $"{c} → {(int)outcomes[i].Status} {outcomes[i].Reason}")) +
+            (last is null ? "" : $" (the closest order: {last.Message})"));
+    }
+
+    private static bool InTickOrder(int[] order, List<RoundStep> steps)
+    {
+        var next = new Dictionary<int, int>();
+        foreach (var s in order)
+        {
+            var (i, tick) = steps[s];
+            if (tick < 0)
+            {
+                continue;
+            }
+            if (next.GetValueOrDefault(i) != tick)
+            {
+                return false;
+            }
+            next[i] = tick + 1;
+        }
+        return true;
+    }
+
+    private static int? SlotOf(Command command) => command switch
+    {
+        Set s => s.Slot,
+        PublishChangeset p => p.Slot,
+        AbandonChangeset a => a.Slot,
+        Schedule s => s.Slot,
+        Unschedule u => u.Slot,
+        RequestReview r => r.Slot,
+        DeleteIn d => d.Slot,
+        RestoreIn r => r.Slot,
+        Discard d => d.Slot,
+        MoveIn m => m.Slot,
+        CreateIn c => c.Slot,
+        _ => null,
+    };
+
+    private static bool Matches(string? expected, HttpStatusCode status, string? reason) =>
+        expected is null ? (int)status is >= 200 and < 300 : status == StatusOf(expected) && reason == expected;
+
+    private static IEnumerable<int[]> Permutations(int n)
+    {
+        if (n == 1)
+        {
+            yield return [0];
+            yield break;
+        }
+        foreach (var rest in Permutations(n - 1))
+        {
+            for (var at = 0; at <= rest.Length; at++)
+            {
+                yield return [.. rest[..at], n - 1, .. rest[at..]];
+            }
+        }
+    }
+
+    /// <summary>A concurrent command's request (null for the worker), built before the round runs.</summary>
+    private (HttpMethod Method, string Path, JsonObject? Body)? Request(Command command, NoteModel model, Guid[] entries, Guid[] changesets)
+    {
+        JsonObject Target(int? slot, JsonObject body)
+        {
+            if (slot is { } c)
+            {
+                body["changeset"] = changesets[c].ToString();
+            }
+            else
+            {
+                body["target"] = "shared";
+            }
+            return body;
+        }
+        return command switch
+        {
+            Set s => (HttpMethod.Patch, $"entries/{entries[s.Entry]}", Target(s.Slot, s.Part > 0
+                ? new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value }, ["locale"] = NoteModel.PartLocales[s.Part] }
+                : new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value } })),
+            PublishEntry p => (HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", null),
+            PublishChangeset p => (HttpMethod.Post, $"changesets/{changesets[p.Slot]}/publish", null),
+            AbandonChangeset a => (HttpMethod.Post, $"changesets/{changesets[a.Slot]}/abandon", null),
+            Unpublish u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", null),
+            Delete d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", null),
+            Restore r => (HttpMethod.Post, $"entries/{entries[r.Entry]}/restore", null),
+            DeleteIn d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", new JsonObject { ["changeset"] = changesets[d.Slot].ToString() }),
+            RestoreIn r => (HttpMethod.Post, $"entries/{entries[r.Entry]}/restore", new JsonObject { ["changeset"] = changesets[r.Slot].ToString() }),
+            Schedule s => (HttpMethod.Post, $"changesets/{changesets[s.Slot]}/schedule",
+                new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).AddSeconds(Interlocked.Increment(ref _scheduled)).ToString("O") }),
+            Unschedule u => (HttpMethod.Post, $"changesets/{changesets[u.Slot]}/unschedule", null),
+            RequestReview r => (HttpMethod.Post, $"changesets/{changesets[r.Slot]}/request-review", null),
+            Discard d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/drafts/discard", Target(d.Slot, DiscardBody(d))),
+            MoveIn m => (HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries", new JsonObject { ["entry"] = entries[m.Entry].ToString(), ["move"] = true }),
+            CreateIn c => (HttpMethod.Post, "entries", Scratch(changesets[c.Slot])),
+            RunDue or Tick => null,
+            ResolveAll r => (HttpMethod.Post, $"entries/{entries[r.Entry]}/conflicts", ResolveBody(r, Conflicted(model, r)!, changesets)),
+            _ => throw new InvalidOperationException($"{command} doesn't run beside others."),
+        };
+    }
+
+    /// <summary>What the model predicts for a concurrent command (and applies to it).</summary>
+    private static string? Apply(NoteModel model, Command command)
+    {
+        switch (command)
+        {
+            case Set s:
+                return model.Set(s.Slot, s.Entry, s.Part, s.Field, s.Value);
+            case PublishEntry p:
+                return model.PublishEntry(p.Entry);
+            case PublishChangeset p:
+                return model.PublishChangeset(p.Slot);
+            case AbandonChangeset a:
+                return model.Abandon(a.Slot);
+            case RequestReview r:
+                return model.RequestReview(r.Slot);
+            case Unpublish u:
+                return model.Unpublish(u.Entry);
+            case Delete d:
+                return model.Delete(d.Entry);
+            case Restore r:
+                return model.Restore(r.Entry);
+            case DeleteIn d:
+                return model.DeleteIn(d.Slot, d.Entry);
+            case RestoreIn r:
+                return model.RestoreIn(r.Slot, r.Entry);
+            case Schedule s:
+                return model.Schedule(s.Slot);
+            case Unschedule u:
+                return model.Unschedule(u.Slot);
+            case ResolveAll r:
+                return model.Resolve(r.Slot, r.Entry, r.Part, r.Mine);
+            case Discard d:
+                return model.Discard(d.Slot, d.Entry, d.Part);
+            case MoveIn m:
+                return model.MoveIn(m.Slot, m.Entry);
+            case CreateIn c:
+                return model.CreateIn(c.Slot);
+            default:
+                throw new InvalidOperationException($"{command} doesn't run beside others.");
+        }
+    }
+
+    private async Task ExecuteAsync(Command command, NoteModel model, Guid[] entries, Guid[] changesets)
+    {
+        string Target(int? slot, JsonObject body)
+        {
+            if (slot is { } c)
+            {
+                body["changeset"] = changesets[c].ToString();
+            }
+            else
+            {
+                body["target"] = "shared";
+            }
+            return "";
+        }
+
+        switch (command)
+        {
+            case Set s:
+            {
+                var body = new JsonObject { ["set"] = new JsonObject { [s.Field] = s.Field == "sections" ? SectionsJson(s.Value!) : s.Value } };
+                if (s.Part > 0)
+                {
+                    body["locale"] = NoteModel.PartLocales[s.Part];
+                }
+                Target(s.Slot, body);
+                var reason = model.Write(m => m.Set(s.Slot, s.Entry, s.Part, s.Field, s.Value), out var leased);
+                await ExpectAsync(HttpMethod.Patch, $"entries/{entries[s.Entry]}", body, reason, leased);
+                break;
+            }
+            case PublishEntry p:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[p.Entry]}/publish", null, model.PublishEntry(p.Entry));
+                break;
+            case PublishChangeset p:
+                if (await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[p.Slot]}/publish", null, model.PublishChangeset(p.Slot)) is not null)
+                {
+                    changesets[p.Slot] = await NewChangesetAsync();
+                }
+                break;
+            case ResolveAll r:
+            {
+                if (Conflicted(model, r) is not { } draft)
+                {
+                    break;
+                }
+                var reason = model.Write(m => m.Resolve(r.Slot, r.Entry, r.Part, r.Mine), out var leased);
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[r.Entry]}/conflicts", ResolveBody(r, draft, changesets), reason, leased);
+                break;
+            }
+            case AbandonChangeset a:
+                if (await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[a.Slot]}/abandon", null, model.Abandon(a.Slot)) is not null)
+                {
+                    changesets[a.Slot] = await NewChangesetAsync();
+                }
+                break;
+            case Unpublish u:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", null, model.Unpublish(u.Entry));
+                break;
+            case Delete d:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", null, model.Delete(d.Entry));
+                break;
+            case Restore r:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[r.Entry]}/restore", null, model.Restore(r.Entry));
+                break;
+            case DeleteIn d:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", new JsonObject { ["changeset"] = changesets[d.Slot].ToString() }, model.DeleteIn(d.Slot, d.Entry));
+                break;
+            case RestoreIn r:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[r.Entry]}/restore", new JsonObject { ["changeset"] = changesets[r.Slot].ToString() }, model.RestoreIn(r.Slot, r.Entry));
+                break;
+            case Discard d:
+            {
+                var body = DiscardBody(d);
+                Target(d.Slot, body);
+                var reason = model.Write(m => m.Discard(d.Slot, d.Entry, d.Part), out var leased);
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[d.Entry]}/drafts/discard", body, reason, leased);
+                break;
+            }
+            case MoveIn m:
+            {
+                var reason = model.Write(x => x.MoveIn(m.Slot, m.Entry), out var leased);
+                await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[m.Slot]}/entries", new JsonObject { ["entry"] = entries[m.Entry].ToString(), ["move"] = true },
+                    reason, leased);
+                break;
+            }
+            case CreateIn c:
+                await ExpectAsync(HttpMethod.Post, "entries", Scratch(changesets[c.Slot]), model.CreateIn(c.Slot));
+                break;
+            case SharedOnly o:
+            {
+                var id = Guid.CreateVersion7();
+                lock (_scratch)
+                {
+                    _scratch.Add(id);
+                }
+                _sharedOnly.Add(id);
+                await SendAsync(HttpMethod.Post, "entries", new JsonObject
+                {
+                    ["type"] = "note", ["id"] = id.ToString(), ["locale"] = "en", ["target"] = "shared",
+                    ["fields"] = new JsonObject { ["heading"] = $"{_tag} {Programs.Texts[o.Text]}" },
+                }, HttpStatusCode.Created);
+                // Writing into the changeset is refused only when it doesn't take edits (as for CreateIn).
+                if (o.Kind == 1)
+                {
+                    await ExpectAsync(HttpMethod.Post, $"entries/{id}/delete", new JsonObject { ["changeset"] = changesets[o.Slot].ToString() }, model.CreateIn(o.Slot));
+                }
+                else if (o.Kind == 2)
+                {
+                    await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[o.Slot]}/entries", new JsonObject { ["entry"] = id.ToString() }, model.CreateIn(o.Slot));
+                }
+                break;
+            }
+            case TakeLease l:
+            {
+                var body = LeaseBody(l.Slot, l.Part, changesets);
+                if (l.TakeOver)
+                {
+                    body["takeOver"] = true;
+                }
+                var reason = model.TakeLease(l.Actor, l.Slot, l.Entry, l.Part, l.TakeOver, out var expected);
+                var answer = await ExpectAsync(HttpMethod.Post, $"entries/{entries[l.Entry]}/leases", body, reason, client: await ClientAsync(l.Actor));
+                if (answer is not null)
+                {
+                    CheckLease(l, answer, expected);
+                }
+                break;
+            }
+            case ReleaseLease l:
+            {
+                var reason = model.ReleaseLease(l.Actor, l.Slot, l.Entry, l.Part, out var released);
+                var answer = await ExpectAsync(HttpMethod.Post, $"entries/{entries[l.Entry]}/leases/release", LeaseBody(l.Slot, l.Part, changesets), reason,
+                    client: await ClientAsync(l.Actor));
+                if (answer is not null && (bool)answer["released"]! != released)
+                {
+                    throw new PropertyFailure($"{l} answered released: {answer["released"]}; the model says {released}.");
+                }
+                break;
+            }
+            case LapseLeases:
+                host.Clock.Advance(host.Services.GetRequiredService<LeaseOptions>().Lifetime + TimeSpan.FromSeconds(1));
+                model.LapseLeases();
+                break;
+
+            case RestoreVersion v:
+            {
+                var part = model.Entries[v.Entry].Parts[v.Part];
+                var locale = v.Part == 0 ? "invariant" : NoteModel.PartLocales[v.Part];
+                var listed = (await SendAsync(HttpMethod.Get, $"entries/{entries[v.Entry]}/versions?locale={locale}&kind=published&limit=100", null, HttpStatusCode.OK))["items"]!.AsArray();
+                if (listed.Count != part.History.Count)
+                {
+                    throw new PropertyFailure($"Part {v.Part} of entry {v.Entry} has {listed.Count} published versions; the model says {part.History.Count}.");
+                }
+                if (listed.Count == 0)
+                {
+                    break;
+                }
+                // Newest first: the oldest is the last.
+                var picked = listed[listed.Count - 1 - v.Index % listed.Count]!;
+                var read = await SendAsync(HttpMethod.Get, $"entries/{entries[v.Entry]}/versions/{picked["id"]}", null, HttpStatusCode.OK);
+                var values = NoteModel.FieldsOf(v.Part).ToDictionary(f => f, f => f == "sections" ? SectionKeys(read["fields"]![f]) : (string?)read["fields"]![f], StringComparer.Ordinal);
+                AssertFields($"version {picked["number"]} of entry {v.Entry} part {v.Part}", part.History[v.Index % listed.Count], read["fields"]!.AsObject());
+                var body = new JsonObject();
+                Target(v.Slot, body);
+                var reason = model.Write(m => m.RestoreVersion(v.Slot, v.Entry, v.Part, values), out var leased);
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[v.Entry]}/versions/{picked["id"]}/restore", body, reason, leased);
+                break;
+            }
+            case Schedule s:
+            {
+                // Strictly later than every changeset scheduled before, so the due order is the scheduling order.
+                var at = host.Clock.GetUtcNow().AddHours(1).AddSeconds(++_scheduled);
+                await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[s.Slot]}/schedule", new JsonObject { ["publishAt"] = at.ToString("O") }, model.Schedule(s.Slot));
+                break;
+            }
+            case Unschedule u:
+                await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[u.Slot]}/unschedule", null, model.Unschedule(u.Slot));
+                break;
+            case RequestReview r:
+                await ExpectAsync(HttpMethod.Post, $"changesets/{changesets[r.Slot]}/request-review", null, model.RequestReview(r.Slot));
+                break;
+            case Tick:
+            {
+                var scheduled = Enumerable.Range(0, changesets.Length).Where(c => model.Slots[c].State == NoteModel.SlotState.Scheduled).ToList();
+                host.Clock.Advance(TimeSpan.FromHours(2));
+                await host.Services.GetRequiredService<ScheduledPublisher>().RunDueAsync();
+                model.Tick();
+                model.LapseLeases();
+                foreach (var c in scheduled.Where(c => model.Slots[c].State == NoteModel.SlotState.Open))
+                {
+                    changesets[c] = await NewChangesetAsync();
+                }
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs the search indexer after a step (as the worker would, between requests) and checks the draft search documents
+    /// match the draft documents: every later removal of an entry, a draft or a changeset meets the rows it wrote.
+    /// </summary>
+    private async Task IndexAsync(Guid[] entries)
+    {
+        List<Guid> scratch;
+        lock (_scratch)
+        {
+            scratch = [.. _scratch];
+        }
+        // The consumer horizon is cluster-wide: another test's open transaction can hold the step's events back a moment.
+        for (var attempt = 1; ; attempt++)
+        {
+            await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RunAsync();
+            try
+            {
+                await Invariants.CheckDraftSearchAsync(host.ConnectionString, [.. entries, .. scratch]);
+                return;
+            }
+            catch (PropertyFailure) when (attempt < 50)
+            {
+                await Task.Delay(100);
+            }
+        }
+    }
+
+    /// <summary>
+    /// In every changeset's view, the shared-draft-only notes' summaries (entries.find by title, filtered by the run's
+    /// tag): an entry reads from its shared draft (<c>layer: "shared"</c>, its shared draft's title) exactly when it was
+    /// never published, the changeset holds no draft of it and records neither its deletion nor its unpublishing; every
+    /// such entry is listed; and the rows come in the order of the titles they show (untitled last, then by id), so the
+    /// title sort reads the same titles as the summaries.
+    /// </summary>
+    private async Task CheckSharedSummariesAsync(Guid[] changesets)
+    {
+        if (_sharedOnly.Count == 0)
+        {
+            return;
+        }
+        foreach (var changeset in changesets)
+        {
+            using var response = await SendRawAsync(HttpMethod.Get, $"entries?type=note&changeset={changeset}&sort=title&limit=100&q={_tag}", null);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                continue;
+            }
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                throw new PropertyFailure($"entries.find in changeset {changeset}'s view returned {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+            }
+            var items = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]!.AsArray().Select(i => i!.AsObject()).ToList();
+            var facts = await SharedOnlyFactsAsync(changeset);
+            for (var i = 1; i < items.Count; i++)
+            {
+                if (TitleOrder(items[i - 1], items[i]) > 0)
+                {
+                    throw new PropertyFailure($"In changeset {changeset}'s view, entries.find by title lists '{items[i - 1]["title"]}' ({items[i - 1]["id"]}) before '{items[i]["title"]}' ({items[i]["id"]}).");
+                }
+            }
+            foreach (var item in items)
+            {
+                var id = Guid.Parse((string)item["id"]!);
+                if (item["deleted"] is not null)
+                {
+                    throw new PropertyFailure($"In changeset {changeset}'s view, entries.find lists {id} as deleted without asking for deleted entries.");
+                }
+                if (!facts.TryGetValue(id, out var fact))
+                {
+                    continue;
+                }
+                var shared = (string?)item["layer"] == "shared";
+                if (shared != fact.ReadsShared)
+                {
+                    throw new PropertyFailure($"In changeset {changeset}'s view, {id} has layer {(string?)item["layer"] ?? "null"}; expected {(fact.ReadsShared ? "shared" : "null")} ({fact}).");
+                }
+                if (shared && (string?)item["title"] != fact.SharedHeading)
+                {
+                    throw new PropertyFailure($"In changeset {changeset}'s view, {id} read from its shared draft shows '{item["title"]}', not its shared draft's '{fact.SharedHeading}'.");
+                }
+            }
+            var listed = items.Select(i => Guid.Parse((string)i["id"]!)).ToHashSet();
+            if (facts.FirstOrDefault(f => f.Value.ReadsShared && !listed.Contains(f.Key)) is { Key: var missing } && missing != Guid.Empty)
+            {
+                throw new PropertyFailure($"In changeset {changeset}'s view, entries.find doesn't list {missing}, which reads from its shared draft.");
+            }
+        }
+    }
+
+    private static int TitleOrder(JsonObject a, JsonObject b)
+    {
+        var (x, y) = ((string?)a["title"], (string?)b["title"]);
+        if ((x is null) != (y is null))
+        {
+            return x is null ? 1 : -1;
+        }
+        var byTitle = string.CompareOrdinal(x?.ToLowerInvariant(), y?.ToLowerInvariant());
+        return byTitle != 0 ? byTitle : string.CompareOrdinal((string?)a["id"], (string?)b["id"]);
+    }
+
+    private sealed record SharedOnlyFact(bool Active, bool NeverPublished, bool Drafted, bool TakenDown, string? SharedHeading)
+    {
+        public bool ReadsShared => Active && NeverPublished && !Drafted && !TakenDown && SharedHeading is not null;
+    }
+
+    /// <summary>What storage says about each shared-draft-only note, in a changeset's view.</summary>
+    private async Task<Dictionary<Guid, SharedOnlyFact>> SharedOnlyFactsAsync(Guid changeset)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT e.id, e.lifecycle = 'active' AND (e.created_in IS NULL OR e.created_in = $2),
+                   coalesce((SELECT pi.first_published_at IS NULL FROM aronia.parts pi WHERE pi.entry_id = e.id AND pi.locale = ''), false),
+                   EXISTS (SELECT 1 FROM aronia.drafts d WHERE d.entry_id = e.id AND d.changeset_id = $2),
+                   EXISTS (SELECT 1 FROM aronia.changes c WHERE c.entry_id = e.id AND c.changeset_id = $2 AND c.kind IN ('delete', 'unpublish')),
+                   (SELECT d.data ->> 'heading' FROM aronia.drafts d WHERE d.entry_id = e.id AND d.changeset_id IS NULL AND d.locale = 'en')
+            FROM aronia.entries e WHERE e.id = ANY($1)
+            """, connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = _sharedOnly.ToArray() });
+        command.Parameters.Add(new NpgsqlParameter { Value = changeset });
+        await using var reader = await command.ExecuteReaderAsync();
+        var facts = new Dictionary<Guid, SharedOnlyFact>();
+        while (await reader.ReadAsync())
+        {
+            facts[reader.GetGuid(0)] = new SharedOnlyFact(reader.GetBoolean(1), reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5));
+        }
+        return facts;
+    }
+
+    /// <summary>A throwaway note made in a changeset, with a fresh id (recorded, so the draft search check covers it).</summary>
+    private JsonObject Scratch(Guid changeset)
+    {
+        var id = Guid.CreateVersion7();
+        lock (_scratch)
+        {
+            _scratch.Add(id);
+        }
+        return new JsonObject
+        {
+            ["type"] = "note", ["id"] = id.ToString(), ["locale"] = "en", ["changeset"] = changeset.ToString(),
+            ["fields"] = new JsonObject { ["heading"] = "Scratch" },
+        };
+    }
+
+    private static JsonObject LeaseBody(int? slot, int part, Guid[] changesets)
+    {
+        var body = new JsonObject { ["locale"] = NoteModel.PartLocales[part] };
+        if (slot is { } c)
+        {
+            body["changeset"] = changesets[c].ToString();
+        }
+        return body;
+    }
+
+    /// <summary>A lease answer agrees with the model: held or not, by whom, and whether it was taken from the caller.</summary>
+    private void CheckLease(TakeLease l, JsonObject answer, (bool Held, int Holder, bool TakenOver) expected)
+    {
+        var held = (bool)answer["held"]!;
+        var takenOver = (bool)answer["takenOver"]!;
+        var holder = (string)answer["lease"]!["actor"]!["id"]!;
+        if (held != expected.Held || takenOver != expected.TakenOver)
+        {
+            throw new PropertyFailure($"{l} answered held: {held}, takenOver: {takenOver}; the model says held: {expected.Held}, takenOver: {expected.TakenOver}.");
+        }
+        if (held)
+        {
+            if (_holders.TryGetValue(l.Actor, out var known) && known != holder)
+            {
+                throw new PropertyFailure($"{l} names {holder} as the holder; actor {l.Actor} held leases as {known} before.");
+            }
+            _holders[l.Actor] = holder;
+        }
+        else if (_holders.TryGetValue(expected.Holder, out var other) ? other != holder : _holders.ContainsValue(holder))
+        {
+            throw new PropertyFailure($"{l} names {holder} as the holder; the model says actor {expected.Holder}.");
+        }
+    }
+
+    private async Task<HttpClient> ClientAsync(int actor)
+    {
+        if (actor == NoteModel.Writer)
+        {
+            return host.Authoring;
+        }
+        return _other ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OtherEditor, "Kari Nordmann", ["content:read", "content:write"], CancellationToken.None));
+    }
+
+    private static JsonObject DiscardBody(Discard d) =>
+        d.Part is { } part ? new JsonObject { ["locale"] = part == 0 ? "invariant" : NoteModel.PartLocales[part] } : [];
+
+    private static JsonObject ResolveBody(ResolveAll r, NoteModel.Draft draft, Guid[] changesets)
+    {
+        var body = new JsonObject
+        {
+            ["resolutions"] = new JsonArray([.. draft.Conflicts.Order(StringComparer.Ordinal)
+                .Select(f => (JsonNode)new JsonObject { ["field"] = f, ["take"] = r.Mine ? "mine" : "theirs" })]),
+        };
+        if (r.Part > 0)
+        {
+            body["locale"] = NoteModel.PartLocales[r.Part];
+        }
+        if (r.Slot is { } slot)
+        {
+            body["changeset"] = changesets[slot].ToString();
+        }
+        return body;
+    }
+
+    private static JsonArray SectionsJson(string keys) =>
+        [.. keys.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(k => (JsonNode)new JsonObject { ["key"] = k, ["type"] = "faq", ["fields"] = new JsonObject { ["items"] = new JsonArray() } })];
+
+    /// <summary>A component list as the model holds it: its keys.</summary>
+    private static string SectionKeys(JsonNode? list) => string.Join(",", list!.AsArray().Select(i => (string?)i!["key"]));
+
+    /// <summary>Aronia agrees with the model: published values, every layer's view, and every draft's conflict markers.</summary>
+    private async Task CompareAsync(NoteModel model, Guid[] entries, Guid[] changesets)
+    {
+        for (var e = 0; e < entries.Length; e++)
+        {
+            var deleted = model.Entries[e].Deleted;
+            foreach (var part in new[] { 1, 2 })
+            {
+                var locale = NoteModel.PartLocales[part];
+                var published = await QueryAsync("SELECT doc->'fields' FROM aronia.published_documents WHERE entry_id = $1 AND locale = $2", entries[e], locale);
+                var expected = model.PublishedIn(e, part);
+                if (expected is null != published is null)
+                {
+                    throw new PropertyFailure($"Entry {e} is {(published is null ? "not " : "")}live in {locale}; the model says it {(expected is null ? "isn't" : "is")}.");
+                }
+                if (expected is not null)
+                {
+                    AssertFields($"published values of entry {e} in {locale}", expected, JsonNode.Parse(published!)!.AsObject());
+                }
+
+                for (var slot = -1; slot < changesets.Length; slot++)
+                {
+                    int? layer = slot < 0 ? null : slot;
+                    var path = $"entries/{entries[e]}?locale={locale}" + (layer is { } c ? $"&changeset={changesets[c]}" : "");
+                    if (deleted && !model.VisibleIn(e, layer))
+                    {
+                        await SendAsync(HttpMethod.Get, path, null, HttpStatusCode.NotFound);
+                        continue;
+                    }
+                    var view = model.View(e, 0, layer);
+                    foreach (var (k, v) in model.View(e, part, layer))
+                    {
+                        view[k] = v;
+                    }
+                    var read = await SendAsync(HttpMethod.Get, path, null, HttpStatusCode.OK);
+                    AssertFields($"view of entry {e} in {locale} ({(layer is null ? "shared" : $"changeset {layer}")})", view, read["fields"]!.AsObject());
+                }
+            }
+
+            for (var part = 0; part < 3; part++)
+            {
+                var p = model.Entries[e].Parts[part];
+                await AssertConflictsAsync($"shared draft of entry {e} part {part}", p.Shared, entries[e], NoteModel.PartLocales[part], null);
+                for (var c = 0; c < changesets.Length; c++)
+                {
+                    await AssertConflictsAsync($"draft of entry {e} part {part} in changeset {c}", p.Changesets.GetValueOrDefault(c), entries[e], NoteModel.PartLocales[part], changesets[c]);
+                }
+            }
+        }
+    }
+
+    private static void AssertFields(string what, IReadOnlyDictionary<string, string?> expected, JsonObject actual)
+    {
+        foreach (var (field, value) in expected)
+        {
+            var got = field == "sections" ? SectionKeys(actual[field]) : (string?)actual[field];
+            if (value != got)
+            {
+                throw new PropertyFailure($"The {what} has {field} = {got ?? "null"}; the model says {value ?? "null"}.");
+            }
+        }
+    }
+
+    private async Task AssertConflictsAsync(string what, NoteModel.Draft? expected, Guid entry, string locale, Guid? changeset)
+    {
+        var row = await QueryAsync(
+            "SELECT conflicts FROM aronia.drafts WHERE entry_id = $1 AND locale = $2 AND changeset_id IS NOT DISTINCT FROM $3", entry, locale, changeset);
+        var actual = row is null ? [] : JsonNode.Parse(row)!.AsArray().Select(m => (string)m!["field"]!).Order(StringComparer.Ordinal).ToList();
+        var wanted = expected?.Conflicts.Order(StringComparer.Ordinal).ToList() ?? [];
+        if (!actual.SequenceEqual(wanted))
+        {
+            throw new PropertyFailure($"The {what} has conflicts [{string.Join(", ", actual)}]; the model says [{string.Join(", ", wanted)}].");
+        }
+        if (changeset is null && (row is null) != (expected is null))
+        {
+            throw new PropertyFailure($"The {what} {(row is null ? "doesn't exist" : "exists")}; the model says it {(expected is null ? "doesn't" : "does")}.");
+        }
+    }
+
+    private static HttpStatusCode StatusOf(string reason) => reason switch
+    {
+        "entry" or "draft" => HttpStatusCode.NotFound,
+        "changesetNotOpen" or "fieldConflict" => HttpStatusCode.Conflict,
+        "badInput" => HttpStatusCode.BadRequest,
+        "draftLeased" => HttpStatusCode.Forbidden,
+        _ => HttpStatusCode.UnprocessableEntity,
+    };
+
+    /// <summary>
+    /// Sends a request (as the writer, unless another client is given) and checks it succeeded, with a <c>leasedBy</c>
+    /// warning when the model says so, or failed with the reason the model predicts. Returns the answer when it succeeded.
+    /// </summary>
+    private async Task<JsonObject?> ExpectAsync(HttpMethod method, string path, JsonObject? body, string? reason, bool? leasedBy = null, HttpClient? client = null)
+    {
+        using var response = await SendRawAsync(method, path, body, client);
+        var text = await response.Content.ReadAsStringAsync();
+        if (reason is null)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new PropertyFailure($"{method} {path} failed with {(int)response.StatusCode}; the model says it succeeds: {text}");
+            }
+            var answer = text.Length == 0 ? [] : JsonNode.Parse(text)!.AsObject();
+            if (leasedBy is { } expected)
+            {
+                var warned = answer["warnings"] is JsonArray warnings && warnings.Any(w => (string?)w?["code"] == "leasedBy");
+                if (warned != expected)
+                {
+                    throw new PropertyFailure($"{method} {path} answered {(warned ? "with" : "without")} a leasedBy warning; the model says {(expected ? "with" : "without")}: {text}");
+                }
+            }
+            return answer;
+        }
+        var problem = text.Length == 0 ? null : JsonNode.Parse(text) as JsonObject;
+        if (response.StatusCode != StatusOf(reason) || (string?)problem?["reason"] != reason)
+        {
+            throw new PropertyFailure($"{method} {path} returned {(int)response.StatusCode} {problem?["reason"]}; the model says {reason}: {text}");
+        }
+        return null;
+    }
+
+    private async Task<Guid> NewChangesetAsync()
+    {
+        var created = await SendAsync(HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Property run" }, HttpStatusCode.Created);
+        return Guid.Parse((string)created["id"]!);
+    }
+
+    private async Task<HttpResponseMessage> SendRawAsync(HttpMethod method, string path, JsonObject? body, HttpClient? client = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null)
+        {
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
+        }
+        return await (client ?? host.Authoring).SendAsync(request);
+    }
+
+    private async Task<JsonObject> SendAsync(HttpMethod method, string path, JsonObject? body, HttpStatusCode expected)
+    {
+        using var response = await SendRawAsync(method, path, body);
+        var text = await response.Content.ReadAsStringAsync();
+        if (response.StatusCode != expected)
+        {
+            throw new PropertyFailure($"{method} {path} returned {(int)response.StatusCode}, expected {(int)expected}: {text}");
+        }
+        return text.Length == 0 ? [] : JsonNode.Parse(text)!.AsObject();
+    }
+
+    private async Task<string?> QueryAsync(string sql, params object?[] args)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var arg in args)
+        {
+            command.Parameters.Add(arg is null
+                ? new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid }
+                : new NpgsqlParameter { Value = arg });
+        }
+        var result = await command.ExecuteScalarAsync();
+        return result is null or DBNull ? null : result.ToString();
+    }
+
+    /// <summary>A starting point for <see cref="AroniaTestHost"/> with the test model's sites, the other editor granted, and leases blocking or not.</summary>
+    public static Task<AroniaTestHost> StartHostAsync(bool blockingLeases = false) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: new Dictionary<string, string?>
+        {
+            [$"Aronia:Access:Grants:{OtherEditor}:Roles:0"] = "editor",
+            ["Aronia:Leases:Blocking"] = blockingLeases ? "true" : "false",
+        });
+}
+
+/// <summary>A property that doesn't hold, with the step and what differed.</summary>
+public sealed class PropertyFailure(string message, Exception? inner = null) : Exception(message, inner);
+

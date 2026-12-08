@@ -1,0 +1,72 @@
+using Example.Model;
+using Aronia.Admin;
+using Aronia.AspNetCore;
+using Aronia.Blobs.S3;
+using Aronia.Mcp;
+using Aronia.Media.NetVips;
+using Aronia.Postgres;
+using Aronia.Search.Vector;
+
+// The sample host. Start Postgres, then run this project (see AGENTS.md, "Running the sample site"):
+//
+//   podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 postgres:18
+//   dotnet run --project samples/Example.Cms
+//
+// The system schema migrates and the content model's schema plan applies at startup. Uploads are kept under
+// data/blobs (Blobs:Root overrides it), or in S3 (or MinIO) when Aronia:Blobs:S3:Bucket is set, and images are rendered
+// with NetVips. AddMcp() serves the remote MCP server at
+// /mcp with its OAuth flow and sign-in page: passkeys for built-in users (aronia users invite; in development the
+// invitation email goes to the log), identity providers (Aronia:Identity:Oidc, Aronia:Identity:Providers), and in
+// development on this machine, without a provider, the local developer. AddAdmin() serves the review and approval
+// UI at /admin (the approval links the CLI and MCP give open there), signing people in through the same pages.
+
+// Host code's bootstrap (docs/spec/09-security.md#identity): a user's first token on a host where nobody can sign in yet
+// (outside development the local developer can't act), for a user granted roles in Aronia:Access:Grants:
+//
+//   dotnet run --project samples/Example.Cms -- bootstrap-token ops@example.com "Deploy" admin
+var bootstrap = args is ["bootstrap-token", _, _, ..];
+var builder = WebApplication.CreateBuilder(bootstrap ? [] : args);
+
+builder.AddAronia(cms =>
+{
+    cms.UsePostgres(builder.Configuration.GetConnectionString("aronia")
+            ?? throw new InvalidOperationException("Set ConnectionStrings:aronia."))
+        .AddContentModel<ExampleModel>()
+        .AddSite<MainSite>()
+        .UseNetVips()
+        .AddMcp()
+        .AddAdmin();
+    // Blobs in S3 or an S3-compatible store when configured (Aronia:Blobs:S3: Bucket, ServiceUrl, Region, ...; credentials
+    // from the AWS chain), else on the local disk.
+    if (builder.Configuration["Aronia:Blobs:S3:Bucket"] is { Length: > 0 })
+    {
+        cms.UseS3Blobs();
+    }
+    else
+    {
+        cms.UseFileSystemBlobs(builder.Configuration["Blobs:Root"] ?? Path.Combine(builder.Environment.ContentRootPath, "data", "blobs"));
+    }
+    // Vector and hybrid search (search?mode=semantic|hybrid), off unless configured: it needs pgvector in Postgres and an
+    // embedding provider, Ollama locally (README, "Vector search"):
+    //   Aronia__Search__Vector__Provider=ollama Aronia__Search__Vector__Model=nomic-embed-text Aronia__Search__Vector__Dimensions=768
+    if (builder.Configuration["Aronia:Search:Vector:Model"] is { Length: > 0 })
+    {
+        cms.AddVectorSearch();
+    }
+});
+
+// In production, behind a proxy, name it (docs/spec/09-security.md#identity): Aronia:ForwardedHeaders:KnownProxies
+// (addresses) and Aronia:ForwardedHeaders:KnownNetworks (CIDR), e.g. Aronia__ForwardedHeaders__KnownProxies__0=10.0.0.10;
+// only those may set the client's address and scheme. Let the front end's servers through the rate limits, which count
+// anonymous requests per address outside development (loopback too): Aronia:RateLimits:ExemptNetworks (["10.0.1.0/24"])
+// or a read token for the front end (arr_).
+
+var app = builder.Build();
+if (bootstrap)
+{
+    string[] scopes = args.Length > 3 ? args[3..] : ["admin"];
+    Console.WriteLine(await app.Services.IssueUserTokenAsync(args[1], args[2], scopes));
+    return;
+}
+app.MapAronia();
+app.Run();

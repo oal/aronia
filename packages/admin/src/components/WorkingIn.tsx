@@ -1,0 +1,289 @@
+// The working-in switch (docs/spec/13-admin.md#where-edits-go): in the top line, the person picks where this tab's edits
+// go: the shared draft, or an open changeset they can write to (or a new one, with a title and description). The
+// choice is kept per tab (useWorkingIn) and in the editor's address (`?changeset=`); while it is on, the frame says so
+// (the switch filled in the changeset colour, the top line's edge and tint), and an alert when it stops taking edits.
+// It holds no rule: whether a changeset takes a write is the core's answer to the write.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useId, useState } from "react";
+import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Separator, type Selection } from "react-aria-components";
+import { mayRun, useAccess, useApp, useWorkingIn } from "../app.js";
+import { useI18n } from "../i18n/i18n.js";
+import { actorName, changesetTitle } from "../model/review.js";
+import { Icon } from "./icons.js";
+import { ProblemNotice } from "./Problem.js";
+import { Button, TextAreaField, TextInputField } from "./ui.js";
+
+const SHARED = "shared";
+const NEW = "new";
+const OPEN = "open-changeset";
+
+/** The open changesets the switch offers (newest first, as the host lists them). */
+function useOpenChangesets(enabled: boolean) {
+  const { api } = useApp();
+  return useQuery({ queryKey: ["changesets", "working-in"], queryFn: () => api.call("changesets.list", { state: "open", limit: 50 }), enabled, staleTime: 30_000 });
+}
+
+/** How often the switch reads the changeset again (someone may abandon, publish or send it to review meanwhile). */
+const CHANGESET_REFRESH_MS = 30_000;
+
+/** The changeset the tab works in, read for its title and state: again every 30 seconds and whenever the tab comes back into view. */
+export function useWorkingChangeset() {
+  const { api } = useApp();
+  const { changeset } = useWorkingIn();
+  return useQuery({
+    queryKey: ["changeset", changeset, "get"],
+    queryFn: () => api.call("changesets.get", { changeset: changeset! }),
+    enabled: changeset !== null,
+    staleTime: CHANGESET_REFRESH_MS,
+    refetchInterval: CHANGESET_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: "always",
+  });
+}
+
+/** Whether a changeset in this state still takes edits (the core decides; this is what the switch says about it). */
+const WRITABLE = ["open", "in_review", "approved"];
+
+/**
+ * Where this tab's edits go, in words: the layer's name, whether it is an agent's changeset, whether it still takes
+ * edits, and the sentence the switch's description (and the closed alert) says.
+ */
+export function useWorkingState() {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { changeset, closed } = useWorkingIn();
+  const current = useWorkingChangeset();
+  if (changeset === null) return { changeset, title: t("working.shared"), agent: false, writable: true, state: null, description: t("working.sharedDetail") };
+  const title = current.data ? changesetTitle(current.data, i18n) : t("working.aChangeset");
+  const state = current.data?.state ?? null;
+  const writable = closed !== changeset && (state === null || WRITABLE.includes(state));
+  const closedWords = state && STATE_KEYS[state] ? t("working.closedState", { state: t(STATE_KEYS[state]).toLocaleLowerCase(i18n.lang) }) : t("working.closedNow");
+  const description = writable ? `${t("working.banner")} ${title}.` : `${title} ${closedWords} ${t("working.closedText")}`;
+  return { changeset, title, agent: current.data?.kind === "agent", writable, state, description, closedWords };
+}
+
+/**
+ * The working-in switch, the changeset frame's handle (docs/spec/13-admin.md#where-edits-go): "Edits go to {layer}",
+ * filled in the changeset colour while the tab works in a changeset (neutral in the shared draft; amber once the
+ * changeset no longer takes edits). Its description says plainly where edits go. The menu picks the shared draft, an
+ * open changeset (agents' with their spark) or a new one, and opens the current changeset's page.
+ */
+export function WorkingInSwitch({ defaultOpen = false }: { defaultOpen?: boolean }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const access = useAccess();
+  const navigate = useNavigate();
+  const { setChangeset } = useWorkingIn();
+  const [open, setOpen] = useState(defaultOpen);
+  const [creating, setCreating] = useState(false);
+  const working = useWorkingState();
+  const descriptionId = useId();
+  const { changeset } = working;
+  // Someone who may not write or list changesets still sees where the tab is (a link into a changeset brought them
+  // there): the switch reduced to its name, its description and the way back to the shared draft.
+  const full = mayRun(access.data, "entries.update") && mayRun(access.data, "changesets.list");
+  const list = useOpenChangesets(open && full);
+  if (!full && changeset === null) return null;
+  const items = full ? (list.data?.items ?? []).filter((c) => c.id !== changeset) : [];
+  return (
+    <>
+      <MenuTrigger isOpen={open} onOpenChange={setOpen}>
+        <AriaButton
+          className="working-button"
+          data-testid="working-in"
+          data-layer={changeset ? "changeset" : "shared"}
+          data-changeset={changeset ?? undefined}
+          data-closed={working.writable ? undefined : "true"}
+          data-reduced={full ? undefined : "true"}
+          aria-describedby={descriptionId}
+        >
+          {working.agent ? <Icon name="spark" className="working-spark" /> : working.writable ? null : <Icon name="alert" />}
+          <span className="working-label">
+            <span className="working-goes">{t("working.goesTo")}</span> <span className="working-name">{working.title}</span>
+          </span>
+          <Icon name="chevronDown" className="working-chevron" />
+        </AriaButton>
+        <Popover className="popover menu-popover working-popover" placement="bottom end" offset={8}>
+          <Menu
+            className="menu"
+            aria-label={t("working.label")}
+            onAction={(key) => {
+              if (key === NEW) setCreating(true);
+              else if (key === OPEN && changeset) void navigate({ to: "/changesets/$id", params: { id: changeset } });
+            }}
+          >
+            <MenuSection
+              className="menu-section"
+              selectionMode="single"
+              selectedKeys={[changeset ?? SHARED]}
+              onSelectionChange={(keys: Selection) => {
+                if (keys === "all") return;
+                const [key] = [...keys];
+                if (key === undefined) return;
+                void setChangeset(key === SHARED ? null : String(key));
+              }}
+            >
+              <MenuItem id={SHARED} className="menu-item" textValue={t("working.shared")}>
+                {({ isSelected }) => (
+                  <>
+                    <Icon name={isSelected ? "check" : "pencil"} />
+                    <span className="menu-item-text">
+                      <span>{t("working.shared")}</span>
+                      <span className="menu-item-detail">{t("working.sharedDetail")}</span>
+                    </span>
+                  </>
+                )}
+              </MenuItem>
+              {full && changeset !== null ? (
+                <MenuItem id={changeset} className="menu-item" textValue={working.title}>
+                  <Icon name="check" />
+                  <span className="menu-item-text">
+                    <span className="menu-item-changeset">
+                      {working.agent ? <Icon name="spark" className="agent-spark" /> : null}
+                      {working.title}
+                    </span>
+                  </span>
+                </MenuItem>
+              ) : null}
+              {items.map((c) => {
+                const title = changesetTitle(c, i18n);
+                return (
+                  <MenuItem key={c.id} id={c.id} className="menu-item" textValue={title}>
+                    <Icon name={c.kind === "agent" ? "spark" : "changesets"} className={c.kind === "agent" ? "agent-spark" : undefined} />
+                    <span className="menu-item-text">
+                      <span>{title}</span>
+                      <span className="menu-item-detail">{actorName(c.owner, i18n)}</span>
+                    </span>
+                  </MenuItem>
+                );
+              })}
+            </MenuSection>
+            {full && (changeset !== null || mayRun(access.data, "changesets.create")) ? (
+              <>
+                <Separator className="menu-separator" />
+                <MenuSection className="menu-section">
+                  {changeset !== null ? (
+                    <MenuItem id={OPEN} className="menu-item" textValue={t("working.openChangeset", { title: working.title })}>
+                      <Icon name="changesets" />
+                      {t("working.openChangeset", { title: working.title })}
+                    </MenuItem>
+                  ) : null}
+                  {mayRun(access.data, "changesets.create") ? (
+                    <MenuItem id={NEW} className="menu-item" textValue={t("working.new")}>
+                      <Icon name="plus" />
+                      {t("working.new")}
+                    </MenuItem>
+                  ) : null}
+                </MenuSection>
+              </>
+            ) : null}
+          </Menu>
+        </Popover>
+      </MenuTrigger>
+      <span id={descriptionId} hidden>
+        {working.description}
+      </span>
+      <NewChangesetDialog
+        isOpen={creating}
+        onOpenChange={setCreating}
+        onCreated={(id) => {
+          void setChangeset(id);
+        }}
+      />
+    </>
+  );
+}
+
+/** Creates a changeset (a title and a description) and works in it. */
+export function NewChangesetDialog({ isOpen, onOpenChange, onCreated }: { isOpen: boolean; onOpenChange: (open: boolean) => void; onCreated: (id: string) => void }) {
+  const { t } = useI18n();
+  const { api } = useApp();
+  const client = useQueryClient();
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable>
+      <Modal className="modal">
+        <Dialog className="dialog" data-testid="new-changeset">
+          {({ close }) => (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (title.trim().length === 0) return;
+                setBusy(true);
+                setError(null);
+                void api
+                  .call("changesets.create", { title: title.trim(), ...(description.trim() ? { description: description.trim() } : {}) })
+                  .then(async (created) => {
+                    await client.invalidateQueries({ queryKey: ["changesets"] });
+                    setTitle("");
+                    setDescription("");
+                    close();
+                    onCreated(created.id);
+                  })
+                  .catch((err: unknown) => setError(err))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              <Heading slot="title" className="dialog-title">
+                {t("working.newTitle")}
+              </Heading>
+              <div className="dialog-body">
+                <p>{t("working.newText")}</p>
+                <TextInputField label={t("working.newName")} value={title} onChange={setTitle} maxLength={200} />
+                <TextAreaField label={t("working.newDescription")} value={description} onChange={setDescription} maxLength={2000} />
+                {error ? <ProblemNotice error={error} /> : null}
+              </div>
+              <div className="dialog-actions">
+                <Button onPress={close}>{t("common.cancel")}</Button>
+                <Button variant="primary" type="submit" isDisabled={busy || title.trim().length === 0}>
+                  {t("working.newCreate")}
+                </Button>
+              </div>
+            </form>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+/**
+ * When the changeset the tab works in no longer takes edits (its state says so, or a write was just refused with
+ * `changesetNotOpen`), the top line says so plainly under the switch, with the way back to the shared draft as the main
+ * action. While it takes edits, the frame (the switch and the top line's edge) says where edits go instead.
+ */
+export function WorkingInClosed() {
+  const { t } = useI18n();
+  const { setChangeset } = useWorkingIn();
+  const working = useWorkingState();
+  if (working.changeset === null || working.writable) return null;
+  return (
+    <div className="working-closed" role="alert" data-testid="working-closed">
+      <Icon name="alert" />
+      <p className="working-closed-text">
+        <strong>
+          <Link to="/changesets/$id" params={{ id: working.changeset }} className="text-link">
+            {working.title}
+          </Link>{" "}
+          {working.closedWords}
+        </strong>{" "}
+        {t("working.closedText")}
+      </p>
+      <Button size="sm" variant="primary" onPress={() => void setChangeset(null)}>
+        {t("working.backToShared")}
+      </Button>
+    </div>
+  );
+}
+
+const STATE_KEYS: { readonly [state: string]: "state.scheduled" | "state.publishing" | "state.published" | "state.failed" | "state.abandoned" | undefined } = {
+  scheduled: "state.scheduled",
+  publishing: "state.publishing",
+  published: "state.published",
+  failed: "state.failed",
+  abandoned: "state.abandoned",
+};

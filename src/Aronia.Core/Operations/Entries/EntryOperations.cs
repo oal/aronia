@@ -1,0 +1,558 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Content;
+using Aronia.Operations.Changesets;
+using Aronia.Problems;
+
+namespace Aronia.Operations.Entries;
+
+[McpTool("create_entry", Title = "Create an entry", Description = "Create an entry of a content type with its fields. It lands in your per-client changeset unless you name a changeset or target shared. Rich-text fields take { \"$markdown\": \"…\" }.")]
+[Operation("entries.create", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Create an entry, with an optional first set of field values in its shared draft. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out).")]
+[HttpEndpoint("POST", "entries", SuccessStatus = 201)]
+[OperationExample("An article in the main site", """{ "type": "article", "site": "main", "locale": "en", "fields": { "slug": "hello", "heading": "Hello", "publishedOn": "2027-03-01", "author": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" } }""")]
+[OperationExample("An author, into a changeset", """{ "type": "author", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "fields": { "name": "Kari Nordmann" } }""")]
+[OperationExample("A page right after a sibling", """{ "type": "landingPage", "site": "main", "parent": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "after": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "fields": { "slug": "pricing", "heading": "Pricing" } }""")]
+[OperationReasons(UsageReason.UnknownType, UsageReason.UnknownField, UsageReason.ReadOnlyField, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.SingletonExists, ConflictReason.ChangesetNotOpen, ConflictReason.NoRoomBetween, NotFoundReason.Entry, NotFoundReason.Site, NotFoundReason.Changeset, RefusedReason.MissingPermission)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    /// <summary>The content type's key.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>An id to create the entry with (UUIDv7 recommended); generated when absent.</summary>
+    public Guid? Id { get; init; }
+
+    /// <summary>The owning site. Pages default to the host's only site; other entries default to shared (null).</summary>
+    public string? Site { get; init; }
+
+    /// <summary>The tree parent, for pages. A page with no parent is the site's root.</summary>
+    public EntryRef? Parent { get; init; }
+
+    /// <summary>
+    /// Place the page right after this sibling (published or not, in the shared draft or as the changeset leaves its
+    /// pages). Without after or before, the page goes after its siblings there, so pages created one after another keep
+    /// the order they were created in. It takes this place when it publishes.
+    /// </summary>
+    public EntryRef? After { get; init; }
+
+    /// <summary>Place the page right before this sibling (see <see cref="After"/>).</summary>
+    public EntryRef? Before { get; init; }
+
+    /// <summary>First field values, keyed by field key. Drafts may be incomplete.</summary>
+    [Description("First field values, keyed by field key (a draft may be incomplete). A rich-text field takes a document or { \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a component list takes [{ \"type\": \"hero\", \"fields\": { … } }].")]
+    public JsonObject? Fields { get; init; }
+
+    /// <summary>
+    /// The locale of the first variant, for types with localized fields: its values come from <c>fields</c>. Defaults
+    /// to the site's default locale.
+    /// </summary>
+    public string? Locale { get; init; }
+
+    /// <summary>A changeset to create the entry in: it exists only there until the changeset publishes.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>shared</c> for the shared draft. With neither this nor <c>changeset</c>, the policy chooses (agents write to their per-client changeset).</summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
+[McpTool("update_entry", Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which.")]
+[Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since.")]
+[HttpEndpoint("PATCH", "entries/{entry}")]
+[OperationExample("Set a field and a component's field by key", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "set": { "heading": "Hello, world", "sections[k:7Hq2].headline": "Welcome!" }, "baseRevision": 7 }""")]
+[OperationExample("Insert and remove components", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "ops": [ { "op": "insert", "path": "sections", "value": { "type": "hero", "fields": { "headline": "New" } } }, { "op": "remove", "path": "sections", "key": "Zr4k" } ] }""")]
+[OperationReasons(UsageReason.UnknownField, UsageReason.BadPath, UsageReason.ReadOnlyField, UsageReason.BadRef, ValidationReason.FieldInvalid, ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, NotFoundReason.Component, NotFoundReason.Changeset, RefusedReason.MissingPermission, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>
+    /// The locale whose variant localized fields go to (invariant fields go to the invariant part). Defaults to the
+    /// site's default locale. Writing to a locale the entry has no variant in yet creates the variant.
+    /// </summary>
+    public string? Locale { get; init; }
+
+    /// <summary>Values to set, keyed by path: a field (<c>heading</c>), an object field (<c>seo.title</c>) or a component's field by key (<c>sections[k:7Hq2].headline</c>).</summary>
+    [Description(UpdateEntryDocs.Set)]
+    public JsonObject? Set { get; init; }
+
+    /// <summary>Paths to restore to their default.</summary>
+    [Description("Paths to restore to their default, written as in set.")]
+    public IReadOnlyList<string>? Unset { get; init; }
+
+    /// <summary>
+    /// List operations, applied in order after <see cref="Set"/>: insert a component (or a plain object) into a list,
+    /// move one by key, remove one by key. A list counts as one field for merging and conflicts.
+    /// </summary>
+    [Description(UpdateEntryDocs.Ops)]
+    public IReadOnlyList<FieldOp>? Ops { get; init; }
+
+    /// <summary>The draft revision the caller last saw.</summary>
+    public long? BaseRevision { get; init; }
+
+    /// <summary>The changeset to write to; the entry's parts are forked into it on first write.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>shared</c> for the shared draft. With neither this nor <c>changeset</c>, the policy chooses (agents write to their per-client changeset).</summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        foreach (var error in WriteTargets.Validate(Target))
+        {
+            yield return error;
+        }
+        foreach (var (fieldOp, index) in (Ops ?? []).Select((o, i) => (o, i)))
+        {
+            foreach (var error in fieldOp.Validate($"/ops/{index}"))
+            {
+                yield return error;
+            }
+        }
+        if (BaseRevision is < 0)
+        {
+            yield return new ProblemError("/baseRevision", "badInput", "'baseRevision' can't be negative");
+        }
+    }
+}
+
+[Operation("entries.replacePart", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing.")]
+[HttpEndpoint("PUT", "entries/{entry}/parts/{locale}")]
+[OperationExample("Replace the en variant's fields", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "baseRevision": 7, "fields": { "heading": "Hello", "summary": null } }""")]
+[OperationReasons(UsageReason.UnknownField, ValidationReason.FieldInvalid, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ReplacePart : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary><c>invariant</c> for the invariant part, or a locale code for that locale's variant.</summary>
+    public required string Locale { get; init; }
+
+    /// <summary>Every field of the part, as <c>entries.get</c> returns them. Missing fields go back to their defaults.</summary>
+    public required JsonObject Fields { get; init; }
+
+    /// <summary>The current revision of the entry as read in the locale (<c>sys.revision</c>, or <c>If-Match</c>).</summary>
+    public required long BaseRevision { get; init; }
+
+    /// <summary>The changeset to write to; the part is forked into it on first write.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>shared</c> for the shared draft. With neither this nor <c>changeset</c>, the policy chooses.</summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
+[McpTool("get_entry", Title = "Get an entry", Description = "Read an entry by id in a locale: its fields and system data, as the shared draft (or a changeset) has it. Long rich text comes back shortened unless full is true.")]
+[Operation("entries.get", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "Read an entry as the Authoring API sees it in a locale: the invariant part and the locale's variant, each a shared draft's changed fields over the published version. References come back as stubs.")]
+[HttpEndpoint("GET", "entries/{entry}")]
+[OperationExample("An entry in a locale", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en" }""")]
+[OperationExample("Through a changeset", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Version, NotFoundReason.Changeset, UsageReason.BadRef)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetEntry : IOperation<EntryView>
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The locale to read. Defaults to the site's default locale for types with localized fields.</summary>
+    public string? Locale { get; init; }
+
+    /// <summary>Read the entry as a changeset has it (its drafts over what is published now) instead of with the shared drafts.</summary>
+    public Guid? Changeset { get; init; }
+}
+
+[Operation("entries.publish", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
+    Summary = "Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed.")]
+[HttpEndpoint("POST", "entries/{entry}/publish")]
+[OperationExample("Publish the shared drafts", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationExample("Publish one locale", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locales": ["nb"] }""")]
+[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, NotFoundReason.Entry)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PublishEntry : IOperation<EntryWriteResult>
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>
+    /// The variants to publish with the invariant part. Null publishes every variant with unpublished changes; an empty
+    /// list publishes the invariant part alone. Types without localized fields have no variants.
+    /// </summary>
+    public IReadOnlyList<string>? Locales { get; init; }
+
+    /// <summary>Whether to publish the invariant part's draft too (default true). Without it, a variant can go live only when the invariant part already is.</summary>
+    public bool? Invariant { get; init; }
+}
+
+[McpTool("add_locale", Title = "Add a locale", Description = "Add a variant of an entry in another locale, optionally starting from an existing locale's values.")]
+[Operation("entries.addLocale", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values.")]
+[HttpEndpoint("POST", "entries/{entry}/locales", SuccessStatus = 201)]
+[OperationExample("Add an nb variant copied from en", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "nb", "from": "en", "fields": { "heading": "Hei" } }""")]
+[OperationReasons(ConflictReason.VariantExists, ValidationReason.FieldInvalid, UsageReason.BadInput, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AddLocale : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The new variant's locale: one of the entry's site locales.</summary>
+    public required string Locale { get; init; }
+
+    /// <summary>A locale whose current localized values the new variant starts from.</summary>
+    public string? From { get; init; }
+
+    /// <summary>Localized field values for the new variant, applied after copying.</summary>
+    public JsonObject? Fields { get; init; }
+
+    /// <summary>The changeset to add the variant in.</summary>
+    public Guid? Changeset { get; init; }
+
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        foreach (var error in WriteTargets.Validate(Target))
+        {
+            yield return error;
+        }
+        if (From == Locale)
+        {
+            yield return new ProblemError("/from", "badInput", "'from' must be another locale");
+        }
+    }
+}
+
+[Operation("entries.unpublish", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
+    Summary = "Unpublish an entry, or some of its variants. Refused while published content requires it (a required reference), or while a tree page has live children. The content stays as a shared draft.")]
+[HttpEndpoint("POST", "entries/{entry}/unpublish")]
+[OperationExample("Unpublish everywhere", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationExample("Unpublish nb, in a changeset", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locales": ["nb"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.MountInUse, ValidationReason.BreaksScheduled, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record UnpublishEntry : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The variants to unpublish. Null unpublishes the whole entry (every part).</summary>
+    public IReadOnlyList<string>? Locales { get; init; }
+
+    /// <summary>Record the unpublish in this changeset instead of applying it now (scheduled with it: an expiry).</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary>
+    /// <c>"shared"</c> applies the change now even for an agent client, whose changes otherwise go to its per-client
+    /// changeset (docs/spec/03-content-model.md#changesets-planned-and-reviewable-changes).
+    /// </summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
+[McpTool("delete_entry", Title = "Delete an entry", Description = "Delete an entry (restorable). Needs the confirmToken from a dry run: call it, show the user the dry run it returns, and call it again with confirmToken only if they agree.")]
+[Operation("entries.delete", Effect = Effect.Publish, Scope = Scopes.ContentDelete, Destructive = true,
+    Summary = "Delete an entry: unpublish every part and mark it deleted. Refused while published content requires it. Deleting moves nothing, so entries.restore reverses it.")]
+[HttpEndpoint("POST", "entries/{entry}/delete")]
+[OperationExample("Delete an entry", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.Singleton, ValidationReason.MountInUse, ValidationReason.BreaksScheduled, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record DeleteEntry : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>Record the delete in this changeset instead of applying it now.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary>
+    /// <c>"shared"</c> applies the change now even for an agent client, whose changes otherwise go to its per-client
+    /// changeset (docs/spec/03-content-model.md#changesets-planned-and-reviewable-changes).
+    /// </summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
+[Operation("entries.restore", Effect = Effect.Write, Scope = Scopes.ContentDelete,
+    Summary = "Restore a deleted entry, with its drafts. It stays unpublished until it is published again.")]
+[HttpEndpoint("POST", "entries/{entry}/restore")]
+[OperationExample("Restore a deleted entry", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Entry, ConflictReason.RouteTaken, ConflictReason.ChangesetNotOpen)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RestoreEntry : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>Record the restore in this changeset instead of applying it now.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary>
+    /// <c>"shared"</c> applies the change now even for an agent client, whose changes otherwise go to its per-client
+    /// changeset (docs/spec/03-content-model.md#changesets-planned-and-reviewable-changes).
+    /// </summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
+[McpTool("where_used", Title = "Where an entry is used", Description = "The entries that reference an entry (or, with direction out, the ones it references), each with its summary, a page at a time (pass next as cursor). Published references and the shared drafts'; name a changeset (yours included) to see its drafts' references too, and to look up an entry created in it.")]
+[Operation("entries.whereUsed", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named). Each item carries the other entry's summary as the layer has it; deleted entries are left out.")]
+[HttpEndpoint("GET", "entries/{entry}/references")]
+[OperationExample("Who references an entry", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "direction": "in", "published": true }""")]
+[OperationExample("Where an image is used, as a changeset has it", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "limit": 20 }""")]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Changeset, UsageReason.BadInput, UsageReason.BadCursor)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WhereUsed : IOperation<ReferenceList>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary><c>in</c> (entries that reference this one) or <c>out</c> (entries this one references).</summary>
+    public string? Direction { get; init; }
+
+    /// <summary>Only references from published versions.</summary>
+    public bool? Published { get; init; }
+
+    /// <summary>The locale reference stubs are shown in.</summary>
+    public string? Locale { get; init; }
+
+    /// <summary>The changeset whose drafts' references count too (beside the shared drafts' and published ones); other changesets' drafts are left out.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary>References per page: 1 to 200, default 50.</summary>
+    [System.ComponentModel.DataAnnotations.Range(1, 200)]
+    public int? Limit { get; init; }
+
+    /// <summary>The <c>next</c> of the previous page (with the same input).</summary>
+    public string? Cursor { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (Direction is not (null or "in" or "out"))
+        {
+            yield return new ProblemError("/direction", "badInput", "'direction' must be \"in\" or \"out\"");
+        }
+        if (Limit is < 1 or > 200)
+        {
+            yield return new ProblemError("/limit", "badInput", "between 1 and 200");
+        }
+    }
+}
+
+[Operation("drafts.resolveConflicts", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the published value (theirs), or set a new value.")]
+[HttpEndpoint("POST", "entries/{entry}/conflicts")]
+[OperationExample("Keep mine for one field, theirs for another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "resolutions": [ { "field": "heading", "take": "mine" }, { "field": "summary", "take": "theirs" } ] }""")]
+[OperationReasons(NotFoundReason.Entry, ConflictReason.RevisionMismatch, UsageReason.BadInput, ValidationReason.FieldInvalid, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ResolveConflicts : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The locale whose variant holds localized fields (invariant fields are in the invariant part).</summary>
+    public string? Locale { get; init; }
+
+    /// <summary>The changeset whose draft to resolve; null for the shared draft.</summary>
+    public Guid? Changeset { get; init; }
+
+    public required IReadOnlyList<ConflictResolution> Resolutions { get; init; }
+
+    public long? BaseRevision { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (Resolutions.Count == 0)
+        {
+            yield return new ProblemError("/resolutions", "badInput", "'resolutions' can't be empty");
+        }
+        for (var i = 0; i < Resolutions.Count; i++)
+        {
+            var r = Resolutions[i];
+            if (r.Take is not ("mine" or "theirs" or "value"))
+            {
+                yield return new ProblemError($"/resolutions/{i}/take", "badInput", "'take' must be \"mine\", \"theirs\" or \"value\"");
+            }
+            if (r.Take != "value" && r.Value is not null)
+            {
+                yield return new ProblemError($"/resolutions/{i}/value", "badInput", "'value' goes with take: \"value\"");
+            }
+        }
+    }
+}
+
+/// <summary>How to resolve one field's conflict: <c>mine</c>, <c>theirs</c>, or <c>value</c> with a new value.</summary>
+public sealed record ConflictResolution(string Field, string Take, JsonNode? Value = null);
+
+/// <summary>
+/// A list operation of a field patch (docs/spec/06-api.md#field-patches): <c>insert</c> a value (after or before a key,
+/// or at the end), <c>move</c> the item with a key (after or before another, or to the end), <c>remove</c> the item
+/// with a key. The path names a component list or a list of plain objects, nested by key like a set path.
+/// </summary>
+public sealed record FieldOp(
+    [property: Description("insert, move or remove."), AllowedValues("insert", "move", "remove")] string Op,
+    [property: Description("The list, written as in set: a field (sections) or a list in a component by its key (sections[k:faq].items).")] string Path,
+    [property: Description("move and remove: the item's key (a component's key, as get_entry returns it).")] string? Key = null,
+    [property: Description("insert and move: put it after the item with this key (neither after nor before: at the end).")] string? After = null,
+    [property: Description("insert and move: put it before the item with this key.")] string? Before = null,
+    [property: Description("insert: the item, a component { \"type\": \"hero\", \"fields\": { … } } (a key of its own is optional) or a plain object.")] JsonNode? Value = null)
+{
+    internal IEnumerable<ProblemError> Validate(string pointer)
+    {
+        if (Op is not ("insert" or "move" or "remove"))
+        {
+            yield return new ProblemError($"{pointer}/op", "badInput", "op must be insert, move or remove");
+        }
+        if (Op is "move" or "remove" && string.IsNullOrEmpty(Key))
+        {
+            yield return new ProblemError($"{pointer}/key", "badInput", $"{Op} names the item by its key");
+        }
+        if (Op == "insert" && Value is not JsonObject)
+        {
+            yield return new ProblemError($"{pointer}/value", "badInput", "insert needs a value: the component or object to insert");
+        }
+        if (After is not null && Before is not null)
+        {
+            yield return new ProblemError(pointer, "badInput", "give after or before, not both");
+        }
+    }
+}
+
+[Operation("components.extract", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Turn an embedded component into a shared component (an entry of its type, which must be standalone) and put a reference to it in its place, keeping its key. Written like an update: to the shared draft, a changeset, or an agent's changeset.")]
+[HttpEndpoint("POST", "entries/{entry}/components/{key}/extract")]
+[OperationExample("Share a hero section", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "key": "7Hq2", "locale": "en" }""")]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Component, UsageReason.NotSupported, ValidationReason.FieldInvalid, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ExtractComponent : IOperation<ComponentResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The component's key.</summary>
+    public required string Key { get; init; }
+
+    public string? Locale { get; init; }
+
+    public Guid? Changeset { get; init; }
+
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
+[Operation("components.inline", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Replace a shared component reference with an embedded copy of the shared component's fields, keeping the key. The shared entry stays as it is.")]
+[HttpEndpoint("POST", "entries/{entry}/components/{key}/inline")]
+[OperationExample("Embed a shared hero", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "key": "Mx91", "locale": "en" }""")]
+[OperationReasons(NotFoundReason.Entry, NotFoundReason.Component, UsageReason.NotSupported, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record InlineComponent : IOperation<ComponentResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    public required string Key { get; init; }
+
+    public string? Locale { get; init; }
+
+    public Guid? Changeset { get; init; }
+
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
+/// <summary>A component extracted or inlined: the entry that holds it (as written) and the shared component entry.</summary>
+public sealed record ComponentResult(EntryWriteResult Entry, Guid Component, string Path) : IVersionedResult
+{
+    string IVersionedResult.ETag => ((IVersionedResult)Entry).ETag;
+}
+
+[McpTool("move_entry", Title = "Move a tree page", Description = "Move a tree page to another parent and/or among its siblings. Its URLs follow and the old ones redirect.")]
+[Operation("entries.move", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
+    Summary = "Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes.")]
+[HttpEndpoint("POST", "entries/{entry}/move")]
+[OperationExample("Move a page under another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationExample("Move it to the top of its siblings", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "before": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ConflictReason.NoRoomBetween, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MoveEntry : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The new parent. Leave it out to keep the current parent (a reorder), or send root: true for no parent.</summary>
+    public EntryRef? Parent { get; init; }
+
+    /// <summary>Make the page a root page of its site (no parent).</summary>
+    public bool? Root { get; init; }
+
+    /// <summary>Place it right after this sibling (under the new parent; published or not).</summary>
+    public EntryRef? After { get; init; }
+
+    /// <summary>Place it right before this sibling (under the new parent; published or not).</summary>
+    public EntryRef? Before { get; init; }
+
+    /// <summary>Record the move in this changeset instead of making it now.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>"shared"</c> makes the move now even for an agent client, whose changes otherwise go to its per-client changeset.</summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        foreach (var error in WriteTargets.Validate(Target))
+        {
+            yield return error;
+        }
+        if (Root == true && Parent is not null)
+        {
+            yield return new ProblemError("/root", "badInput", "Send either 'parent' or root: true");
+        }
+        if (Parent is null && Root != true && After is null && Before is null)
+        {
+            yield return new ProblemError("/parent", "badInput", "Name a new 'parent', root: true, or a sibling to place it 'after' or 'before'");
+        }
+    }
+}
+
+[Operation("entries.singleton", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "Read a site's singleton of a type (site settings, a footer), or of a type and key (a menu), as entries.get does. Singletons are created with entries.create and can't be deleted.")]
+[HttpEndpoint("GET", "singletons/{type}")]
+[OperationExample("The site settings", """{ "type": "siteSettings", "site": "main", "locale": "en" }""")]
+[OperationReasons(NotFoundReason.Singleton, NotFoundReason.Site, UsageReason.UnknownType)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetSingleton : IOperation<EntryView>
+{
+    /// <summary>The singleton type's key.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>The site; defaults to the host's only site.</summary>
+    public string? Site { get; init; }
+
+    /// <summary>A keyed singleton's key (a menu's <c>main</c>).</summary>
+    public string? Key { get; init; }
+
+    public string? Locale { get; init; }
+
+    /// <summary>Read it as a changeset has it.</summary>
+    public Guid? Changeset { get; init; }
+}
+
+/// <summary>What the input schema of <see cref="UpdateEntry"/> says about its paths and list operations (the MCP tool reads it).</summary>
+internal static class UpdateEntryDocs
+{
+    public const string Set =
+        "Values to set, keyed by path: a field (heading), an object field's field (seo.title), an item of a list of components or " +
+        "plain objects by its key (sections[k:7Hq2], links[k:l1]) and its fields (sections[k:7Hq2].headline, links[k:l1].url), as deep " +
+        "as it goes (sections[k:faq].items[k:q1].answer): the paths write results and diffs report can be set back (a list's #order changes with ops). A rich-text field takes a document or " +
+        "{ \"$markdown\": \"…\" } (a directive writes a component: :::callout{tone=tip} … :::); a reference takes an entry id; a list is " +
+        "replaced whole (use ops to change one item).";
+
+    public const string Ops =
+        "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. " +
+        "{ \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item " +
+        "(at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; " +
+        "{ \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.";
+}

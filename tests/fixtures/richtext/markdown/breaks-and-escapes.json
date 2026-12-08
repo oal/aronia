@@ -1,0 +1,48 @@
+{
+  "description": "A hard break, escaped markup characters, underscores inside a word, and an escaped heading marker.",
+  "markdown": "Line one\\\nLine two\n\nNot \\*emphasis\\*, a \\[bracket\\] and snake_case_name\n\n\\# not a heading",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Line one"
+          },
+          {
+            "type": "hardBreak"
+          },
+          {
+            "type": "text",
+            "text": "Line two"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Not *emphasis*, a [bracket] and snake_case_name"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "# not a heading"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": true
+}

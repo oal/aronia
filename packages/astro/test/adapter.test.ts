@@ -1,0 +1,236 @@
+import { describe, expect, expectTypeOf, it } from "vitest";
+import type { APIContext } from "astro";
+import { createClient, createTagCache, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
+import { toHtml, type RichText } from "@aronia-cms/richtext";
+import { defineTemplates, editableFor, pageHead, aroniaMiddleware, resolvePage, richTextSegments, seoHead, type AroniaLocals, type ResolvedPage, type TemplateProps } from "../src/index.js";
+
+type Page = Entry<"landingPage", { heading: string }>;
+interface Schema {
+  types: { landingPage: Page };
+  pageTypes: "landingPage";
+  sites: { main: { locales: "en" | "nb" } };
+}
+
+const sys = { site: "main", version: "1", status: "published" as const, title: "Home", url: "/", alternates: { nb: "/nb" }, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" };
+const token = "arp_abcdefghijklmnop";
+
+/** A CMS: resolve answers by path (and from the preview stack with the token), and the preview check knows one token. */
+const cms: typeof fetch = async (input, init) => {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  const preview = request.headers.get("authorization") === `Bearer ${token}`;
+  if (url.pathname === "/api/query/v1/preview") {
+    return preview
+      ? Response.json({ kind: "preview", site: "main", changesets: ["cs"], shared: false, expiresAt: null })
+      : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
+  }
+  const path = url.searchParams.get("path");
+  if (path === "/old") return Response.json({ kind: "redirect", location: "/", status: 301, meta: { cacheTags: ["r:main:en"] } });
+  if (path !== "/") return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
+  const heading = preview ? "Draft home" : "Home";
+  return Response.json(
+    { kind: "entry", entry: { id: "0195-home", type: "landingPage", locale: "en", sys, fields: { heading } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [], meta: { cacheTags: ["e:0195-home", "r:main:en"] } },
+    { headers: { "Cache-Tag": "e:0195-home,r:main:en" } },
+  );
+};
+
+const client = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms });
+const secret = "whsec_" + btoa("a-secret-of-thirty-two-bytes-ok!");
+
+/** The parts of Astro's context the middleware and resolvePage use. */
+function contextFor(request: Request, prerendered = false): APIContext & { locals: { aronia?: AroniaLocals<Schema> } } {
+  return { request, url: new URL(request.url), locals: {}, isPrerendered: prerendered } as unknown as APIContext & { locals: { aronia?: AroniaLocals<Schema> } };
+}
+
+/** A page the middleware renders: the catch-all's frontmatter (resolvePage) and its HTML. */
+async function page(context: ReturnType<typeof contextFor>): Promise<Response> {
+  const result = await resolvePage(context);
+  if (result.kind !== "page") return result.response;
+  const editable = editableFor(result.preview);
+  const attributes = Object.entries(editable(result.page.entry, "heading")).map(([k, v]) => ` ${k}="${v}"`).join("");
+  return new Response(`<h1${attributes}>${result.page.entry.fields.heading}</h1>`, { headers: { "content-type": "text/html" } });
+}
+
+describe("aroniaMiddleware and resolvePage", () => {
+  const options = { baseUrl: "https://cms.example.com", fetch: cms, revalidateSecret: "" };
+
+  it("sends a page's select, per page type, in the one resolve", async () => {
+    const selects: (string | null)[] = [];
+    const recording: typeof fetch = async (input, init) => {
+      selects.push(new URL(new Request(input, init).url).searchParams.get("select"));
+      return cms(input, init);
+    };
+    const schema = { hash: "sha256:x", sites: { main: { locales: ["en", "nb"], defaultLocale: "en" } }, types: { landingPage: { kind: "page", fields: { heading: { kind: "string" } } } } } as const;
+    const typed = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: recording, schema });
+    const middleware = aroniaMiddleware(typed, { ...options, fetch: recording, cache: null });
+    const context = contextFor(new Request("https://www.example.com/"));
+    await middleware(context, async () => {
+      const result = await resolvePage(context, { select: { "*": true, "...landingPage": { heading: true } } });
+      if (result.kind !== "page") return result.response;
+      return new Response(result.page.entry.fields.heading);
+    });
+    expect(selects).toContain("*,...landingPage{heading}");
+    // Templates declared with the page's select get the entry as it returns it.
+    const pageSelect = { heading: true } as const;
+    const templates = defineTemplates<Schema, typeof pageSelect>()({ landingPage: { component: (props: TemplateProps<Schema, "landingPage", typeof pageSelect>) => props.entry.fields.heading } });
+    expectTypeOf<Parameters<typeof templates.landingPage.component>[0]["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }>>();
+    // A layout names the page by the same select.
+    expectTypeOf<ResolvedPage<Schema, typeof pageSelect>["entry"]>().toEqualTypeOf<Entry<"landingPage", { heading: string }>>();
+  });
+
+  it("resolves a page through the request's client and tags the response, publicly cached", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const context = contextFor(new Request("https://www.example.com/"));
+    const response = (await middleware(context, () => page(context))) as Response;
+    expect(await response.text()).toBe("<h1>Home</h1>");
+    expect(response.headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
+    expect(response.headers.get("Cache-Control")).toContain("s-maxage");
+    expect(context.locals.aronia?.preview).toBeNull();
+  });
+
+  it("reads the preview stack with the cookie's token, with editable attributes, never cached", async () => {
+    const cache = createTagCache();
+    const middleware = aroniaMiddleware(client, { ...options, cache });
+    const context = contextFor(new Request("https://www.example.com/", { headers: { cookie: `aronia_preview=${token}` } }));
+    const response = (await middleware(context, () => page(context))) as Response;
+    expect(await response.text()).toBe('<h1 data-aronia="0195-home:en:heading">Draft home</h1>');
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(context.locals.aronia?.preview?.changesets).toEqual(["cs"]);
+    expect(cache.size).toBe(0);
+  });
+
+  it("returns a redirect's response and an empty 404, still tagging the miss", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const old = contextFor(new Request("https://www.example.com/old"));
+    const moved = (await middleware(old, () => page(old))) as Response;
+    expect(moved.status).toBe(301);
+    expect(moved.headers.get("Location")).toBe("/");
+    const missing = contextFor(new Request("https://www.example.com/missing"));
+    const gone = (await middleware(missing, () => page(missing))) as Response;
+    expect(gone.status).toBe(404);
+    expect(gone.headers.get("Cache-Tag")).toBe("r:main:en");
+  });
+
+  it("never caches an error page for a year: a 500 after reading the CMS gets no-store, a 404 stays cacheable", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const context = contextFor(new Request("https://www.example.com/"));
+    const failed = (await middleware(context, async () => {
+      await resolvePage(context);
+      return new Response("<h1>Something went wrong</h1>", { status: 500, headers: { "content-type": "text/html" } });
+    })) as Response;
+    expect(failed.status).toBe(500);
+    expect(failed.headers.get("Cache-Control")).toBe("no-store");
+    const missing = contextFor(new Request("https://www.example.com/missing"));
+    const gone = (await middleware(missing, () => page(missing))) as Response;
+    expect(gone.headers.get("Cache-Control")).toContain("s-maxage");
+  });
+
+  it("leaves a response that read nothing alone, and binds only the client for a prerendered page", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const asset = await middleware(contextFor(new Request("https://www.example.com/robots.txt")), async () => new Response("ok", { headers: { "Cache-Control": "max-age=60" } }));
+    expect((asset as Response).headers.get("Cache-Control")).toBe("max-age=60");
+    const prerendered = contextFor(new Request("https://www.example.com/"), true);
+    await middleware(prerendered, async () => new Response("static"));
+    expect(prerendered.locals.aronia?.client).toBe(client);
+    expect(prerendered.locals.aronia?.preview).toBeNull();
+  });
+
+  it("serves pages from the cache until a signed revalidate webhook purges their tags", async () => {
+    const cache = createTagCache();
+    const middleware = aroniaMiddleware(client, { ...options, revalidateSecret: secret, cache });
+    let version = 1;
+    const get = async () => {
+      const context = contextFor(new Request("https://www.example.com/"));
+      const response = (await middleware(context, async () => {
+        await resolvePage(context);
+        return new Response(`v${version}`, { headers: { "content-type": "text/html" } });
+      })) as Response;
+      return { text: await response.text(), cache: response.headers.get("X-Aronia-Cache") };
+    };
+    expect(await get()).toEqual({ text: "v1", cache: "miss" });
+    version = 2;
+    expect(await get()).toEqual({ text: "v1", cache: "hit" });
+
+    const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:0195-home"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+    const now = Math.floor(Date.now() / 1000);
+    const post = (headers: Record<string, string>) => {
+      const request = new Request("https://www.example.com/__aronia/revalidate", { method: "POST", body, headers });
+      return middleware(contextFor(request), async () => new Response("app")) as Promise<Response>;
+    };
+    expect((await post({})).status).toBe(401);
+    expect((await get()).text).toBe("v1");
+    expect((await post({ "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) })).status).toBe(204);
+    expect(await get()).toEqual({ text: "v2", cache: "miss" });
+  });
+
+  it("mounts the preview routes and answers 404 for revalidation without a secret", async () => {
+    const middleware = aroniaMiddleware(client, { ...options, cache: null });
+    const bootstrap = (await middleware(contextFor(new Request("https://www.example.com/__aronia/preview?path=/")), async () => new Response("app"))) as Response;
+    expect(await bootstrap.text()).toContain("Opening preview");
+    const previous = process.env["ARONIA_REVALIDATE_SECRET"];
+    delete process.env["ARONIA_REVALIDATE_SECRET"];
+    const refused = (await aroniaMiddleware(client, { cache: null })(contextFor(new Request("https://www.example.com/__aronia/revalidate", { method: "POST" })), async () => new Response())) as Response;
+    expect(refused.status).toBe(404);
+    if (previous !== undefined) process.env["ARONIA_REVALIDATE_SECRET"] = previous;
+  });
+
+  it("tells a page that runs without the middleware what is missing", async () => {
+    await expect(resolvePage(contextFor(new Request("https://www.example.com/")))).rejects.toThrow(/aroniaMiddleware/);
+  });
+});
+
+describe("templates, the head and rich text", () => {
+  const home: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+
+  it("builds the head from the template's head over the entry's title, with canonical and hreflang links", () => {
+    const templates = defineTemplates<Schema>()({ landingPage: { component: () => null, head: (entry) => ({ description: `About ${entry.fields.heading}` }) } });
+    const { title, description } = pageHead<Schema>(templates, home);
+    expect(seoHead(home, { title, description, baseUrl: "https://www.example.com", xDefault: "en", noIndex: true })).toEqual({
+      title: "Home",
+      description: "About Home",
+      noIndex: true,
+      canonical: "https://www.example.com/",
+      alternates: [
+        { hreflang: "en", href: "https://www.example.com/" },
+        { hreflang: "nb", href: "https://www.example.com/nb" },
+        { hreflang: "x-default", href: "https://www.example.com/" },
+      ],
+    });
+  });
+
+  it("cuts rich text into toHtml's markup around embedded components", () => {
+    type Hero = { type: "hero"; fields: { headline: string } };
+    const doc: RichText<Hero> = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Before" }] },
+        { type: "heading", attrs: { level: 2, id: null }, content: [{ type: "text", text: "Title" }] },
+        { type: "component", attrs: { key: "k1", componentType: "hero", fields: { headline: "Hi" } } },
+        { type: "paragraph", content: [{ type: "text", text: "After", marks: [{ type: "link", attrs: { kind: "external", href: "javascript:alert(1)" } }] }] },
+      ],
+    };
+    const segments = richTextSegments(doc);
+    expect(segments.map((s) => s.kind)).toEqual(["html", "component", "html"]);
+    expect(segments[0]).toEqual({ kind: "html", html: "<p>Before</p><h2>Title</h2>" });
+    expect(segments[2]).toEqual({ kind: "html", html: "<p>After</p>" });
+    expect(segments.filter((s) => s.kind === "html").map((s) => s.html).join("")).toBe(toHtml(doc));
+    expect(richTextSegments(null)).toEqual([]);
+  });
+
+  it("cuts out top-level blocks that have an override, with the markup they would have had", () => {
+    const doc: RichText<never> = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Before" }] },
+        { type: "codeBlock", attrs: { language: "ts" }, content: [{ type: "text", text: "a < b" }] },
+        { type: "blockquote", content: [{ type: "codeBlock", attrs: { language: null }, content: [{ type: "text", text: "nested" }] }] },
+      ],
+    };
+    const segments = richTextSegments(doc, ["codeBlock"]);
+    expect(segments.map((s) => s.kind)).toEqual(["html", "node", "html"]);
+    expect(segments[1]).toEqual({ kind: "node", node: doc.content[1], html: '<pre><code class="language-ts">a &lt; b</code></pre>' });
+    expect(segments.map((s) => (s.kind === "component" ? "" : s.html)).join("")).toBe(toHtml(doc));
+  });
+});

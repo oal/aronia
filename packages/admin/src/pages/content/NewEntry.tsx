@@ -1,0 +1,107 @@
+// New entries from the Content section (docs/spec/13-admin.md#content): New child page under a page of the tree (the
+// types the manifest's tree rules allow there, then the picker's create step with the parent fixed), and New in a type's
+// list. The create step is M12-B's (CreateEntry.tsx): the title and slug, an idempotency key per attempt, the tab's
+// layer. Once made, the entry opens in the editor.
+import { useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
+import { Button } from "../../components/ui.js";
+import { CreateStep, type CreateScope, type FixedParent } from "../../editor/CreateEntry.js";
+import { useI18n } from "../../i18n/i18n.js";
+import { typeLabel, type TypeDef } from "../../model/form.js";
+
+export function NewEntryDialog({
+  isOpen,
+  onClose,
+  types,
+  scope,
+  parent,
+  heading,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  /** The types offered (the first step chooses among them when there are several). */
+  types: readonly TypeDef[];
+  scope: CreateScope;
+  /** New child page: the page it goes under. */
+  parent?: FixedParent | undefined;
+  heading: string;
+}) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const [chosen, setChosen] = useState<string | null>(types.length === 1 ? (types[0]?.key ?? null) : null);
+  const [choice, setChoice] = useState<string>(types[0]?.key ?? "");
+  useEffect(() => {
+    if (!isOpen) return;
+    setChosen(types.length === 1 ? (types[0]?.key ?? null) : null);
+    setChoice(types[0]?.key ?? "");
+    // Each opening starts again from the type.
+  }, [isOpen]);
+  const type = chosen ? scope.model.types.get(chosen) : undefined;
+  return (
+    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(open) => (open ? undefined : onClose())} isDismissable>
+      <Modal className="modal modal-wide">
+        <Dialog className="dialog" data-testid="new-entry-dialog">
+          <Heading slot="title" className="dialog-title">
+            {heading}
+          </Heading>
+          {types.length === 0 ? (
+            <>
+              <p className="muted">{t("content.new.noTypes")}</p>
+              <div className="dialog-actions">
+                <Button onPress={onClose}>{t("common.cancel")}</Button>
+              </div>
+            </>
+          ) : type ? (
+            <CreateStep
+              types={[type]}
+              scope={scope}
+              parent={parent}
+              onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
+              onCreated={(entry, created) => {
+                onClose();
+                void navigate({
+                  to: "/entries/$id",
+                  params: { id: entry.id },
+                  search: { ...(created.localized && entry.locale ? { locale: entry.locale } : {}), ...(scope.changeset ? { changeset: scope.changeset } : {}) },
+                });
+              }}
+            />
+          ) : (
+            <form
+              className="create-step"
+              data-testid="new-entry-types"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setChosen(choice);
+              }}
+            >
+              <RadioGroup className="radio-group" value={choice} onChange={setChoice}>
+                <Label className="field-label">{parent ? t("content.new.typeUnder", { parent: parent.label }) : t("picker.create.type")}</Label>
+                {types.map((ty) => (
+                  <Radio key={ty.key} value={ty.key} className="radio-card">
+                    <span className="radio-dot" aria-hidden="true" />
+                    <span className="radio-text">
+                      <span className="radio-label">{typeLabel(scope.model, ty.key)}</span>
+                      {ty.description ? (
+                        <Text slot="description" className="radio-description">
+                          {scope.model.labels[`${ty.key}:description`] ?? ty.description}
+                        </Text>
+                      ) : null}
+                    </span>
+                  </Radio>
+                ))}
+              </RadioGroup>
+              <div className="dialog-actions">
+                <Button onPress={onClose}>{t("common.cancel")}</Button>
+                <Button type="submit" variant="primary">
+                  {t("content.new.next")}
+                </Button>
+              </div>
+            </form>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}

@@ -1,0 +1,455 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Content;
+using Aronia.Problems;
+
+namespace Aronia.Operations.Changesets;
+
+[McpTool("create_changeset", Title = "Create a changeset", Description = "Create a named changeset for related work; then pass its id as changeset to the write tools.")]
+[Operation("changesets.create", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Create a named changeset: forked drafts and structural changes that are validated as a whole and published atomically, now or at a scheduled time.")]
+[HttpEndpoint("POST", "changesets", SuccessStatus = 201)]
+[OperationExample("A changeset for related work", """{ "title": "Spring campaign", "description": "Landing page and articles" }""")]
+[OperationReasons(UsageReason.BadInput, ConflictReason.EntryExists)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateChangeset : IOperation<ChangesetView>, IValidatableOperation
+{
+    public required string Title { get; init; }
+
+    public string? Description { get; init; }
+
+    /// <summary><c>named</c> (the default) or <c>migration</c>. Agents' per-client changesets are created on their first write.</summary>
+    public string? Kind { get; init; }
+
+    /// <summary>An id to create the changeset with (UUIDv7 recommended); generated when absent.</summary>
+    public Guid? Id { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Title))
+        {
+            yield return new ProblemError("/title", "badInput", "'title' can't be empty");
+        }
+        if (Kind is not (null or ChangesetKinds.Named or ChangesetKinds.Migration))
+        {
+            yield return new ProblemError("/kind", "badInput", "'kind' must be \"named\" or \"migration\"");
+        }
+    }
+}
+
+[McpTool("get_changeset", Title = "Get a changeset", Description = "Read a changeset: its state, entries and structural changes. With diff true, also what publishing it would change, per field and component, a page of entries at a time (pass the diff's next as diffCursor for the next page).")]
+[Operation("changesets.get", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "Read a changeset: its state, row version, content hash, and every entry it changes (drafted parts with their changed fields and conflicts, and structural changes).")]
+[HttpEndpoint("GET", "changesets/{changeset}")]
+[OperationExample("A changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(NotFoundReason.Changeset)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetChangeset : IOperation<ChangesetView>
+{
+    public required Guid Changeset { get; init; }
+}
+
+[McpTool("list_changesets", Title = "List changesets", Description = "List changesets: yours and your colleagues', open, scheduled and published.")]
+[Operation("changesets.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), kind, owner or author, or those awaiting your review.")]
+[HttpEndpoint("GET", "changesets")]
+[OperationExample("Open changesets", """{ "state": "open", "limit": 20 }""")]
+[OperationExample("Mine, open", """{ "state": "open", "owner": "me" }""")]
+[OperationExample("Waiting for my review", """{ "awaitingMyReview": true }""")]
+[OperationExample("Scheduled, soonest first", """{ "state": "scheduled", "sort": "publishAt", "limit": 5 }""")]
+[OperationExample("The next page", """{ "state": "open", "limit": 20, "after": "639012345678901234_0195f3b01a2b7c3d8e4f5a6b7c8d9e01" }""")]
+[OperationReasons(UsageReason.BadInput)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ListChangesets : IOperation<ChangesetList>, IValidatableOperation
+{
+    public string? State { get; init; }
+
+    public string? Kind { get; init; }
+
+    /// <summary>Only changesets this actor owns: <c>me</c>, or an actor's id (a user's id, a service client's).</summary>
+    public string? Owner { get; init; }
+
+    /// <summary>Only changesets this actor wrote to (directly or through an agent): <c>me</c>, or an actor's id.</summary>
+    public string? Author { get; init; }
+
+    /// <summary>
+    /// Only changesets waiting for you to review them: in review, not written to by you, and you may approve (a person
+    /// holding <c>changesets.approve</c>, by the same rules the approve gate uses). Empty for anyone who can't approve.
+    /// </summary>
+    public bool? AwaitingMyReview { get; init; }
+
+    /// <summary>
+    /// <c>-updatedAt</c> (the default: most recently updated first) or <c>publishAt</c>: only changesets with a publish
+    /// time (scheduled, or failed when it came), soonest first.
+    /// </summary>
+    public string? Sort { get; init; }
+
+    /// <summary>At most this many (default 50, at most 200).</summary>
+    [System.ComponentModel.DataAnnotations.Range(1, 200)]
+    public int? Limit { get; init; }
+
+    /// <summary>The next page: the <c>next</c> of the page before (changesets updated since may move ahead of it).</summary>
+    public string? After { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (State is not null && !ChangesetStates.All.Contains(State))
+        {
+            yield return new ProblemError("/state", "badInput", $"'state' must be one of {string.Join(", ", ChangesetStates.All)}");
+        }
+        if (AwaitingMyReview == true && State is not (null or ChangesetStates.InReview))
+        {
+            yield return new ProblemError("/state", "badInput", "'awaitingMyReview' lists changesets in review; leave out 'state' (or pass in_review)");
+        }
+        if (Kind is not null && !ChangesetKinds.All.Contains(Kind))
+        {
+            yield return new ProblemError("/kind", "badInput", $"'kind' must be one of {string.Join(", ", ChangesetKinds.All)}");
+        }
+        foreach (var (name, value) in new[] { ("owner", Owner), ("author", Author) })
+        {
+            if (value is not null && string.IsNullOrWhiteSpace(value))
+            {
+                yield return new ProblemError("/" + name, "badInput", $"'{name}' must be \"me\" or an actor's id");
+            }
+        }
+        if (Limit is < 1 or > 200)
+        {
+            yield return new ProblemError("/limit", "badInput", "'limit' must be between 1 and 200");
+        }
+        if (Sort is not (null or "-updatedAt" or "publishAt"))
+        {
+            yield return new ProblemError("/sort", "badInput", "'sort' must be -updatedAt or publishAt");
+        }
+        if (After is not null && ListPosition.Parse(After) is null)
+        {
+            yield return new ProblemError("/after", "badInput", "'after' must be the 'next' of a page before");
+        }
+    }
+}
+
+/// <summary>A position in changesets.list (most recently updated first): the last row's update time and id.</summary>
+internal static class ListPosition
+{
+    public static string Format(DateTimeOffset updatedAt, Guid id) =>
+        updatedAt.UtcTicks.ToString(System.Globalization.CultureInfo.InvariantCulture) + "_" + id.ToString("N");
+
+    public static (DateTimeOffset UpdatedAt, Guid Id)? Parse(string value)
+    {
+        var parts = value.Split('_');
+        return parts.Length == 2 && long.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ticks) &&
+            ticks >= DateTimeOffset.MinValue.UtcTicks && ticks <= DateTimeOffset.MaxValue.UtcTicks && Guid.TryParseExact(parts[1], "N", out var id)
+            ? (new DateTimeOffset(ticks, TimeSpan.Zero), id)
+            : null;
+    }
+}
+
+[Operation("changesets.update", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Change a changeset's title or description. With version, refused when the changeset changed since.")]
+[HttpEndpoint("PATCH", "changesets/{changeset}")]
+[OperationExample("Rename a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "title": "Spring campaign (final)", "version": 3 }""")]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record UpdateChangeset : IOperation<ChangesetView>, IValidatableOperation
+{
+    public required Guid Changeset { get; init; }
+
+    public string? Title { get; init; }
+
+    public string? Description { get; init; }
+
+    /// <summary>The row version the caller last saw.</summary>
+    public long? Version { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (Title is not null && string.IsNullOrWhiteSpace(Title))
+        {
+            yield return new ProblemError("/title", "badInput", "'title' can't be empty");
+        }
+    }
+}
+
+[Operation("changesets.addEntry", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction.")]
+[HttpEndpoint("POST", "changesets/{changeset}/entries")]
+[OperationExample("Fork an entry from published into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "from": "published" }""")]
+[OperationExample("Move the shared draft into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, UsageReason.BadInput, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatableOperation
+{
+    public required Guid Changeset { get; init; }
+
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>
+    /// The parts to fork: <c>invariant</c> and locale codes. Null forks the invariant part and every variant the entry
+    /// has.
+    /// </summary>
+    public IReadOnlyList<string>? Parts { get; init; }
+
+    /// <summary><c>published</c> or <c>shared</c>. Defaults to the published version, or the shared draft for a part never published.</summary>
+    public string? From { get; init; }
+
+    /// <summary>Discard the shared draft after forking from it, so the work moves into the changeset.</summary>
+    public bool? DiscardShared { get; init; }
+
+    /// <summary>
+    /// Move the shared draft into the changeset: fork from it, keep a checkpoint of it (reason <c>discard</c>), and discard
+    /// it, in one transaction. Implies <c>from: "shared"</c> and <c>discardShared</c>.
+    /// </summary>
+    public bool? Move { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (Move == true && (From is Forking.FromPublished || DiscardShared == false))
+        {
+            yield return new ProblemError("/move", "badInput", "'move' forks from the shared draft and discards it: leave out 'from' and 'discardShared'");
+        }
+        if (From is not (null or Forking.FromPublished or Forking.FromShared))
+        {
+            yield return new ProblemError("/from", "badInput", "'from' must be \"published\" or \"shared\"");
+        }
+        if (DiscardShared == true && From != Forking.FromShared)
+        {
+            yield return new ProblemError("/discardShared", "badInput", "'discardShared' needs from: \"shared\"");
+        }
+    }
+}
+
+[Operation("changesets.removeEntry", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. An entry created in the changeset is removed entirely.")]
+[HttpEndpoint("POST", "changesets/{changeset}/entries/{entry}/remove")]
+[OperationExample("Take an entry out of a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RemoveChangesetEntry : IOperation<ChangesetView>
+{
+    public required Guid Changeset { get; init; }
+
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The parts whose drafts to remove (<c>invariant</c>, locale codes). Null removes everything the changeset has for the entry.</summary>
+    public IReadOnlyList<string>? Parts { get; init; }
+}
+
+[Operation("changesets.diff", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "What publishing the changeset would change, compared with what is published now, a page of entries at a time in entry id order: each part's changes (before and after; a component list per component by key, and its order), conflicts, and structural changes. contentHash is the whole changeset's on every page.")]
+[HttpEndpoint("GET", "changesets/{changeset}/diff")]
+[OperationExample("What publishing would change", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationExample("The next page", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "limit": 200, "cursor": "AQGV87AaK3w9jk9aa3yNngEBlfOiWxx9Lo86S1xtfo-QXCF5DA" }""")]
+[OperationReasons(NotFoundReason.Changeset, UsageReason.BadCursor)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record DiffChangeset : IOperation<ChangesetDiff>
+{
+    public required Guid Changeset { get; init; }
+
+    /// <summary>How many entries per page: 1 to 500, default 50.</summary>
+    [System.ComponentModel.DataAnnotations.Range(1, 500)]
+    public int? Limit { get; init; }
+
+    /// <summary>The <c>next</c> of the previous page.</summary>
+    public string? Cursor { get; init; }
+}
+
+[McpTool("validate_changeset", Title = "Validate a changeset", Description = "Validate a changeset as publishing it would, without publishing: the problems that would block it.")]
+[Operation("changesets.validate", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets.")]
+[HttpEndpoint("POST", "changesets/{changeset}/validate")]
+[OperationExample("Would it publish?", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(NotFoundReason.Changeset)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ValidateChangeset : IOperation<ChangesetValidation>
+{
+    public required Guid Changeset { get; init; }
+}
+
+[McpTool("publish_changeset", Title = "Publish a changeset", Description = "Publish a changeset: all its changes go live in one transaction. Only when the user asked. It needs the confirmToken from its dry run: the first call returns the dry run and the token (or asks the user directly); call again with confirmToken only after they agree.")]
+[Operation("changesets.publish", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
+    Summary = "Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since.")]
+[HttpEndpoint("POST", "changesets/{changeset}/publish")]
+[OperationExample("Publish what was reviewed", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "contentHash": "sha256:0f1e2d", "version": 4 }""")]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record PublishChangeset : IOperation<ChangesetPublishResult>
+{
+    public required Guid Changeset { get; init; }
+
+    public long? Version { get; init; }
+
+    /// <summary>The content hash the caller reviewed (from changesets.get or changesets.diff).</summary>
+    public string? ContentHash { get; init; }
+}
+
+[Operation("changesets.schedule", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
+    Summary = "Schedule a changeset to publish at publishAt. It is validated against the future published state at that time (including earlier scheduled changesets), and refused if it would break a later one.")]
+[HttpEndpoint("POST", "changesets/{changeset}/schedule")]
+[OperationExample("Publish on Monday morning", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "publishAt": "2027-03-08T07:00:00Z" }""")]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ValidationReason.BreaksScheduled, ValidationReason.RequiredMissing, UsageReason.BadInput)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ScheduleChangeset : IOperation<ChangesetScheduleResult>
+{
+    public required Guid Changeset { get; init; }
+
+    public required DateTimeOffset PublishAt { get; init; }
+
+    public long? Version { get; init; }
+
+    public string? ContentHash { get; init; }
+}
+
+[Operation("changesets.unschedule", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
+    Summary = "Take a scheduled (or failed) changeset back to open, so it can be edited. Refused if a later scheduled changeset relies on it.")]
+[HttpEndpoint("POST", "changesets/{changeset}/unschedule")]
+[OperationExample("Reopen a scheduled changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record UnscheduleChangeset : IOperation<ChangesetView>
+{
+    public required Guid Changeset { get; init; }
+
+    public long? Version { get; init; }
+}
+
+[Operation("changesets.abandon", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Abandon a changeset: its drafts are discarded and entries created in it removed. Nothing published changes. A scheduled changeset must be unscheduled first.")]
+[HttpEndpoint("POST", "changesets/{changeset}/abandon")]
+[OperationExample("Abandon a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AbandonChangeset : IOperation<ChangesetView>
+{
+    public required Guid Changeset { get; init; }
+
+    public long? Version { get; init; }
+}
+
+/// <summary>A changeset as the Authoring API returns it.</summary>
+public sealed record ChangesetView : IVersionedResult, ICreatedResult, Entries.IWarningResult
+{
+    object Entries.IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
+    string IVersionedResult.ETag => $"\"{Version}\"";
+
+    string ICreatedResult.ResourcePath => $"changesets/{Id}";
+
+    public required Guid Id { get; init; }
+
+    public required string Title { get; init; }
+
+    public required string? Description { get; init; }
+
+    /// <summary><c>named</c>, <c>agent</c> or <c>migration</c>.</summary>
+    public required string Kind { get; init; }
+
+    /// <summary><c>open</c>, <c>in_review</c>, <c>approved</c>, <c>scheduled</c>, <c>publishing</c>, <c>published</c>, <c>failed</c> or <c>abandoned</c>.</summary>
+    public required string State { get; init; }
+
+    public required Operations.ActorView Owner { get; init; }
+
+    public required DateTimeOffset? PublishAt { get; init; }
+
+    /// <summary>The row version: send it back as <c>version</c> for optimistic concurrency.</summary>
+    public required long Version { get; init; }
+
+    /// <summary>The hash of exactly what publishing would apply: send it back as <c>contentHash</c> to publish what you reviewed.</summary>
+    public required string ContentHash { get; init; }
+
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    public required DateTimeOffset UpdatedAt { get; init; }
+
+    public required DateTimeOffset? PublishedAt { get; init; }
+
+    /// <summary>Why a scheduled publish failed (a problem), for a <c>failed</c> changeset.</summary>
+    public required JsonObject? Failure { get; init; }
+
+    public required IReadOnlyList<ChangesetEntry> Entries { get; init; }
+
+    /// <summary>The number of unresolved conflict markers on the changeset's drafts; publishing needs zero.</summary>
+    public required int Conflicts { get; init; }
+
+    /// <summary>Its review: the last request, approvals (and whether they are of the current content), the last rejection, the approval page.</summary>
+    public required ChangesetReview Review { get; init; }
+
+    /// <summary>A write's notes: <c>leasedBy</c> when changesets.addEntry or removeEntry wrote to a part someone else holds an edit lease on. Empty on reads.</summary>
+    public IReadOnlyList<WriteWarning> Warnings { get; init; } = [];
+}
+
+/// <summary>An entry in a changeset: the parts it drafts and its structural changes.</summary>
+public sealed record ChangesetEntry(Guid Id, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPart> Parts, IReadOnlyList<ChangesetChange> Changes);
+
+/// <summary>A drafted part (<c>locale</c> null for the invariant part): the fields it changes and its conflict markers.</summary>
+public sealed record ChangesetPart(string? Locale, long Revision, IReadOnlyList<string> ChangedFields, JsonArray Conflicts);
+
+/// <summary>A structural change: <c>create</c>, <c>move</c>, <c>unpublish</c>, <c>delete</c> or <c>restore</c>.</summary>
+public sealed record ChangesetChange(string Kind, string? Locale);
+
+/// <summary>A page of changesets; <c>next</c> (sent as <c>after</c>) reads the one after it, null when this page isn't full.</summary>
+public sealed record ChangesetList(IReadOnlyList<ChangesetSummary> Items, string? Next);
+
+/// <summary>A changeset in a list.</summary>
+public sealed record ChangesetSummary(Guid Id, string Title, string Kind, string State, Operations.ActorView Owner, DateTimeOffset? PublishAt, long Version,
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? PublishedAt)
+{
+    /// <summary>When a review was last asked for (null: never).</summary>
+    public DateTimeOffset? ReviewRequestedAt { get; init; }
+
+    /// <summary>Everyone who wrote to it, first writer first.</summary>
+    public IReadOnlyList<ChangesetAuthorView> Authors { get; init; } = [];
+}
+
+/// <summary>
+/// A page of what publishing a changeset would change: <see cref="Entries"/> in entry id order, <see cref="Next"/> the
+/// cursor of the next page (null on the last), <see cref="Total"/> how many entries the diff covers in all: the
+/// changeset's entries, none once it is published or abandoned (what it drafted is gone, and the diff is empty).
+/// <see cref="ContentHash"/> is the whole changeset's on every page (what an approval binds to); computing it reads every
+/// draft in the changeset, while a page loads only its own entries' plans.
+/// </summary>
+public sealed record ChangesetDiff(Guid Changeset, string ContentHash, IReadOnlyList<ChangesetEntryDiff> Entries)
+{
+    public required int Total { get; init; }
+
+    public string? Next { get; init; }
+
+    /// <summary>The changeset's state and review, beside what publishing it would change (what a reviewer approves).</summary>
+    public string? State { get; init; }
+
+    public ChangesetReview? Review { get; init; }
+}
+
+public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPartDiff> Parts, IReadOnlyList<ChangesetChange> Changes);
+
+/// <summary>
+/// One drafted part's changes: <c>before</c> is what is published now, <c>after</c> what publishing would publish, per
+/// component by key (<see cref="Content.FieldChanges"/>).
+/// </summary>
+public sealed record ChangesetPartDiff(string? Locale, IReadOnlyList<FieldChange> Changes, JsonArray Conflicts);
+
+/// <summary>The result of validating a changeset: valid, or the problem publishing would raise.</summary>
+public sealed record ChangesetValidation(bool Valid, Problem? Problem, string ContentHash);
+
+/// <summary>What a changeset publish wrote.</summary>
+public sealed record ChangesetPublishResult
+{
+    public required ChangesetView Changeset { get; init; }
+
+    public required IReadOnlyList<ChangesetPublishedEntryInfo> Entries { get; init; }
+
+    public required bool DryRun { get; init; }
+
+    /// <summary><c>nothingToPublish</c> when the changeset had no changes, so publishing it changed nothing.</summary>
+    public required IReadOnlyList<WriteWarning> Warnings { get; init; }
+}
+
+public sealed record ChangesetScheduleResult
+{
+    public required ChangesetView Changeset { get; init; }
+
+    /// <summary><c>nothingToPublish</c> when the changeset has no changes, so publishing it when due will change nothing.</summary>
+    public required IReadOnlyList<WriteWarning> Warnings { get; init; }
+}
+
+/// <summary>One entry a changeset publish changed: the versions written, the parts unpublished (null is the invariant part), its lifecycle and routes.</summary>
+public sealed record ChangesetPublishedEntryInfo(Guid Entry, string Type, IReadOnlyList<PublishedPartInfo> Published, IReadOnlyList<string?> Unpublished,
+    string Lifecycle, IReadOnlyList<RouteInfo> Routes);

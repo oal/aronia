@@ -1,0 +1,181 @@
+{
+  "description": "A directive interrupts a paragraph and ends a list; inside another block, or not well formed (an unfinished or repeated attribute), it stays text (directive); one never closed runs to the end.",
+  "markdown": "Text before\n:::callout{tone=note}\nInterrupts the paragraph.\n:::\n\n- item\n:::callout\nEnds the list.\n:::\n\n- > :::callout{tone=tip}\n  > nested\n\n:::callout{tone=\nMalformed stays text.\n\n:::callout{a=1 a=2}\n\n:::note{#n1}\nUnclosed runs to the end.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Text before"
+          }
+        ]
+      },
+      {
+        "type": "component",
+        "attrs": {
+          "componentType": "callout",
+          "fields": {
+            "tone": "note"
+          },
+          "body": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Interrupts the paragraph."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "item"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "component",
+        "attrs": {
+          "componentType": "callout",
+          "fields": {},
+          "body": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Ends the list."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "blockquote",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": ":::callout{tone=tip} nested"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": ":::callout{tone= Malformed stays text."
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": ":::callout{a=1 a=2}"
+          }
+        ]
+      },
+      {
+        "type": "component",
+        "attrs": {
+          "key": "n1",
+          "componentType": "note",
+          "fields": {},
+          "body": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Unclosed runs to the end."
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "unsupported": [
+    "directive"
+  ],
+  "issues": [
+    {
+      "kind": "directive",
+      "line": 11,
+      "column": 5,
+      "block": 4
+    },
+    {
+      "kind": "directive",
+      "line": 14,
+      "column": 1,
+      "block": 5
+    },
+    {
+      "kind": "directive",
+      "line": 17,
+      "column": 1,
+      "block": 6
+    }
+  ],
+  "roundTrip": false
+}

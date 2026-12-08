@@ -1,0 +1,13 @@
+{
+  "description": "Empty Markdown is the empty document.",
+  "markdown": "",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": []
+  },
+  "unsupported": [],
+  "roundTrip": true
+}

@@ -1,0 +1,144 @@
+using Npgsql;
+using Aronia.Storage;
+
+namespace Aronia.Postgres;
+
+// Bulk reads and writes of the publishing pipeline (docs/perf/v1.md): what it reads about every entry it writes, in one
+// round trip, and set-based forms of per-entry statements.
+internal sealed partial class PostgresContentStore
+{
+    public async ValueTask<PublishInputs> GetPublishInputsAsync(IReadOnlyCollection<Guid> ids, Guid? layer, IReadOnlyCollection<Guid> placements,
+        IReadOnlyCollection<Aronia.Content.SiblingProbe> siblings, CancellationToken ct)
+    {
+        var probes = siblings.ToList();
+        var siblingKeys = new Aronia.Content.SiblingKeyProbes();
+        var revisions = new Dictionary<Guid, long>();
+        var drafts = new List<DraftRow>();
+        var stubs = new List<(Guid Entry, DocumentStub Stub)>();
+        var routes = new List<RouteRow>();
+        var referrers = new List<ReferenceRow>();
+        var lastNumbers = new Dictionary<(Guid, string), int>();
+        var checkpoints = new Dictionary<(Guid, string), VersionRow>();
+        var layerNumbers = new Dictionary<(Guid, string), int>();
+        var placementRows = new Dictionary<Guid, PlacementRow>();
+        if (ids.Count > 0)
+        {
+            var entries = Sql.UuidArray(ids);
+            await ReadBatchAsync(ct,
+            [
+                ("SELECT id, revision FROM entries WHERE id = ANY($1)", [entries]),
+                ($"SELECT {DraftColumns} FROM drafts WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", [Sql.UuidArray(ids)]),
+                ("SELECT entry_id, site_id, locale, doc->'sys'->>'title', doc->'sys'->>'url' FROM published_documents WHERE entry_id = ANY($1)", [Sql.UuidArray(ids)]),
+                ($"{RouteSelect} WHERE r.entry_id = ANY($1) AND r.kind IN ('canonical', 'fallback') ORDER BY r.entry_id, r.site_id, r.locale, r.kind", [Sql.UuidArray(ids)]),
+                ($"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = ANY($1) AND published ORDER BY to_entry_id, from_entry_id, from_locale COLLATE \"C\", draft, field_path",
+                    [Sql.UuidArray(ids)]),
+                ("SELECT entry_id, locale, max(number) FROM versions WHERE entry_id = ANY($1) GROUP BY entry_id, locale", [Sql.UuidArray(ids)]),
+                // FOR KEY SHARE: versions.prune (FOR UPDATE SKIP LOCKED) can't remove a checkpoint this transaction is about to
+                // name as a parent; one it removed first is simply not found.
+                ($"""
+                  SELECT {VersionColumns} FROM versions WHERE id IN (
+                      SELECT DISTINCT ON (entry_id, locale) id FROM versions
+                      WHERE entry_id = ANY($1) AND kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM $2
+                      ORDER BY entry_id, locale, number DESC)
+                  FOR KEY SHARE
+                  """, [Sql.UuidArray(ids), Sql.Uuid(layer)]),
+                ("SELECT entry_id, locale, max(number) FROM versions WHERE entry_id = ANY($1) AND kind = 'published' AND changeset_id IS NOT DISTINCT FROM $2 GROUP BY entry_id, locale",
+                    [Sql.UuidArray(ids), Sql.Uuid(layer)]),
+                ($"SELECT {PlacementColumns} FROM placements WHERE entry_id = ANY($1)", [Sql.UuidArray(ids.Concat(placements).Distinct())]),
+                // The siblings outside the publish that placing its tree pages asks about (SiblingSql).
+                (probes.Count > 0 ? SiblingSql.Probes : "SELECT NULL::bigint, NULL::text[] WHERE false", probes.Count > 0 ? SiblingSql.Parameters(probes, ids) : []),
+            ],
+            async (r, statement) =>
+            {
+                while (await r.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    switch (statement)
+                    {
+                        case 0: revisions[r.GetGuid(0)] = r.GetInt64(1); break;
+                        case 1: drafts.Add(MapDraft(r)); break;
+                        case 2: stubs.Add((r.GetGuid(0), new DocumentStub(r.GetText(1), r.GetString(2), r.GetText(3), r.GetText(4)))); break;
+                        case 3: routes.Add(MapRoute(r)); break;
+                        case 4: referrers.Add(MapReference(r)); break;
+                        case 5: lastNumbers[(r.GetGuid(0), r.GetString(1))] = r.GetInt32(2); break;
+                        case 6: var checkpoint = MapVersion(r); checkpoints[(checkpoint.EntryId, checkpoint.Locale)] = checkpoint; break;
+                        case 7: layerNumbers[(r.GetGuid(0), r.GetString(1))] = r.GetInt32(2); break;
+                        case 8: var placement = MapPlacement(r); placementRows[placement.EntryId] = placement; break;
+                        case 9: SiblingSql.Read(siblingKeys, probes, r.GetInt64(0), r.GetFieldValue<string[]>(1)); break;
+                    }
+                }
+            }).ConfigureAwait(false);
+        }
+        return new PublishInputs(revisions, drafts.ToLookup(d => d.EntryId), stubs.ToLookup(s => s.Entry, s => s.Stub), routes.ToLookup(r => r.EntryId),
+            referrers.ToLookup(r => r.ToEntryId), lastNumbers, checkpoints, layerNumbers, placementRows, siblingKeys);
+    }
+
+    public async ValueTask<ILookup<Guid, RouteRow>> GetEntryRoutesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? Array.Empty<RouteRow>().ToLookup(r => r.EntryId) : (await ListAsync(
+            $"{RouteSelect} WHERE r.entry_id = ANY($1) AND r.kind IN ('canonical', 'fallback') ORDER BY r.entry_id, r.site_id, r.locale, r.kind",
+            MapRoute, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(r => r.EntryId);
+
+    public async ValueTask<IReadOnlyList<IReadOnlyList<RouteRow>>> FindRouteHoldersAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken ct)
+    {
+        if (paths.Count == 0)
+        {
+            return [];
+        }
+        // HoldersSql for each path (its prefixes as a JSON array), the path's index last.
+        var rows = await ListAsync(
+            """
+            SELECT h.site_id, h.locale, h.path, h.entry_id, h.kind, h.created_at, h.anchor_key, h.anchor_entry_id, h.anchor_path, h.status, h.location, h.source_entry_id,
+                   h.expires_at, h.id, h.anchor_route_id, k.n
+            FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[]) WITH ORDINALITY AS k(site_id, locale, path, prefixes, n)
+            CROSS JOIN LATERAL (
+                SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL::text AS anchor_path, r.status, r.location,
+                       r.source_entry_id, r.expires_at, r.id, r.anchor_route_id
+                FROM routes r
+                WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.kind = 'canonical' AND r.anchor_route_id IS NULL AND r.path = k.path
+                UNION ALL
+                SELECT r.site_id, r.locale, k.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id,
+                       r.expires_at, r.id, r.anchor_route_id
+                FROM routes a
+                JOIN routes r ON r.anchor_route_id = a.id AND r.kind = 'canonical'
+                             AND r.path = CASE WHEN a.path = '/' THEN substr(k.path, 2) ELSE substr(k.path, length(a.path) + 2) END
+                WHERE a.site_id = k.site_id AND a.locale = k.locale AND a.kind IN ('mount', 'anchor')
+                  AND a.path = ANY (ARRAY(SELECT jsonb_array_elements_text(k.prefixes)))
+            ) h
+            ORDER BY k.n
+            """,
+            r => (Index: (int)r.GetInt64(15) - 1, Route: MapRoute(r)), ct,
+            Sql.TextArray(paths.Select(p => p.SiteId)), Sql.TextArray(paths.Select(p => p.Locale)), Sql.TextArray(paths.Select(p => p.Path)),
+            new NpgsqlParameter
+            {
+                Value = paths.Select(p => new System.Text.Json.Nodes.JsonArray([.. Aronia.Content.RoutePaths.Prefixes(p.Path).Select(x => (System.Text.Json.Nodes.JsonNode?)x)]).ToJsonString()).ToArray(),
+                NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Jsonb,
+            }).ConfigureAwait(false);
+        var result = paths.Select(_ => new List<RouteRow>()).ToArray();
+        foreach (var (index, route) in rows)
+        {
+            result[index].Add(route);
+        }
+        return result;
+    }
+
+    public async ValueTask<ILookup<Guid, RouteRow>> GetAnchorsOfEntriesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? Array.Empty<RouteRow>().ToLookup(r => r.AnchorEntryId!.Value) : (await ListAsync(
+            $"{RouteSelect} WHERE r.kind = 'anchor' AND r.anchor_entry_id = ANY($1) ORDER BY r.anchor_entry_id, r.site_id, r.locale, r.anchor_key",
+            MapRoute, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(r => r.AnchorEntryId!.Value);
+
+    public async ValueTask DeleteHistoryRedirectsAsync(IReadOnlyList<(string SiteId, string Locale, string Path)> paths, CancellationToken ct)
+    {
+        if (paths.Count == 0)
+        {
+            return;
+        }
+        await WriteAsync(
+            """
+            DELETE FROM routes r USING unnest($1::text[], $2::text[], $3::text[]) AS k(site_id, locale, path)
+            WHERE r.site_id = k.site_id AND r.locale = k.locale AND r.path = k.path AND r.kind = 'redirect' AND r.source_entry_id IS NULL
+            """,
+            ct, Sql.TextArray(paths.Select(p => p.SiteId)), Sql.TextArray(paths.Select(p => p.Locale)), Sql.TextArray(paths.Select(p => p.Path))).ConfigureAwait(false);
+    }
+
+    public async ValueTask BumpRevisionAsync(Guid id, CancellationToken ct) =>
+        await WriteAsync("UPDATE entries SET revision = revision + 1 WHERE id = $1", ct, Sql.Uuid(id)).ConfigureAwait(false);
+}

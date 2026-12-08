@@ -1,0 +1,281 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Aronia.Hosting;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Containers;
+using Aronia.Postgres;
+using Testcontainers.PostgreSql;
+
+namespace Aronia.Testing;
+
+/// <summary>
+/// One PostgreSQL server per test run, and a database per test cloned from a migrated template
+/// (<c>CREATE DATABASE … TEMPLATE</c>), so tests run in parallel with no shared state.
+/// </summary>
+/// <remarks>
+/// The server is a Testcontainers <c>postgres:18</c> container. With rootless Podman and no <c>DOCKER_HOST</c>,
+/// the Podman socket under <c>$XDG_RUNTIME_DIR</c> is used, and the container runs on the host's network
+/// (<see cref="ContainerRuntime.UseHostNetwork"/>): rootless Podman's published ports stall mid-sized results for a
+/// delayed-ACK interval. Set <c>ARONIA_TEST_POSTGRES</c> to a connection string (a superuser on a server you run) to
+/// skip the container.
+/// </remarks>
+public sealed class AroniaPostgres : IAsyncDisposable
+{
+    public const string ImageEnvironmentVariable = "ARONIA_TEST_POSTGRES_IMAGE";
+    public const string ServerEnvironmentVariable = "ARONIA_TEST_POSTGRES";
+
+    /// <summary>The image of the server with pgvector, for vector search tests (default <c>docker.io/pgvector/pgvector:pg18</c>).</summary>
+    public const string VectorImageEnvironmentVariable = "ARONIA_TEST_PGVECTOR_IMAGE";
+
+    /// <summary>A connection string to a server with pgvector you run, instead of the container.</summary>
+    public const string VectorServerEnvironmentVariable = "ARONIA_TEST_PGVECTOR";
+
+    private static readonly SemaphoreSlim StartLock = new(1, 1);
+    private static AroniaPostgres? _shared;
+    private static AroniaPostgres? _vector;
+
+    private readonly IContainer? _container;
+    private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _templates = new();
+    private readonly SemaphoreSlim _cloneLock = new(1, 1);
+
+    private AroniaPostgres(string adminConnectionString, IContainer? container)
+    {
+        AdminConnectionString = adminConnectionString;
+        _container = container;
+    }
+
+    /// <summary>A connection string to the server's maintenance database, as a superuser.</summary>
+    public string AdminConnectionString { get; }
+
+    /// <summary>The server shared by every test in the process, started on first use.</summary>
+    public static async Task<AroniaPostgres> GetSharedAsync()
+    {
+        if (_shared is not null)
+        {
+            return _shared;
+        }
+        await StartLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return _shared ??= await StartAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            StartLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// A second shared server with the pgvector extension, started on first use, for the tests of vector search only (the
+    /// shared server stays plain <c>postgres:18</c>, as production databases without pgvector are).
+    /// </summary>
+    public static async Task<AroniaPostgres> GetVectorAsync()
+    {
+        if (_vector is not null)
+        {
+            return _vector;
+        }
+        await StartLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return _vector ??= await StartAsync(VectorServerEnvironmentVariable, Environment.GetEnvironmentVariable(VectorImageEnvironmentVariable) ?? "docker.io/pgvector/pgvector:pg18")
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            StartLock.Release();
+        }
+    }
+
+    /// <summary>Stops the shared servers, if they were started. Test frameworks call this when a run ends.</summary>
+    public static async Task DisposeSharedAsync()
+    {
+        await StartLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_shared is { } shared)
+            {
+                _shared = null;
+                await shared.DisposeAsync().ConfigureAwait(false);
+            }
+            if (_vector is { } vector)
+            {
+                _vector = null;
+                await vector.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            StartLock.Release();
+        }
+    }
+
+    public static Task<AroniaPostgres> StartAsync() =>
+        StartAsync(ServerEnvironmentVariable, Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "postgres:18");
+
+    private static async Task<AroniaPostgres> StartAsync(string serverVariable, string image)
+    {
+        if (Environment.GetEnvironmentVariable(serverVariable) is { Length: > 0 } server)
+        {
+            return new AroniaPostgres(server, null);
+        }
+
+        ContainerRuntime.Configure();
+        string[] settings = ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300"];
+        if (ContainerRuntime.UseHostNetwork)
+        {
+            // On the host's network Postgres listens on a free port of 127.0.0.1 itself; the wait is pg_isready over TCP
+            // (the image's init phase listens on its Unix socket only).
+            var port = FreePort().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var hosted = new ContainerBuilder(image)
+                .WithEnvironment("POSTGRES_PASSWORD", "postgres")
+                .WithCommand([.. settings, "-c", "port=" + port, "-c", "listen_addresses=127.0.0.1"])
+                .WithCreateParameterModifier(parameters => (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).NetworkMode = "host")
+                .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted("pg_isready", "-h", "127.0.0.1", "-p", port, "-U", "postgres"))
+                .Build();
+            await hosted.StartAsync().ConfigureAwait(false);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => hosted.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            return new AroniaPostgres($"Host=127.0.0.1;Port={port};Username=postgres;Password=postgres;Database=postgres", hosted);
+        }
+        var container = new PostgreSqlBuilder(image)
+            .WithCommand(settings)
+            .Build();
+        await container.StartAsync().ConfigureAwait(false);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => container.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        var builder = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = "postgres" };
+        return new AroniaPostgres(builder.ConnectionString, container);
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        return ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    /// <summary>
+    /// A fresh database for one test, cloned from a template that has the system schema migrated and the content
+    /// model's schema plan applied. The template is built once per manifest hash.
+    /// </summary>
+    public async Task<TestDatabase> CreateDatabaseAsync(ContentModel model, Action<AroniaBuilder> configure, CancellationToken cancellationToken = default)
+    {
+        var template = await _templates.GetOrAdd(model.ManifestHash, _ => new Lazy<Task<string>>(() => CreateTemplateAsync(model, configure))).Value.ConfigureAwait(false);
+        var name = "aronia_test_" + Guid.NewGuid().ToString("N")[..16];
+        await _cloneLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await ExecuteAsync($"CREATE DATABASE \"{name}\" TEMPLATE \"{template}\"", cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _cloneLock.Release();
+        }
+        return new TestDatabase(this, name, ConnectionStringFor(name));
+    }
+
+    internal string ConnectionStringFor(string database) =>
+        new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = database, Pooling = true }.ConnectionString;
+
+    internal async Task DropDatabaseAsync(string name)
+    {
+        await ExecuteAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private async Task<string> CreateTemplateAsync(ContentModel model, Action<AroniaBuilder> configure)
+    {
+        var name = "aronia_template_" + model.ManifestHash.Replace("sha256:", "", StringComparison.Ordinal)[..16];
+        await ExecuteAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)", CancellationToken.None).ConfigureAwait(false);
+        await ExecuteAsync($"CREATE DATABASE \"{name}\"", CancellationToken.None).ConfigureAwait(false);
+
+        // The template is prepared by the same startup code a host runs: migrations, then the schema plan.
+        var connectionString = new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = name, Pooling = false }.ConnectionString;
+        var services = new ServiceCollection();
+        services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Warning));
+        services.AddAroniaCore(cms =>
+        {
+            cms.UsePostgres(connectionString);
+            configure(cms);
+        });
+        await using (var provider = services.BuildServiceProvider())
+        {
+            await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        return name;
+    }
+
+    private async Task ExecuteAsync(string sql, CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(AdminConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_container is not null)
+        {
+            await _container.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+}
+
+/// <summary>A database owned by one test. Disposing it drops it.</summary>
+public sealed class TestDatabase(AroniaPostgres server, string name, string connectionString) : IAsyncDisposable
+{
+    public string Name { get; } = name;
+
+    public string ConnectionString { get; } = connectionString;
+
+    public async ValueTask DisposeAsync()
+    {
+        NpgsqlConnection.ClearAllPools();
+        await server.DropDatabaseAsync(Name).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Points Testcontainers at rootless Podman when no Docker host is configured (the Podman socket under
+/// <c>$XDG_RUNTIME_DIR</c>). <see cref="AroniaPostgres"/> calls it; call it before starting other containers in tests.
+/// </summary>
+public static class ContainerRuntime
+{
+    /// <summary>
+    /// Whether test servers run on the host's network: on Linux with rootless Podman's socket (what <see cref="Configure"/>
+    /// picks), whose published ports stall results of about 8 to 32 KB for a delayed-ACK interval (40 ms).
+    /// <c>ARONIA_TEST_HOST_NETWORK</c> set to 1 or 0 decides instead.
+    /// </summary>
+    public static bool UseHostNetwork
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable("ARONIA_TEST_HOST_NETWORK") is { Length: > 0 } setting)
+            {
+                return setting is "1" or "true";
+            }
+            var runtimeDir = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+            return OperatingSystem.IsLinux() && runtimeDir is not null
+                && Environment.GetEnvironmentVariable("DOCKER_HOST") == "unix://" + Path.Combine(runtimeDir, "podman", "podman.sock");
+        }
+    }
+
+    public static void Configure()
+    {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DOCKER_HOST")) || File.Exists("/var/run/docker.sock"))
+        {
+            return;
+        }
+        var runtimeDir = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        var socket = runtimeDir is null ? null : Path.Combine(runtimeDir, "podman", "podman.sock");
+        if (socket is null || !File.Exists(socket))
+        {
+            return;
+        }
+        // Ryuk (the reaper) works with rootless Podman's socket, so containers are removed even if the test process dies.
+        // If it misbehaves on a machine, set TESTCONTAINERS_RYUK_DISABLED=true; the shared server is still disposed
+        // at process exit.
+        Environment.SetEnvironmentVariable("DOCKER_HOST", "unix://" + socket);
+    }
+}

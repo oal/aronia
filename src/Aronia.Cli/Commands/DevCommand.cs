@@ -1,0 +1,416 @@
+using System.CommandLine;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Codegen;
+using Aronia.Cli.Config;
+using Aronia.Cli.Host;
+using Aronia.Cli.Output;
+using Aronia.Cli.Plans;
+
+namespace Aronia.Cli.Commands;
+
+/// <summary>
+/// <c>aronia dev</c>: the local dev loop without Aspire (docs/spec/11-dx-testing.md#the-local-dev-loop). Postgres 18 in a
+/// container with a persistent volume, the host under <c>dotnet watch</c> with a development token, the seed applied once
+/// the host is ready, <c>codegen --watch</c>, and the front-end dev server with <c>ARONIA_URL</c> and the revalidate
+/// webhook wired from the host to it. Ctrl+C stops them all and the container (the volume stays).
+/// </summary>
+internal static class DevCommand
+{
+    public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
+    {
+        var noWeb = new Option<bool>("--no-web") { Description = "Don't start the front end." };
+        var noSeed = new Option<bool>("--no-seed") { Description = "Don't apply the seed plan once the host is ready." };
+        var pgPort = new Option<int>("--pg-port") { Description = "The port Postgres listens on, on 127.0.0.1 (default 55432).", DefaultValueFactory = _ => 55432, HelpName = "port" };
+        var command = new Command("dev",
+            "Run the project locally without Aspire: Postgres in a container (persistent volume), the host under dotnet watch, the seed, codegen --watch and the front-end dev server. Ctrl+C stops everything.")
+        {
+            noWeb, noSeed, pgPort,
+        };
+        command.SetAction((parse, cancellationToken) => CliRunner.RunAsync(output(), () =>
+            RunAsync(context, output(), root, parse.GetValue(noWeb), parse.GetValue(noSeed), parse.GetValue(pgPort), cancellationToken), cancellationToken));
+        return command;
+    }
+
+    private static async Task<int> RunAsync(CliContext context, CliOutput output, Func<Command> root, bool noWeb, bool noSeed, int pgPort, CancellationToken cancellationToken)
+    {
+        // aronia dev is a log for a person whoever runs it (an agent included): its notes and the processes' output go
+        // to stderr as text, and only its final result goes to stdout in the output contract.
+        var log = CliOutput.Log(context);
+        var config = ProjectConfig.Find(context) ?? throw new CliProblemException(new CliProblem("usage", "noConfig", "There is no aronia.json here or above.",
+            Hint: "Run aronia dev in a project made with dotnet new aronia."));
+        var host = config.DevHost is { } h && Directory.Exists(h) ? h : throw new CliProblemException(new CliProblem("usage", "badConfig",
+            "aronia.json names no host project for aronia dev.", Hint: "Add \"dev\": { \"host\": \"Example.Cms\", \"web\": \"web\" } to aronia.json."));
+        var url = config.Environments.TryGetValue("local", out var local) ? local : throw new CliProblemException(new CliProblem("usage", "badConfig",
+            "aronia.json has no local environment, so aronia dev doesn't know the host's URL.", Hint: "Add \"environments\": { \"local\": { \"url\": \"http://localhost:5180\" } }."));
+        var web = !noWeb && config.DevWeb is { } w && Directory.Exists(w) ? w : null;
+        var configured = context.GetEnvironmentVariable("ARONIA_CONTAINER_CLI");
+        var runtime = configured is { Length: > 0 }
+            ? (File.Exists(configured) ? configured : FindOnPath(configured))
+                ?? throw new CliProblemException(new CliProblem("usage", "noContainerRuntime", $"ARONIA_CONTAINER_CLI names {configured}, which isn't a file or on the PATH.",
+                    Hint: "Set ARONIA_CONTAINER_CLI to podman or docker (or a path to one), or unset it."))
+            : FindOnPath("podman") ?? FindOnPath("docker")
+                ?? throw new CliProblemException(new CliProblem("usage", "noContainerRuntime", "aronia dev runs Postgres in a container, and neither podman nor docker is on the PATH.",
+                    Hint: "Install Podman or Docker, or use aspire run."));
+        var name = "aronia-dev-" + new string([.. Path.GetFileName(config.Directory).ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]);
+        var baseUrl = url.ToString().TrimEnd('/');
+        var token = "aru_dev_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        var secret = "whsec_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var webUrl = $"http://localhost:{config.DevWebPort}";
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var children = new List<Process>();
+        try
+        {
+            log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
+            await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
+
+            var hostEnvironment = new Dictionary<string, string>
+            {
+                ["ASPNETCORE_ENVIRONMENT"] = "Development",
+                ["DOTNET_WATCH_RESTART_ON_RUDE_EDIT"] = "true",
+                ["ConnectionStrings__aronia"] = $"Host=127.0.0.1;Port={pgPort};Username=postgres;Password=postgres;Database=aronia",
+                ["Aronia__Authoring__DevelopmentToken"] = token,
+                ["Aronia__Media__BaseUrl"] = baseUrl,
+            };
+            if (web is not null)
+            {
+                hostEnvironment["Aronia__Webhooks__Endpoints__web__Url"] = $"{webUrl}/__aronia/revalidate";
+                hostEnvironment["Aronia__Webhooks__Endpoints__web__Secret"] = secret;
+                hostEnvironment["Aronia__Webhooks__Endpoints__web__Kind"] = "revalidate";
+                // The admin's preview pane and the remote MCP server's preview_link open the front end's preview route.
+                hostEnvironment["Aronia__Mcp__PreviewUrl"] = $"{webUrl}/__aronia/preview?path=/#token={{token}}";
+            }
+            log.Note($"Host: dotnet watch in {context.Display(host)} at {baseUrl}");
+            children.Add(Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, hostEnvironment));
+            await WaitForHostAsync(baseUrl, children[0], stop.Token).ConfigureAwait(false);
+            log.Note("Host: ready");
+
+            if (!noSeed && File.Exists(config.SeedPlan))
+            {
+                await SeedAsync(context, log, baseUrl, token, config.SeedPlan, stop.Token).ConfigureAwait(false);
+            }
+
+            // Codegen runs only for a project with a front end to generate for (codegen.output in aronia.json).
+            var codegen = config.ManifestPath is not null && config.CodegenOutput is not null
+                ? CodegenCommand.RunAsync(context, log, new CodegenCommand.CodegenOptions(null, null, null, Watch: true, Check: false), stop.Token)
+                : null;
+
+            if (web is not null)
+            {
+                var npm = OperatingSystem.IsWindows() ? "npm.cmd" : "npm";
+                if (!Directory.Exists(Path.Combine(web, "node_modules")))
+                {
+                    log.Note("Front end: npm install");
+                    using var install = Start(context, "web", npm, ["install", "--no-audit", "--no-fund"], web, new Dictionary<string, string>());
+                    await install.WaitForExitAsync(stop.Token).ConfigureAwait(false);
+                    if (install.ExitCode != 0)
+                    {
+                        throw new CliProblemException(new CliProblem("internal", "processFailed", $"npm install failed in {context.Display(web)} (exit code {install.ExitCode})."));
+                    }
+                }
+                log.Note($"Front end: npm run dev at {webUrl}");
+                children.Add(Start(context, "web", npm, ["run", "dev"], web, new Dictionary<string, string>
+                {
+                    ["PORT"] = config.DevWebPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["ARONIA_URL"] = baseUrl,
+                    ["ARONIA_REVALIDATE_SECRET"] = secret,
+                }));
+            }
+            var skill = KeepSkillAsync(context, log, baseUrl, token, Path.Combine(config.Directory, ".claude", "skills", "aronia"), root, stop.Token);
+            log.Note("Running. Press Ctrl+C to stop.");
+
+            // Until Ctrl+C, or until a child exits on its own (a crash), which stops the rest.
+            var exits = children.Select(c => c.WaitForExitAsync(stop.Token)).ToList();
+            if (codegen is not null)
+            {
+                exits.Add(codegen);
+            }
+            exits.Add(skill);
+            await Task.WhenAny([.. exits, Task.Delay(Timeout.Infinite, stop.Token)]).ConfigureAwait(false);
+            var crashed = children.FirstOrDefault(c => c.HasExited);
+            if (crashed is not null && !cancellationToken.IsCancellationRequested)
+            {
+                throw new CliProblemException(new CliProblem("internal", "processFailed", $"A process aronia dev started exited (exit code {crashed.ExitCode}).",
+                    Hint: "Its output is above."));
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Ctrl+C.
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            foreach (var child in children)
+            {
+                try
+                {
+                    if (!child.HasExited)
+                    {
+                        child.Kill(entireProcessTree: true);
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    // It exited meanwhile.
+                }
+                child.Dispose();
+            }
+            await RunToEndAsync(runtime, ["stop", name], CancellationToken.None).ConfigureAwait(false);
+            log.Note($"Stopped (the data stays in the volume {name}-pgdata).");
+        }
+        output.Result(new JsonObject { ["stopped"] = true, ["container"] = name, ["volume"] = $"{name}-pgdata" }, "stopped");
+        return 0;
+    }
+
+    /// <summary>
+    /// Applies the seed plan. A plan that fails is printed and aronia dev goes on (the host and front end keep running),
+    /// so the plan can be fixed and applied with <c>aronia seed</c>.
+    /// </summary>
+    internal static async Task<bool> SeedAsync(CliContext context, CliOutput log, string baseUrl, string token, string seedPlan, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var connection = Connection.Open(context, log, baseUrl, agent: false);
+            connection.Client.Token = token;
+            var plan = PlanFile.Read(context, seedPlan);
+            await PlanAssets.UploadAsync(connection, plan, cancellationToken).ConfigureAwait(false);
+            var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = plan }, new ExecOptions(), cancellationToken).ConfigureAwait(false);
+            var changed = applied.Data?["steps"]?.AsArray().Count(s => (string?)s?["outcome"] != "unchanged") ?? 0;
+            log.Note($"Seed: {context.Display(seedPlan)} applied ({changed} step(s) changed{((bool?)applied.Data?["published"] == true ? ", published" : "")})");
+            foreach (var warning in applied.Data?["warnings"]?.AsArray() ?? [])
+            {
+                log.Note($"Seed: warning: {(string?)warning?["message"]}");
+            }
+            return true;
+        }
+        catch (Exception e) when (e is CliProblemException or HttpRequestException && !cancellationToken.IsCancellationRequested)
+        {
+            var problem = e is CliProblemException p ? p.Problem : new CliProblem("unavailable", "hostUnavailable", e.Message);
+            log.Note($"Seed: {context.Display(seedPlan)} failed: {problem.Message}{(problem.Hint is { } hint ? " " + hint : "")}");
+            log.Note("Seed: the rest keeps running; fix the plan and apply it with aronia seed.");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the repository's skill (<c>.claude/skills/aronia</c>, when there is one) in step with the host: it is
+    /// checked at start and whenever the host's catalog or schema changes (a model change rebuilds and restarts it).
+    /// </summary>
+    private static async Task KeepSkillAsync(CliContext context, CliOutput log, string baseUrl, string token, string folder, Func<Command> root, CancellationToken cancellationToken)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        string? seen = null;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                if (File.Exists(Path.Combine(folder, "SKILL.md")))
+                {
+                    var meta = JsonNode.Parse(await http.GetStringAsync(new Uri(baseUrl + "/api/authoring/v1/meta"), cancellationToken).ConfigureAwait(false));
+                    var hashes = $"{(string?)meta?["catalogHash"]} {(string?)meta?["schemaHash"]}";
+                    if (hashes != seen)
+                    {
+                        var connection = Connection.Open(context, log, baseUrl, agent: false);
+                        connection.Client.Token = token;
+                        await RefreshSkillAsync(context, log, connection, folder, root(), cancellationToken).ConfigureAwait(false);
+                        seen = hashes;
+                    }
+                }
+            }
+            catch (Exception e) when (e is CliProblemException or HttpRequestException or System.Text.Json.JsonException or IOException ||
+                                      (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                // The host is restarting (dotnet watch); it is asked again.
+            }
+            await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Rewrites the skill in <paramref name="folder"/> when it is stale (generated from another catalog or schema) and
+    /// unedited; an edited one is left alone with doctor's warning. Returns the state it found.
+    /// </summary>
+    internal static async Task<string> RefreshSkillAsync(CliContext context, CliOutput log, Connection connection, string folder, Command root, CancellationToken cancellationToken)
+    {
+        var skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
+        var state = Skill.SkillCommands.State(folder, skill);
+        if (state == "stale")
+        {
+            await File.WriteAllTextAsync(Path.Combine(folder, "SKILL.md"), skill.SkillMd, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, cancellationToken).ConfigureAwait(false);
+            log.Note($"Skill: {context.Display(folder)} was stale; rewrote it for the current model and catalog.");
+        }
+        else if (state == "edited")
+        {
+            log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with aronia skill install --repo --force.");
+        }
+        return state;
+    }
+
+    /// <summary>
+    /// Whether Postgres runs on the host's network: on Linux with rootless Podman, whose published ports (slirp4netns or
+    /// pasta) stall mid-sized results for a delayed-ACK interval (about 40 ms for 8 to 32 KB). <c>ARONIA_DEV_HOST_NETWORK</c>
+    /// set to 1 or 0 decides instead.
+    /// </summary>
+    internal static async Task<bool> UsesHostNetworkAsync(CliContext context, string runtime, CancellationToken cancellationToken)
+    {
+        if (context.GetEnvironmentVariable("ARONIA_DEV_HOST_NETWORK") is { Length: > 0 } setting)
+        {
+            return setting is "1" or "true";
+        }
+        if (!OperatingSystem.IsLinux() || !Path.GetFileName(runtime).StartsWith("podman", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var (exit, rootless) = await RunToEndAsync(runtime, ["info", "--format", "{{.Host.Security.Rootless}}"], cancellationToken).ConfigureAwait(false);
+        return exit == 0 && rootless.Trim() == "true";
+    }
+
+    private static async Task EnsurePostgresAsync(CliContext context, string runtime, string name, int port, CancellationToken cancellationToken)
+    {
+        var hostNetwork = await UsesHostNetworkAsync(context, runtime, cancellationToken).ConfigureAwait(false);
+        var portText = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var (exists, setup) = await RunToEndAsync(runtime, ["container", "inspect", "-f", "{{.HostConfig.NetworkMode}} {{json .HostConfig.PortBindings}} {{json .Config.Cmd}}", name],
+            cancellationToken).ConfigureAwait(false);
+        var current = hostNetwork
+            ? setup.StartsWith("host ", StringComparison.Ordinal) && setup.Contains($"\"port={portText}\"", StringComparison.Ordinal)
+            : !setup.StartsWith("host ", StringComparison.Ordinal) && setup.Contains($"\"HostPort\":\"{portText}\"", StringComparison.Ordinal);
+        if (exists == 0 && !current)
+        {
+            // A container from an earlier run on another --pg-port or network: recreate it (the data volume stays).
+            context.Error.WriteLine($"Postgres: {name} was set up differently; recreating it on 127.0.0.1:{port}{(hostNetwork ? " (host network)" : "")} (the volume {name}-pgdata keeps the data).");
+            var (removed, removeText) = await RunToEndAsync(runtime, ["rm", "-f", name], cancellationToken).ConfigureAwait(false);
+            if (removed != 0)
+            {
+                throw new CliProblemException(new CliProblem("internal", "processFailed", $"Couldn't recreate {name} on port {port}: {removeText.Trim()}",
+                    Hint: $"Remove it yourself ({Path.GetFileName(runtime)} rm -f {name}) or use its port with --pg-port."));
+            }
+            exists = 1;
+        }
+        string[] network = hostNetwork ? ["--network", "host"] : ["-p", $"127.0.0.1:{port}:5432"];
+        string[] settings = hostNetwork ? ["-c", $"port={portText}", "-c", "listen_addresses=127.0.0.1"] : [];
+        var (started, text) = exists == 0
+            ? await RunToEndAsync(runtime, ["start", name], cancellationToken).ConfigureAwait(false)
+            : await RunToEndAsync(runtime, ["run", "-d", "--name", name, "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=aronia", .. network,
+                "-v", $"{name}-pgdata:/var/lib/postgresql", "postgres:18", .. settings], cancellationToken).ConfigureAwait(false);
+        if (started != 0)
+        {
+            throw new CliProblemException(new CliProblem("internal", "processFailed", $"Postgres didn't start: {text.Trim()}",
+                Hint: $"Check {Path.GetFileName(runtime)} and that port {port} is free (--pg-port)."));
+        }
+        for (var i = 0; i < 120; i++)
+        {
+            // pg_isready on TCP: the image's init phase listens on the Unix socket only.
+            var inside = hostNetwork ? portText : "5432";
+            if ((await RunToEndAsync(runtime, ["exec", name, "pg_isready", "-h", "127.0.0.1", "-p", inside, "-U", "postgres", "-d", "aronia"], cancellationToken).ConfigureAwait(false)).ExitCode == 0)
+            {
+                return;
+            }
+            await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+        }
+        throw new CliProblemException(new CliProblem("unavailable", "timeout", $"Postgres in {name} didn't become ready."));
+    }
+
+    private static async Task WaitForHostAsync(string baseUrl, Process host, CancellationToken cancellationToken)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        for (var i = 0; i < 600; i++)
+        {
+            if (host.HasExited)
+            {
+                throw new CliProblemException(new CliProblem("internal", "processFailed", $"The host exited (exit code {host.ExitCode}) before it was ready.", Hint: "Its output is above."));
+            }
+            try
+            {
+                using var response = await http.GetAsync(new Uri(baseUrl + "/health/ready"), cancellationToken).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                {
+                    return;
+                }
+            }
+            catch (HttpRequestException)
+            {
+                // Not listening yet (it builds first).
+            }
+            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Timed out; try again.
+            }
+            await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+        }
+        throw new CliProblemException(new CliProblem("unavailable", "timeout", $"The host didn't become ready at {baseUrl}/health/ready."));
+    }
+
+    /// <summary>Starts a child process whose output is copied to stderr, each line prefixed with its name.</summary>
+    private static Process Start(CliContext context, string label, string file, IReadOnlyList<string> arguments, string directory, IReadOnlyDictionary<string, string> environment)
+    {
+        var info = new ProcessStartInfo(file) { WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+        foreach (var (key, value) in environment)
+        {
+            info.Environment[key] = value;
+        }
+        var process = new Process { StartInfo = info, EnableRaisingEvents = true };
+        var gate = new object();
+        void Copy(string? line)
+        {
+            if (line is not null)
+            {
+                lock (gate)
+                {
+                    context.Error.WriteLine($"[{label}] {line}");
+                }
+            }
+        }
+        process.OutputDataReceived += (_, e) => Copy(e.Data);
+        process.ErrorDataReceived += (_, e) => Copy(e.Data);
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        return process;
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunToEndAsync(string file, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    {
+        var info = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+        Process process;
+        try
+        {
+            process = Process.Start(info)!;
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            throw new CliProblemException(new CliProblem("usage", "noContainerRuntime", $"Couldn't run {file}: {exception.Message}",
+                Hint: "Install Podman or Docker (or set ARONIA_CONTAINER_CLI), or use aspire run."));
+        }
+        using var _ = process;
+        var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        return (process.ExitCode, await stdout.ConfigureAwait(false) + await stderr.ConfigureAwait(false));
+    }
+
+    private static string? FindOnPath(string name)
+    {
+        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(directory, OperatingSystem.IsWindows() ? name + ".exe" : name);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+        return null;
+    }
+}

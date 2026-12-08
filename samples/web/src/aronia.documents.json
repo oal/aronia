@@ -1,0 +1,3 @@
+{
+  "7693ad12e79674edd8adce8a0e4d0155314d8f1ca46a4b28008cbbd98c1208d7": "query ArticleDetails($id: ID!, $locale: String) {\n      entry(id: $id, locale: $locale) {\n        __typename\n        ... on Article {\n          author {\n            ...AuthorCard\n          }\n          tags {\n            id\n            label\n          }\n        }\n      }\n    }\n\nfragment AuthorCard on Author {\n    name\n    bio\n  }"
+}

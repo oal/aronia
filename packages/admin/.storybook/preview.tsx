@@ -1,0 +1,103 @@
+// What every story sits in: the admin's stylesheet, the theme forced through <html data-theme> (the tokens' switch;
+// prefers-color-scheme otherwise), and the admin's providers (services against the fake host, queries, the language,
+// the site and where edits go). The toolbar switches the language (en/nb) and the theme. A story that needs the
+// Authoring API gives its answers as `parameters.fakeHost` (a Handler, as the tests write them; testing/fixtures.ts has
+// the library's), and one that works in a changeset names it as `parameters.workingIn` (the tab's choice, which the
+// admin reads from sessionStorage when it starts). `parameters.previewSite: true` gives the editor a preview route: the
+// static sample page under public/preview-site.
+import type { Decorator, Preview } from "@storybook/react-vite";
+import { useState, type ReactNode } from "react";
+import { isUiLanguage, type UiLanguage } from "../src/i18n/i18n.js";
+import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler } from "../testing/fakeHost.js";
+import "../src/styles.css";
+import "./preview.css";
+
+export type Theme = "light" | "dark";
+
+const WORKING_KEY = "aronia:working-in";
+
+/**
+ * The sample site's page (public/preview-site, a static library page) as the preview route a story's editor frames:
+ * served beside the stories, so same-origin, with the token in the fragment as a real route has it.
+ */
+function previewSiteUrl(): string {
+  const here = window.location.href.split(/[?#]/)[0] ?? "";
+  return `${here.replace(/[^/]*$/, "")}preview-site/index.html?path=/#token={token}`;
+}
+
+function StoryAdmin({ language, handler, workingIn, previewUrl, children }: { language: UiLanguage; handler: Handler; workingIn: string | null; previewUrl: string | null; children: ReactNode }) {
+  const [admin] = useState(() => {
+    try {
+      if (workingIn) sessionStorage.setItem(WORKING_KEY, workingIn);
+      else sessionStorage.removeItem(WORKING_KEY);
+    } catch {
+      // Without storage the story shows the shared draft.
+    }
+    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl }), queries: testQueryClient() };
+  });
+  return (
+    <FakeAdmin services={admin.services} queries={admin.queries}>
+      {children}
+    </FakeAdmin>
+  );
+}
+
+const noAnswers: Handler = () => undefined;
+
+const withTheme: Decorator = (Story, context) => {
+  const theme: Theme = context.globals["theme"] === "dark" ? "dark" : "light";
+  document.documentElement.dataset["theme"] = theme;
+  return <Story />;
+};
+
+const withAdmin: Decorator = (Story, context) => {
+  const locale: unknown = context.globals["locale"];
+  const language: UiLanguage = isUiLanguage(locale) ? locale : "en";
+  const handler = (context.parameters["fakeHost"] as Handler | undefined) ?? noAnswers;
+  const workingIn = typeof context.parameters["workingIn"] === "string" ? context.parameters["workingIn"] : null;
+  const previewUrl = context.parameters["previewSite"] === true ? previewSiteUrl() : null;
+  return (
+    <StoryAdmin key={`${language}|${context.id}`} language={language} handler={handler} workingIn={workingIn} previewUrl={previewUrl}>
+      <Story />
+    </StoryAdmin>
+  );
+};
+
+const preview: Preview = {
+  globalTypes: {
+    locale: {
+      description: "The admin's language",
+      toolbar: {
+        title: "Language",
+        icon: "globe",
+        items: [
+          { value: "en", title: "English" },
+          { value: "nb", title: "Norsk bokmål" },
+        ],
+        dynamicTitle: true,
+      },
+    },
+    theme: {
+      description: "Light or dark",
+      toolbar: {
+        title: "Theme",
+        icon: "mirror",
+        items: [
+          { value: "light", title: "Light", icon: "sun" },
+          { value: "dark", title: "Dark", icon: "moon" },
+        ],
+        dynamicTitle: true,
+      },
+    },
+  },
+  initialGlobals: { locale: "en", theme: "light" },
+  decorators: [withAdmin, withTheme],
+  parameters: {
+    layout: "padded",
+    controls: { expanded: true },
+    a11y: { test: "error" },
+  },
+  tags: ["autodocs"],
+};
+
+export default preview;

@@ -1,0 +1,198 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Aronia.Operations;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Hosting;
+
+/// <summary>Configures Aronia in a host: the content model, the sites it serves, storage and extensions.</summary>
+public sealed class AroniaBuilder
+{
+    private readonly List<SiteDefinition> _sites = [];
+    private ContentModel? _model;
+
+    internal AroniaBuilder(IServiceCollection services) => Services = services;
+
+    public IServiceCollection Services { get; }
+
+    /// <summary>Registers the generated content model of a model assembly.</summary>
+    public AroniaBuilder AddContentModel<TModel>() where TModel : IContentModel
+    {
+        if (_model is not null)
+        {
+            throw new InvalidOperationException("Aronia: a host has one content model; AddContentModel was called twice.");
+        }
+        _model = TModel.Model;
+        return this;
+    }
+
+    /// <summary>Serves a site declared in the content model.</summary>
+    public AroniaBuilder AddSite<TSite>() where TSite : ISite
+    {
+        var site = TSite.Definition;
+        if (_sites.Any(s => s.Id == site.Id))
+        {
+            throw new InvalidOperationException($"Aronia: the site '{site.Id}' was added twice.");
+        }
+        _sites.Add(site);
+        return this;
+    }
+
+    /// <summary>Registers a content migration, run with <c>migrations.run</c> (docs/spec/04-schema.md#content-migrations).</summary>
+    public AroniaBuilder AddContentMigration<TMigration>() where TMigration : Plans.ContentMigration, new()
+    {
+        var migration = new TMigration();
+        if (_migrations.Contains(migration.Id))
+        {
+            throw new InvalidOperationException($"Aronia: two content migrations have the id '{migration.Id}'.");
+        }
+        _migrations.Add(migration.Id);
+        Services.AddSingleton<Plans.ContentMigration>(migration);
+        return this;
+    }
+
+    private readonly HashSet<string> _migrations = new(StringComparer.Ordinal);
+
+    /// <summary>Declares a job (docs/spec/10-platform.md#jobs): the worker's scheduler runs it on its schedule, and <c>jobs.run</c> by hand.</summary>
+    public AroniaBuilder AddJob<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TJob>() where TJob : class, Jobs.IJob
+    {
+        var definition = TJob.Definition;
+        if (_jobNames.Contains(definition.Name))
+        {
+            throw new InvalidOperationException($"Aronia: two jobs are named '{definition.Name}'.");
+        }
+        _ = definition.Schedule is { } schedule ? Jobs.JobSchedule.Parse(schedule) : null;
+        _jobNames.Add(definition.Name);
+        Services.AddSingleton(new Jobs.JobRegistration(definition, typeof(TJob)));
+        Services.TryAddTransient<TJob>();
+        return this;
+    }
+
+    private readonly HashSet<string> _jobNames = new(StringComparer.Ordinal);
+
+    /// <summary>Keeps blobs in a folder on the local disk (docs/spec/10-platform.md#media): the built-in blob store.</summary>
+    public AroniaBuilder UseFileSystemBlobs(string root)
+    {
+        Services.AddSingleton<Media.IBlobStore>(new Media.FileSystemBlobStore(root));
+        return this;
+    }
+
+    private readonly List<OperationDescriptor> _operations = [.. CoreOperations.Descriptors];
+    private readonly List<System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver> _json = [];
+
+    /// <summary>
+    /// Adds a module's operations (docs/spec/10-platform.md#modules): its generated catalog's descriptors, the method
+    /// that registers its handlers, and the source-generated JSON contract of its inputs and results. They appear on
+    /// every surface (HTTP, the describe endpoint, OpenAPI) like Aronia's own.
+    /// </summary>
+    public AroniaBuilder AddOperations(IReadOnlyList<OperationDescriptor> descriptors, Action<IServiceCollection> addHandlers,
+        System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver json)
+    {
+        ArgumentNullException.ThrowIfNull(addHandlers);
+        _operations.AddRange(descriptors);
+        _json.Add(json);
+        addHandlers(Services);
+        return this;
+    }
+
+    internal void Build()
+    {
+        if (_model is null)
+        {
+            throw new InvalidOperationException("Aronia: no content model. Call AddContentModel<TModel>() with the model class the generator implements.");
+        }
+        if (_sites.Count == 0)
+        {
+            throw new InvalidOperationException("Aronia: no site. Call AddSite<TSite>() for each site this host serves.");
+        }
+        if (!Services.Any(d => d.ServiceType == typeof(IStorage)))
+        {
+            throw new InvalidOperationException("Aronia: no storage. Call UsePostgres(connectionString) (from Aronia.Postgres).");
+        }
+
+        AddJob<Jobs.ExpiredKeysJob>();
+        AddJob<Jobs.RetentionJob>();
+        AddJob<Jobs.VersionPruneJob>();
+        AddJob<Media.BlobCollectJob>();
+        AddJob<Media.TransformCleanupJob>();
+        AddJob<Media.AvifPregenerateJob>();
+
+        var registry = new SchemaRegistry(_model, [.. _sites]);
+        Services.AddSingleton(registry);
+        Services.AddSingleton(new OperationCatalog(_operations, _json));
+        CoreOperations.AddHandlers(Services);
+        Services.TryAddSingleton(TimeProvider.System);
+        Services.TryAddSingleton<IOperationPolicy, DefaultOperationPolicy>();
+        Services.TryAddSingleton<IConfirmationPolicy, DefaultConfirmationPolicy>();
+        Services.TryAddSingleton(new Operations.Access.AccessOptions());
+        Services.TryAddSingleton(new Plans.PlanOptions());
+        Services.TryAddSingleton<Operations.Tokens.TokenAuthenticator>();
+        Services.TryAddSingleton(new Operations.Users.UserOptions());
+        Services.TryAddSingleton<Operations.Users.UserAccounts>();
+        Services.TryAddSingleton<Plans.RunProcessor>();
+        Services.TryAddSingleton<IChangesetPolicy, DefaultChangesetPolicy>();
+        Services.TryAddSingleton<Operations.Schema.ISchemaPolicy>(new Operations.Schema.SchemaPolicy());
+        Services.TryAddSingleton<Operations.Changesets.IApprovalPolicy>(new Operations.Changesets.ApprovalPolicy(new Operations.Changesets.ApprovalOptions()));
+        Services.TryAddSingleton<Operations.Changesets.ScheduledPublisher>();
+        Services.TryAddSingleton<Search.SearchIndexer>();
+        Services.TryAddSingleton(new Jobs.JobOptions());
+        Services.TryAddSingleton(new Jobs.RetentionOptions());
+        Services.TryAddSingleton(new Operations.Entries.HistoryOptions());
+        Services.TryAddSingleton(new Operations.Entries.LeaseOptions());
+        Services.TryAddSingleton(new Content.RichTextOptions());
+        Services.TryAddSingleton<Jobs.JobScheduler>();
+        Services.TryAddSingleton<IWakeSignals, NoWakeSignals>();
+        Services.TryAddSingleton(new Webhooks.WebhookOptions());
+        Services.TryAddSingleton(new Media.MediaOptions());
+        Services.TryAddSingleton<Media.IAssetUrls, Media.AssetUrls>();
+        Services.TryAddSingleton(sp => new Media.ImageGate(sp.GetRequiredService<Media.MediaOptions>()));
+        Services.TryAddSingleton(sp => new Media.BlobUploads(sp.GetRequiredService<Media.MediaOptions>(), sp.GetService<Media.IBlobStore>(), sp.GetService<Media.IImageProcessor>(),
+            sp.GetRequiredService<Media.ImageGate>(), sp.GetService<Microsoft.Extensions.Logging.ILogger<Media.BlobUploads>>()));
+        Services.TryAddSingleton(sp => new Media.AvifBudget(sp.GetRequiredService<Media.MediaOptions>()));
+        Services.TryAddSingleton(sp => new Media.AssetServer(sp.GetRequiredService<IStorage>(), sp.GetRequiredService<SchemaRegistry>(), sp.GetRequiredService<Media.MediaOptions>(),
+            sp.GetRequiredService<TimeProvider>(), sp.GetService<Media.IBlobStore>(), sp.GetService<Media.IImageProcessor>(), sp.GetRequiredService<Media.ImageGate>(),
+            sp.GetRequiredService<Media.AvifBudget>(), sp.GetService<Jobs.JobScheduler>(), sp.GetService<Media.IBlobFallthrough>(),
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<Media.AssetServer>>()));
+        // Environment sync (M10-B): the sources this environment pulls from, and blob fall-through when it has a blob store.
+        Services.TryAddSingleton(new Sync.SyncOptions());
+        Services.TryAddSingleton<Sync.ISyncSourceClient, Sync.HttpSyncSourceClient>();
+        Services.TryAddSingleton<Media.IBlobFallthrough>(sp => sp.GetService<Media.IBlobStore>() is { } store
+            ? new Sync.SyncBlobFallthrough(sp.GetRequiredService<Sync.ISyncSourceClient>(), store, sp.GetRequiredService<Media.MediaOptions>(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Sync.SyncBlobFallthrough>>(), sp.GetService<EnvironmentState>(), sp.GetService<Sync.SyncOptions>())
+            : NoBlobFallthrough.Instance);
+        Services.TryAddSingleton<Webhooks.WebhookDispatcher>();
+        Services.TryAddSingleton<Webhooks.WebhookSender>();
+        // The database's environment identity first: a restored database is recognised before anything else starts.
+        Services.TryAddSingleton<EnvironmentState>();
+        Services.AddSingleton<Webhooks.IAroniaStartupTask>(sp => sp.GetRequiredService<EnvironmentState>());
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Webhooks.ConfiguredWebhookSync>());
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Operations.Changesets.ApprovalOptionsCheck>());
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, LocalDeveloperSweep>());
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Media.StagedUploadSweep>());
+        Services.TryAddSingleton<Query.IStackOverlayBuilder, Operations.Entries.StackOverlayBuilder>();
+        Services.TryAddSingleton<OperationExecutor>();
+        Services.TryAddSingleton<AroniaInitializer>();
+    }
+}
+
+public static class AroniaServiceCollectionExtensions
+{
+    /// <summary>Adds the Aronia domain core. Hosts normally call <c>AddAronia</c> from Aronia.AspNetCore instead.</summary>
+    public static IServiceCollection AddAroniaCore(this IServiceCollection services, Action<AroniaBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var builder = new AroniaBuilder(services);
+        configure(builder);
+        builder.Build();
+        return services;
+    }
+}
+
+/// <summary>No blob store: nothing to fetch blobs into.</summary>
+internal sealed class NoBlobFallthrough : Media.IBlobFallthrough
+{
+    public static readonly NoBlobFallthrough Instance = new();
+
+    public Task<bool> FetchAsync(BlobRow blob, CancellationToken cancellationToken) => Task.FromResult(false);
+}

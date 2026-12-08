@@ -1,0 +1,18 @@
+{
+  "description": "No node outside the schema, and no raw HTML.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "iframe",
+        "attrs": {
+          "src": "https://example.com"
+        }
+      }
+    ]
+  },
+  "pointer": "/fields/body/content/0"
+}

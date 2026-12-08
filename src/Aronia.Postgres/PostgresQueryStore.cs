@@ -1,0 +1,822 @@
+using Npgsql;
+using Aronia.Problems;
+using Aronia.Query;
+using Aronia.Storage;
+
+namespace Aronia.Postgres;
+
+/// <summary>
+/// Query API reads over the read model: route matching (full paths, the longest anchor prefix, fallback routes,
+/// redirects and prefix redirects), published documents and the breadcrumb trail. Reads run outside the executor, in
+/// autocommit.
+/// </summary>
+internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlDataSource writes) : IQueryStore
+{
+    /// <summary>A read cancelled by the Query API's <c>statement_timeout</c> (not by the caller) as the problem it is.</summary>
+    private static ProblemException? Timeout(Exception ex, CancellationToken ct) =>
+        ex is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled } && !ct.IsCancellationRequested
+            ? Fail.Unavailable(UnavailableReason.QueryTimeout, "The query took longer than the Query API allows.",
+                "Narrow it: a smaller limit, a more selective where, fewer expansions, or a less common search word.")
+            : null;
+
+    private static RouteRow MapHolder(NpgsqlDataReader r) =>
+        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4), r.GetTime(5))
+        {
+            AnchorKey = r.GetText(6),
+            AnchorEntryId = r.GetUuid(7),
+            AnchorPath = r.GetText(8),
+            Status = r.IsDBNull(9) ? null : r.GetInt32(9),
+            Location = r.GetText(10),
+            SourceEntryId = r.GetUuid(11),
+            ExpiresAt = r.GetTimeOrNull(12),
+            Id = r.GetUuid(13),
+            AnchorRouteId = r.GetUuid(14),
+        };
+
+    public async ValueTask<RouteMatch?> FindRouteAsync(string siteId, string locale, string path, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        var prefixes = Aronia.Content.RoutePaths.Prefixes(path);
+        foreach (var kind in new[] { RouteRow.Canonical, RouteRow.Fallback })
+        {
+            await using var command = new NpgsqlCommand(PostgresContentStore.HoldersSql + " LIMIT 1", connection);
+            command.Parameters.Add(Sql.Text(siteId));
+            command.Parameters.Add(Sql.Text(locale));
+            command.Parameters.Add(Sql.Text(path));
+            command.Parameters.Add(Sql.Text(kind));
+            command.Parameters.Add(Sql.TextArray(prefixes));
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                return new RouteMatch(MapHolder(reader), null, null);
+            }
+        }
+
+        await using (var command = new NpgsqlCommand(RedirectSql, connection))
+        {
+            command.Parameters.Add(Sql.Text(siteId));
+            command.Parameters.Add(Sql.Text(locale));
+            command.Parameters.Add(Sql.Text(path));
+            command.Parameters.Add(Sql.Time(now));
+            command.Parameters.Add(Sql.TextArray(prefixes));
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                return new RouteMatch(MapHolder(reader), reader.GetText(15), reader.GetText(16));
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Redirects at a path ($3): a manual one before one from route history, then the longest prefix redirect among the
+    /// path's prefixes ($5), manual first. 'redirect' sorts before 'prefixRedirect' descending, so exact redirects come
+    /// first. A prefix redirect whose target lies below its own path (a mount moved from /news to /news/archive) doesn't
+    /// apply to paths already below the target: those missed a route there, and redirecting them would repeat the rest.
+    /// </summary>
+    internal const string RedirectSql = """
+        SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL::text, r.status, r.location, r.source_entry_id,
+               r.expires_at, r.id, r.anchor_route_id, NULL::text, NULL::text
+        FROM routes r
+        WHERE r.site_id = $1 AND r.locale = $2 AND r.path = $3 AND r.kind = 'redirect' AND (r.expires_at IS NULL OR r.expires_at > $4)
+        UNION ALL
+        SELECT site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, NULL::text, status, location, source_entry_id,
+               expires_at, id, anchor_route_id, rest, target
+        FROM (
+            SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, r.status, r.location, r.source_entry_id,
+                   r.expires_at, r.id, r.anchor_route_id, CASE WHEN r.path = '/' THEN substr($3, 2) ELSE substr($3, length(r.path) + 2) END AS rest,
+                   a.path AS target, coalesce(a.path, r.location) AS goes_to
+            FROM routes r LEFT JOIN routes a ON a.id = r.anchor_route_id
+            WHERE r.site_id = $1 AND r.locale = $2 AND r.kind = 'prefixRedirect' AND r.path = ANY($5) AND (r.expires_at IS NULL OR r.expires_at > $4)
+        ) p
+        WHERE NOT (goes_to IS NOT NULL
+                   AND left(goes_to, length(p.path) + 1) = CASE WHEN p.path = '/' THEN '/' ELSE p.path || '/' END
+                   AND ($3 = goes_to OR left($3, length(goes_to) + 1) = goes_to || '/'))
+        ORDER BY 5 DESC, 3 DESC, 12 NULLS LAST
+        LIMIT 1
+        """;
+
+    public async ValueTask<IReadOnlyList<Guid>> FindStackOverlapAsync(StackSource stack, string siteId, CancellationToken ct)
+    {
+        if (stack.Layers.Count < 2)
+        {
+            return [];
+        }
+        // Per (site, entry, locale): the highest layer's row and how many layers have one. Overlap: more than one layer,
+        // a page whose parent (as its highest layer has it) has a canonical draft route in another layer, or a mounted
+        // page with a route in one layer under a mount that another layer moves.
+        return await ListAsync(
+            $"""
+            SELECT DISTINCT t.entry_id FROM (
+                SELECT dd.entry_id, dd.site_id, layer.n, dd.doc -> 'sys' ->> 'parent' AS parent,
+                       count(*) OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale) AS layers,
+                       row_number() OVER (PARTITION BY dd.site_id, dd.entry_id, dd.locale ORDER BY layer.n DESC) AS rank
+                FROM draft_documents dd JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
+                WHERE dd.site_id = $1 OR dd.site_id IS NULL
+            ) t
+            WHERE t.rank = 1 AND (t.layers > 1 OR (t.parent IS NOT NULL AND t.site_id IS NOT NULL AND EXISTS (
+                SELECT 1 FROM draft_routes r JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS other(id, n) ON r.layer_id = other.id
+                WHERE r.entry_id = t.parent::uuid AND r.site_id = t.site_id AND r.kind = 'canonical' AND other.n <> t.n)))
+            UNION
+            SELECT r.entry_id FROM draft_routes r JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON r.layer_id = layer.id
+            WHERE r.site_id = $1 AND r.kind = 'canonical' AND r.anchor_key LIKE 'mount:%' AND EXISTS (
+                SELECT 1 FROM draft_routes m JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS other(id, n) ON m.layer_id = other.id
+                WHERE m.site_id = r.site_id AND m.locale = r.locale AND m.kind = 'mount' AND m.anchor_key = r.anchor_key AND other.n <> layer.n)
+            ORDER BY 1
+            """, r => r.GetGuid(0), ct, Sql.Text(siteId)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetRoutesBelowAsync(ReadSource source, string siteId, string locale, string path, CancellationToken ct) =>
+        await ListAsync(
+            $"""
+            SELECT r.* FROM {RouteSql.Effective(source)} r
+            WHERE r.site_id = $1 AND r.locale = $2 AND left(r.path, length($3) + 1) = CASE WHEN $3 = '/' THEN '/' ELSE $3 || '/' END AND r.path <> $3
+            ORDER BY r.path
+            """, r => RouteSql.Map(r), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(path)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<Guid>> FindDraftRouteHoldersAsync(StackSource stack, string siteId, string locale, string path, CancellationToken ct) =>
+        await ListAsync(
+            $"""
+            SELECT dr.entry_id FROM draft_routes dr JOIN unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dr.layer_id = layer.id
+            WHERE dr.site_id = $1 AND dr.locale = $2 AND dr.path = $3 AND dr.kind = 'canonical'
+            ORDER BY layer.n DESC, dr.entry_id
+            """, r => r.GetGuid(0), ct, Sql.Text(siteId), Sql.Text(locale), Sql.Text(path)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        return await ListAsync(
+            $"""
+            SELECT r.*, d.visibility
+            FROM {RouteSql.Effective(source)} r
+            JOIN LATERAL (SELECT dv.visibility FROM {QuerySql.Relation(source)} dv
+                          WHERE dv.entry_id = r.entry_id AND dv.site_id = r.site_id AND dv.locale = r.locale LIMIT 1) d ON true
+            WHERE r.site_id = $1 AND r.entry_id = ANY($2)
+            ORDER BY r.entry_id, r.locale
+            """, r => RouteSql.Map(r) with { Visibility = r.GetString(10) }, ct, Sql.Text(siteId), Sql.UuidArray(ids)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// An entry's tree parent as the source sees it: for a stack, the drafted parent of the highest layer with a document
+    /// of the entry (any locale: a layer projects every locale of an entry it drafts), else the published placement's.
+    /// </summary>
+    private static string ParentOf(ReadSource source, string id) => source switch
+    {
+        StackSource => $"""
+            (SELECT (array_agg(v.parent ORDER BY v.n))[1] FROM (
+                (SELECT (sd.doc -> 'sys' ->> 'parent')::uuid AS parent, 0 AS n FROM {QuerySql.Relation(source)} sd
+                 WHERE sd.entry_id = {id} AND sd.site_id = $2 ORDER BY sd.priority DESC LIMIT 1)
+                UNION ALL
+                SELECT p.parent_id, 1 FROM placements p WHERE p.entry_id = {id}) v)
+            """,
+        _ => $"(SELECT p.parent_id FROM placements p WHERE p.entry_id = {id})",
+    };
+
+    public async ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(ReadSource source, string siteId, string locale, Guid entryId, bool includeSelf, CancellationToken ct) =>
+        await ListAsync(
+            $"""
+            WITH RECURSIVE ancestors AS (
+                SELECT CASE WHEN $4 THEN $1 ELSE {ParentOf(source, "$1")} END AS id, 0 AS depth
+                UNION ALL
+                SELECT {ParentOf(source, "a.id")}, a.depth + 1 FROM ancestors a WHERE a.id IS NOT NULL AND a.depth < 64
+            )
+            SELECT a.id, d.type, d.doc -> 'sys' ->> 'title', r.path, d.visibility
+            FROM ancestors a
+            JOIN LATERAL (SELECT dv.type, dv.doc, dv.visibility FROM {QuerySql.Relation(source)} dv
+                          WHERE dv.entry_id = a.id AND dv.site_id = $2 AND dv.locale = $3 LIMIT 1) d ON true
+            LEFT JOIN LATERAL (SELECT rv.path FROM {RouteSql.Effective(source)} rv
+                               WHERE rv.entry_id = a.id AND rv.site_id = $2 AND rv.locale = $3 LIMIT 1) r ON true
+            WHERE a.id IS NOT NULL
+            ORDER BY a.depth DESC
+            """,
+            r => new BreadcrumbRow(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetText(3)) { Visibility = r.GetString(4) },
+            ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale), Sql.Bool(includeSelf)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
+        CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        return await ListAsync(source is PublishedSource ? Referenced.Sql : Referenced.SqlFor(source), Referenced.Map, ct,
+            Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales)).ConfigureAwait(false);
+    }
+
+    private static DocumentHit MapHit(NpgsqlDataReader r, int offset = 0) =>
+        new(r.GetGuid(offset), r.GetText(offset + 1), r.GetString(offset + 2), r.GetString(offset + 3), r.GetString(offset + 4), r.GetString(offset + 5));
+
+    public async ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct)
+    {
+        var (page, count, parameters) = QuerySql.Compile(query);
+        return await PageAsync(page, count, parameters, query.Sort.Count, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask<DocumentPage> PageAsync(string page, string? count, IReadOnlyList<NpgsqlParameter> parameters, int sortValues, CancellationToken ct,
+        string? prelude = null)
+    {
+        try
+        {
+            return await ReadPageAsync(page, count, parameters, sortValues, ct, prelude).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Timeout(ex, ct) is { } problem)
+        {
+            throw problem;
+        }
+    }
+
+    private async ValueTask<DocumentPage> ReadPageAsync(string page, string? count, IReadOnlyList<NpgsqlParameter> parameters, int sortValues, CancellationToken ct,
+        string? prelude = null)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        // One snapshot for the page and its count.
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
+        if (prelude is not null)
+        {
+            await using var settings = new NpgsqlCommand(prelude, connection, transaction);
+            await settings.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        var items = new List<DocumentHit>();
+        await using (var command = new NpgsqlCommand(page, connection, transaction))
+        {
+            command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var values = new string?[sortValues];
+                for (var i = 0; i < values.Length; i++)
+                {
+                    values[i] = reader.GetText(6 + i);
+                }
+                // A search with snippets has one more column after its sort values.
+                var snippet = reader.FieldCount > 6 + values.Length ? reader.GetText(6 + values.Length) : null;
+                items.Add(MapHit(reader) with { SortValues = values, Snippet = snippet });
+            }
+        }
+        long? total = null;
+        if (count is not null)
+        {
+            await using var command = new NpgsqlCommand(count, connection, transaction);
+            // The count query uses the parameters up to the visibility filter; extra ones are ignored by numbering.
+            command.Parameters.AddRange(parameters.Take(CountParameters(count)).Select(p => p.Clone()).ToArray());
+            total = (long)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+        }
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return new DocumentPage(items, total);
+    }
+
+    /// <summary>How many parameters a statement uses: the highest $n in it (parameters are numbered in order of use).</summary>
+    private static int CountParameters(string sql) =>
+        System.Text.RegularExpressions.Regex.Matches(sql, @"\$(\d+)").Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
+
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesBelowAnchorsAsync(string siteId, IReadOnlyCollection<Guid> anchorIds, Guid? after, int limit, CancellationToken ct)
+    {
+        if (anchorIds.Count == 0 || limit <= 0)
+        {
+            return [];
+        }
+        return await ListAsync(
+            "SELECT DISTINCT r.entry_id FROM routes r WHERE r.anchor_route_id = ANY($1) AND r.kind = 'canonical' AND r.site_id = $2 AND ($3::uuid IS NULL OR r.entry_id > $3) " +
+            "ORDER BY r.entry_id LIMIT $4",
+            r => r.GetGuid(0), ct, Sql.UuidArray(anchorIds), Sql.Text(siteId), Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyDictionary<Guid, FeedState>> GetFeedStatesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
+        CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, FeedState>();
+        }
+        var rows = await ListAsync(
+            $"""
+            SELECT e.id, e.type, e.site_id, d.locale, d.visibility
+            FROM entries e
+            LEFT JOIN {QuerySql.Relation(source)} d ON d.entry_id = e.id AND d.locale = ANY($2) AND (d.site_id = $3 OR d.site_id IS NULL)
+            WHERE e.id = ANY($1)
+            """,
+            r => (Id: r.GetGuid(0), Type: r.GetString(1), Site: r.GetText(2), Locale: r.GetText(3), Visibility: r.GetText(4)), ct,
+            Sql.UuidArray(ids), Sql.TextArray(locales), Sql.Text(siteId)).ConfigureAwait(false);
+        return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => new FeedState(g.Key, g.First().Type, g.First().Site,
+            g.Where(r => r.Locale is not null).GroupBy(r => r.Locale!, StringComparer.Ordinal).ToDictionary(l => l.Key, l => l.First().Visibility ?? "public", StringComparer.Ordinal)));
+    }
+
+    public async ValueTask<IReadOnlyList<DocumentHit>> GetDocumentsInLocalesAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, IReadOnlyList<string> locales,
+        CancellationToken ct)
+    {
+        if (ids.Count == 0 || locales.Count == 0)
+        {
+            return [];
+        }
+        return await ListAsync(
+            $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text FROM {QuerySql.Relation(source)} d WHERE d.entry_id = ANY($1) AND d.locale = ANY($2) AND (d.site_id = $3 OR d.site_id IS NULL)",
+            r => MapHit(r), ct, Sql.UuidArray(ids), Sql.TextArray(locales), Sql.Text(siteId)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What each layer of a stack does to the places of the site's tree pages (<see cref="StackLayerPage"/>, one row per
+    /// page and layer): its documents in any locale (whether one isn't a tombstone, and the parent it names) and its
+    /// recorded changes (an invariant unpublish or a delete, the move, the create). <c>$1</c> the site, <c>$2</c> the tree
+    /// page types.
+    /// </summary>
+    private static string StackLayerPages(StackSource stack) => $"""
+        WITH layer AS (SELECT l.id, l.n FROM unnest({QuerySql.Layers(stack)}) WITH ORDINALITY AS l(id, n)),
+        ch AS (
+            SELECT c.entry_id, l.n,
+                   bool_or(c.kind IN ('unpublish', 'delete') AND c.locale IS NULL) AS removed,
+                   bool_or(c.kind = 'move') AS moved,
+                   (array_agg(c.payload ->> 'parent') FILTER (WHERE c.kind = 'move'))[1] AS move_parent,
+                   (array_agg(c.payload ->> 'sortKey') FILTER (WHERE c.kind = 'move'))[1] AS move_key,
+                   bool_or(c.kind = 'create' AND coalesce(c.payload ->> 'sortKey', c.payload ->> 'order') IS NOT NULL) AS created,
+                   (array_agg(c.payload ->> 'parent') FILTER (WHERE c.kind = 'create'))[1] AS create_parent,
+                   (array_agg(c.payload ->> 'sortKey') FILTER (WHERE c.kind = 'create'))[1] AS create_key,
+                   (array_agg(c.payload ->> 'order') FILTER (WHERE c.kind = 'create'))[1] AS create_order
+            FROM changes c JOIN layer l ON c.changeset_id = l.id JOIN entries e ON e.id = c.entry_id
+            WHERE e.site_id = $1 AND e.type = ANY($2) AND c.kind IN ('move', 'create', 'unpublish', 'delete')
+            GROUP BY c.entry_id, l.n
+        ),
+        dd AS (
+            SELECT x.entry_id, l.n, bool_or(NOT x.tombstone) AS has_doc,
+                   (array_agg(x.doc -> 'sys' ->> 'parent' ORDER BY x.locale COLLATE "C") FILTER (WHERE NOT x.tombstone))[1] AS parent
+            FROM draft_documents x JOIN layer l ON x.layer_id = l.id
+            WHERE x.site_id = $1 AND x.type = ANY($2)
+            GROUP BY x.entry_id, l.n
+        )
+        SELECT coalesce(ch.entry_id, dd.entry_id), coalesce(ch.n, dd.n)::int, coalesce(dd.has_doc, false), dd.parent::uuid, coalesce(ch.removed, false),
+               coalesce(ch.moved, false), ch.move_parent::uuid, ch.move_key, coalesce(ch.created, false), ch.create_parent::uuid, ch.create_key, ch.create_order,
+               dk.key
+        FROM ch FULL JOIN dd ON dd.entry_id = ch.entry_id AND dd.n = ch.n
+        -- The draft key of a page the layer has a document of: its drafted place's (as the entry loader reads it).
+        LEFT JOIN LATERAL (SELECT dp.sort_key AS key FROM draft_places dp WHERE dp.entry_id = dd.entry_id) dk ON dd.entry_id IS NOT NULL
+        """;
+
+    public async ValueTask<TreePage> GetTreePageAsync(TreeQuery query, CancellationToken ct)
+    {
+        try
+        {
+            return await ReadTreePageAsync(query, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Timeout(ex, ct) is { } problem)
+        {
+            throw problem;
+        }
+    }
+
+    /// <summary>A stack's tree rows for a site and locale (what its layers make of the tree) and the ids they override.</summary>
+    private sealed record StackTree(List<(Guid Id, Guid? Parent, string SortKey, string Visibility)> Rows, List<Guid> Overridden);
+
+    /// <summary>
+    /// A stack's tree rows at the sort keys publishing its layers in order would give them (<see cref="StackPlacements"/>:
+    /// the touched pages' published placements and the sibling probes it asks, in one round trip), loaded into the
+    /// request's temporary tables for the walk (<see cref="TreeSql.LoadStackAsync"/>).
+    /// </summary>
+    private static async ValueTask<StackTree> StackTreeAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string siteId,
+        List<(Guid Id, Guid? Parent, string Visibility)> rows, List<Guid> overridden, List<StackLayerPage> layerPages, CancellationToken ct)
+    {
+        var touched = layerPages.Select(p => p.Entry).Distinct().ToList();
+        var probes = StackPlacements.Probes(siteId, layerPages).ToList();
+        var published = new Dictionary<Guid, (Guid? Parent, string Key)>();
+        var answers = new Aronia.Content.SiblingKeyProbes { RecordMisses = true };
+        if (touched.Count > 0)
+        {
+            await using var batch = new NpgsqlBatch(connection, transaction);
+            var placements = new NpgsqlBatchCommand("SELECT entry_id, parent_id, sort_key FROM placements WHERE site_id = $1 AND entry_id = ANY($2)");
+            placements.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(siteId), Sql.UuidArray(touched)]);
+            batch.BatchCommands.Add(placements);
+            var sibling = new NpgsqlBatchCommand(probes.Count > 0 ? SiblingSql.Probes : "SELECT NULL::bigint, NULL::text[] WHERE false");
+            sibling.Parameters.AddRange(probes.Count > 0 ? SiblingSql.Parameters(probes, touched) : []);
+            batch.BatchCommands.Add(sibling);
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                published[reader.GetGuid(0)] = (reader.GetUuid(1), reader.GetString(2));
+            }
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                SiblingSql.Read(answers, probes, reader.GetInt64(0), reader.GetFieldValue<string[]>(1));
+            }
+        }
+        // A page a layer takes down and a later one puts back goes to its published place (rare: a second round trip).
+        var left = StackPlacements.LeftProbes(siteId, published, layerPages).Except(probes).ToList();
+        if (left.Count > 0)
+        {
+            await using var command = new NpgsqlCommand(SiblingSql.Probes, connection, transaction);
+            command.Parameters.AddRange(SiblingSql.Parameters(left, touched));
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                SiblingSql.Read(answers, left, reader.GetInt64(0), reader.GetFieldValue<string[]>(1));
+            }
+        }
+        var placed = StackPlacements.Place(siteId, published, layerPages, answers);
+        // A page a lower layer placed, a layer above took down and a later one puts back goes to the key it was given,
+        // known only now: its look-ups are read and the layers placed again (rarer still; each round adds what it asked).
+        for (var round = 0; answers.Misses.Count > 0 && round < 8; round++)
+        {
+            var missed = answers.Misses.ToList();
+            answers.Misses.Clear();
+            await using (var command = new NpgsqlCommand(SiblingSql.Probes, connection, transaction))
+            {
+                command.Parameters.AddRange(SiblingSql.Parameters(missed, touched));
+                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    SiblingSql.Read(answers, missed, reader.GetInt64(0), reader.GetFieldValue<string[]>(1));
+                }
+            }
+            placed = StackPlacements.Place(siteId, published, layerPages, answers);
+        }
+        // A row whose layers leave it placed elsewhere (which publishing wouldn't) goes after its siblings.
+        var own = new StackTree([.. rows.Select(r => (r.Id, r.Parent,
+            placed.TryGetValue(r.Id, out var place) && place.Parent == r.Parent ? place.Key : "~" + r.Id, r.Visibility))], overridden);
+        await TreeSql.LoadStackAsync(connection, transaction, own.Rows, own.Overridden, ct).ConfigureAwait(false);
+        return own;
+    }
+
+    private async ValueTask<TreePage> ReadTreePageAsync(TreeQuery query, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        // One snapshot for the stack's rows, the walk, the documents and the version.
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false);
+        var stack = query.Source as StackSource;
+        StackTree? own = null;
+        var rows = new List<(Guid Id, Guid? Parent, string Visibility)>();
+        var overriddenIds = new List<Guid>();
+        var layerPages = new List<StackLayerPage>();
+        await using (var batch = new NpgsqlBatch(connection, transaction))
+        {
+            // JIT for this statement cost about 220 ms whenever its estimate crossed the threshold (the spike).
+            batch.BatchCommands.Add(new NpgsqlBatchCommand("SET LOCAL jit = off"));
+            if (stack is not null)
+            {
+                // The stack's own tree rows, once per page: the highest layer's document per page in the locale (merged
+                // where layers overlap), under its drafted parent; their sort keys are placed below.
+                var stackRows = new NpgsqlBatchCommand(
+                    $"""
+                    SELECT d.entry_id, (d.doc -> 'sys' ->> 'parent')::uuid, d.visibility
+                    FROM {QuerySql.Relation(stack)} d
+                    WHERE d.site_id = $1 AND d.locale = $2 AND d.priority > 0 AND d.type = ANY($3)
+                    """);
+                stackRows.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale), Sql.TextArray(query.TreeTypes)]);
+                batch.BatchCommands.Add(stackRows);
+                // Every page a layer has a row of in the locale (a document or a tombstone): the published index leaves them out.
+                var overridden = new NpgsqlBatchCommand(
+                    $"SELECT DISTINCT x.entry_id FROM draft_documents x WHERE x.layer_id = ANY({QuerySql.Layers(stack)}) AND x.site_id = $1 AND x.locale = $2 ORDER BY 1");
+                overridden.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale)]);
+                batch.BatchCommands.Add(overridden);
+                var layers = new NpgsqlBatchCommand(StackLayerPages(stack));
+                layers.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.TextArray(query.TreeTypes)]);
+                batch.BatchCommands.Add(layers);
+            }
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (stack is not null)
+            {
+                await NextResultSetAsync(reader, ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    rows.Add((reader.GetGuid(0), reader.GetUuid(1), reader.GetString(2)));
+                }
+                await reader.NextResultAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    overriddenIds.Add(reader.GetGuid(0));
+                }
+                await reader.NextResultAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    layerPages.Add(new StackLayerPage(reader.GetGuid(0), reader.GetInt32(1))
+                    {
+                        HasDocument = reader.GetBoolean(2), DocumentParent = reader.GetUuid(3), Removed = reader.GetBoolean(4),
+                        Moved = reader.GetBoolean(5), MoveParent = reader.GetUuid(6), MoveKey = reader.GetText(7),
+                        Created = reader.GetBoolean(8), CreateParent = reader.GetUuid(9), CreateKey = reader.GetText(10), CreateOrder = reader.GetText(11),
+                        DocumentKey = reader.GetText(12),
+                    });
+                }
+            }
+        }
+        if (stack is not null)
+        {
+            own = await StackTreeAsync(connection, transaction, query.SiteId, rows, overriddenIds, layerPages, ct).ConfigureAwait(false);
+        }
+
+        var items = new List<(int It, long N, TreeItemRow Row)>();
+        TreePosition? next = null;
+        await using (var walk = new NpgsqlCommand(own is null ? TreeSql.Published : TreeSql.Stack, connection, transaction))
+        {
+            var after = query.After;
+            walk.Parameters.AddRange((NpgsqlParameter[])[
+                Sql.Text(query.SiteId), Sql.Text(query.Locale), query.Visibility is null ? Sql.NullTextArray() : Sql.TextArray(query.Visibility), Sql.Uuid(query.Root),
+                Sql.Int(query.Depth), Sql.Int(query.Limit), Sql.Int(query.Budget),
+                after is null ? Sql.NullTextArray() : Sql.TextArray(after.Keys), after is null ? Sql.NullUuidArray() : Sql.UuidArray(after.Ids),
+                Sql.Bool(after?.Inclusive ?? false), Sql.Text(after?.ScanKey), Sql.Uuid(after?.ScanId)]);
+            if (own is null)
+            {
+                // Prepared: planning it costs about 1.5 ms, more than most pages take to run. (A stack's walk reads its own
+                // temporary tables, made for the request, so it is planned each time anyway.)
+                await walk.PrepareAsync(ct).ConfigureAwait(false);
+            }
+            await using var reader = await walk.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                if (reader.GetString(0) == "item")
+                {
+                    items.Add((reader.GetInt32(1), reader.GetInt64(2),
+                        new TreeItemRow(reader.GetGuid(3), reader.GetUuid(4), reader.GetInt32(5), reader.GetBoolean(6), null)));
+                }
+                else
+                {
+                    next = new TreePosition(reader.GetFieldValue<string[]>(7), reader.GetFieldValue<Guid[]>(8), reader.GetBoolean(9), reader.GetText(10), reader.GetUuid(11));
+                }
+            }
+        }
+
+        var ordered = items.OrderBy(i => i.It).ThenBy(i => i.N).Select(i => i.Row).ToList();
+        var documents = new Dictionary<Guid, DocumentHit>();
+        long version = 0;
+        await using (var batch = new NpgsqlBatch(connection, transaction))
+        {
+            var docs = new NpgsqlBatchCommand(
+                $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text FROM {(own is null ? "published_documents" : QuerySql.Relation(stack!))} d " +
+                "WHERE d.site_id = $1 AND d.locale = $2 AND d.entry_id = ANY($3)");
+            docs.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale), Sql.UuidArray(ordered.Select(i => i.EntryId))]);
+            batch.BatchCommands.Add(docs);
+            var tree = new NpgsqlBatchCommand("SELECT version FROM tree_versions WHERE site_id = $1 AND locale = $2");
+            tree.Parameters.AddRange((NpgsqlParameter[])[Sql.Text(query.SiteId), Sql.Text(query.Locale)]);
+            batch.BatchCommands.Add(tree);
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                documents[reader.GetGuid(0)] = MapHit(reader);
+            }
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                version = reader.GetInt64(0);
+            }
+        }
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        var text = version.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (own is not null)
+        {
+            // A stack's tree is the published one under its own rows: they are part of its version.
+            var hash = new System.Text.StringBuilder();
+            foreach (var row in own.Rows.OrderBy(r => r.Id))
+            {
+                hash.Append(row.Id).Append(' ').Append(row.Parent).Append(' ').Append(row.SortKey).Append(' ').Append(row.Visibility).Append('\n');
+            }
+            hash.Append(string.Join(",", own.Overridden));
+            text += "." + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(hash.ToString()))[..8]);
+        }
+        return new TreePage([.. ordered.Select(i => i with { Document = documents.GetValueOrDefault(i.EntryId) })], next, text);
+    }
+
+    /// <summary>Moves a batch's reader past the results of statements that return no rows (a <c>SET</c>).</summary>
+    private static async ValueTask NextResultSetAsync(NpgsqlDataReader reader, CancellationToken ct)
+    {
+        while (reader.FieldCount == 0 && await reader.NextResultAsync(ct).ConfigureAwait(false))
+        {
+        }
+    }
+
+    public async ValueTask<DocumentHit?> GetSingletonAsync(ReadSource source, string siteId, string type, string key, IReadOnlyList<string> chain, CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            $"""
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text
+            FROM entries e
+            JOIN LATERAL (SELECT dv.* FROM {QuerySql.Relation(source)} dv WHERE dv.entry_id = e.id AND dv.site_id = $1) d ON true
+            JOIN unnest($4::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = d.locale
+            WHERE e.type = $2 AND e.site_id = $1 AND e.singleton_key = $3 AND (e.lifecycle = 'active' OR d.priority > 0)
+            ORDER BY chain.n
+            LIMIT 1
+            """, r => MapHit(r), ct, Sql.Text(siteId), Sql.Text(type), Sql.Text(key), Sql.TextArray(chain)).ConfigureAwait(false);
+        return rows.Count == 0 ? null : rows[0];
+    }
+
+    public async ValueTask<IReadOnlyList<SitemapRow>> ListRoutesAsync(ReadSource source, string siteId, string? locale, (string Locale, Guid EntryId)? after, int limit,
+        IReadOnlyCollection<string>? visibility, CancellationToken ct)
+    {
+        // One index range (routes_canonical_entry: site, locale, entry), the statement written for the case: a locale or
+        // every locale. Anchored full paths and documents are read per route returned (LATERAL … LIMIT 1).
+        var range = locale is null
+            ? "(r.locale, r.entry_id) > (coalesce($2::text, ''), coalesce($4::uuid, '00000000-0000-0000-0000-000000000000'))"
+            : "r.locale = $2 AND r.entry_id > coalesce($4::uuid, '00000000-0000-0000-0000-000000000000')";
+        var published = $"""
+            SELECT r.locale, CASE WHEN a.path IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END AS path,
+                   r.entry_id, d.type, d.published_at AS last_modified
+            FROM routes r
+            JOIN LATERAL (SELECT d.type, d.published_at FROM published_documents d WHERE d.site_id = r.site_id AND d.entry_id = r.entry_id AND d.locale = r.locale
+                          AND ($3::text[] IS NULL OR d.visibility = ANY($3)) LIMIT 1) d ON true
+            LEFT JOIN LATERAL (SELECT a.path FROM routes a WHERE a.id = r.anchor_route_id) a ON true
+            WHERE r.kind = 'canonical' AND r.site_id = $1 AND {range}
+            """;
+        string sql;
+        if (source is StackSource stack)
+        {
+            // Two streams in (locale, entry) order, each limited on its own, merged: the published routes no layer touches
+            // (and the overlay doesn't cover), and the stack's own routes (its layers' and the overlay's), whose number
+            // follows the stack, not the site.
+            var untouched = $"""
+                AND NOT EXISTS (SELECT 1 FROM draft_routes x WHERE x.layer_id = ANY({QuerySql.Layers(stack)}) AND x.site_id = r.site_id AND x.locale = r.locale
+                                AND x.entry_id = r.entry_id AND x.kind = 'canonical')
+                AND NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({QuerySql.Layers(stack)}) AND x.site_id = r.site_id AND x.locale = r.locale
+                                AND x.entry_id = r.entry_id)
+                """ + (stack.Overlay is { Routes.Count: > 0 } overlay
+                    ? $"\nAND NOT EXISTS (SELECT 1 FROM {QuerySql.OverlayRoutes(overlay)} WHERE o.site_id = r.site_id AND o.locale = r.locale AND o.entry_id = r.entry_id)"
+                    : "");
+            sql = $"""
+                SELECT s.locale, s.path, s.entry_id, s.type, s.last_modified FROM (
+                    ({published}
+                    {untouched}
+                    ORDER BY r.locale, r.entry_id LIMIT $5)
+                    UNION ALL
+                    (SELECT r.locale, r.path, r.entry_id, d.type,
+                            CASE WHEN d.priority = 0 THEN d.published_at ELSE coalesce((d.doc -> 'sys' ->> 'updatedAt')::timestamptz, d.published_at) END
+                     FROM {RouteSql.StackOwn(stack)} r
+                     JOIN LATERAL (SELECT d.type, d.published_at, d.priority, d.doc FROM {QuerySql.Relation(stack)} d
+                                   WHERE d.site_id = r.site_id AND d.entry_id = r.entry_id AND d.locale = r.locale AND ($3::text[] IS NULL OR d.visibility = ANY($3)) LIMIT 1) d ON true
+                     WHERE r.site_id = $1 AND {range}
+                     ORDER BY r.locale, r.entry_id LIMIT $5)
+                ) s
+                ORDER BY s.locale, s.entry_id
+                LIMIT $5
+                """;
+        }
+        else
+        {
+            sql = $"""
+                {published}
+                ORDER BY r.locale, r.entry_id
+                LIMIT $5
+                """;
+        }
+        return await ListAsync(sql,
+            r => new SitemapRow(r.GetString(0), r.GetString(1), r.GetGuid(2), r.GetString(3), r.GetTime(4)),
+            ct, Sql.Text(siteId), Sql.Text(locale ?? after?.Locale), visibility is null ? Sql.NullTextArray() : Sql.TextArray(visibility), Sql.Uuid(after?.EntryId),
+            Sql.Int(limit)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<DocumentPage> SearchAsync(SearchQuery query, CancellationToken ct)
+    {
+        var (sql, parameters) = SearchSql.Compile(query);
+        return await PageAsync(sql, null, parameters, 1, ct, query.Mode == SearchMode.Fts ? null : SearchSql.VectorPrelude).ConfigureAwait(false);
+    }
+
+    public async ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var filter = ids is null ? "true" : "d.entry_id = ANY($2)";
+        await using (var upsert = new NpgsqlCommand(
+            $"""
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, indexed_at)
+            SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, {SearchSql.Vector(fields)}, $1 FROM published_documents d WHERE {filter}
+            ON CONFLICT ON CONSTRAINT search_documents_key DO UPDATE SET type = EXCLUDED.type, visibility = EXCLUDED.visibility, tsv = EXCLUDED.tsv, indexed_at = EXCLUDED.indexed_at
+            """, connection, transaction))
+        {
+            upsert.Parameters.Add(Sql.Time(now));
+            if (ids is not null)
+            {
+                upsert.Parameters.Add(Sql.UuidArray(ids));
+            }
+            await upsert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using (var delete = new NpgsqlCommand(
+            $"""
+            DELETE FROM search_documents s WHERE {(ids is null ? "true" : "s.entry_id = ANY($1)")}
+            AND NOT EXISTS (SELECT 1 FROM published_documents d WHERE d.site_id IS NOT DISTINCT FROM s.site_id AND d.entry_id = s.entry_id AND d.locale = s.locale)
+            """, connection, transaction))
+        {
+            if (ids is not null)
+            {
+                delete.Parameters.Add(Sql.UuidArray(ids));
+            }
+            await delete.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        // The draft documents of the same entries, in every layer (entries.search).
+        await using (var drafts = new NpgsqlCommand(
+            $"""
+            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, indexed_at)
+            SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type, {SearchSql.Vector(fields)}, $1 FROM draft_documents d WHERE NOT d.tombstone AND {filter}
+            ON CONFLICT ON CONSTRAINT draft_search_documents_key DO UPDATE SET type = EXCLUDED.type, tsv = EXCLUDED.tsv, indexed_at = EXCLUDED.indexed_at
+            """, connection, transaction))
+        {
+            drafts.Parameters.Add(Sql.Time(now));
+            if (ids is not null)
+            {
+                drafts.Parameters.Add(Sql.UuidArray(ids));
+            }
+            await drafts.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using (var stale = new NpgsqlCommand(
+            $"""
+            DELETE FROM draft_search_documents s WHERE {(ids is null ? "true" : "s.entry_id = ANY($1)")}
+            AND NOT EXISTS (SELECT 1 FROM draft_documents d WHERE d.layer_id = s.layer_id AND d.site_id IS NOT DISTINCT FROM s.site_id AND d.entry_id = s.entry_id
+                            AND d.locale = s.locale AND NOT d.tombstone)
+            """, connection, transaction))
+        {
+            if (ids is not null)
+            {
+                stale.Parameters.Add(Sql.UuidArray(ids));
+            }
+            await stale.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask PruneDraftSearchDocumentsAsync(IReadOnlyCollection<Guid> layers, CancellationToken ct)
+    {
+        if (layers.Count == 0)
+        {
+            return;
+        }
+        await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            """
+            DELETE FROM draft_search_documents s WHERE s.layer_id = ANY($1)
+            AND NOT EXISTS (SELECT 1 FROM draft_documents d WHERE d.layer_id = s.layer_id AND d.site_id IS NOT DISTINCT FROM s.site_id AND d.entry_id = s.entry_id
+                            AND d.locale = s.locale AND NOT d.tombstone)
+            """, connection);
+        command.Parameters.Add(Sql.UuidArray(layers));
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask<bool> RebuildSearchIfConfigurationChangedAsync(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        const string fingerprint = "SELECT convert_to(coalesce(string_agg(code || '=' || fts_config::text, ',' ORDER BY code), ''), 'UTF8') FROM locales";
+        await using (var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false))
+        await using (var command = new NpgsqlCommand(
+            $"SELECT ({fingerprint}) IS NOT DISTINCT FROM (SELECT value FROM system_keys WHERE name = 'search.fts')", connection))
+        {
+            if ((bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!)
+            {
+                return false;
+            }
+        }
+        await IndexSearchDocumentsAsync(null, fields, now, ct).ConfigureAwait(false);
+        await using (var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false))
+        await using (var command = new NpgsqlCommand(
+            $"INSERT INTO system_keys (name, value) VALUES ('search.fts', ({fingerprint})) ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value", connection))
+        {
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        return true;
+    }
+
+    public async ValueTask<byte[]> GetSystemKeyAsync(string name, CancellationToken ct)
+    {
+        await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            """
+            WITH made AS (INSERT INTO system_keys (name, value) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING RETURNING value)
+            SELECT value FROM made UNION ALL SELECT value FROM system_keys WHERE name = $1 LIMIT 1
+            """, connection);
+        command.Parameters.Add(Sql.Text(name));
+        command.Parameters.Add(new NpgsqlParameter { Value = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
+        // A concurrent caller's insert of the same name makes ours do nothing, and the SELECT's snapshot (taken before that
+        // insert committed) doesn't see its row: the statement returns nothing. Run again; the row is committed by then.
+        for (var attempt = 0; ; attempt++)
+        {
+            if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is byte[] key)
+            {
+                return key;
+            }
+            if (attempt == 2)
+            {
+                throw new InvalidOperationException($"The system key '{name}' was neither made nor found.");
+            }
+        }
+    }
+
+    private async ValueTask<IReadOnlyList<T>> ListAsync<T>(string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
+    {
+        try
+        {
+            return await ReadListAsync(sql, map, ct, parameters).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Timeout(ex, ct) is { } problem)
+        {
+            throw problem;
+        }
+    }
+
+    private async ValueTask<IReadOnlyList<T>> ReadListAsync<T>(string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params NpgsqlParameter[] parameters)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddRange(parameters);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var result = new List<T>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            result.Add(map(reader));
+        }
+        return result;
+    }
+}

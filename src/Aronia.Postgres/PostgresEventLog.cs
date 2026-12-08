@@ -1,0 +1,166 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Npgsql;
+using Aronia.Events;
+using Aronia.Json;
+
+namespace Aronia.Postgres;
+
+/// <summary>
+/// The event log for consumers. Positions are assigned before commit, so they don't follow commit order: an event a
+/// long transaction writes can get a lower position than one a shorter transaction committed first. Readers therefore
+/// see only events from transactions older than every transaction still in flight
+/// (<c>tx_id &lt; pg_snapshot_xmin(pg_current_snapshot())</c>), in (<c>tx_id</c>, <c>position</c>) order. A
+/// transaction that is still running has an id at or above that horizon, so its events can only sort after the
+/// cursor of anything read so far, and nothing is ever skipped.
+/// </summary>
+internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, string schema) : IEventLog
+{
+    private const string Select = """
+        SELECT position, tx_id, id, type, retention, entry_id, changeset_id, actor::text, payload::text, cache_tags, at
+        FROM events
+        WHERE tx_id < pg_snapshot_xmin(pg_current_snapshot())
+          AND (tx_id, position) > ($1::xid8, $2::bigint)
+        ORDER BY tx_id, position
+        LIMIT $3
+        """;
+
+    public async ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        return await ReadAsync(connection, null, after, limit, ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask<EventCursor?> GetCursorAsync(string consumer, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand("SELECT tx_id, position FROM consumers WHERE name = $1", connection);
+        command.Parameters.Add(Sql.Text(consumer));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? new EventCursor(reader.GetFieldValue<ulong>(0), reader.GetInt64(1)) : null;
+    }
+
+    public async ValueTask<IReadOnlyList<ConsumerLag>> GetConsumersAsync(int countLimit, CancellationToken ct)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand("""
+            SELECT c.name, c.tx_id, c.position, c.updated_at,
+                   (SELECT count(*) FROM (SELECT 1 FROM events e WHERE (e.tx_id, e.position) > (c.tx_id, c.position) LIMIT $1) pending),
+                   (SELECT min(e.at) FROM (SELECT e.at FROM events e WHERE (e.tx_id, e.position) > (c.tx_id, c.position) ORDER BY e.tx_id, e.position LIMIT 1) e)
+            FROM consumers c ORDER BY c.name
+            """, connection);
+        command.Parameters.Add(Sql.Int(countLimit));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var list = new List<ConsumerLag>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            list.Add(new ConsumerLag(reader.GetString(0), new EventCursor(reader.GetFieldValue<ulong>(1), reader.GetInt64(2)), reader.GetFieldValue<DateTimeOffset>(3),
+                reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5)));
+        }
+        return list;
+    }
+
+    public async ValueTask<IEventBatch?> ClaimAsync(string consumer, int limit, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(consumer);
+        var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using (var register = new NpgsqlCommand("INSERT INTO consumers (name, updated_at) VALUES ($1, now()) ON CONFLICT (name) DO NOTHING", connection))
+            {
+                register.Parameters.Add(Sql.Text(consumer));
+                await register.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
+            // An advisory lock rather than a row lock: it needs no transaction id, so an open batch doesn't hold back
+            // the visibility horizon of every reader until it is acknowledged.
+            await using (var claim = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock($1)", connection, transaction))
+            {
+                claim.Parameters.Add(new NpgsqlParameter { Value = Migrator.LockKey($"aronia:consumer:{schema}:{consumer}") });
+                if (!(bool)(await claim.ExecuteScalarAsync(ct).ConfigureAwait(false))!)
+                {
+                    await transaction.DisposeAsync().ConfigureAwait(false);
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                    return null;
+                }
+            }
+
+            EventCursor from;
+            await using (var cursor = new NpgsqlCommand("SELECT tx_id, position FROM consumers WHERE name = $1", connection, transaction))
+            {
+                cursor.Parameters.Add(Sql.Text(consumer));
+                await using var reader = await cursor.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                await reader.ReadAsync(ct).ConfigureAwait(false);
+                from = new EventCursor(reader.GetFieldValue<ulong>(0), reader.GetInt64(1));
+            }
+            var events = await ReadAsync(connection, transaction, from, limit, ct).ConfigureAwait(false);
+            return new Batch(connection, transaction, consumer, from, events);
+        }
+        catch
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private static async ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, EventCursor after, int limit, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(Select, connection, transaction);
+        command.Parameters.Add(Sql.Xid8(after.TxId));
+        command.Parameters.Add(Sql.Long(after.Position));
+        command.Parameters.Add(Sql.Int(Math.Clamp(limit, 1, 10_000)));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var result = new List<LoggedEvent>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var record = new EventRecord(
+                reader.GetGuid(2),
+                reader.GetString(3),
+                reader.GetString(4) == "audit" ? EventRetention.Audit : EventRetention.Draft,
+                reader.GetUuid(5),
+                reader.GetUuid(6),
+                JsonSerializer.Deserialize(reader.GetString(7), AroniaJson.Context.ActorRef)!,
+                JsonNode.Parse(reader.GetString(8))!.AsObject(),
+                reader.GetFieldValue<string[]>(9),
+                reader.GetTime(10));
+            result.Add(new LoggedEvent(reader.GetInt64(0), reader.GetFieldValue<ulong>(1), record));
+        }
+        return result;
+    }
+
+    private sealed class Batch(NpgsqlConnection connection, NpgsqlTransaction transaction, string consumer, EventCursor from, IReadOnlyList<LoggedEvent> events) : IEventBatch
+    {
+        private bool _done;
+
+        public string Consumer => consumer;
+
+        public EventCursor From => from;
+
+        public IReadOnlyList<LoggedEvent> Events => events;
+
+        public async ValueTask AcknowledgeAsync(EventCursor processed, CancellationToken ct)
+        {
+            ObjectDisposedException.ThrowIf(_done, this);
+            // The cursor only moves forward, even if a caller acknowledges an older position.
+            await using (var update = new NpgsqlCommand(
+                "UPDATE consumers SET tx_id = $2, position = $3, updated_at = now() WHERE name = $1 AND (tx_id, position) < ($2::xid8, $3::bigint)",
+                connection, transaction))
+            {
+                update.Parameters.Add(Sql.Text(consumer));
+                update.Parameters.Add(Sql.Xid8(processed.TxId));
+                update.Parameters.Add(Sql.Long(processed.Position));
+                await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            _done = true;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _done = true;
+            await transaction.DisposeAsync().ConfigureAwait(false);
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+}

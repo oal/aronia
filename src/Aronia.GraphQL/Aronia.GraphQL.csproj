@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.GraphQL</RootNamespace>
+    <!-- Part of the Query API (docs/adr/0017-one-query-engine-rest-and-graphql.md): Aronia.AspNetCore depends on it. -->
+    <IsPackable>true</IsPackable>
+    <Description>Read-only GraphQL over the Aronia query engine: a schema generated from the manifest, documents parsed and validated by Hot Chocolate's parser and validator (no executor), compiled to the query plan REST select produces, executed by the query engine.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="HotChocolate.Language" />
+    <PackageReference Include="HotChocolate.Validation" />
+    <PackageReference Include="HotChocolate.Types.Mutable" />
+  </ItemGroup>
+</Project>

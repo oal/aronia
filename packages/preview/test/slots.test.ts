@@ -1,0 +1,207 @@
+// @vitest-environment happy-dom
+// Two admin tabs preview different layers of one site: one cookie jar, two frames (M14-A2,
+// docs/spec/07-frontend.md#the-admin-preview-pane). Every request a frame makes names its slot, so however the frames'
+// refreshes, claims and loads interleave, each reads its own layer; nothing depends on who wrote the selector last.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Window } from "happy-dom";
+import {
+  PREVIEW_SLOT_COOKIE,
+  installSlotTransport,
+  PREVIEW_COOKIE,
+  previewSessionOf,
+  previewSessionOfRequest,
+  previewTokenOfRequest,
+  requestedPreviewSlot,
+  reloadPreview,
+  slotCookieName,
+  startPreviewBridge,
+  withoutSlotParam,
+} from "../src/index.js";
+
+const ORIGIN = "https://www.example.com";
+const tokens: Record<string, string> = { arp_layerA_token_1234: "changeset-a", arp_layerB_token_5678: "changeset-b" };
+
+/** The CMS: a preview token's stack. */
+const cms: typeof fetch = async (input, init) => {
+  const request = new Request(input, init);
+  const changeset = tokens[(request.headers.get("authorization") ?? "").replace("Bearer ", "")];
+  return changeset
+    ? Response.json({ kind: "preview", site: "main", changesets: [changeset], shared: false, expiresAt: null, adminOrigin: null })
+    : Response.json({ code: "unauthenticated", reason: "tokenExpired", title: "No", status: 401 }, { status: 401 });
+};
+
+/** The browser's one jar for the site: both slots' tokens, and the selector whichever frame claimed last. */
+const jar = { selector: "SlotA1234" };
+const cookieHeader = () =>
+  `${slotCookieName("SlotA1234")}=arp_layerA_token_1234; ${slotCookieName("SlotB5678")}=arp_layerB_token_5678; ${PREVIEW_SLOT_COOKIE}=${jar.selector}`;
+
+/** The site's server: what layer a request reads (as `previewSessionOfRequest` does, with the jar's cookies). */
+async function server(request: Request): Promise<string> {
+  const slot = requestedPreviewSlot(request);
+  const session = await previewSessionOf(cookieHeader(), { baseUrl: "https://cms.example.com", fetch: cms, slot });
+  return session?.session.changesets[0] ?? "published";
+}
+
+/** A frame in an admin tab: its own window, the slot its bootstrap left, and a network that goes to the server. */
+function frame(slot: string, win: Window | typeof window) {
+  const w = win as unknown as typeof window;
+  w.sessionStorage.setItem("aronia:preview", JSON.stringify({ slot, secure: false }));
+  w.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(new URL(input instanceof Request ? input.url : String(input), w.location.href), init);
+    return new Response(await server(request));
+  }) as typeof fetch;
+  const listeners = new Map<string, () => void>();
+  class FakeSource {
+    addEventListener(name: string, listener: () => void) {
+      listeners.set(name, listener);
+    }
+    close() {}
+  }
+  const seen: string[] = [];
+  let resolveRefresh: () => void = () => {};
+  // A client-side router's refresh: its loaders call a server function (a fetch).
+  const refresh = async () => {
+    seen.push(await (await w.fetch("/_serverFn/loadPage")).text());
+    resolveRefresh();
+  };
+  const stop = startPreviewBridge({ refresh, debounceMs: 0, document: w.document, EventSource: FakeSource as unknown as typeof EventSource });
+  const change = () =>
+    new Promise<void>((resolve) => {
+      resolveRefresh = resolve;
+      listeners.get("change")!();
+    });
+  return { seen, stop, change, window: w };
+}
+
+afterEach(() => {
+  sessionStorage.clear();
+  history.replaceState(null, "", "/");
+});
+
+describe("a slot per request", () => {
+  it("each frame's refresh reads its own layer, in any interleaving of the two tabs", async () => {
+    history.replaceState(null, "", "/en");
+    const other = new Window({ url: `${ORIGIN}/en` });
+    // The main window stands at the same origin.
+    expect(location.origin).toBe(new URL(location.href).origin);
+    const a = frame("SlotA1234", window);
+    const b = frame("SlotB5678", other);
+    // Every order of two refreshes and the other tab claiming the selector between them.
+    for (const order of [["a", "b"], ["b", "a"], ["a", "a", "b"], ["b", "b", "a", "a"]]) {
+      for (const step of order) {
+        jar.selector = step === "a" ? "SlotB5678" : "SlotA1234"; // the other frame claimed last
+        await (step === "a" ? a : b).change();
+      }
+    }
+    // Both at once: the selector flips while both requests are in flight.
+    jar.selector = "SlotB5678";
+    const both = Promise.all([a.change(), b.change()]);
+    jar.selector = "SlotA1234";
+    await both;
+    expect(new Set(a.seen)).toEqual(new Set(["changeset-a"]));
+    expect(new Set(b.seen)).toEqual(new Set(["changeset-b"]));
+    a.stop();
+    b.stop();
+    // Stopped, the frame's fetch is its own again (no header): a request reads the selector, as any unnamed one does.
+    jar.selector = "SlotB5678";
+    expect(await (await window.fetch("/_serverFn/loadPage")).text()).toBe("changeset-b");
+    await other.happyDOM.close();
+  });
+
+  it("a full-page navigation the page didn't handle names the slot; a router's, another site's and a jump within the page don't", () => {
+    sessionStorage.setItem("aronia:preview", JSON.stringify({ slot: "SlotA1234", secure: false }));
+    const assigned: string[] = [];
+    const assign = vi.spyOn(window.location, "assign").mockImplementation((url: string | URL) => void assigned.push(String(url)));
+    const origin = location.origin;
+    const uninstall = installSlotTransport(document);
+    // After ours: the test's window never really navigates.
+    const stay = (e: Event) => e.preventDefault();
+    window.addEventListener("click", stay);
+    document.body.innerHTML = `
+      <a id="plain" href="/en/about?x=1">About</a>
+      <a id="routed" href="/en/news">News</a>
+      <a id="away" href="https://elsewhere.example.org/">Away</a>
+      <a id="jump" href="#top">Top</a>
+      <a id="tab" href="/en/x" target="_blank">New tab</a>`;
+    document.getElementById("routed")!.addEventListener("click", (e) => e.preventDefault());
+    const click = (id: string) => document.getElementById(id)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    for (const id of ["plain", "routed", "away", "jump", "tab"]) click(id);
+    expect(assigned).toEqual([`${origin}/en/about?x=1&aronia_slot=SlotA1234`]);
+    // Installed twice (the overlay and the bridge), removed once: still on.
+    const again = installSlotTransport(document);
+    again();
+    click("plain");
+    expect(assigned).toHaveLength(2);
+    uninstall();
+    click("plain");
+    expect(assigned).toHaveLength(2);
+    window.removeEventListener("click", stay);
+    assign.mockRestore();
+  });
+
+  it("forms carry the slot, a reload names it, and the admin never sees it", () => {
+    sessionStorage.setItem("aronia:preview", JSON.stringify({ slot: "SlotA1234", secure: false }));
+    const uninstall = installSlotTransport(document);
+    document.body.innerHTML = `<form id="get" action="/search"><input name="q" value="x"></form><form id="post" method="post" action="/subscribe?list=1"></form>`;
+    const submit = (id: string) => {
+      const form = document.getElementById(id) as HTMLFormElement;
+      form.addEventListener("submit", (e) => e.preventDefault(), { once: true }); // after ours: nothing navigates in the test
+      window.dispatchEvent(new Event("submit")); // not a form: ignored
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      return form;
+    };
+    // The page's own handler ran first and prevented it: left alone.
+    expect(submit("get").querySelector('input[name="aronia_slot"]')).toBeNull();
+    uninstall();
+    const reinstalled = installSlotTransport(document);
+    const get = document.getElementById("get") as HTMLFormElement;
+    get.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(get.querySelector<HTMLInputElement>('input[name="aronia_slot"]')!.value).toBe("SlotA1234");
+    const post = document.getElementById("post") as HTMLFormElement;
+    post.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(post.getAttribute("action")).toBe(`${location.origin}/subscribe?list=1&aronia_slot=SlotA1234`);
+    reinstalled();
+
+    const replaced: string[] = [];
+    const replace = vi.spyOn(window.location, "replace").mockImplementation((url: string | URL) => void replaced.push(String(url)));
+    history.replaceState(null, "", "/en/news?page=2#top");
+    reloadPreview(document);
+    expect(replaced).toEqual([`${location.origin}/en/news?page=2&aronia_slot=SlotA1234#top`]);
+    replace.mockRestore();
+    expect(withoutSlotParam("/en/news?page=2&aronia_slot=SlotA1234")).toBe("/en/news?page=2");
+    expect(withoutSlotParam("/en?aronia_slot=SlotA1234")).toBe("/en");
+    expect(withoutSlotParam("/en?a=1")).toBe("/en?a=1");
+  });
+});
+
+describe("the selector cookie is a frame's fallback only", () => {
+  // The admin and the site share a site (ports and subdomains don't partition cookies), so the site opened in a tab of
+  // its own sends the frames' cookies too.
+  beforeEach(() => {
+    jar.selector = "SlotA1234";
+  });
+  // A server's request (a browser's Request can't carry these headers here: they're forbidden to set).
+  const serverRequest = (url: string, headers: Record<string, string>) =>
+    ({ url, headers: { get: (name: string) => headers[name.toLowerCase()] ?? null } }) as unknown as Request;
+  const read = async (headers: Record<string, string>, cookies = cookieHeader()) => {
+    const request = serverRequest(`${ORIGIN}/blog/hello`, { cookie: cookies, ...headers });
+    const session = await previewSessionOfRequest(request, { baseUrl: "https://cms.example.com", fetch: cms });
+    return { layer: session?.session.changesets[0] ?? "published", token: previewTokenOfRequest(request) };
+  };
+
+  it("leaves a tab of its own on what's published, and its client-side fetches too", async () => {
+    expect(await read({ "sec-fetch-dest": "document" })).toEqual({ layer: "published", token: null });
+    expect(await read({ "sec-fetch-dest": "empty" })).toEqual({ layer: "published", token: null });
+  });
+
+  it("still serves a load into a frame (a redirect, a history entry), and a browser that doesn't say", async () => {
+    expect((await read({ "sec-fetch-dest": "iframe" })).layer).toBe("changeset-a");
+    expect((await read({})).layer).toBe("changeset-a");
+  });
+
+  it("serves a slot a tab names, and Open in a new tab's plain cookie", async () => {
+    const named = serverRequest(`${ORIGIN}/blog/hello?aronia_slot=SlotB5678`, { cookie: cookieHeader(), "sec-fetch-dest": "document" });
+    expect((await previewSessionOfRequest(named, { baseUrl: "https://cms.example.com", fetch: cms }))?.session.changesets).toEqual(["changeset-b"]);
+    expect((await read({ "sec-fetch-dest": "document" }, `${cookieHeader()}; ${PREVIEW_COOKIE}=arp_layerB_token_5678`)).layer).toBe("changeset-b");
+  });
+});

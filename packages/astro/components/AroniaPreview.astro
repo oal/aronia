@@ -1,0 +1,45 @@
+---
+// Preview for an Astro page (docs/spec/07-frontend.md#preview): in preview, the badge (the stack and the expiry, with an
+// Exit link), the visual-editing overlay, and the bridge, which reloads the page when a draft in the stack changes so
+// the server renders the new draft. Renders nothing outside preview.
+import type { PreviewSession } from "@aronia-cms/preview";
+
+interface Props {
+  session: PreviewSession | null;
+  /** The adapter's proxied stream. Default `/__aronia/preview/stream`. */
+  streamUrl?: string;
+  /** The exit route. Default `/__aronia/preview/exit`. */
+  exitUrl?: string;
+}
+
+const { session, streamUrl, exitUrl } = Astro.props;
+---
+{session && <aronia-preview data-session={JSON.stringify(session)} data-stream-url={streamUrl} data-exit-url={exitUrl} />}
+
+<script>
+  import { mountPreviewOverlay, reloadPreview, startPreviewBridge, type PreviewSession } from "@aronia-cms/preview";
+
+  class AroniaPreviewElement extends HTMLElement {
+    #stop: (() => void) | undefined;
+
+    connectedCallback() {
+      const session = JSON.parse(this.dataset["session"] ?? "null") as PreviewSession | null;
+      if (!session) return;
+      const exitUrl = this.dataset["exitUrl"];
+      const streamUrl = this.dataset["streamUrl"];
+      const unmount = mountPreviewOverlay({ session, ...(exitUrl ? { exitUrl } : {}) });
+      // A full reload (naming the admin pane's slot): the server renders the page (server islands included) with the new draft.
+      const stop = startPreviewBridge({ refresh: () => reloadPreview(), ...(streamUrl ? { streamUrl } : {}) });
+      this.#stop = () => {
+        stop();
+        unmount();
+      };
+    }
+
+    disconnectedCallback() {
+      this.#stop?.();
+    }
+  }
+
+  if (!customElements.get("aronia-preview")) customElements.define("aronia-preview", AroniaPreviewElement);
+</script>

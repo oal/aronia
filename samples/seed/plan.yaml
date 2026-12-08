@@ -1,0 +1,191 @@
+# The sample site's content. Apply it with `aronia seed` (or `aronia apply seed/plan.yaml`) from samples/.
+# Ids are UUIDv5(namespace, key), so applying it again finds every entry and repairs what drifted.
+version: 1
+namespace: 3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6
+changeset:
+  title: Seed the sample site
+publish: true
+steps:
+  # Shared entries: authors and tags.
+  - create: author
+    key: kari
+    fields:
+      name: Kari Nordmann
+      bio: Writes about content models and the people who edit them.
+  - set: { $key: kari }
+    locale: nb
+    fields:
+      bio: Skriver om innholdsmodeller og menneskene som redigerer dem.
+  - create: author
+    key: ola
+    fields:
+      name: Ola Nordmann
+  - create: tag
+    key: guides
+    locale: en
+    fields:
+      label: Guides
+  - set: { $key: guides }
+    locale: nb
+    fields:
+      label: Veiledninger
+  - create: tag
+    key: releases
+    locale: en
+    fields:
+      label: Releases
+  - set: { $key: releases }
+    locale: nb
+    fields:
+      label: Utgivelser
+
+  # The tree: the front page, an about page, and the news page articles are mounted under.
+  - create: landingPage
+    key: home
+    site: main
+    locale: en
+    fields:
+      slug: home
+      heading: Home
+      summary: The front page of the example site.
+      body: { $markdown: "Welcome to the **Aronia** sample site. Read the [news](/news), or find out [about](/about) it." }
+  - set: { $key: home }
+    locale: nb
+    fields:
+      slug: home
+      heading: Hjem
+      summary: Forsiden til eksempelnettstedet.
+  - create: newsPage
+    key: news
+    site: main
+    parent: { $key: home }
+    locale: en
+    fields:
+      slug: news
+      heading: News
+      intro: What's new on the sample site.
+  - set: { $key: news }
+    locale: nb
+    fields:
+      slug: nyheter
+      heading: Nyheter
+      intro: Det siste fra eksempelnettstedet.
+  - create: landingPage
+    key: about
+    site: main
+    parent: { $key: home }
+    locale: en
+    fields:
+      slug: about
+      heading: About
+      summary: What this site is, and how its content is made.
+      body: { $markdown: "@texts/about.md" }
+  - set: { $key: about }
+    locale: nb
+    fields:
+      slug: om
+      heading: Om nettstedet
+
+  # The site's settings: where articles are mounted, and the main menu.
+  - create: siteSettings
+    key: settings
+    site: main
+    fields:
+      newsPage: { $key: news }
+      menu:
+        - key: home
+          fields: { label: Home, target: { kind: internal, ref: { $key: home } } }
+        - key: news
+          fields: { label: News, target: { kind: internal, ref: { $key: news } } }
+        - key: about
+          fields: { label: About, target: { kind: internal, ref: { $key: about } } }
+        - key: docs
+          fields: { label: Docs, target: { kind: external, href: "https://docs.example.org/" } }
+
+  # Articles, mounted under the news page by year.
+  - create: article
+    key: hello-world
+    site: main
+    locale: en
+    fields:
+      slug: hello-world
+      heading: Hello world
+      summary: A first article, created and patched over HTTP.
+      publishedOn: 2027-03-02
+      kind: guide
+      author: { $key: kari }
+      hero: { $asset: "@files/hero.jpg", alt: "A blue and green gradient, like dawn over a fjord" }
+      tags:
+        - { $key: guides }
+      body:
+        type: doc
+        attrs: { schemaVersion: 1 }
+        content:
+          - type: heading
+            attrs: { level: 2, id: why }
+            content:
+              - { type: text, text: Why Aronia }
+          - type: paragraph
+            content:
+              - { type: text, text: "Content types are " }
+              - type: text
+                text: C# code
+                marks:
+                  - { type: bold }
+              - { type: text, text: " & the front end is typed. Read " }
+              - type: text
+                text: the guide
+                marks:
+                  - type: link
+                    attrs: { kind: external, href: "https://docs.example.org/guide" }
+              - { type: text, text: . }
+          - type: bulletList
+            content:
+              - type: listItem
+                content:
+                  - type: paragraph
+                    content:
+                      - { type: text, text: Drafts first }
+              - type: listItem
+                content:
+                  - type: paragraph
+                    content:
+                      - { type: text, text: Publishing is exact }
+          - type: component
+            attrs:
+              key: pullquote
+              componentType: quote
+              fields:
+                text: Types all the way down.
+                attribution: null
+      sections:
+        - type: hero
+          key: start
+          fields:
+            headline: Start here
+            callToAction: { kind: internal, ref: { $key: home } }
+        - type: quote
+          key: editor
+          fields:
+            text: Fewer surprises.
+            attribution: An editor
+  - set: { $key: hello-world }
+    locale: nb
+    fields:
+      slug: hei-verden
+      heading: Hei verden
+  - create: article
+    key: plans-guide
+    site: main
+    locale: en
+    fields:
+      slug: a-guide-to-plans
+      heading: A guide to plans
+      summary: How a plan seeds, imports and exports content.
+      publishedOn: 2027-02-20
+      kind: guide
+      author: { $key: ola }
+      tags:
+        - { $key: guides }
+        - { $key: releases }
+      body: { $markdown: "@texts/plans-guide.md" }

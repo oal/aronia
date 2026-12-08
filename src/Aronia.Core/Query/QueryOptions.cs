@@ -1,0 +1,241 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Problems;
+
+namespace Aronia.Query;
+
+/// <summary>Query API settings (<c>Aronia:Query</c>) and cache settings (<c>Aronia:Cache</c>).</summary>
+public sealed class QueryOptions
+{
+    /// <summary>A listing's default page size (06: 50).</summary>
+    public int DefaultLimit { get; set; } = 50;
+
+    /// <summary>A listing's largest page size (06: 500).</summary>
+    public int MaxLimit { get; set; } = 500;
+
+    /// <summary>The default <see cref="MaxWhereTerms"/>.</summary>
+    public const int DefaultMaxWhereTerms = 1_000;
+
+    /// <summary>
+    /// The most terms a <c>where</c> may have (<c>Aronia:Query:MaxWhereTerms</c>, default 1 000): its conditions, the
+    /// <c>and</c>/<c>or</c>/<c>not</c> holding them and the values of <c>in</c>, <c>nin</c> and <c>contains</c>. More is
+    /// <c>usage</c>/<c>tooComplex</c>, from REST, a batch or GraphQL alike.
+    /// </summary>
+    public int MaxWhereTerms { get; set; } = DefaultMaxWhereTerms;
+
+    /// <summary>
+    /// The largest request body the Query API reads (<c>Aronia:Query:MaxRequestBytes</c>, default 64 KiB): a batch or a
+    /// GraphQL request sent as a POST. More is <c>usage</c>/<c>tooComplex</c> before it is parsed.
+    /// </summary>
+    public int MaxRequestBytes { get; set; } = 64 * 1024;
+
+    /// <summary>
+    /// The key cursors are signed with (HMAC-SHA256), the same on every replica. Unset, a random key made once and kept in
+    /// the system schema (<c>system_keys</c>) is used, which every replica shares.
+    /// </summary>
+    public string? CursorKey { get; set; }
+
+    /// <summary>
+    /// Sites whose published content needs a read token (<c>Aronia:Query:PrivateSites</c>). Every other site is public:
+    /// a request without a token sees its <c>public</c> entries.
+    /// </summary>
+    public string[] PrivateSites { get; set; } = [];
+
+    /// <summary>The most preview streams (<c>GET /preview/stream</c>) open at once for one preview token on a replica (<c>Aronia:Query:PreviewStreamsPerToken</c>, default 4).</summary>
+    public int PreviewStreamsPerToken { get; set; } = 4;
+
+    /// <summary>The most preview streams open at once on a replica (<c>Aronia:Query:PreviewStreams</c>, default 200).</summary>
+    public int PreviewStreams { get; set; } = 200;
+
+    /// <summary>The default <see cref="StatementTimeout"/>.</summary>
+    public static readonly TimeSpan DefaultStatementTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The longest a Query API statement may run (<c>Aronia:Query:StatementTimeout</c>, default 5 seconds; zero turns it
+    /// off). A read that takes longer fails with <c>unavailable</c> (<c>queryTimeout</c>) instead of holding a pooled
+    /// connection.
+    /// </summary>
+    public TimeSpan StatementTimeout { get; set; } = DefaultStatementTimeout;
+
+    /// <summary>The default <see cref="OverlayLimit"/>.</summary>
+    public const int DefaultOverlayLimit = 200;
+
+    /// <summary>
+    /// How many overlapping entries a preview stack merges per request (<c>Aronia:Query:OverlayLimit</c>, default 200;
+    /// ADR 0013). Above it the rest read as their highest layer has them, and the response says so (a warning in
+    /// <c>meta</c>, the <c>Aronia-Overlay</c> header), so a large stack's preview degrades instead of slowing down.
+    /// </summary>
+    public int OverlayLimit { get; set; } = DefaultOverlayLimit;
+
+    /// <summary>The default <see cref="TreeBudget"/>.</summary>
+    public const int DefaultTreeBudget = 2_000;
+
+    /// <summary>
+    /// A tree page's work budget (<c>Aronia:Query:TreeBudget</c>, default 2 000): how many pages hidden from the reader
+    /// the walk may step over before the page ends (short, with <c>next</c> set). With the item limit it bounds what one
+    /// page of the tree costs, whatever the tree's shape (docs/spec/06-api.md#trees).
+    /// </summary>
+    public int TreeBudget { get; set; } = DefaultTreeBudget;
+
+    /// <summary>How many of a batch's sub-queries run at once (<c>Aronia:Query:BatchConcurrency</c>, default 4).</summary>
+    public int BatchConcurrency { get; set; } = 4;
+
+    /// <summary>The most cache tags a response carries before they are replaced by <c>s:{site}</c> (<c>Aronia:Cache:MaxTags</c>, default 200).</summary>
+    public int MaxTags { get; set; } = 200;
+
+    /// <summary>The response header carrying cache tags (<c>Aronia:Cache:TagHeader</c>; <c>Cache-Tag</c>, or <c>Surrogate-Key</c> for Fastly).</summary>
+    public string TagHeader { get; set; } = "Cache-Tag";
+
+    /// <summary>The <c>s-maxage</c> of public responses, in seconds (default 60).</summary>
+    public int SharedMaxAge { get; set; } = 60;
+
+    /// <summary>The <c>stale-while-revalidate</c> of public responses, in seconds (default 300).</summary>
+    public int StaleWhileRevalidate { get; set; } = 300;
+
+    /// <summary>
+    /// Applies the tag budget: tags beyond <see cref="MaxTags"/> are replaced by the site's catch-all tag, because CDN
+    /// header limits (about 16 KB) would otherwise truncate them.
+    /// </summary>
+    public IReadOnlyList<string> Budget(IEnumerable<string> tags, string siteId) => Budget(tags, [siteId]);
+
+    /// <summary>The budget for a response over several sites (a batch): over it, each site's catch-all tag.</summary>
+    public IReadOnlyList<string> Budget(IEnumerable<string> tags, IReadOnlyCollection<string> siteIds)
+    {
+        var distinct = tags.Distinct(StringComparer.Ordinal).ToList();
+        return distinct.Count > MaxTags ? [.. siteIds.Distinct(StringComparer.Ordinal).Select(s => $"s:{s}")] : distinct;
+    }
+}
+
+/// <summary>
+/// Opaque, signed keyset cursors: the last row's sort values and id, bound to the query they came from (site, locale,
+/// types, where and sort), so a cursor sent with another query is <c>usage</c>/<c>badCursor</c>.
+/// </summary>
+public static class QueryCursor
+{
+    public static string Encode(KeysetPosition position, string fingerprint, byte[] key)
+    {
+        var payload = new JsonObject
+        {
+            ["v"] = new JsonArray([.. position.Values.Select(v => (JsonNode?)JsonValue.Create(v))]),
+            ["id"] = position.EntryId.ToString(),
+            ["q"] = fingerprint,
+        };
+        var body = Encoding.UTF8.GetBytes(payload.ToJsonString());
+        var mac = HMACSHA256.HashData(key, body).AsSpan(0, 16).ToArray();
+        return Base64Url(body) + "." + Base64Url(mac);
+    }
+
+    /// <summary>Whether a cursor names this fingerprint (its signature is checked when it is decoded).</summary>
+    public static bool Matches(string cursor, string fingerprint)
+    {
+        try
+        {
+            var dot = cursor.IndexOf('.', StringComparison.Ordinal);
+            return dot > 0 && (string?)JsonNode.Parse(FromBase64Url(cursor[..dot]))?["q"] == fingerprint;
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentOutOfRangeException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    public static KeysetPosition Decode(string cursor, string fingerprint, byte[] key, int keys, Func<int, string?, bool>? fits = null)
+    {
+        try
+        {
+            var dot = cursor.IndexOf('.', StringComparison.Ordinal);
+            var body = FromBase64Url(cursor[..dot]);
+            var mac = FromBase64Url(cursor[(dot + 1)..]);
+            if (!CryptographicOperations.FixedTimeEquals(mac, HMACSHA256.HashData(key, body).AsSpan(0, 16)))
+            {
+                throw Bad("it isn't one this server issued");
+            }
+            var payload = JsonNode.Parse(body)!.AsObject();
+            if ((string?)payload["q"] != fingerprint)
+            {
+                throw Bad("it belongs to another query");
+            }
+            var values = payload["v"]!.AsArray().Select(v => (string?)v).ToList();
+            if (values.Count != keys)
+            {
+                throw Bad("it belongs to another sort");
+            }
+            if (fits is not null && values.Select((v, i) => fits(i, v)).Any(ok => !ok))
+            {
+                throw Bad("its values don't fit the query");
+            }
+            return new KeysetPosition(values, Guid.Parse((string)payload["id"]!));
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException or ArgumentOutOfRangeException or InvalidOperationException or NullReferenceException)
+        {
+            throw Bad("it doesn't parse");
+        }
+    }
+
+    /// <summary>
+    /// A <c>where</c> as a cursor's fingerprint sees it: objects with their keys sorted (recursively), arrays in order, so the
+    /// same filter written with its keys in another order (REST's query string, a GraphQL literal, GraphQL variables) is
+    /// the same query and its cursors carry over.
+    /// </summary>
+    public static string? CanonicalWhere(JsonNode? where)
+    {
+        if (where is null)
+        {
+            return null;
+        }
+        var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            Write(writer, where);
+        }
+        return Encoding.UTF8.GetString(buffer.ToArray());
+
+        static void Write(Utf8JsonWriter writer, JsonNode? node)
+        {
+            switch (node)
+            {
+                case null:
+                    writer.WriteNullValue();
+                    break;
+                case JsonObject obj:
+                    writer.WriteStartObject();
+                    foreach (var (name, value) in obj.OrderBy(p => p.Key, StringComparer.Ordinal))
+                    {
+                        writer.WritePropertyName(name);
+                        Write(writer, value);
+                    }
+                    writer.WriteEndObject();
+                    break;
+                case JsonArray array:
+                    writer.WriteStartArray();
+                    foreach (var item in array)
+                    {
+                        Write(writer, item);
+                    }
+                    writer.WriteEndArray();
+                    break;
+                default:
+                    node.WriteTo(writer);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>A short hash of what a cursor is bound to.</summary>
+    public static string Fingerprint(params string?[] parts) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", parts)))[..12]);
+
+    private static ProblemException Bad(string why) =>
+        Fail.Usage(UsageReason.BadCursor, $"The cursor can't be used: {why}.", "Send back the next value of the previous page unchanged, with the same query.",
+            [new ProblemError("/cursor", "badCursor", why)]);
+
+    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static byte[] FromBase64Url(string text)
+    {
+        var padded = text.Replace('-', '+').Replace('_', '/');
+        return Convert.FromBase64String(padded + new string('=', (4 - padded.Length % 4) % 4));
+    }
+}

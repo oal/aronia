@@ -1,0 +1,212 @@
+{
+  "formatVersion": 1,
+  "hash": "sha256:c28ff7b55d0bbda8d0797888cabd85c5778ca1e483eb54cdba52db094f6bf0eb",
+  "sites": [
+    {
+      "id": "main",
+      "locales": ["en"],
+      "defaultLocale": "en",
+      "urlStrategy": "singleLocale"
+    }
+  ],
+  "types": [
+    {
+      "key": "menu",
+      "name": "Menu",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "key",
+      "route": null,
+      "singleton": true,
+      "singletonKey": "key",
+      "fields": [
+        {
+          "key": "key",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "builtIn": false
+        },
+        {
+          "key": "items",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["menuItem"]
+        }
+      ]
+    },
+    {
+      "key": "menuItem",
+      "name": "MenuItem",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "fields": [
+        {
+          "key": "label",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "link",
+          "kind": "link",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "items",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["menuItem"]
+        }
+      ]
+    },
+    {
+      "key": "page",
+      "name": "Page",
+      "kind": "page",
+      "localized": true,
+      "titleField": "heading",
+      "route": {
+        "tokens": ["parent", "slug"],
+        "tree": true
+      },
+      "fields": [
+        {
+          "key": "slug",
+          "kind": "slug",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": true
+        },
+        {
+          "key": "heading",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false
+        },
+        {
+          "key": "summary",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 300
+          },
+          "builtIn": false
+        },
+        {
+          "key": "body",
+          "kind": "richText",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "default": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": []
+          },
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "redirect",
+      "name": "Redirect",
+      "kind": "entry",
+      "localized": false,
+      "titleField": "from",
+      "route": null,
+      "redirects": true,
+      "fields": [
+        {
+          "key": "from",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 2048
+          },
+          "builtIn": false
+        },
+        {
+          "key": "to",
+          "kind": "link",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "status",
+          "kind": "number",
+          "format": "int32",
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "min": 301,
+            "max": 308
+          },
+          "builtIn": false
+        }
+      ]
+    }
+  ]
+}

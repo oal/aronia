@@ -1,0 +1,32 @@
+---
+// An image from an asset stub (docs/spec/07-frontend.md#images): a <picture> with AVIF and WebP sources and a JPEG
+// fallback (a preset's own formats when it has fewer), width-bucketed srcsets within the unsigned transform policy, the
+// intrinsic size, the focal point as object-position, lazy loading and alt from the asset. SVG and other files render as
+// a plain <img>. Nothing is signed here.
+import { pictureOf, type AssetStub, type ImageFormat, type NamedPreset } from "@aronia-cms/client";
+
+interface Props {
+  asset: AssetStub | null | undefined;
+  sizes?: string;
+  preset?: NamedPreset;
+  widths?: readonly number[];
+  formats?: readonly ImageFormat[];
+  alt?: string;
+  priority?: boolean;
+  loading?: "lazy" | "eager";
+  class?: string;
+  /** Visual editing: `{...editable(entry, "hero")}` puts the field's address on the image. */
+  "data-aronia"?: string;
+}
+
+const { asset, class: className, "data-aronia": aronia, ...options } = Astro.props;
+const picture = pictureOf(asset, options);
+const img = picture?.img;
+const style = img?.objectPosition ? `object-position:${img.objectPosition}` : undefined;
+---
+{picture && img && (picture.transformable
+  ? <picture>
+      {picture.sources.map((source) => <source type={source.type} srcset={source.srcset} sizes={source.sizes} />)}
+      <img class={className} data-aronia={aronia} alt={img.alt} width={img.width} height={img.height} loading={img.loading} decoding={img.decoding} fetchpriority={img.fetchpriority} style={style} src={img.src} srcset={img.srcset} sizes={img.sizes} />
+    </picture>
+  : <img class={className} data-aronia={aronia} alt={img.alt} width={img.width} height={img.height} loading={img.loading} decoding={img.decoding} fetchpriority={img.fetchpriority} style={style} src={img.src} />)}

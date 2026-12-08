@@ -1,0 +1,852 @@
+# 07 Frontend
+
+The goal: a front-end developer picks TanStack Start, Astro, Nuxt, SvelteKit or Next.js. They get full SSR, precise
+generated types, preview and visual editing, and exact cache invalidation, with very little framework-specific
+code in the SDK.
+
+## Layers
+
+```
+aronia.schema.json ──aronia codegen──▶ aronia.gen.ts (types, schema map, query metadata)
+                                               │
+@aronia-cms/client  (fetch-based, framework-free, runs on Node, Bun, Deno, workers, edge)
+@aronia-cms/richtext (AST types, toHtml / toPlainText / toMarkdown)
+@aronia-cms/preview  (preview session + SSE bridge + visual-editing overlay, framework-free)
+                  (and in @aronia-cms/client: image URLs, Standard Webhooks verification, the tag-indexed page cache)
+      │
+@aronia-cms/react · @aronia-cms/vue · @aronia-cms/svelte · @aronia-cms/astro   (RichText, Image, editable attributes)
+      │
+@aronia-cms/tanstack-start · @aronia-cms/nuxt · @aronia-cms/sveltekit · (Astro and Next.js via the above)
+   (catch-all route helper, preview handshake route, revalidate endpoint, cache-tag headers)
+```
+
+**Rule: adapters stay thin.** Framework adapters wire the framework-free packages into one framework's routing,
+headers and refresh mechanism, and nothing more. Every behaviour lives in the framework-free packages and is tested
+once. Framework packages that accumulate virtual modules, `globalThis` provider hacks and
+`Function.toString()` inlining couple themselves to a framework's internals; these stay thin.
+
+## Codegen
+
+`aronia codegen` reads the manifest (a local file, or a running host with `--from`) and writes one module, by default
+`src/aronia.gen.ts`. `--watch` regenerates when the manifest changes. It never needs a running server when it has
+the manifest.
+
+- The manifest comes from `--manifest <file>`, or from `--from <environment|url>` (an environment in
+  [`aronia.json`](11-dx-testing.md#aroniajson) or a host's base URL; the CLI reads `GET /api/query/v1/schema`), or
+  else from the model project `aronia.json` names. The output path comes from `--out`, then `codegen.output` in
+  `aronia.json`.
+- `--check` writes nothing and fails with exit code 5 (`conflict`/`generatedStale`) when the module is out of date,
+  for CI.
+- The output is deterministic and doesn't record where the manifest came from, so a file and a host serving the
+  same manifest give the same text.
+
+```ts
+// generated
+export type Article = Entry<"article", {
+  heading: string;
+  summary: string | null;
+  body: RichText<Hero | Faq>;          // embedded components the field allows
+  hero: AssetStub<"image"> | null;
+  publishedOn: IsoDate;
+  author: RefStub<"author"> | null;
+  related: RefStub<"article">[];
+  sections: (Hero | Faq)[];             // discriminated on `type`
+  seo: { title: string | null; description: string | null; noIndex: boolean };
+  readingMinutes: number;               // [Computed]
+}>;
+export type Hero = Component<"hero", { headline: string; callToAction: Link | null; background: AssetStub<"image"> | null }>;
+export type Section = Hero | Faq;
+export type PageType = Article | LandingPage | HomePage;
+export type SiteId = "main" | "docs";
+export type Locale = "en" | "nb";
+export interface Schema { types: { article: Article; author: Author; /* … */ }; sites: { main: { locales: "en" | "nb" } } }
+export const schema = { /* filterable/sortable fields, selection metadata */ } as const;
+```
+
+- **Nullable fields are `| null`, and nothing else is.** A field is `T | null` exactly when the manifest says
+  `nullable`, and a required field is never nullable. Never `?:`.
+- **Component lists are discriminated unions.** Typing blocks as `{ _block_type: string; [k]: unknown }` is the
+  biggest typegen gap to avoid.
+- Authoring types (`Draft<Article>`) are partial, because drafts may be incomplete.
+- Other targets (Swift, Kotlin, C# for a .NET front end) can be added later from the same manifest.
+
+### What codegen writes today
+
+The M1 slice, for the [field kinds the manifest has today](04-schema.md#what-this-version-supports):
+
+- Per content type, `export type Article = Aronia.Entry<"article", ArticleFields>` and an `ArticleFields`
+  interface with one documented property per field (title field, required, constraints, default). The packages are
+  imported as namespaces (`import type * as Aronia from "@aronia-cms/client"`, `* as AroniaRichText from
+  "@aronia-cms/richtext"`), so a content type can be called anything except the module's own names (`Schema`,
+  `PageType`, `EntryType`, `TypeKey`, `SiteId`, `Locale`, `ResolveResult`, `Aronia`, `AroniaRichText`), and no two
+  declared names (types, `…Fields`, `…Entry`, plain objects) may clash; codegen refuses those with `nameCollision`.
+- Kinds map to `string` (`text`, `slug`, and `decimal`, which is precision-safe as a string), `number`, `boolean`,
+  `Aronia.IsoDate`, `Aronia.IsoTime`, `Aronia.IsoInstant` (strings with a phantom brand that keeps them apart),
+  `Aronia.GeoPoint`, `Aronia.JsonValue` (`json`), an enum's own literal union (`export type PageStatus = "draft" |
+  "inReview"`), `T[]` for lists of primitives, and `AroniaRichText.RichText`, or `AroniaRichText.RichText<Faq |
+  Hero>` for rich text that embeds components. A kind the CLI doesn't know stops codegen (`unsupportedFieldKind`)
+  instead of producing a loose type.
+- Computed values are properties of the fields interface too, documented as computed and read-only.
+- References are stubs narrowed to the keys they may point to: `Aronia.RefStub<"author">`,
+  `Aronia.RefStub<"tag">[]`, `Aronia.AssetStub<"image">`; links are `Aronia.Link` (narrow on `kind`). When `select`
+  arrives (M4/M5), a selected reference's type is looked up by key in `Schema["types"]`, so the generated types
+  don't change; the runtime `schema` constant already lists each reference field's `targets`.
+- Component types are `export type Hero = Aronia.Component<"hero", HeroFields>` (`key`, `type`, `sys.ref`,
+  `fields`); component fields are discriminated unions (`(Faq | Hero)[]`). A standalone component type also gets
+  `HeroEntry` (`Aronia.Entry<"hero", HeroFields>`), which is what `Schema.types.hero` and `EntryType` hold. Plain
+  objects are interfaces named after the record (`SeoMeta`). Localization doesn't change the published shape; field
+  docs say `Localized.`
+- `PageType` and `EntryType` (unions discriminated on `type`), `TypeKey`, `SiteId`, `Locale`, the `Schema`
+  interface that types `createClient<Schema>()`, `ResolveResult`, and the runtime `schema` constant (hash, sites, and
+  per type its kind, title field and field kinds). `manifestHash` matches the `Aronia-Schema` header. As of M5-A the
+  `Schema` interface also carries what the typed query builder needs: `filters` (per type, each `[Filterable]` field
+  with its kind, which decides its operators), `sorts` (per type, the `[Sortable]` fields as a union), `singletons`
+  (each singleton type, `true` when keyed) and `presets` (the image preset names); the runtime `schema` marks fields
+  `filterable`/`sortable`, singleton types `singleton` (with `singletonKey`), and lists `presets` with their sizes.
+- `Draft<Article>` and `FieldPatch<Article>` come from `@aronia-cms/client` as generic types over the generated ones,
+  so they need no generated code. A draft can be incomplete at any depth (`DraftValue<T>`): every field, and every
+  field of a plain object or embedded component, may be `null`, and a shared component whose entry isn't published
+  comes back with `fields: null`; lists stay lists, and whole values (rich text, stubs, links, geo points) stay as
+  they are. `packages/client/test/draft.test.ts` checks it against a real authoring read
+  (`tests/fixtures/authoring/article-draft.json`, kept by the .NET integration tests).
+
+## Two ways to query, one engine
+
+Front-end developers choose the style they prefer, per project or per query. Both hit the same query engine, so
+filtering, partial loading, reference expansion, visibility, previews and cache tags behave the same way
+([ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md)).
+
+GraphQL ships in v1. The v0 dogfood cut has the typed client only.
+
+| | Typed client (REST) | GraphQL (from v1) |
+|---|---|---|
+| Write queries as | A typed object (`select`, `where`, `sort`) | GraphQL documents and fragments |
+| Types come from | `aronia.gen.ts` plus inference from `select` | `aronia.graphql` with gql.tada or GraphQL Codegen |
+| Best for | Simple pages, scripts, agents, quick starts | Complex pages, fragments colocated with components, teams fluent in GraphQL |
+| Caching in production | `GET` with a canonical query string | Trusted documents over `GET`, registered at build time |
+| Needs a running server for types | No | No (the SDL is generated from the manifest) |
+
+`aronia codegen` writes `aronia.gen.ts`, and from v1 also `aronia.graphql`. With `--graphql-documents <glob>` it also
+extracts and registers trusted documents. As built (M9-B1): the model build writes `aronia.graphql` beside
+`aronia.schema.json` (front ends can point gql.tada or GraphQL Codegen at it, or at `GET /api/query/v1/graphql/schema`).
+
+**As built (M9-B2): the GraphQL path to the front end.**
+
+- **Codegen.** With `--graphql` (or `codegen.graphql` in `aronia.json`) `aronia codegen` also writes
+  `aronia.introspection.gen.ts` beside `aronia.gen.ts`: the schema's introspection (the standard `__schema` result,
+  descriptions left out, one type per line) as an `as const` object, with `AroniaScalars` (`Date` and `DateTime` as
+  strings, `JSON` as `AroniaJsonValue`). It is computed from the SDL the shared schema writer gives for the manifest (the
+  writer the model build and the host use, compiled into the CLI as source, so the CLI stays protocol-only; a test
+  checks it equals the host's own introspection type for type), so it works from a manifest file or `--from` a host.
+  gql.tada takes it as `initGraphQLTada<{ introspection: typeof introspection; scalars: AroniaScalars }>()`; GraphQL
+  Codegen reads the committed `aronia.graphql`.
+- **Trusted documents.** With `--graphql-documents <glob>` (repeatable; or `codegen.graphql.documents`, globs relative
+  to `aronia.json`) codegen reads the front end's sources: every `graphql(`…`)`, `gql(`…`)` and `` graphql`…` `` in
+  TypeScript and JavaScript (outside comments and quoted strings; no `${}` in them: compose with fragments), every
+  `graphql("…")`/`graphql('…')` whose argument is one string literal (since M10-A; a concatenation is
+  `interpolatedDocument`), and whole
+  `.graphql`/`.gql` files; `node_modules`, `dist`, dot folders and generated `*.gen.*` files are skipped. Each named query
+  becomes one trusted document: its own text, then each fragment it spreads (directly or through other fragments) in
+  name order, a blank line between them; its id is the lowercase hex SHA-256 of that text. Operation names must be
+  unique, and a fragment name means one fragment (`duplicateOperation`, `duplicateFragment`, `missingFragment`,
+  `anonymousOperation`, `interpolatedDocument`; mutations are refused). It writes `aronia.documents.gen.ts` (`export
+  const documents = { ArticleDetails: { id, query } } as const satisfies TrustedDocuments`) and `aronia.documents.json`
+  (`{ "<id>": "<text>" }`, the persisted-documents shape GraphQL Codegen and gql.tada write too). `--check` covers all
+  of them. `aronia graphql register [manifest]` sends a manifest to the host (`graphql.registerDocuments`, in chunks of
+  500; each id must be its text's hash) before the front end is deployed; `aronia graphql ls` lists what is registered,
+  each checked against the schema served now.
+- **The client's `graphql` call.** `cms.graphql(document, variables?, options?)` takes any typed document that carries
+  `__apiType` (gql.tada's `TadaDocumentNode`, GraphQL Codegen's `TypedDocumentNode` or `TypedDocumentString`;
+  `DocumentDecoration` in `@aronia-cms/client`), a string, or a document that carries its own id (`documentId`,
+  `__meta__.hash`). Variables are typed by the document (required when it declares a required one). It finds the
+  operation's id and text in `createClient({ documents })` by operation name; with `trustedDocuments` (default: when
+  `NODE_ENV` is `production`, read as the literal `process.env.NODE_ENV` that bundlers replace in browser and edge
+  bundles, and `false` where nothing replaced it and there is no `process`) it sends `GET /graphql?id=…&variables=…` (keys sorted, so equal calls share a CDN entry; a
+  POST with `documentId` when the URL would pass `batchGetLimit`), otherwise the text: since M10-A the document's own
+  text (a string's, a parsed document's `loc.source.body`, or the document printed from its syntax tree, since gql.tada
+  keeps no source for operations), so development runs what the code says even before codegen runs again. When the
+  document's own text and its entry in `documents` differ (compared token by token, definitions in any order) the
+  documents module is **stale**: in development the client warns once per operation and sends its own text; with
+  `trustedDocuments` it throws a `TypeError` instead of sending an id that names another document. Either way the fix
+  is to **rerun `aronia codegen`** (and `aronia graphql register` where documents are registered). An id the host doesn't know is
+  sent again as text, once, as automatic persisted queries do: a development host runs it, a production host refuses
+  ad-hoc documents and that refusal is the error. It returns `{ data, errors, cacheTags }`: `data` typed, a root field's
+  problem in `errors` (its field null); a request that ran nothing throws a `AroniaError` with the GraphQL error's
+  `code`, `reason`, `status` and `hint`. Cache tags (the header and `extensions.cacheTags`) reach the tag collector as a
+  REST call's do, and `withToken` sends a preview token, so `@aronia-cms/tanstack-start`'s `withRequest` merges a GraphQL
+  call's tags into the page's `Cache-Tag` (and the page cache) and reads the preview stack with no change.
+- **The sample** (`samples/web`) renders the article page's author card and tags through GraphQL: gql.tada over the
+  generated introspection (`src/graphql`), the `ArticleDetails` query with its `AuthorCard` fragment, and a server
+  function calling `client.graphql` inside `withRequest`; the rest stays on the typed REST client. `scripts/e2e-m1.sh`
+  renders it against a production host, where only the registered document runs.
+
+## The client and the typed query builder
+
+```ts
+import { createClient } from "@aronia-cms/client";
+import { schema, type Schema } from "./aronia.gen";
+
+export const cms = createClient<Schema>({
+  baseUrl: process.env.ARONIA_URL!,
+  site: "main",
+  token: process.env.ARONIA_READ_TOKEN,   // optional for public sites; server-only
+  schema,
+});
+
+const articles = await cms.entries("article", {
+  locale: "en",
+  where: { publishedOn: { gte: "2027-01-01" } },  // only [Filterable] fields autocomplete
+  sort: ["-publishedOn"],
+  select: { heading: true, summary: true, hero: { preset: ["card"] }, author: { name: true, portrait: true } },
+  limit: 12,
+});
+// articles.items[0].fields.author is { id, type, sys, fields: { name, portrait } } | null; inferred from `select`
+// articles.items[0].fields.hero?.presets.card is a ready URL; preset names are a literal union from the manifest
+
+// A page shell in one round trip, with merged cache tags
+const { page, menu, related } = await cms.batch({
+  page:    cms.q.resolve(path, { select: { heading: true, body: true, sections: true } }),
+  menu:    cms.q.singleton("menu", { key: "primary" }),
+  related: cms.q.entries("article", { where: { tags: { contains: tagId } }, limit: 4, select: { heading: true } }),
+});
+```
+
+- `select` is a typed object, and the result type is inferred from it. On the wire it becomes the compact `select`
+  syntax ([06 API](06-api.md#paging-selection-filtering)), with sorted keys so equal queries hit the same CDN
+  cache entry. Since v1 a query that may return several types (`resolve`, `resolveUrl`) takes per-type fragments,
+  `"...post": { authors: { name: true } }`, merged into the shared selection for entries of that type (REST's
+  `...post{authors{name}}`); the result is a union with each type's own fields.
+- The client has no runtime dependencies. It supports `AbortSignal`, timeouts, retries (GET only) and in-flight
+  de-duplication. It reads `meta.cacheTags` and adds them to a **tag collector** for the current request
+  (`cms.withTags(collector)`, set up by the adapters).
+- `batch()` sends one `GET /batch` with a deterministic encoding, so it is CDN-cacheable, and falls back to `POST`
+  for large batches. Each key is typed by its sub-query.
+- Errors are thrown as `AroniaError`, carrying the problem's `code`, `reason`, `hint` and `fix`, all typed. A
+  network failure or timeout is `code: "unavailable"` with `reason: "unreachable"` or `"timeout"` and status 0.
+
+**What exists today (M1):** `createClient`, `resolve`, and logical query descriptors: `cms.q.resolve(path)` returns
+`{ kind: "resolve", args: { site, path } }`, `cms.run(query)` sends it, and `buildRequest` is the one place that
+turns a descriptor into a URL. A batch entry is the same descriptor as `{ [kind]: args }` (`toBatchEntry`), exactly
+the encoding in [06 API](06-api.md#batch), so `batch` and the typed builder compose descriptors and never parse URLs.
+Also: timeouts, one retry for GETs on network failures and 502/503/504, in-flight de-duplication,
+`withTags(collector)` with `createTagCollector()` (tags from the configurable header, `cacheTagHeader`, default
+`Cache-Tag`, plus `meta.cacheTags` in the body; failed responses report theirs too, so a resolve miss's
+`r:{site}:{locale}` reaches the page), `withToken(token)` and a per-request `token` (the seam preview tokens use),
+and `AroniaError` (with the failed response's `cacheTags`; a 200 whose body isn't JSON is `internal`/`badResponse`).
+The default site is the schema's only site.
+
+**As built (M5-A): the typed query builder.** `cms.q` builds descriptors for every kind: `resolve(path)`,
+`entries(type)`, `entry(id, { type })`, `tree()`, `singleton(type, { key })`, `routes()`, `search(q, { type })`,
+`feed()` and `batch({ name: query })`; `cms.resolve`, `cms.entries` … send them, and `cms.pages(query)` iterates a
+paged listing, search, routes or a tree by `next`. `q.tree()` (sent alone or in a batch) is one page of the tree's walk
+(`{ items, next, meta: { treeVersion } }`, each item typed with `depth` and `hasChildren`); `cms.tree()` walks every
+page and returns `{ root, truncated }`, nested, and `nestTree(items)` nests pages read by hand ([Navigation](#navigation)). The v0 gap phase added `resolveUrl(url, { select })` (`GET /resolve?url=`:
+the site picked by the URL's host, the same typed result as `resolve`; not batchable). Everything is typed by the
+generated `Schema`, with no `any`:
+
+- `select` is a typed object: `{ heading: true, author: { name: true }, hero: { preset: ["card"] }, sections: { hero:
+  { headline: true }, quote: true }, seo: { title: true }, "*": true, sys: true }`. The result type is inferred: only
+  the selected fields (all of them with `"*"`), a reference with a sub-selection becomes the entry (`Entry<"author",
+  { name: string }> | null`), one selected with `true` stays a stub, a preset adds `presets: { card: string | null }`,
+  a component field's selection names component types (unnamed ones come back with empty fields), plain objects and
+  keyed lists are projected, and rich text, links, JSON and scalars are selected whole. Unknown fields, presets and
+  component types are compile errors (and `TypeError`s at runtime). On the wire it is the compact syntax with keys
+  sorted (`author{name},hero:card,sections{...hero{headline},...quote{*}}`), compiled with the field kinds of the
+  generated `schema`, which `createClient` then needs.
+- `where` takes only `[Filterable]` fields, each with its kind's operators (text and slugs: comparisons, `startsWith`,
+  `match`; numbers, dates, times, instants and enums: comparisons; decimals, booleans, references and assets:
+  equality and `exists`; lists and reference lists: `contains` and `exists`), values typed by the field (an enum's
+  members, ids for references), the system fields (`type`, `locale`, `parent`, `ancestor`, the timestamps) and
+  `and`/`or`/`not`. `sort` takes `[Sortable]` and system fields, `-` for descending. `locale` is one of the schema's.
+- `batch` sends one `GET /batch?q=` with the canonical encoding (keys sorted, no whitespace), or a `POST` when the
+  URL would pass `batchGetLimit` (default 4 000 characters). Names are letters, digits, `-` and `_`, not `meta` (a
+  compile error too), 1 to 10 of them, and the feed isn't batchable. Each name is typed as its query's result or a
+  `BatchProblem`; `isProblem(value)` narrows, `unwrap(value)` returns the result or throws the `AroniaError`. The
+  batch's tags reach the tag collector.
+- Preview is a per-request `token` (`cms.withToken(pdp)` or `{ token }` on any call).
+- SEO helpers: `alternateLinks(entry, { baseUrl, xDefault })` (hreflang links from `sys.url` and `sys.alternates`),
+  `canonicalUrl(entryOrResolved)` (a resolved route's `canonical`, else the page's URL), `sitemap(routes, { baseUrl
+  })` (sitemaps.org XML with `xhtml:link` alternates from `routes`) and `localeFromPath(path, site)` under the
+  site's URL strategy. `robots(siteSettings)` waits for a settings shape the model defines.
+
+The sample's news page lists its newest articles with a typed `select` (heading and date only).
+
+As built (M8-C): `@aronia-cms/client/authoring` is the Authoring API client: `createAuthoringClient({ baseUrl, token,
+onUnauthorized })` and `client.call("changesets.approve", { changeset, contentHash })`, one typed call per operation
+of the catalog. Its types and routes (`src/authoring.gen.ts`: every operation's input and result, method, path and
+path parameters) are generated from the committed OpenAPI document by `scripts/authoring-gen.mjs` (`pnpm --filter
+@aronia-cms/client gen:authoring`; a test fails while the file is stale), so nothing is written twice; open values are
+`JsonValue`, never `any` or `unknown`. Path parameters go into the path, the rest into the query string of a GET and the
+JSON body otherwise; failures throw `AroniaError`, whose `extensions` carry a problem's extra members (`stepUp`,
+`approvalPath`, `contentHash`). The review UI uses it; front ends still author through the CLI and MCP.
+
+## Routing: one catch-all route
+
+Every framework gets the same pattern:
+
+1. A catch-all route calls `cms.resolve(path)`.
+2. On `kind: "redirect"` it returns a redirect. On a 404 it renders the site's not-found page.
+3. On `kind: "entry"` it picks the template for `entry.type` from a **template registry** and renders it with the
+   typed entry.
+
+```ts
+// shared/templates.ts
+import { defineTemplates } from "@aronia-cms/react";
+export const templates = defineTemplates<Schema>()({
+  article: ArticlePage,      // (props: { entry: Article }) => JSX
+  landingPage: LandingPage,
+  homePage: HomePage,
+});                          // a missing page type is a type error, unless a `fallback` is given
+```
+
+The resolve result also brings what the page head needs: `sys.alternates` for `hreflang`, the canonical URL,
+breadcrumbs, SEO fields and cache tags.
+
+### Per framework
+
+**v0 ships the TanStack Start adapter. v1 adds Astro (built in M10-C1).** Nuxt, SvelteKit and Next.js follow after v1. The framework-free
+packages already work with them, so the adapters are mostly wiring.
+
+| Framework | Catch-all | Data | Cache tags | Preview refresh |
+|---|---|---|---|---|
+| **TanStack Start** | `routes/$.tsx` | `loader` → a server function using `cms.resolve` | Response headers set from the tag collector | `router.invalidate()` |
+| **Astro** | `pages/[...path].astro` (SSR) | Frontmatter `cms.resolve`. The content layer loader uses `routes` + `feed` for static builds. | Middleware sets headers | Full reload, or server islands refresh |
+| **Nuxt** | `pages/[...slug].vue` | `useAsyncData` → `/server/api` proxy or a direct server call | Nitro route rules and headers | `refreshNuxtData()` |
+| **SvelteKit** | `routes/[...path]/+page.server.ts` | `load` → `cms.resolve` | `setHeaders` | `invalidateAll()` |
+| **Next.js** | `app/[[...path]]/page.tsx` | A server component | `cacheTag()` from the tag collector; `revalidateTag()` on publish | `router.refresh()` |
+
+Each starter template ([11 DX](11-dx-testing.md#project-template)) includes this wiring, so a new project renders
+seeded content on its first run.
+
+**As built (M6-B): `@aronia-cms/tanstack-start`.** The adapter is wiring only; behaviour lives in the framework-free
+packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Image`, `defineTemplates`, `PageTemplate`,
+`pageHead`, `useEditable`, `usePreview`) and adds `AroniaPreview` (provides the preview session and, in preview, mounts
+the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
+baseUrl, xDefault, noIndex })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates).
+`@aronia-cms/tanstack-start/server` is for server functions and the server entry only:
+
+- `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
+  (checked with the CMS, `GET /preview`), resolves with the preview token in preview, throws the router's `redirect`
+  and `notFound()`, and sets `Cache-Tag` from a tag collector (misses included) and `Cache-Control` (`private,
+  no-store` in preview; `no-store` when the server function fails with anything but a redirect or a not-found (M10-C2:
+  an error is never cached for a year); otherwise `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`,
+  since a publish purges). `withRequest(cms, run)` does the same for any other server-side read (a listing beside the page); every
+  server function a request calls adds its tags to the response's one `Cache-Tag` (the union, so a page purges when
+  anything any of its loaders read changes), and a `private`/`no-store` `Cache-Control` set by any of them wins;
+  `pathInput` checks a path sent over the wire. Server functions stay in app code (`createServerFn` is compiled by
+  Start's plugin there), so a server function is one line around `loadPage`.
+- `aroniaHandler({ revalidateSecret, cache, purge })` wraps the server entry's `fetch` (`src/server.ts`): the preview
+  routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
+  preview bypass it). Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
+  `same-origin` when the browser sends it, or a sent `Origin` names the front end's host (or `X-Forwarded-Host`), so
+  another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
+
+`defineTemplates<Schema>()({ … })` takes one template per page type; a missing one is a type error unless the registry
+has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the head from it over `entry.sys.title`.
+
+**As built (M10-C1): `@aronia-cms/astro`.** The Astro adapter and its components, wiring only (behaviour stays in
+`@aronia-cms/client`, `@aronia-cms/preview` and `@aronia-cms/richtext`); typed by `aronia.gen.ts` (`App.Locals.aronia` is
+`AroniaLocals<Schema>`):
+
+- `aroniaMiddleware(cms, { revalidateSecret, cache, purge, stream })` is `src/middleware.ts`'s `onRequest`. It mounts the
+  preview routes (`/__aronia/preview`, `…/exit`, `…/stream`, from `@aronia-cms/preview`) and the revalidate endpoint
+  (`/__aronia/revalidate`, `createRevalidateHandler`), keeps the tag-indexed page cache (`createTagCache`; by default
+  when a revalidate secret is configured, as for TanStack Start; requests in preview bypass it), and for every other
+  on-demand request sets `Astro.locals.aronia`: the client bound to the request's preview token (from the HttpOnly
+  cookie, checked with the CMS) and a tag collector, and the preview session. A response that read from the CMS gets
+  `Cache-Tag` (failed reads included) and `Cache-Control` (`private, no-store` in preview, set on every response then;
+  `no-store` for a status that isn't a page, a redirect, a not-found or gone (a 500; M10-C2); otherwise TanStack
+  Start's public value unless the page set `private` or `no-store`); one that read nothing is left
+  as it is. HTML is read whole before the headers are set, so what components read while Astro streams still tags the
+  page (`stream: true` streams, and then only the page's frontmatter tags it). A prerendered page gets the plain
+  client. Astro 7's own route cache isn't used: its memory provider answers before middleware runs (a preview request
+  would get the published page) and purges exact tags only (no `s:{site}`).
+- `resolvePage(Astro, { select? })` in the catch-all `src/pages/[...path].astro` (it matches `/` too; `select`
+  as `resolve` takes it, so a template's expanded references come in the same request: `{ "*": true, "...post":
+  { authors: { name: true } } }`): `{ kind: "page", page, preview, client }`, or `{ kind: "redirect" | "notFound", response }` to return (a redirect's status and `Location`; an empty
+  404, which Astro renders with `src/pages/404.astro`). `defineTemplates<Schema>()({ page: { component, head } })` (one
+  per page type; a missing one is a type error unless there is a `fallback`; `defineTemplates<Schema, typeof
+  pageSelect>()` and `TemplateProps<Schema, "post", typeof pageSelect>` type each entry as `resolvePage`'s `select`
+  returns it, as `ResolvedPage<Schema, typeof pageSelect>` types the page for a layout), `templateFor`, `pageHead`, `seoHead`
+  (`{ title, description, noIndex, canonical, alternates }`) and `editableFor(preview)` (`editable(entry, "heading")`,
+  `editable.component(…)`: `data-aronia` in preview only).
+- Components (`.astro` files the package ships): `RichText.astro` (`toHtml`'s markup, cut around embedded components,
+  each rendered by its Astro component from `components`, typed with `RichTextComponents<C>`; `nodes`, typed with
+  `RichTextNodes`, overrides top-level blocks, such as a code block rendered with Astro's `<Code>`; each override gets
+  the node and `html`, the markup it would have had. Blocks nested in a list or quote, and marks, render as `toHtml`
+  does. `richTextSegments` does the cutting), `Image.astro` (the same `<picture>` as React's, from `@aronia-cms/client`'s `pictureOf`, which `@aronia-cms/react`'s
+  `Image` now renders too; like React's, it puts an editable attribute, `{...editable(entry, "hero")}`, on its `<img>`), `PageTemplate.astro`, `SeoHead.astro`, and `AroniaPreview.astro` (in preview the badge,
+  the overlay and the bridge, in a `<aronia-preview>` custom element; a draft change reloads the page, so the server
+  renders it again, server islands included).
+- **The content layer loader** (`@aronia-cms/astro/loader`): `aroniaLoader({ client, site, types, locale })` in
+  `src/content.config.ts`. Each entry is a page (`{id}:{locale}`: its path, locale, id, type and the resolved page,
+  typed through the loader's schema). The first load drains the change feed to its end (noting the cursor), then reads
+  every canonical route (`routes`) and resolves each (eight at a time); later loads read the feed since the cursor
+  Astro kept: a `remove` deletes the page, an `upsert` is resolved again where the entry is now (`entry` for its URL,
+  then `resolve`), and stored pages whose resolved JSON names a changed entry (a reference's stub, an ancestor in the
+  breadcrumbs) are resolved again, each found by its id (`entry`), never by the path it was stored with, so a page whose
+  URL moved with a parent is kept and re-pathed (M10-C2; only a page the host no longer has a URL for is dropped).
+  A change naming more pages than a feed response holds (a parent's slug over thousands of descendants) comes over
+  several responses, and the loader follows `more` to the end (M10-D; a fake host paging three entries at a time is its
+  test). A cursor the host refuses (`usage`, a database reset) starts over. A static Astro build over a fake Query API, built
+  twice, is its test (the second build reads no routes). Draining the feed from the start reads the whole event log
+  once; a site with a long history pays that on its first build.
+
+**The sample front end** (`samples/web`) and the starter (`dotnet new aronia`, `web/`) are this pattern: `src/server.ts`
+mounts `aroniaHandler()`, `src/server/page.ts` is `createServerFn(…).validator(pathInput).handler(({ data }) =>
+loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, builds the head with `seoHead` and renders
+`<AroniaPreview session={preview}><PageTemplate templates={templates} page={page} /></AroniaPreview>`. Templates use
+`RichText`, `Image` and `useEditable` from the adapter. `ARONIA_URL` configures the client (default
+`http://localhost:5180`); a production build is served with `srvx`.
+
+## Navigation
+
+Pick the read by what the navigation is:
+
+- **Curated menus** (header, footer, most sites' main navigation): the built-in `Menu`, a keyed singleton of nested
+  `MenuItem`s ([04](04-schema.md)), read with `cms.q.singleton("menu", { key: "primary" })`, usually in the page
+  shell's batch. Editors choose the items, their order and labels; it doesn't follow the tree, and its size is what
+  they put in it.
+- **The tree** for navigation that follows the pages. It is a paged depth-first walk ([06](06-api.md#trees)), so its
+  cost follows what a page shows, never the size of the site:
+  - *A menu that opens on click* (a section's side menu, a sub-menu, a file-tree view): read a page's children when
+    it opens, `cms.q.tree({ root: id, depth: 1 })`. The first item is the page itself, then its children in order,
+    each with `hasChildren`, which says whether to draw an arrow that opens it. A section of thousands of children
+    pages by `next` (`cms.pages(...)`), so a long list can load as it scrolls.
+  - *A whole structure* (a site's or section's whole menu, a mega-menu, a client-side tree, a static build's
+    navigation): `cms.tree({ root, depth, maxNodes })` walks every page of the walk and returns `{ root, truncated }`,
+    `root` nested (each page with `children`, siblings in order). It stops at `maxNodes` pages (10 000 by default),
+    and then `truncated` is true. The tree may change while it reads: when a page's `meta.treeVersion` differs from
+    the first page's, it starts over once; if it changes again, it keeps what it read and drops pages it saw twice and
+    pages whose parent it didn't see. A walk whose root stopped being live is a `not_found` error. Each page is up to
+    500 pages of the tree in one request, a few milliseconds at the host, so even 100 000 pages are 201 requests
+    (about 3 s); read a tree that size at build time or behind a cache rather than per request. `nestTree(items)`
+    nests pages read by hand, such as from `cms.pages(cms.q.tree(...))`.
+- **A huge section listed as content** (an archive of thousands of articles under one parent, sorted by date):
+  `cms.entries(type, { where: { parent: id }, sort, limit })`, paged by `next` (`count: "exact"` gives the number of
+  children); a listing sorts by fields, not by the pages' order in the tree.
+- **Sitemaps and static builds**: the routes listing, a feed of every canonical route by locale and entry id, with
+  `lastModified` and `alternates` ([06](06-api.md#as-built-m4-a-the-query-engine-and-the-rest-endpoints)). Each page
+  costs the same at any site size, and it works in preview. It carries no tree: walk the tree for that.
+
+```ts
+import { sitemap, type RouteItem } from "@aronia-cms/client";
+
+// A sub-menu that opens on click: the page and its children, each with hasChildren.
+const { items } = await cms.run(cms.q.tree({ root: sectionId, depth: 1, select: { heading: true } }));
+
+// The whole site's navigation, nested (at most 10 000 pages unless maxNodes says otherwise).
+const { root, truncated } = await cms.tree({ depth: 3 });
+
+// Every route, for a sitemap.
+const routes: RouteItem[] = [];
+for await (const page of cms.pages(cms.q.routes({ locale: "en", limit: 500 }))) routes.push(...page.items);
+const xml = sitemap(routes, { baseUrl: "https://www.example.com" });
+```
+
+## Preview
+
+```
+admin/CLI/MCP ──preview.createToken (stack: changesets ± shared drafts)──▶ https://preview.example.com/__aronia/preview?path=/en/news/hello#token=arp_…
+adapter page (tiny script) ──POSTs the token from the fragment──▶ adapter route ──validate──▶ CMS (who, which changesets, expiry)
+front end ──sets HttpOnly, Secure, SameSite=None, Partitioned cookie──▶ redirect to /en/news/hello
+SSR requests ──with preview token──▶ Query API (overlay; private, no-store)
+@aronia-cms/preview bridge ◀──SSE via adapter proxy── changes in the changeset → framework refresh
+```
+
+- The token travels in the URL **fragment**, which browsers never send to servers, so it doesn't end up in server,
+  proxy or CDN logs. A tiny bootstrap page posts it to the adapter route, which swaps it for an HttpOnly cookie
+  straight away. It never sits in client-readable storage. The redirect target must be a same-origin relative
+  path. Preview links use the site's `preview` host when one is configured. The cookie is partitioned (CHIPS) so the preview also works inside the admin's iframe.
+- **Live preview through server re-rendering.** When a draft changes, the bridge receives an SSE event and asks the
+  framework to refresh. The server re-renders with the new draft data, so it works the same with server components,
+  islands and plain SSR, and no client-side data patching is needed. Optimistic in-place text updates through
+  `postMessage` can come later as an optimization.
+- `/__aronia/preview/exit` leaves preview. A visible preview badge shows the stack (shared drafts, changesets) and
+  the expiry.
+- Preview links can be handed out by agents. A link from MCP is signed and short-lived, audited, and limited to the
+  changesets the actor may read.
+- As built (M4-B): the Query API side. A preview token works on every Query endpoint of its site (resolve, listings,
+  trees, routes, batch, search), with `private, no-store` responses that still carry cache tags; the adapter route,
+  the cookie swap, `/__aronia/preview/exit`, the badge and the SSE bridge came with M6 (below). `@aronia-cms/client` already takes
+  a per-request `token`, so a preview read is `client.run(q, { token })`.
+- As built (M6-A), the handshake's server side: `preview.createToken` (`aronia cs preview`, the `preview_link` MCP
+  tool) makes the token and, with the project's `preview.url`, the link. The adapter's route validates the token it was
+  posted with `GET /api/query/v1/preview` (`Authorization: Bearer arp_…`): `{ kind: "preview", site, changesets,
+  shared, expiresAt }` on success, `unauthenticated` (`invalidToken`, `tokenExpired`, `tokenRevoked`) otherwise. It
+  then sets the cookie to expire at `expiresAt` (never later) and redirects to the same-origin relative path. SSR reads
+  send the cookie's token as the bearer token.
+- As built (M6-B), `@aronia-cms/preview` (framework-free, Request in and Response out) with `handlePreviewRequest(request,
+  { baseUrl })` for the adapter routes under `/__aronia/preview`:
+  - `GET /__aronia/preview?path=…` is the bootstrap page: a script (allowed by a `script-src 'sha256-…'` CSP) reads
+    `#token=arp_…`, removes it from the address bar and posts it with the path as a form;
+  - `POST /__aronia/preview` checks the token with the CMS, sets `aronia_preview` (`HttpOnly; Secure; SameSite=None;
+    Partitioned; Path=/; Expires=` the token's expiry) and answers 303 to the path (`safeRedirectPath`: one leading
+    `/`, no scheme, host, backslash or control character; anything else goes to `/`); an invalid token is 401 and sets
+    nothing;
+  - `GET /__aronia/preview/exit?path=…` clears the cookie and redirects;
+  - `GET /__aronia/preview/stream` proxies the host's `GET /api/query/v1/preview/stream` (server-sent events: `ready`,
+    `change` with the event log position whenever shared drafts, publishing or one of the stack's changesets record an
+    event, `expired`) with the cookie's token, since EventSource can't send the HttpOnly token itself;
+  - every response is `private, no-store`. `previewSessionOf(cookieHeader, { baseUrl })` gives SSR the token and
+    session (null when the token stopped working, so the page falls back to published content).
+
+  In the browser, `startPreviewBridge({ refresh })` listens to the stream and calls the framework's refresh once per
+  burst of changes (and reloads when the token expires); `mountPreviewOverlay({ session })` shows the badge (the stack,
+  "shared drafts + 1 changeset", the expiry, and an Exit link) and outlines editable regions. `@aronia-cms/react`'s
+  `PreviewBridge` mounts both in preview.
+
+### The admin preview pane
+
+*As built (M13-B)*: the admin ([13](13-admin.md#preview)) shows the site in an iframe, so the handshake carries the
+admin's origin and the site must let the admin frame it.
+
+- **The admin's origin.** The admin's link adds `admin=<origin>` to the fragment
+  (`#token=arp_…&admin=https%3A%2F%2Fcms.example.com`). The bootstrap page posts it with the token. `GET
+  /api/query/v1/preview` answers `adminOrigin` too: the admin origin this host vouches for (`Aronia:Admin:Origin`,
+  else its issuer's origin; null without the admin). The adapter sets `aronia_preview_admin` (the same attributes and
+  expiry as `aronia_preview`) only when the posted origin equals the host's, and clears it otherwise;
+  `previewSessionOf` gives `session.adminOrigin` only while the cookie still equals the host's answer. A link that
+  names another origin previews as before, without the focus and highlight links. The overlay never uses
+  `document.referrer` (the admin's frame sends none).
+- **The protocol** is version 1, and every message carries `version`; a message with another version is ignored.
+  From the site to the admin: `{ type: "aronia:ready", version, path }` when the overlay mounts (the page shown, which
+  the admin keeps across a token renewal) and `{ type: "aronia:focus", version, entry, locale, path }` when a region is
+  clicked, both posted with the admin origin as the target. From the admin: `{ type: "aronia:highlight", version,
+  entry, path? }`, accepted only with the admin origin from the parent window: it outlines the entry's regions at
+  that path or inside it (no path: the whole entry; none there: the closest region it sits inside), scrolls the first
+  into view, and stays applied as the page re-renders; `entry: null` clears it. The admin posts only to the preview
+  URL's origin and accepts only from its frame's window and that origin.
+- **Framing.** The admin's CSP has `frame-src <the preview URL's origin>` (and still `frame-ancestors 'none'`). The
+  site must allow the admin to frame its preview pages: no `X-Frame-Options: DENY`/`SAMEORIGIN` on them, and a
+  `Content-Security-Policy: frame-ancestors` that includes the admin's origin (for example `frame-ancestors 'self'
+  https://cms.example.com`) if it sends one. The cookies are `SameSite=None; Secure; Partitioned`, so the preview works
+  in the frame when the admin and the site are on different sites. The adapters and the starters send no framing
+  headers; a site that adds them adds the admin's origin.
+- **React.** `PreviewBridge` keeps its stream and overlay across server refreshes (it mounts again only when the
+  session changes), so no `change` event is lost between renders.
+
+*As built (M14-A)*: the carry-overs from M13-B's verification.
+
+- **A token per frame (slots).** One browser can preview two layers at once (two admin tabs, one on the shared drafts
+  and one in a changeset), and cookies are per site, not per frame. So the admin names a **slot** per tab (12 random
+  letters and digits, kept in the admin tab's `sessionStorage`, `aronia:admin:previewSlot`, so a reload of the admin
+  reuses it; M14-A2; Duplicate tab and `window.open` copy it, so a tab claims it on load on a `BroadcastChannel`,
+  `aronia:admin:preview-slots`: it asks who has it, every tab answers for its own, and one that hears its slot is taken
+  picks and keeps another; M14-A3) and adds `slot=<slot>` to the link's fragment. The bootstrap page posts it with the token, and
+  keeps `{ slot, secure }` in the frame's `sessionStorage` (`aronia:preview`). The adapter then sets the slot's own
+  cookies, `aronia_preview_s_<slot>` (the token) and `aronia_preview_admin_s_<slot>` (the admin origin), both `HttpOnly`
+  with the attributes and expiry above, and a script-readable selector, `aronia_preview_slot=<slot>` (`Path=/`, and
+  `Secure; SameSite=None; Partitioned`, or `SameSite=Lax` where the cookie isn't secure), and redirects to the page with
+  `aronia_slot=<slot>` in its query. Entering a slot expires the cookies of the oldest other slots beyond eight
+  (`MAX_PREVIEW_SLOTS`; browsers send a path's cookies oldest first), so admin tabs opened and closed over a day don't
+  pile cookies up.
+  - **Every request names its slot** (M14-A2), so no cookie both frames write decides what a request reads: the
+    frame's overlay and bridge install a transport (`installSlotTransport`) that adds a `aronia-preview-slot` header to
+    the frame's same-origin `fetch`es (a client-side router's loaders and server functions, and so every refresh), and
+    sends a same-origin link or form that nothing else handled (a full-page navigation: the page's own handlers, a
+    router's included, run first) to its URL with `aronia_slot`; reloads (`reloadPreview`, the Astro bridge's refresh
+    and an expired token's) keep it in the URL; the stream's URL carries `?slot=`. The server half reads the slot a
+    request names (`requestedPreviewSlot`: the header, then the query parameter, then that parameter on a same-origin
+    `Referer`) before the selector (`previewSessionOfRequest`, `previewTokenOfRequest`, or `previewSessionOf(cookies,
+    { slot })`); the adapters do. The admin and the exit link never see the parameter (`withoutSlotParam`).
+  - The selector cookie is only the fallback for a load nothing could name: a redirect's target, or a history entry a
+    client-side router made, revisited by a full-page load. It is read only for a load into a frame (`Sec-Fetch-Dest:
+    iframe`, or a browser that sends no `Sec-Fetch-Dest`; `readsPreviewSelector`): the admin and the site usually share
+    a site (ports and subdomains don't partition cookies), so the site opened in a tab of its own sends the frames'
+    cookies too, and must show what is published. Such a tab is in preview only through a slot it names itself, with
+    the badge and Exit: the bootstrap gives a link without a slot (Open in a new tab, a shared link, the MCP server's
+    preview link) a random one, so that preview is the tab's only and the site in any other tab stays published. The overlay points it at its frame's slot when it mounts,
+    on every pointer down and key down, on focus and on `pageshow`.
+  - Exit with a slot (`/__aronia/preview/exit?slot=…`) clears only that slot's cookies, so leaving one frame's preview,
+    or a tab opened with Open in a new tab, leaves the others alone. The plain cookies are only for a client that posts
+    no slot (not the bootstrap); entering one clears the selector. The tokens stay `HttpOnly`; the
+    selector and the parameter name a slot and hold no secret.
+- **`aronia:ready` after client-side navigation.** The overlay posts `aronia:ready` again whenever the page's path
+  changes without a load: through the Navigation API's `currententrychange` where the browser has it, else by wrapping
+  `history.pushState` and `replaceState` and listening to `popstate`, once per new path (the pane keeps the page for a
+  token renewal and for showing the pane again).
+- **The frame** is sandboxed: `allow-scripts allow-same-origin allow-forms allow-popups
+  allow-popups-to-escape-sandbox` (forms for the bootstrap's post, popups for the site's own new-tab links). The admin
+  acts on `aronia:focus` only while the frame's message follows a person's click or key press there
+  (`navigator.userActivation.isActive`, which a frame's activation sets for the page that frames it), so a script in the
+  previewed site can't move the form's focus by itself.
+- **Origins** are compared as a browser does: scheme, host in ASCII (punycode) and port when it isn't the scheme's
+  default, without user info. The host builds `frame-src` and `adminOrigin` that way from `Aronia:Admin:PreviewUrl` and
+  `Aronia:Admin:Origin`.
+- **Across sites.** `e2e-admin.sh` runs the preview a second time with the site on `http://127.0.0.1` framed by the
+  admin on `http://localhost` (two sites): the page, an unpublished image and an edit all show, through the partitioned
+  cookies. Chromium treats both as secure contexts; on plain http under another host name, `Secure` cookies don't
+  work, so a real deployment previews over https.
+
+## Visual editing
+
+- `editable(entry, "heading")` or `editable(section, "headline")` returns `data-aronia` attributes
+  (`entryId:locale:path`, with component paths keyed by **component key**: `sections[k:7Hq2].headline`). The field
+  argument is typed as a `FieldPath<T>` of the entry or component passed in, so a typo is a compile error. Index paths
+  (`blocks[0]`) break when items are reordered.
+- Attributes render only in preview. Outside preview `editable()` returns nothing, so it costs nothing.
+- The bridge outlines editable regions. Clicking one posts `{ type: "aronia:focus", entry, locale, path }` to the
+  parent window, and the admin replies with `aronia:highlight`. *v2 (M13)*: every message carries a protocol `version`,
+  and the overlay takes the admin's origin from the preview handshake instead of the referrer ([13](13-admin.md#preview);
+  as built in [The admin preview pane](#the-admin-preview-pane)).
+  Before the admin exists, the overlay offers "copy
+  ref", so a developer or agent can run `aronia get <ref> --path <path>`.
+- **After v1:** an optional stega mode that encodes field origins invisibly in strings, so fields map without
+  attributes. It would be off by default because it can break string comparisons.
+- As built (M6-B): `editableAttributes(entry, path, active)` and `editableComponentAttributes(entry, field, component,
+  path, active)` in `@aronia-cms/preview`, with `FieldPath<T>` typing the path by the entry or component passed in. Whether
+  a page is in preview comes from the request, not the entry, so React reads it from context: `const editable =
+  useEditable()`, then `editable(entry, "heading")` and `editable.component(entry, "sections", section, "headline")`
+  (component paths need the entry and field the component sits in). Clicking a region in the admin's iframe posts
+  `aronia:focus` to the admin origin the handshake confirmed (since M13-B; before, the referrer's); standing alone, or
+  framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (regions outline on hover only
+  in the admin's pane, or there while Alt is held, so a preview tab of its own looks like the site); the overlay's
+  styles sit in a cascade layer (`@layer aronia`), so any rule of the site's wins, and take the regions' look from custom
+  properties a site sets (`--aronia-region-color`, `--aronia-region-width`, `--aronia-region-style`,
+  `--aronia-region-offset`, `--aronia-region-fade-in`, `--aronia-region-fade-out`, `--aronia-region-delay`,
+  `--aronia-region-group-strength`, `--aronia-highlight-fill`); hover outlines only the innermost region under the
+  pointer, after a short delay and fading in and out (not under reduced motion, and not on load), a region holding
+  others (a list, an item) fainter, and keyboard focus outlines a region the same way; `aronia:highlight`
+  from the admin outlines the matching regions. The sample front end marks its pages' headings, summaries, intros and
+  bodies, its sections' fields (by component key) and the news page's article headings (each its own entry); both
+  starters (TanStack Start and Astro) mark their pages' headings and summaries, and the Astro adapter's overlay reads
+  the session's `adminOrigin` as React's does.
+
+## Rich text
+
+The review UI (M8-C) renders a changeset's rich-text changes with `@aronia-cms/react`'s `RichText`, one top-level block at
+a time, so a reviewer sees what the site will show, with removed and added blocks marked (a longest common
+subsequence over the blocks' canonical JSON); internal links in drafts name their entry instead of linking.
+
+[ADR 0007](../adr/0007-portable-rich-text-ast.md). Rich text is stored and returned as **ProseMirror-shaped JSON
+under a schema Aronia owns**. The JSON structure (`type`, `content`, `text`, `marks`, `attrs`) and the node and mark
+names follow ProseMirror and TipTap's standard set, so TipTap and other ProseMirror editors read and write it with no
+converter. Aronia defines which nodes, marks and attributes are allowed, versions that list, and validates every save
+against it. TipTap's own export format is not the contract.
+
+```json
+{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [
+  { "type": "heading", "attrs": { "level": 2, "id": "intro" }, "content": [ { "type": "text", "text": "Intro" } ] },
+  { "type": "paragraph", "content": [
+    { "type": "text", "text": "Read " },
+    { "type": "text", "text": "the guide", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "0195…", "type": "article", "sys": { "url": "/en/guide" } } } } ] }
+  ] },
+  { "type": "component", "attrs": { "key": "Q81m", "componentType": "hero", "fields": { "headline": "Inline hero" } } }
+] }
+```
+
+- **Nodes:** `paragraph`, `heading`, `bulletList`, `orderedList`, `listItem`, `blockquote`, `codeBlock` (with a
+  language), `table` (`tableRow`, `tableHeader`, `tableCell`), `horizontalRule`, `hardBreak`, `text`, and Aronia's
+  own `component` node for embedded components.
+- **Marks:** `bold`, `italic`, `underline`, `strike`, `code`, `subscript`, `superscript`, `link`.
+  - Links carry either an internal reference or an external URL with a safe scheme.
+  - Optional attributes are omitted when unset. Only `heading.id`, `codeBlock.language` and a cell's `colwidth` may
+    be `null` (TipTap writes those defaults); `orderedList.start`, `colspan`, `rowspan` and a link's `title` are
+    never `null`. The validator, the TS types and the renderers share the fixtures in `tests/fixtures/richtext`
+    (`valid/` with the expected HTML and text, `invalid/` with the rejected pointer), so they can't drift apart.
+  - A field can restrict which nodes, marks and components it allows (`[RichText(Allow = …)]`).
+  - The validator enforces this when a draft is saved, and the generated TS type reflects it. As built, the TS type
+    narrows the components and the top-level block nodes (`RichText<C, "paragraph" | "heading">`); marks and nested
+    nodes are enforced when saved but not narrowed.
+  - A component node can be shared (a standalone component entry, `attrs.ref`); reads resolve it to its entry's
+    fields, so `attrs.fields` is typed like an embedded one's, with `attrs.sys.ref`.
+- **No raw HTML node.** Embeds (video, map, a form) are component types with their own validated fields. Unknown
+  nodes, marks and attributes are rejected on save. The format is structural, so it can't carry script. Storing raw HTML
+  needs a large markup-safety layer in every client.
+- **Internal links are references.** They are in the reference index, resolved to current URLs when read, and
+  survive moves.
+- **Renderers are pure JS** with no DOM and no jsdom, so they run on edge runtimes.
+  - `<RichText value={entry.fields.body} components={{ hero: Hero }} />` in React, Vue, Svelte and Astro.
+  - Overrides per node and mark are typed, and the `components` map must cover every component type the field
+    allows.
+  - `toHtml`, `toPlainText` and `toMarkdown` are framework-free. `fromMarkdown` serves agents and imports.
+    As built (M5-A), `@aronia-cms/richtext` has all four, with no dependencies. The Markdown is a GFM subset that maps onto
+    the schema: ATX headings, paragraphs, hard breaks (`\` or two spaces at the end of a line; a soft break is a
+    space), bullet and ordered lists (nested, with a start), block quotes, fenced code with a language, thematic
+    breaks, pipe tables (the first row is the header), bold, italic, strike, inline code, links with titles,
+    autolinks, `[text](aronia:<entry id>)` for an internal link, and directives for components (below).
+    `fromMarkdown(md)` returns `{ doc, unsupported }`: raw HTML and images stay as text, unsafe links lose the link,
+    table alignment is dropped, and each kind is named in `unsupported`. `toMarkdown(doc, { component, internalLinks })`
+    writes what reads back as the same document; underline, sub- and superscript marks, heading ids and cell spans have
+    no Markdown and are left out (their text stays), a component is a directive when one can say it (its key, fields
+    that are one-line strings, numbers or booleans, and a body: `attrs.body` or its one field holding a document) and
+    is otherwise left out unless a `component` renderer writes it (a shared one, list and object fields), and internal links are written as
+    their resolved URL, or as `aronia:` refs with `internalLinks: "ref"` for agents that edit and send back. The
+    shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`) are run by
+    the TS tests (parse, Markdown → AST → Markdown, and AST → Markdown → AST) and by the domain core's own parser, and
+    the valid AST fixtures carry their expected Markdown too. `toHtml` renders components through `components`
+    renderers and internal links by their resolved URL; `toPlainText` takes a `component` hook.
+    **Directives (since v1).** A component at the top level of a document is written as a container directive:
+
+    ```markdown
+    :::callout{#tip1 tone=tip title="Read this first" count=3}
+    The body is **Markdown**, parsed like the rest.
+    :::
+    ```
+
+    The opening line is up to three spaces, three or more colons, the component type, and optionally attributes in
+    braces: `#key` is the component's key (so applying the same Markdown again keeps it), `name=value` sets a field.
+    A value is quoted (`"…"` or `'…'`, a backslash before the quote or a backslash) or not; an unquoted `true`, `false`
+    or number (up to 15 digits before and after the point) is that value, anything else a string, so `version="2"` is
+    the string. The body runs to a line of at least as many colons (outside fenced code), or to the end; a body that
+    holds a line of colons is written with more colons around it. The parsed component is `{ "type": "component",
+    "attrs": { "key"?, "componentType", "fields", "body"? } }`, where `body` is the body as a document; a write puts it
+    into the component type's first rich-text field (06). A directive inside a list or quote, or an opening line that
+    isn't well formed (an unclosed brace, a repeated attribute, text after it), stays text and adds `directive`; a
+    line of text that starts with `:::` is written as `\:::`. Lists, objects, references and shared components have
+    no attribute syntax: such a component is sent as the AST.
+    **Bounded input (M5-A2).** Both parsers are linear in their input whatever its shape: block quotes and list items
+    nest at most six deep (`MARKDOWN_MAX_NESTING`; deeper markers stay text and add `nesting`), brackets are matched on
+    a stack as CommonMark does (a link can't contain a link and an image can't contain an image, the inner one wins; a
+    link around an image keeps the image's alt text, which is the plain text it encloses), link destinations and titles
+    are looked up in indexes of the text, emphasis delimiters wait on a stack with per-kind bottoms, and one sweep
+    applies the marks. A document with more nodes than `maxNodes` (`fromMarkdown(markdown, { maxNodes })`,
+    `MARKDOWN_MAX_NODES` = 50 000 by default, the server's `Aronia:RichText:MaxNodes`, which bounds a whole part, so the
+    server converts against what is left of it; the document and a directive's body count) or that would cost more than `MARKDOWN_MAX_OUTPUT` (16 a node, a text node its text, 16 a mark plus a
+    link's target) throws `MarkdownTooLargeError` as soon as it would, so padding (a 1 000-column table of one-cell
+    rows) or copying (a long link target over thousands of text nodes) can't blow up. Whitespace is one explicit class in both
+    implementations (`isMarkdownSpace`: tab to carriage return, space, U+0085, the Unicode space separators, U+2028 and
+    U+2029; not U+FEFF), and `isSafeHref` is the validator's rule (an empty destination isn't a link; a
+    protocol-relative one needs a host). `fromMarkdown` also returns `issues`: each unsupported construct with its
+    line, column (a tab counts as four) and top-level block. `markdown/adversarial/cases.json` builds inputs up to the
+    server's 200 000-character limit from repeated parts (nested markers, unclosed brackets and destinations, delimiter
+    runs, long whitespace, nested images and links, table padding), and both parsers must agree on each and parse it
+    in time linear in its size. Rich text nests at most 20 levels and holds at most 50 000 nodes by default (the server's validator refuses deeper or larger documents).
+    `RichText<C>` takes the union of component types a field allows, and has no `component` nodes when it allows
+    none. `toHtml` also renders a link with an unsafe scheme as plain text, a second line of defence behind the
+    validator.
+
+  As built (M6-B), `@aronia-cms/react`'s `<RichText value components marks nodes className>` renders React elements, the
+  same markup as `toHtml` (checked against the shared fixtures): `components` maps each component type the field allows
+  to a React component (`{ fields, node }`), required exactly when the field allows any, so a missing one is a type
+  error; `marks` and `nodes` override single marks and block nodes; internal links render by their resolved URL and
+  unsafe links as text.
+
+  A renderer that sanitizes at render time pulls jsdom into server bundles through DOMPurify. Sanitizing happens on save here, so renderers
+  only escape.
+- **Lexical or another non-ProseMirror editor** would need a converter. That cost is accepted to avoid inventing a
+  JSON shape.
+
+## Images
+
+- An asset stub carries everything needed to render an image without another request: `url`, `width`, `height`,
+  `mediaType`, `alt` (localized), `focalPoint`, and a `placeholder` (a ThumbHash).
+- **Transform policy.** A site configures allowed widths (buckets), formats and fits.
+  - URLs within the policy need no signature, so browsers and static builds can build `srcset` freely.
+  - Anything outside the policy needs a signature, which only server-side helpers can produce.
+
+  This removes the split between "renders immediately" and "signed URL after hydration".
+- **Named presets** (`card`, `wide`, `thumb`) are declared in code with their size, fit and formats. They appear in the
+  manifest, are requested in `select`, and are always unsigned.
+- `<Image asset={hero} sizes="(min-width: 60rem) 50vw, 100vw" />` renders a `<picture>` with AVIF and WebP sources,
+  width-bucketed `srcset`, focal-point crops, intrinsic size (no layout shift) and an optional placeholder.
+- An alternative transformer (imgproxy, Cloudflare Images, a CDN's image service) can be configured. The SDK then
+  builds that service's URLs from the same stub.
+- As built (M6-A), the server side an `<Image>` component builds on ([10 Platform](10-platform.md#media),
+  [06 API](06-api.md#as-built-m6-a-assets-the-transform-policy-and-the-preview-check)):
+  - the stub's `url` is `{base}/api/query/v1/assets/{id}/{name}?v={sha256[..12]}`, immutable (the URL changes with the
+    file); `width` and `height` are the displayed size (after EXIF orientation); `focalPoint` is `{ x, y }` or `null`;
+  - a transform appends parameters to it: `&w=640&fmt=webp` (and `h`, `fit`, `q`, `dpr`), or `&preset=card` with an
+    optional `&w=` bucket and `&fmt=` among the preset's formats; `presets.card` in a selected stub is exactly that URL
+    in the preset's first format;
+  - unsigned URLs stay within `GET /api/query/v1/media/policy`: a preset, or a `w` bucket for `srcset`, with `fmt`
+    avif (since M10-A), webp or jpeg (a preset's own formats) and `dpr` up to 2, never larger than the source; anything else (`h`, `fit`,
+    `q`, `fp`, `png`, `dpr=3`, enlarging) is signed on the server (`sig`, keyed by `Aronia:Media:SigningKey`, which
+    the front end's server is given; 10 has the algorithm);
+  - `<picture>` sources are WebP and JPEG in v0; since M10-A AVIF too (`fmt=avif` within the host's AVIF budget,
+    [10](10-platform.md#media)); the ThumbHash `placeholder` is v1 (`null` now).
+- As built (M6-B): `@aronia-cms/client` builds the unsigned URLs (`imageUrl`, `imageSrcSet`, `srcSetWidths`, `imageSize`,
+  `focalPosition`, `presetOf(schema, "card")`, `DEFAULT_WIDTHS`), and `@aronia-cms/react`'s `<Image asset sizes preset
+  widths formats alt priority>` renders a `<picture>` with a WebP source and a JPEG `<img>` (a preset's own formats when
+  it has fewer; since M10-A an AVIF source first, `ImageFormat` being `"avif" | "webp" | "jpeg"`, and with a preset only
+  when the preset lists `avif`), `srcset`s of the width buckets up to the file's width (and the preset's), the rendered size (a preset's
+  box, shrunk to fit the file like the server does), the focal point as `object-position`, `alt` from the asset
+  (empty when it has none), `loading="lazy"` (`priority` loads eagerly with high fetch priority) and `decoding="async"`.
+  SVG and other files render as a plain `<img>` of the file. Nothing in the browser signs. Asset URLs are relative
+  unless the host sets `Aronia:Media:BaseUrl`; Aspire and `aronia dev` set it to the host's URL.
+
+### Images in a preview
+
+*As built (M14-A)*. An asset that isn't published (just uploaded into a draft, or in a changeset) has no public URL:
+the asset endpoint serves published assets only, and an `<img>` carries no token. So a read through a **preview
+token** gives every asset URL it returns, the stub's `url` and a selected preset's, a grant bound to that token:
+
+- `&preview={token id}~{expiry}~{sha256}~{focal x}~{focal y}~{mac}`, appended to the URL the stub would have anyway
+  (the `v` and any preset or width parameters stay). The MAC is HMAC-SHA256 over the asset's id and the rest of the
+  grant, with a key derived from `Aronia:Media:SigningKey` for this purpose only, cut to 16 bytes. The expiry is the
+  token's.
+- The asset endpoint, given `preview`, checks the MAC, the expiry and that the token is still a live preview token
+  (revoked or expired: `not_found`, after the authenticator's 10-second cache as every token), then serves the blob the
+  grant names (the asset's file as the layer had it when the URL was made) under the same transform policy, with the
+  focal point the grant carries, `Cache-Control: private, no-store` and `Content-Security-Policy: sandbox`. Changing
+  any part of the grant, using it for another asset, or leaving it off is `not_found`.
+- Nothing changes for published reads: they carry no grant, and the plain URL of an unpublished asset stays
+  `not_found`. The image helpers (`imageUrl`, `imageSrcSet`, `<Image>`) append their parameters to the stub's URL, so
+  they keep the grant without knowing about it.
+- The grant is a bearer capability for one file until the token ends (an hour at most by default), like the preview
+  link itself; it never reaches a shared cache (`no-store`), and a preview page is `private, no-store` too.
+
+## Caching and revalidation
+
+- **SSR pages tag themselves.** The adapter installs a per-request tag collector. Every client call adds the cache
+  tags of its responses, and at the end the adapter sets the page's `Cache-Tag`/`Surrogate-Key` header, or calls
+  `cacheTag()` in Next.js.
+- **Publishing purges exactly what changed.** A publish event lists the affected tags. The adapters'
+  `handleRevalidate(request)` endpoint verifies the webhook signature and calls the platform's purge or
+  revalidation. There are recipes for:
+  - Vercel/Next (`revalidateTag`);
+  - Netlify (cache tags purge);
+  - Cloudflare (`Cache-Tag` purge);
+  - Fastly (surrogate keys);
+  - Nuxt/Nitro;
+  - Astro on-demand rendering.
+- **Static and incremental builds** use `GET /sites/{site}/routes` for the page list and `GET /feed?since=` for what
+  changed since the last build.
+- As built (M6-A), the contract `handleRevalidate(request)` implements: a `revalidate` webhook (created with
+  `webhooks.create { kind: "revalidate", url, secret }`, or declared in configuration as
+  `Aronia:Webhooks:Endpoints:{name}:{Url,Secret,Kind=revalidate}`, which is how `dotnet new aronia` and Aspire wire the
+  starter's endpoint) posts one message per publish:
+
+  ```json
+  { "type": "aronia.revalidate", "timestamp": "2027-03-01T09:30:00Z",
+    "data": { "tags": ["e:0195…", "r:main:en", "a:0195…"], "event": { "id": "0195…", "type": "changeset.published", "at": "…" },
+              "part": 1, "parts": 1 } }
+  ```
+
+  with Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256 of
+  "{id}.{timestamp}.{body}" keyed by the secret's bytes after whsec_>`). The adapter checks the signature over the raw
+  body and a timestamp within five minutes, answers 2xx (anything else is retried with backoff, the same `webhook-id`),
+  and purges or revalidates each tag; `s:{site}` stands for the whole site. A publish with more than 250 tags arrives
+  in parts (`part`/`parts`). The tags are exactly those of 06's caching rules, so a page that collected `e:` and `l:`
+  tags from its responses is purged when anything it showed changes.
+
+- As built (M6-B): `@aronia-cms/client` has the framework-free receiving end. `verifyWebhook(headers, body, { secret })`
+  checks the Standard Webhooks headers with Web Crypto (any of several `v1,` signatures, for rotated secrets; a
+  five-minute window), `parseRevalidation(body)` reads the payload, and `handleRevalidate(request, { secret, purge })`
+  answers 204 after `purge(tags)`, 401 for a message that fails verification (so a bad or failed purge is retried with
+  the same `webhook-id`) and 405 for anything but POST. It checks the headers and the timestamp before it reads the body,
+  reads at most `maxBodyBytes` (256 KiB; more is a 413), and `createRevalidateHandler` (what the adapter mounts) remembers
+  the ids it purged within the window, so a replayed message is answered 204 without purging again (a failed purge isn't
+  remembered, so the retry purges). `createTagCache({ ttlMs, maxEntries, maxBytes, maxVariantsPerPath, key, bypass })`
+  is a page cache keyed by URL and indexed by the pages' `Cache-Tag`: it keeps GET responses that are 200, tagged,
+  public, set no cookie and don't `Vary: *` (the headers named in `Vary` become part of the key); a HEAD is answered from
+  a kept GET without a body and never kept. It is bounded by entries (1000) and bytes (64 MiB; a body over a quarter of
+  that isn't kept), the default key drops tracking parameters (`utm_*`, `gclid`, `fbclid`, …) and sorts the rest, and
+  at most 8 query-string variants of a path are kept. `purge(tags)` drops every page tagged with one of them
+  (`s:{site}` the whole site). The TanStack Start adapter
+  mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
+  on publish; without one there is no cache, since nothing would say what changed. A CDN plugs in through `purge`
+  (Cloudflare's, Fastly's or Netlify's purge-by-tag API with the same tags), and the pages' `s-maxage` lets it cache
+  them until then. Recipes for the platforms in the list above are documentation, not code, in v0.
+
+## SEO and i18n helpers
+
+The framework-free packages include (as built in `@aronia-cms/client`, M5-A: `sitemap`, `alternateLinks`, `canonicalUrl`
+and `localeFromPath`; see [the client](#the-client-and-the-typed-query-builder)):
+
+- `sitemap()` from `routes`, with `hreflang` alternates and `lastModified`;
+- `alternateLinks(entry)`;
+- `canonical(entry)`;
+- `robots(siteSettings)`;
+- locale detection from the route under the site's URL strategy.

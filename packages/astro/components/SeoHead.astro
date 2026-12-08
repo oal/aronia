@@ -1,0 +1,16 @@
+---
+// The page head from seoHead(): the title, the description, robots noindex (preview), the canonical link and the
+// hreflang alternates. Put it in <head>.
+import type { AroniaHead } from "../dist/seo.js";
+
+interface Props {
+  head: AroniaHead;
+}
+
+const { head } = Astro.props;
+---
+{head.title !== null && <title>{head.title}</title>}
+{head.description !== null && <meta name="description" content={head.description} />}
+{head.noIndex && <meta name="robots" content="noindex" />}
+{head.canonical !== null && <link rel="canonical" href={head.canonical} />}
+{head.alternates.map((alternate) => <link rel="alternate" hreflang={alternate.hreflang} href={alternate.href} />)}

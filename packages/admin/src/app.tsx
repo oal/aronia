@@ -1,0 +1,226 @@
+import { useQuery } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
+import type { PreviewResolver, Uploader } from "./api.js";
+import type { AdminConfig } from "./config.js";
+import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
+import { pickLanguage } from "./i18n/language.js";
+import type { Session, SessionToken } from "./session.js";
+
+/** What every page uses: the session, the Authoring API client and the host's configuration. */
+export interface AppServices {
+  session: Session;
+  api: AuthoringClient;
+  config: AdminConfig;
+  /** Sends the browser to another page of the host (the step-up page); a test passes a fake. */
+  navigate: (url: string) => void;
+  /** The browser's languages, most preferred first (`navigator.languages`); a test passes its own. */
+  browserLanguages: readonly string[];
+  /** Uploads a file (uploads.create as multipart); a test passes a fake. */
+  upload: Uploader;
+  /** Resolves a path the preview shows to its entry (the Query API with the pane's preview token); a test passes a fake. */
+  resolvePreview: PreviewResolver;
+}
+
+const AppContext = createContext<AppServices | null>(null);
+
+export function AppProvider({ services, children }: { services: AppServices; children: ReactNode }) {
+  return <AppContext.Provider value={services}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppServices {
+  const services = useContext(AppContext);
+  if (services === null) throw new Error("useApp needs an AppProvider.");
+  return services;
+}
+
+/** The session's latest token answer (who is signed in, their step-up), re-rendering when it changes. */
+export function useSessionInfo(): SessionToken | null {
+  const { session } = useApp();
+  return useSyncExternalStore(
+    (listener) => session.subscribe(listener),
+    () => session.info,
+    () => session.info,
+  );
+}
+
+export type Access = AuthoringResult<"access.mine">;
+
+/**
+ * What the actor may do (access.mine): read once and kept for a few minutes. A convenience for hiding what would be
+ * refused; the core still checks every call.
+ */
+export function useAccess() {
+  const { api } = useApp();
+  return useQuery({ queryKey: ["access"], queryFn: () => api.call("access.mine"), staleTime: 5 * 60_000 });
+}
+
+/**
+ * The client the admin itself acts as (a session token's), from access.mine. A person's work through the admin carries
+ * it, so it isn't shown as "through an agent"; any other client is.
+ */
+export function useAdminClient(): string | null {
+  return useAccess().data?.actor.client ?? null;
+}
+
+/** Whether an actor acted through an agent or another app, not this admin. */
+export function throughAgent(actor: { client: string | null }, adminClient: string | null): boolean {
+  return actor.client !== null && actor.client !== adminClient;
+}
+
+/** Whether the actor may run an operation at all; true while access.mine is unknown (the core decides). */
+export function mayRun(access: Access | undefined, operation: string): boolean {
+  return access === undefined || access.operations.includes(operation);
+}
+
+/**
+ * Whether the People section is for the actor: administrators of users, since the list is users.list, which needs
+ * users.manage (roles.manage alone sets roles through the API and CLI). A hint; the core decides.
+ */
+export function showsPeople(access: Access | undefined): boolean {
+  return access !== undefined && access.permissions.includes("users.manage");
+}
+
+/** The UI language: the person's preference, else the browser's languages among the shipped ones, else English. */
+export function useUiLanguage(): UiLanguage {
+  const { config, browserLanguages } = useApp();
+  const access = useAccess();
+  const picked = pickLanguage(access.data?.preferences?.language ?? null, browserLanguages, config.languages);
+  return isUiLanguage(picked) ? picked : "en";
+}
+
+const SITE_KEY = "aronia:site";
+
+function readStoredSite(): string | null {
+  try {
+    return sessionStorage.getItem(SITE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export interface SiteChoice {
+  sites: AuthoringResult<"sites.list">["items"];
+  /** The site pages work in: the one chosen in this tab, else the first. Null until the sites are read (or with none). */
+  site: string | null;
+  setSite: (site: string) => void;
+}
+
+const SiteContext = createContext<SiteChoice>({ sites: [], site: null, setSite: () => {} });
+
+/** The site switcher's choice, remembered per tab (sessionStorage). */
+function SiteProvider({ children }: { children: ReactNode }) {
+  const { api } = useApp();
+  const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.call("sites.list"), staleTime: 10 * 60_000 });
+  const [chosen, setChosen] = useState<string | null>(readStoredSite);
+  const setSite = useCallback((site: string) => {
+    setChosen(site);
+    try {
+      sessionStorage.setItem(SITE_KEY, site);
+    } catch {
+      // Without storage the choice lasts until the page reloads.
+    }
+  }, []);
+  const items = useMemo(() => sites.data?.items ?? [], [sites.data]);
+  const site = items.find((s) => s.id === chosen)?.id ?? items[0]?.id ?? null;
+  const value = useMemo(() => ({ sites: items, site, setSite }), [items, site, setSite]);
+  return <SiteContext.Provider value={value}>{children}</SiteContext.Provider>;
+}
+
+export function useSite(): SiteChoice {
+  return useContext(SiteContext);
+}
+
+const WORKING_KEY = "aronia:working-in";
+
+function readStoredWorkingIn(): string | null {
+  try {
+    return sessionStorage.getItem(WORKING_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** An open form's check before the tab's edits go elsewhere: resolves whether the switch may go ahead. */
+export type SwitchGuard = (next: string | null) => Promise<boolean>;
+
+export interface WorkingIn {
+  /** The changeset this tab works in (docs/spec/13-admin.md#where-edits-go), or null for the shared draft. */
+  changeset: string | null;
+  /**
+   * Switches where this tab's edits go. An open form is asked first (it writes what isn't written yet, and asks the
+   * person when something still isn't saved); resolves whether the tab switched.
+   */
+  setChangeset: (changeset: string | null) => Promise<boolean>;
+  /** Follows the address without asking (a link that names a changeset, once the form there has let it go). */
+  follow: (changeset: string | null) => void;
+  /** Registers an open form's check for switching; returns what unregisters it. */
+  guard: (check: SwitchGuard) => () => void;
+  /** A changeset a write was refused for as no longer open (`changesetNotOpen`), until the tab switches. */
+  closed: string | null;
+  noteClosed: (changeset: string) => void;
+}
+
+const WorkingInContext = createContext<WorkingIn>({
+  changeset: null,
+  setChangeset: () => Promise.resolve(true),
+  follow: () => {},
+  guard: () => () => {},
+  closed: null,
+  noteClosed: () => {},
+});
+
+/** The working-in switch's choice, remembered per tab (sessionStorage; without storage, until the page reloads). */
+function WorkingInProvider({ children }: { children: ReactNode }) {
+  const [changeset, setState] = useState<string | null>(readStoredWorkingIn);
+  const [closed, setClosed] = useState<string | null>(null);
+  const current = useRef(changeset);
+  const guards = useRef<SwitchGuard[]>([]);
+  const follow = useCallback((next: string | null) => {
+    current.current = next;
+    setState(next);
+    setClosed(null);
+    try {
+      if (next === null) sessionStorage.removeItem(WORKING_KEY);
+      else sessionStorage.setItem(WORKING_KEY, next);
+    } catch {
+      // Kept in memory only.
+    }
+  }, []);
+  const setChangeset = useCallback(
+    async (next: string | null) => {
+      if (next === current.current) return true;
+      for (const check of [...guards.current]) {
+        if (!(await check(next))) return false;
+      }
+      follow(next);
+      return true;
+    },
+    [follow],
+  );
+  const guard = useCallback((check: SwitchGuard) => {
+    guards.current = [...guards.current, check];
+    return () => {
+      guards.current = guards.current.filter((g) => g !== check);
+    };
+  }, []);
+  const noteClosed = useCallback((id: string) => setClosed(id), []);
+  const value = useMemo(() => ({ changeset, setChangeset, follow, guard, closed, noteClosed }), [changeset, setChangeset, follow, guard, closed, noteClosed]);
+  return <WorkingInContext.Provider value={value}>{children}</WorkingInContext.Provider>;
+}
+
+export function useWorkingIn(): WorkingIn {
+  return useContext(WorkingInContext);
+}
+
+/** Everything the pages share below the query client: the UI language, the chosen site and where edits go. */
+export function AppRoot({ children }: { children: ReactNode }) {
+  const lang = useUiLanguage();
+  return (
+    <I18nProvider lang={lang}>
+      <SiteProvider>
+        <WorkingInProvider>{children}</WorkingInProvider>
+      </SiteProvider>
+    </I18nProvider>
+  );
+}

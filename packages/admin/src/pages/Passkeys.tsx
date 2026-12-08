@@ -1,0 +1,183 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { isAroniaError } from "@aronia-cms/client";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { useApp } from "../app.js";
+import { describeProblem, type ProblemView } from "../api.js";
+import { Icon } from "../components/icons.js";
+import { Loading, ProblemNotice } from "../components/Problem.js";
+import { Badge, Button, ConfirmDialog, EmptyState, Notice, TextInputField } from "../components/ui.js";
+import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
+import { ceremonyMessage, createPasskey, passkeysSupported } from "../webauthn.js";
+
+type PasskeyList = AuthoringResult<"passkeys.list">;
+type Passkey = PasskeyList["items"][number];
+
+/** Whether removing one passkey would leave no way to sign in (no other passkey, password or identity provider). */
+export function isLastSignInMethod(list: PasskeyList): boolean {
+  return list.signIn.passkeys <= 1 && !list.signIn.password && list.signIn.providers.length === 0;
+}
+
+/** Your passkeys: list, add (a WebAuthn ceremony in this browser), remove (never your last way in without saying so). */
+export function Passkeys() {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api, navigate: go } = useApp();
+  const client = useQueryClient();
+  useDocumentTitle(t("settings.tab.passkeys"));
+  const list = useQuery({ queryKey: ["passkeys"], queryFn: () => api.call("passkeys.list") });
+  const [name, setName] = useState("");
+  const [problem, setProblem] = useState<ProblemView | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [confirmingLast, setConfirmingLast] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<Passkey | null>(null);
+
+  const failed = (error: unknown) => {
+    const view = describeProblem(error, i18n);
+    // The step-up page can confirm it's you only with a passkey or an identity provider; with neither, it can't, so the
+    // problem (how to get a first passkey: an invitation or recovery link) is shown instead.
+    const canStepUp = list.data === undefined || list.data.signIn.passkeys > 0 || list.data.signIn.providers.length > 0;
+    if (isAroniaError(error, "refused") && error.reason === "stepUpRequired" && view.stepUp && canStepUp) {
+      go(view.stepUp);
+      return;
+    }
+    setStatus(null);
+    setProblem(isAroniaError(error) ? view : { ...view, message: ceremonyMessage(error, i18n) });
+  };
+
+  const add = useMutation({
+    mutationFn: async () => {
+      const begun = await api.call("passkeys.beginRegistration");
+      setStatus(t("passkeys.waiting"));
+      const credential = await createPasskey(begun.options);
+      return api.call("passkeys.register", { credential, ...(name.trim() ? { name: name.trim() } : {}) });
+    },
+    onSuccess: async (added) => {
+      setProblem(null);
+      setName("");
+      setStatus(added.name ? t("passkeys.added", { name: added.name }) : t("passkeys.addedUnnamed"));
+      await client.invalidateQueries({ queryKey: ["passkeys"] });
+    },
+    onError: failed,
+  });
+
+  const remove = useMutation({
+    mutationFn: ({ id, last }: { id: string; last: boolean }) => api.call("passkeys.delete", { passkey: id, ...(last ? { allowLastSignInMethod: true } : {}) }),
+    onSuccess: async () => {
+      setProblem(null);
+      setConfirmingLast(null);
+      setStatus(t("passkeys.removed"));
+      await client.invalidateQueries({ queryKey: ["passkeys"] });
+    },
+    onError: failed,
+  });
+
+  const supported = passkeysSupported();
+  return (
+    <section className="settings-section-stack" aria-labelledby="passkeys-heading">
+      <div className="section-head">
+        <h2 id="passkeys-heading" className="section-title">
+          {t("settings.tab.passkeys")}
+        </h2>
+        <p className="section-text">{t("passkeys.intro")}</p>
+      </div>
+      {status ? (
+        <Notice tone="success" role="status">
+          <p>{status}</p>
+        </Notice>
+      ) : null}
+      {problem ? <ProblemNotice problem={problem} /> : null}
+      {list.isPending ? (
+        <Loading label={t("common.loading")} />
+      ) : list.isError ? (
+        <ProblemNotice error={list.error} />
+      ) : (
+        <>
+          {list.data.items.length === 0 ? (
+            <div className="card">
+              <EmptyState icon="key" title={t("passkeys.none")} />
+            </div>
+          ) : (
+            <ul className="cards">
+              {list.data.items.map((p) => {
+                const label = p.name ?? t("passkeys.unnamed");
+                return (
+                  <li key={p.id} className="card passkey">
+                    <div className="passkey-row">
+                      <span className="passkey-icon" aria-hidden="true">
+                        <Icon name="key" />
+                      </span>
+                      <div className="passkey-main">
+                        <p className="passkey-name">
+                          <strong>{label}</strong> {p.backedUp ? <Badge tone="accent">{t("passkeys.synced")}</Badge> : null}
+                        </p>
+                        <p className="passkey-meta">{t("passkeys.meta", { added: i18n.dateTime(p.createdAt), used: p.lastUsedAt ? i18n.relative(p.lastUsedAt) : t("passkeys.neverUsed") })}</p>
+                      </div>
+                      {confirmingLast === p.id ? null : (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          isDisabled={remove.isPending}
+                          onPress={() => {
+                            if (isLastSignInMethod(list.data)) setConfirmingLast(p.id);
+                            else setConfirming(p);
+                          }}
+                        >
+                          {t("passkeys.remove")}
+                          <span className="visually-hidden"> {label}</span>
+                        </Button>
+                      )}
+                    </div>
+                    {confirmingLast === p.id ? (
+                      <Notice tone="warning" role="alert" title={t("passkeys.last.title")}>
+                        <p>{t("passkeys.last.text")}</p>
+                        <div className="buttons">
+                          <Button variant="danger" onPress={() => remove.mutate({ id: p.id, last: true })} isDisabled={remove.isPending}>
+                            {t("passkeys.last.remove")}
+                          </Button>
+                          <Button onPress={() => setConfirmingLast(null)}>{t("passkeys.last.keep")}</Button>
+                        </div>
+                      </Notice>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <form
+            className="card add-passkey"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setProblem(null);
+              add.mutate();
+            }}
+          >
+            <h3 className="section-subtitle">{t("passkeys.add.title")}</h3>
+            {supported ? null : (
+              <Notice tone="warning">
+                <p>{t("passkeys.unsupported")}</p>
+              </Notice>
+            )}
+            <div className="add-passkey-row">
+              <TextInputField label={t("passkeys.add.name")} value={name} onChange={setName} maxLength={100} placeholder={t("passkeys.add.placeholder")} />
+              <Button type="submit" variant="primary" isDisabled={add.isPending || !supported}>
+                {add.isPending ? t("passkeys.adding") : t("passkeys.add.button")}
+              </Button>
+            </div>
+          </form>
+        </>
+      )}
+      <ConfirmDialog
+        isOpen={confirming !== null}
+        onOpenChange={(open) => (open ? null : setConfirming(null))}
+        title={t("passkeys.confirm.title", { name: confirming?.name ?? t("passkeys.unnamed") })}
+        confirmLabel={t("passkeys.remove")}
+        onConfirm={() => {
+          if (confirming) remove.mutate({ id: confirming.id, last: false });
+        }}
+      >
+        <p>{t("passkeys.confirm.text")}</p>
+      </ConfirmDialog>
+    </section>
+  );
+}

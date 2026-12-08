@@ -1,0 +1,26 @@
+{
+  "description": "No mark outside the schema.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "x",
+            "marks": [
+              {
+                "type": "highlight"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "pointer": "/fields/body/content/0/content/0/marks/0"
+}

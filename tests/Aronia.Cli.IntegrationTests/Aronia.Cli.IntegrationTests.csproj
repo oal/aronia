@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The aronia CLI against real hosts: in process over the test server for most commands, and as a process (aronia mcp
+    over stdio) against a host listening on loopback. The sample model, so the seed plan and the skill are the sample's.
+  -->
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Aronia.Cli/Aronia.Cli.csproj" />
+    <ProjectReference Include="../../src/Aronia.Testing/Aronia.Testing.csproj" />
+    <ProjectReference Include="../../src/Aronia.Identity/Aronia.Identity.csproj" />
+    <ProjectReference Include="../../src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
+    <ProjectReference Include="../../samples/Example.Model/Example.Model.csproj" />
+    <!-- The test module's operation catalog (SampleModule.cs) is generated like a real module's. -->
+    <ProjectReference Include="../../src/Aronia.Generators/Aronia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

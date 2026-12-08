@@ -1,0 +1,38 @@
+{
+  "name": "@aronia-cms/testing",
+  "version": "0.1.0",
+  "description": "Playwright fixtures for an Aronia site: the seed plan applied in global setup (definePlan, typed refs), a changeset per worker viewed through a preview token, a published sandbox subtree, and the cms fixture that cleans up what a test made.",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oal/aronia.git",
+    "directory": "packages/testing"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./playwright": {
+      "types": "./dist/playwright.d.ts",
+      "default": "./dist/playwright.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@aronia-cms/client": "workspace:*"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.50"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0"
+  }
+}

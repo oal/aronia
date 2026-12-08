@@ -1,0 +1,891 @@
+// Model-based property test of the editor's saving (EditorSession over EditBuffer, docs/spec/13-admin.md#saving).
+// A simulated host implements entries.update's patch semantics as the core does (ops by key applied first, sets on
+// top, outer paths first; badPath, not_found (no pointer, as the core's) and badInput refusals with the core's pointers;
+// a refused value named by an index-based `/fields/…` pointer counted in the draft with the patch applied; conflicts per
+// top-level field since the patch's base revision; a closed changeset; idempotency keys). It keeps the draft as the core
+// stores it and expands it on every read as the core does: a reference is a stub with its entry's published title, a
+// shared component carries its entry's fields, an embedded one `sys: { ref: null }`, so publishing a referenced entry
+// changes what a read returns without a write to this entry. A second writer ("Kari") changes the draft between the
+// form's steps. Random interleavings of typing, references chosen, list operations, sends, answers (lost requests, lost
+// responses, retries), Kari's writes, referenced entries published, stale and fresh refreshes, conflict choices,
+// refused changes and the form's own writes through other operations (restoring a version, resolving a conflict marker:
+// `serverWrite`) check:
+//
+// - no write of Kari's is ever overwritten unseen: every value (or item) the form's accepted patches change was what
+//   the form based the change on;
+// - the form never shows an older state of the draft than it already showed;
+// - every value typed ends up saved, waiting, held as refused (still shown), or shown in a conflict, never lost;
+// - every patch is one the core's grammar accepts (no set inside an item the patch removes, no op on a value the
+//   patch also sets, set and unset apart);
+// - every conflict the form shows is at a place another writer changed (a referenced entry published is no change);
+// - a refusal's message is held on the change it names (its index-based pointers read against the patched draft), and
+//   the change it names is held.
+//
+// ARONIA_PROPERTY_ITERATIONS runs it longer (the default keeps the suite fast); a failure prints a seed that
+// ARONIA_PROPERTY_SEED replays.
+import fc from "fast-check";
+import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import { AroniaError, type JsonValue } from "@aronia-cms/client";
+import { describe, expect, it } from "vitest";
+import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
+import { isWithin, parsePath, pathOf, type Change, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
+import { EditorSession, type Entry } from "../src/editor/session.js";
+
+// ---- The model: an article with text, a component list, an object and a single component holding a list and an object.
+
+type Kind = { kind: "text" } | { kind: "ref" } | { kind: "components" } | { kind: "component" } | { kind: "object"; object: string } | { kind: "objects"; object: string };
+
+const TYPES: { [type: string]: { [field: string]: Kind } } = {
+  article: {
+    heading: { kind: "text" },
+    summary: { kind: "text" },
+    author: { kind: "ref" },
+    sections: { kind: "components" },
+    seo: { kind: "object", object: "SeoMeta" },
+    box: { kind: "component" },
+  },
+  hero: { headline: { kind: "text" } },
+  quote: { text: { kind: "text" } },
+  factBox: { title: { kind: "text" }, facts: { kind: "objects", object: "Fact" }, source: { kind: "object", object: "Source" } },
+};
+const OBJECTS: { [object: string]: { [field: string]: Kind } } = { SeoMeta: { title: { kind: "text" } }, Fact: { text: { kind: "text" } }, Source: { name: { kind: "text" } } };
+
+const shape: Shape = {
+  root: { type: "article" },
+  field: (scope, key) => {
+    const kind = ("type" in scope ? TYPES[scope.type] : OBJECTS[scope.object])?.[key];
+    return kind ? { kind: kind.kind, object: "object" in kind ? kind.object : null } : undefined;
+  },
+};
+
+/** The draft as the core stores it: a reference by id, a shared component by its entry (`ref`). */
+const start = (): JsonObject => ({
+  heading: "Hello",
+  summary: "Sum",
+  author: { id: "A1" },
+  sections: [
+    { key: "s1", type: "hero", fields: { headline: "H1" } },
+    { key: "s2", type: "quote", fields: { text: "Q1" } },
+    { key: "s3", type: "hero", ref: "R1" },
+  ],
+  seo: { title: "T" },
+  box: { key: "b1", type: "factBox", fields: { title: "Box", facts: [{ key: "f1", fields: { text: "F1" } }], source: { name: "N" } } },
+});
+
+const BAD_MESSAGE = "BAD isn't allowed";
+
+// ---- The host's own navigation (written apart from the admin's path functions, from the model's tables).
+
+const clone = <T extends JsonValue>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const same = (a: JsonValue | undefined, b: JsonValue | undefined) => canonical(a ?? null) === canonical(b ?? null);
+
+/** A value as the core stores it (what a write keeps of what a read expanded): a stub is its id, a shared component its ref, an embedded one without `sys`. */
+function stored(value: JsonValue | undefined): JsonValue | undefined {
+  if (Array.isArray(value)) return value.map((v) => stored(v) ?? null);
+  if (!isObject(value)) return value;
+  if (typeof value["id"] === "string") return { id: value["id"] };
+  const sys = value["sys"];
+  if (isObject(sys) && typeof sys["ref"] === "string") return { key: value["key"] ?? null, type: value["type"] ?? null, ref: sys["ref"] };
+  const out: JsonObject = {};
+  for (const [k, v] of Object.entries(value)) if (k !== "sys") out[k] = stored(v) ?? null;
+  return out;
+}
+
+/** Whether two values are the same draft content (the host's own comparison, apart from the admin's). */
+const sameStored = (a: JsonValue | undefined, b: JsonValue | undefined) => same(stored(a), stored(b));
+
+/** Whether an item is a shared component (its fields are its entry's: not this entry's to write). */
+const isShared = (item: JsonValue | undefined) => isObject(item) && (typeof item["ref"] === "string" || (isObject(item["sys"]) && typeof item["sys"]["ref"] === "string"));
+
+interface Place {
+  fields: { [field: string]: Kind } | undefined;
+  wrapped: boolean;
+  list: Kind | undefined;
+}
+
+const ROOT: Place = { fields: TYPES["article"], wrapped: false, list: undefined };
+
+function placeOfField(kind: Kind | undefined, value: JsonValue | undefined): Place {
+  if (kind?.kind === "component") return { fields: isObject(value) && typeof value["type"] === "string" ? TYPES[value["type"]] : undefined, wrapped: true, list: undefined };
+  if (kind?.kind === "object") return { fields: OBJECTS[kind.object], wrapped: false, list: undefined };
+  return { fields: undefined, wrapped: false, list: kind };
+}
+
+function placeOfItem(list: Kind | undefined, item: JsonValue): Place {
+  if (list?.kind === "objects") return { fields: OBJECTS[list.object], wrapped: true, list: undefined };
+  return { fields: isObject(item) && typeof item["type"] === "string" ? TYPES[item["type"]] : undefined, wrapped: true, list: undefined };
+}
+
+/** The value at a path, and whether every step on the way is there (the core's path resolution). */
+function hostGet(fields: JsonObject, path: string): { found: boolean; value: JsonValue | undefined } {
+  let current: JsonValue | undefined = fields;
+  let place = ROOT;
+  for (const s of parsePath(path)) {
+    if ("key" in s) {
+      if (!Array.isArray(current)) return { found: false, value: undefined };
+      const item: JsonValue | undefined = current.find((i) => isObject(i) && i["key"] === s.key);
+      if (item === undefined) return { found: false, value: undefined };
+      place = placeOfItem(place.list, item);
+      current = item;
+      continue;
+    }
+    if (!isObject(current)) return { found: false, value: undefined };
+    const holder: JsonValue | undefined = place.wrapped ? current["fields"] : current;
+    const kind = place.fields?.[s.field];
+    if (!isObject(holder) || !kind) return { found: false, value: undefined };
+    current = holder[s.field];
+    place = placeOfField(kind, current);
+  }
+  return { found: true, value: current };
+}
+
+const FAIL = Symbol("unreachable");
+
+function put(current: JsonValue | undefined, segments: readonly Segment[], value: JsonValue, place: Place): JsonValue | typeof FAIL {
+  const [head, ...rest] = segments;
+  if (head === undefined) return value;
+  if ("key" in head) {
+    if (!Array.isArray(current)) return FAIL;
+    const index = current.findIndex((i) => isObject(i) && i["key"] === head.key);
+    if (index < 0) return FAIL;
+    const next = put(current[index], rest, value, placeOfItem(place.list, current[index]!));
+    if (next === FAIL) return FAIL;
+    return current.map((item, i) => (i === index ? next : item));
+  }
+  if (!isObject(current)) return FAIL;
+  const holder: JsonValue | undefined = place.wrapped ? current["fields"] : current;
+  const kind = place.fields?.[head.field];
+  if (!isObject(holder) || !kind) return FAIL;
+  const next = put(holder[head.field], rest, value, placeOfField(kind, holder[head.field]));
+  if (next === FAIL) return FAIL;
+  const written = { ...holder, [head.field]: next };
+  return place.wrapped ? { ...current, fields: written } : written;
+}
+
+function hostSet(fields: JsonObject, path: string, value: JsonValue): JsonObject | null {
+  const next = put(fields, parsePath(path), value, ROOT);
+  return next === FAIL || !isObject(next) ? null : next;
+}
+
+/** The JSON pointer (below the fields) of the value a path names: `/sections/2/fields/headline`. Null where it leads nowhere. */
+function hostPointer(fields: JsonObject, path: string): string | null {
+  let current: JsonValue | undefined = fields;
+  let place = ROOT;
+  let pointer = "";
+  for (const s of parsePath(path)) {
+    if ("key" in s) {
+      if (!Array.isArray(current)) return null;
+      const index = current.findIndex((i) => isObject(i) && i["key"] === s.key);
+      if (index < 0) return null;
+      place = placeOfItem(place.list, current[index]!);
+      current = current[index];
+      pointer += `/${index}`;
+      continue;
+    }
+    if (!isObject(current)) return null;
+    const holder: JsonValue | undefined = place.wrapped ? current["fields"] : current;
+    if (!isObject(holder)) return null;
+    pointer += place.wrapped ? `/fields/${s.field}` : `/${s.field}`;
+    current = holder[s.field];
+    place = placeOfField(place.fields?.[s.field], current);
+  }
+  return pointer;
+}
+
+/** The pointers (below `prefix`) of every BAD value in a value. */
+function badPointers(value: JsonValue | undefined, prefix: string): string[] {
+  if (value === "BAD") return [prefix];
+  if (Array.isArray(value)) return value.flatMap((v, i) => badPointers(v, `${prefix}/${i}`));
+  if (isObject(value)) return Object.entries(value).flatMap(([k, v]) => badPointers(v, `${prefix}/${k}`));
+  return [];
+}
+
+/** A `/fields/…` pointer as a path by keys, read against these fields (the host's own reading, for the form's `locate`). */
+function hostLocate(pointer: string, fields: JsonObject): string | null {
+  const parts = pointer.split("/").slice(1);
+  if (parts[0] !== "fields") return null;
+  let current: JsonValue | undefined = fields;
+  let path = "";
+  for (const part of parts.slice(1)) {
+    if (Array.isArray(current)) {
+      const item: JsonValue | undefined = current[Number(part)];
+      if (!isObject(item) || typeof item["key"] !== "string") break;
+      path += `[k:${item["key"]}]`;
+      current = item;
+      continue;
+    }
+    if (!isObject(current)) break;
+    if (part === "fields" && typeof current["key"] === "string") {
+      current = current["fields"];
+      continue;
+    }
+    path += path.length === 0 ? part : `.${part}`;
+    current = current[part];
+  }
+  return path.length > 0 ? path : null;
+}
+
+const inside = (path: string, outer: string) => path.length > outer.length && path.startsWith(outer) && (path[outer.length] === "." || path[outer.length] === "[");
+const depth = (path: string) => [...path].filter((c) => c === "." || c === "[").length;
+const containsBad = (v: JsonValue | undefined): boolean =>
+  v === "BAD" || (Array.isArray(v) ? v.some(containsBad) : isObject(v) ? Object.values(v).some(containsBad) : false);
+
+function problem(status: number, code: "usage" | "not_found" | "conflict" | "validation" | "unavailable" | "refused", reason: string, errors: { pointer: string; code: string; message: string }[] = []) {
+  return new AroniaError({ title: reason, status, code, reason, detail: `${code}/${reason}`, hint: null, fix: null, errors });
+}
+
+// ---- The simulated host.
+
+interface Violation {
+  kind: string;
+  detail: string;
+}
+
+class Host {
+  /** The draft as stored. */
+  fields = start();
+  revision = 3;
+  fieldRevision = new Map<string, number>();
+  history: { revision: number; fields: JsonObject }[] = [{ revision: 3, fields: start() }];
+  closed = false;
+  stored = new Map<string, { fields: JsonObject; revision: number }>();
+  violations: Violation[] = [];
+  /** Referenced entries as published: authors' titles, the shared component's fields. */
+  titles: { [id: string]: string } = { A1: "Ann", A2: "Bo" };
+  shared: { [id: string]: JsonObject } = { R1: { headline: "Shared" } };
+  /** Places (by key path) another writer changed: Kari, or the form's own writes through other operations. */
+  othersChanged = new Set<string>();
+  /** The form's last patch: refused for a BAD value (with the places named), refused otherwise, or written. */
+  lastOwn: { refused: "bad" | "other" | null; bad: string[] } = { refused: null, bad: [] };
+  /** Whether the form has shown this value at this path (in a field, or as theirs in a conflict). */
+  seen: (path: string, value: JsonValue | undefined) => boolean = () => true;
+
+  /** The draft as a read returns it: references as stubs, components with `sys`, shared ones with their entry's fields. */
+  expand(fields: JsonObject): JsonObject {
+    const component = (item: JsonValue): JsonValue => {
+      if (!isObject(item)) return item;
+      if (typeof item["ref"] === "string") return { key: item["key"] ?? null, type: item["type"] ?? null, sys: { ref: item["ref"] }, fields: clone(this.shared[item["ref"]] ?? {}) };
+      return { ...clone(item), sys: { ref: null } };
+    };
+    const out = clone(fields);
+    if (isObject(out["author"]) && typeof out["author"]["id"] === "string") {
+      const id = out["author"]["id"];
+      out["author"] = { id, type: "author", sys: { title: this.titles[id] ?? null, url: null } };
+    }
+    if (Array.isArray(out["sections"])) out["sections"] = out["sections"].map(component);
+    if (isObject(out["box"])) out["box"] = component(out["box"]);
+    return out;
+  }
+
+  entry(fields: JsonObject, revision: number): Entry {
+    return {
+      id: "e1",
+      type: "article",
+      locale: "en",
+      sys: { site: "main", revision, status: "changed", title: null, updatedAt: `2026-12-01T10:00:${String(revision % 60).padStart(2, "0")}Z`, leases: [] },
+      fields: this.expand(fields),
+    } as unknown as Entry;
+  }
+
+  commit(fields: JsonObject, changed: readonly string[]): void {
+    if (changed.length === 0) return;
+    this.revision++;
+    for (const f of changed) this.fieldRevision.set(f, this.revision);
+    this.fields = fields;
+    this.history.push({ revision: this.revision, fields: clone(fields) });
+  }
+
+  /** A write from outside the form's buffer (Kari's, or the form's own other operations): applied, committed, and its places noted. */
+  external(patch: Patch): void {
+    const before = this.fields;
+    const { fields, changed } = this.apply(patch, this.revision, false);
+    for (const path of new Set([...placesOf(before), ...placesOf(fields)])) {
+      const a = hostGet(before, path);
+      const b = hostGet(fields, path);
+      if (a.found !== b.found || !same(a.value, b.value)) this.othersChanged.add(path);
+    }
+    this.commit(fields, changed);
+  }
+
+  /**
+   * entries.update as the core applies it (FieldOps, then Drafts.Prepare and the merge). `own` marks a patch of the
+   * form's (its self-consistency is checked: a refusal of its own making is a violation; one over a stale view is the
+   * host doing its job).
+   */
+  apply(patch: Patch, baseRevision: number, own: boolean): { fields: JsonObject; changed: string[] } {
+    if (own) this.lastOwn = { refused: "other", bad: [] };
+    if (this.closed && own) throw problem(409, "conflict", "changesetNotOpen");
+    const set: { [path: string]: JsonValue } = { ...(patch.set ?? {}) };
+    const unset = patch.unset ?? [];
+    const ops = patch.ops ?? [];
+    const flaw = (detail: string) => {
+      if (own) this.violations.push({ kind: "grammar", detail });
+    };
+    // Ops first, each turned into the whole list at its path (read from the stored draft).
+    const result: { [path: string]: JsonValue } = { ...set };
+    const opPaths: string[] = [];
+    ops.forEach((op, i) => {
+      if ((op.path in result && !opPaths.includes(op.path)) || unset.includes(op.path)) {
+        flaw(`'${op.path}' is both set and changed by an op`);
+        throw problem(400, "usage", "badPath", [{ pointer: `/ops/${i}/path`, code: "badPath", message: "also in set" }]);
+      }
+      const outer = [...Object.keys(set), ...unset].find((p) => inside(op.path, p));
+      if (outer !== undefined) {
+        flaw(`'${op.path}' is inside '${outer}', which the patch also writes whole`);
+        throw problem(400, "usage", "badPath", [{ pointer: `/ops/${i}/path`, code: "badPath", message: "inside a value also written" }]);
+      }
+      let list: JsonValue[];
+      if (opPaths.includes(op.path)) list = [...(result[op.path] as JsonValue[])];
+      else {
+        const at = hostGet(this.fields, op.path);
+        // The core's not_found names no pointer: the form can't tell which change it is about.
+        if (!at.found) throw problem(404, "not_found", "component");
+        if (at.value !== null && at.value !== undefined && !Array.isArray(at.value)) {
+          flaw(`'${op.path}' isn't a list`);
+          throw problem(400, "usage", "badPath", [{ pointer: `/ops/${i}/path`, code: "badPath", message: "not a list" }]);
+        }
+        list = Array.isArray(at.value) ? [...at.value] : [];
+      }
+      const indexOf = (key: string) => list.findIndex((item) => isObject(item) && item["key"] === key);
+      const position = () => {
+        if (op.op !== "remove" && op.after !== undefined) {
+          const at = indexOf(op.after);
+          if (at < 0) throw problem(404, "not_found", "component");
+          return at + 1;
+        }
+        if (op.op !== "remove" && op.before !== undefined) {
+          const at = indexOf(op.before);
+          if (at < 0) throw problem(404, "not_found", "component");
+          return at;
+        }
+        return list.length;
+      };
+      if (op.op === "insert") {
+        if (indexOf(String(op.value["key"])) >= 0) {
+          flaw(`'${op.path}' already has an item with the key '${String(op.value["key"])}'`);
+          throw problem(400, "usage", "badInput", [{ pointer: `/ops/${i}/value/key`, code: "badInput", message: "key taken" }]);
+        }
+        list.splice(position(), 0, stored(clone(op.value)) ?? null);
+      } else {
+        const from = indexOf(op.key);
+        if (from < 0) throw problem(404, "not_found", "component");
+        const [item] = list.splice(from, 1);
+        if (op.op === "move") list.splice(position(), 0, item!);
+      }
+      result[op.path] = list;
+      opPaths.push(op.path);
+    });
+    // Then the values, outer paths first, each resolved against what the outer ones wrote.
+    if (Object.keys(set).some((p) => unset.includes(p))) {
+      flaw("a path in both set and unset");
+      throw problem(400, "usage", "badInput");
+    }
+    const given = [...Object.entries(result).map(([path, value]) => ({ path, value })), ...unset.map((path) => ({ path, value: null as JsonValue }))].sort(
+      (a, b) => depth(a.path) - depth(b.path),
+    );
+    let view = clone(this.fields);
+    for (const g of given) {
+      const next = hostSet(view, g.path, stored(clone(g.value)) ?? null);
+      if (next === null) {
+        // A path the draft has, which the patch's own outer writes took away, is the patch's flaw; one the draft
+        // doesn't have any more is a stale view, which the host refuses and the form reads again.
+        if (hostSet(this.fields, g.path, null) !== null) flaw(`'${g.path}' doesn't resolve against what the patch itself writes`);
+        throw problem(400, "usage", "badPath", [{ pointer: `/set/${g.path}`, code: "badPath", message: "no such place" }]);
+      }
+      view = next;
+    }
+    // A value the core refuses: named by index-based pointers into the draft as the patch leaves it, for the first
+    // value (outer paths first) that holds one, as the core normalises them in that order.
+    for (const g of given) {
+      const at = hostPointer(view, g.path);
+      if (at === null) continue;
+      const bad = badPointers(pointerGet(view, at), at);
+      if (bad.length === 0) continue;
+      if (own) this.lastOwn = { refused: "bad", bad: bad.map((p) => hostLocate(`/fields${p}`, view) ?? p) };
+      throw problem(400, "validation", "fieldInvalid", bad.map((p) => ({ pointer: `/fields${p}`, code: "fieldInvalid", message: BAD_MESSAGE })));
+    }
+    const changed = Object.keys(TYPES["article"]!).filter((f) => !same(view[f], this.fields[f]));
+    if (baseRevision > this.revision) throw problem(409, "conflict", "revisionMismatch");
+    const conflicts = changed.filter((f) => (this.fieldRevision.get(f) ?? 0) > baseRevision);
+    if (conflicts.length > 0) {
+      throw problem(409, "conflict", "fieldConflict", conflicts.map((f) => ({ pointer: `/set/${f}`, code: "fieldConflict", message: `'${f}' changed` })));
+    }
+    if (own) this.lastOwn = { refused: null, bad: [] };
+    return { fields: view, changed };
+  }
+
+  /** The form's entries.update: applied (once per idempotency key), with the overwrite check on what the batch was based on. */
+  trace: string[] = [];
+
+  update(patch: Patch, baseRevision: number, key: string, batch: readonly Change[]): Entry {
+    this.trace.push(`update base=${baseRevision} rev=${this.revision} ${JSON.stringify(patch)} batch=${JSON.stringify(batch)}`);
+    const replay = this.stored.get(key);
+    if (replay) return this.entry(replay.fields, replay.revision);
+    const { fields, changed } = this.apply(patch, baseRevision, true);
+    // Every text value the patch changes or takes away was shown to the person at that path: nothing of Kari's goes unseen.
+    for (const path of textPaths(this.fields)) {
+      const before = hostGet(this.fields, path).value;
+      const after = hostGet(fields, path).value;
+      if (!same(before, after) && !this.seen(path, before)) {
+        this.violations.push({ kind: "unseen", detail: `${path}: ${canonical(before)}, never shown, written over with ${canonical(after)}` });
+      }
+    }
+    // And every value or item it changes was what the form based the change on (as stored: a stub's title, or a shared
+    // component's fields, changing with its entry's publishing is no change to this draft).
+    for (const change of batch) {
+      if (change.kind === "op") {
+        if (change.op.op !== "remove" || change.base === undefined) continue;
+        const before = hostGet(this.fields, pathOf(change)).value;
+        if (!sameStored(before, change.base)) this.violations.push({ kind: "overwrite", detail: `removed ${pathOf(change)}, changed meanwhile to ${canonical(before)}` });
+        continue;
+      }
+      const before = hostGet(this.fields, change.path).value;
+      const after = hostGet(fields, change.path).value;
+      if (!same(before, after) && !sameStored(before, change.base)) {
+        this.violations.push({ kind: "overwrite", detail: `${change.path}: ${canonical(before)} written over with ${canonical(after)}, based on ${canonical(change.base)}` });
+      }
+    }
+    this.commit(fields, changed);
+    this.stored.set(key, { fields: clone(this.fields), revision: this.revision });
+    return this.entry(this.fields, this.revision);
+  }
+}
+
+/** The value at a JSON pointer below the fields. */
+function pointerGet(fields: JsonObject, pointer: string): JsonValue | undefined {
+  let current: JsonValue | undefined = fields;
+  for (const part of pointer.split("/").slice(1)) {
+    if (Array.isArray(current)) current = current[Number(part)];
+    else if (isObject(current)) current = current[part];
+    else return undefined;
+  }
+  return current;
+}
+
+/** The places a change by another writer is noted at: text values, items of the lists, and the values set whole. */
+function placesOf(fields: JsonObject): string[] {
+  const out = [...textPaths(fields), "author", "seo", "box", "box.source"];
+  for (const list of listsOf(fields)) for (const key of keysAt(fields, list)) out.push(`${list}[k:${key}]`);
+  return out;
+}
+
+// ---- A fake Authoring API whose answers the test releases one at a time.
+
+interface Outstanding {
+  operation: string;
+  input: { [key: string]: JsonValue };
+  key: string | null;
+  batch: readonly Change[];
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+}
+
+function fakeApi(host: Host, sessionRef: { current: EditorSession | null }) {
+  const queue: Outstanding[] = [];
+  const call = (operation: string, input?: { [key: string]: JsonValue }, options?: { idempotencyKey?: string }): Promise<unknown> => {
+    if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
+    return new Promise((resolve, reject) => {
+      queue.push({ operation, input: input ?? {}, key: options?.idempotencyKey ?? null, batch: sessionRef.current?.buffer.inflight?.changes ?? [], resolve, reject });
+    });
+  };
+  return { api: { call: call as unknown as AuthoringClient["call"] } as AuthoringClient, queue };
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 60; i++) await Promise.resolve();
+}
+
+// ---- Commands (abstract picks, read against the state when they run).
+
+type Command =
+  | { c: "type"; pick: number; value: string }
+  | { c: "unset"; pick: number }
+  | { c: "insert"; list: number; anchor: number; value: string }
+  | { c: "remove"; list: number; pick: number }
+  | { c: "move"; list: number; pick: number; to: number }
+  | { c: "box"; value: string }
+  | { c: "send" }
+  | { c: "answer"; how: "ok" | "lost" | "lostAnswer" }
+  | { c: "retry" }
+  | { c: "kari"; what: number; pick: number; value: string }
+  | { c: "refresh"; back: number }
+  | { c: "close"; closed: boolean }
+  | { c: "keep"; pick: number }
+  | { c: "theirs"; pick: number }
+  | { c: "retryHeld" }
+  | { c: "discardHeld"; pick: number }
+  | { c: "own"; pick: number; value: string }
+  | { c: "ref"; pick: number }
+  | { c: "publish"; what: number; value: string };
+
+const OLA = ["A", "B", "C", "", "BAD", "Kx"];
+const KARI = ["K1", "K2", "A"];
+const AUTHORS = ["A1", "A2", null] as const;
+
+const command: fc.Arbitrary<Command> = fc.oneof(
+  { weight: 6, arbitrary: fc.record({ c: fc.constant("type" as const), pick: fc.nat(40), value: fc.constantFrom(...OLA) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("unset" as const), pick: fc.nat(40) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("insert" as const), list: fc.nat(1), anchor: fc.nat(5), value: fc.constantFrom(...OLA) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("remove" as const), list: fc.nat(1), pick: fc.nat(5) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("move" as const), list: fc.nat(1), pick: fc.nat(5), to: fc.nat(5) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("box" as const), value: fc.constantFrom(...OLA) }) },
+  { weight: 5, arbitrary: fc.constant({ c: "send" as const }) },
+  { weight: 6, arbitrary: fc.record({ c: fc.constant("answer" as const), how: fc.constantFrom("ok" as const, "ok" as const, "ok" as const, "lost" as const, "lostAnswer" as const) }) },
+  { weight: 1, arbitrary: fc.constant({ c: "retry" as const }) },
+  { weight: 4, arbitrary: fc.record({ c: fc.constant("kari" as const), what: fc.nat(10), pick: fc.nat(40), value: fc.constantFrom(...KARI) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("refresh" as const), back: fc.nat(4) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("close" as const), closed: fc.boolean() }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("keep" as const), pick: fc.nat(5) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("theirs" as const), pick: fc.nat(5) }) },
+  { weight: 1, arbitrary: fc.constant({ c: "retryHeld" as const }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("discardHeld" as const), pick: fc.nat(5) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("own" as const), pick: fc.nat(40), value: fc.constantFrom(...KARI) }) },
+  { weight: 1, arbitrary: fc.record({ c: fc.constant("ref" as const), pick: fc.nat(2) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("publish" as const), what: fc.nat(2), value: fc.constantFrom("P1", "P2", "P3") }) },
+);
+
+/** The text paths a form over these fields can write (the host's navigation, so the test doesn't trust the admin's): a shared component's are its entry's. */
+function textPaths(fields: JsonObject): string[] {
+  const out = ["heading", "summary"];
+  if (isObject(fields["seo"])) out.push("seo.title");
+  for (const item of Array.isArray(fields["sections"]) ? fields["sections"] : []) {
+    if (!isObject(item) || isShared(item)) continue;
+    out.push(`sections[k:${String(item["key"])}].${item["type"] === "hero" ? "headline" : "text"}`);
+  }
+  const box = fields["box"];
+  if (isObject(box) && isObject(box["fields"])) {
+    out.push("box.title");
+    if (isObject(box["fields"]["source"])) out.push("box.source.name");
+    for (const fact of Array.isArray(box["fields"]["facts"]) ? box["fields"]["facts"] : []) {
+      if (isObject(fact)) out.push(`box.facts[k:${String(fact["key"])}].text`);
+    }
+  }
+  return out;
+}
+
+function listsOf(fields: JsonObject): string[] {
+  return isObject(fields["box"]) ? ["sections", "box.facts"] : ["sections"];
+}
+
+function keysAt(fields: JsonObject, list: string): string[] {
+  const value = hostGet(fields, list).value;
+  return (Array.isArray(value) ? value : []).flatMap((i) => (isObject(i) && typeof i["key"] === "string" ? [i["key"]] : []));
+}
+
+const pickOf = <T>(items: readonly T[], n: number): T | undefined => (items.length === 0 ? undefined : items[n % items.length]);
+
+async function run(commands: readonly Command[]): Promise<void> {
+  const host = new Host();
+  const ref: { current: EditorSession | null } = { current: null };
+  const { api, queue } = fakeApi(host, ref);
+  let keys = 0;
+  const session = new EditorSession(api, { entry: "e1", locale: "en", changeset: null }, host.entry(host.fields, host.revision), {
+    delay: 1e9,
+    shape,
+    locate: hostLocate,
+    newKey: () => `k${++keys}`,
+  });
+  ref.current = session;
+  // A refusal's problems held on the changes they name: a held change carrying a BAD value's message is at (or around)
+  // a place the host named, and every place the host named has its change held.
+  const refuse = session.buffer.refuse.bind(session.buffer);
+  session.buffer.refuse = (named, refusalOf) => {
+    const sent = session.buffer.inflight?.changes ?? [];
+    if (host.lastOwn.refused === "bad") {
+      const related = (c: Change, place: string) => isWithin(place, pathOf(c)) || isWithin(pathOf(c), place);
+      const held = sent.filter((_, i) => named.size === 0 || named.has(i));
+      sent.forEach((c, i) => {
+        if ((named.size === 0 || named.has(i)) && refusalOf(c, i).message === BAD_MESSAGE && !host.lastOwn.bad.some((place) => related(c, place))) {
+          host.violations.push({ kind: "pinned", detail: `${pathOf(c)} held with the message for ${host.lastOwn.bad.join(", ")}` });
+        }
+      });
+      for (const place of host.lastOwn.bad) {
+        if (!held.some((c) => related(c, place))) host.violations.push({ kind: "unnamed", detail: `the refused value at ${place} wasn't held` });
+      }
+    }
+    return refuse(named, refusalOf);
+  };
+  let shown = session.buffer.revision;
+  /** Values the form has shown, by text path (in its fields, or as theirs in a conflict). */
+  const seen = new Map<string, Set<string>>();
+  const see = (path: string, value: JsonValue | undefined) => {
+    const set = seen.get(path) ?? new Set<string>();
+    set.add(canonical(value ?? null));
+    seen.set(path, set);
+  };
+  const look = () => {
+    const values = session.values;
+    for (const path of textPaths(values)) see(path, hostGet(values, path).value);
+    for (const c of session.conflictList()) {
+      if (c.theirs === undefined) continue;
+      const placed = hostSet(host.fields, c.path, c.theirs) ?? hostSet(values, c.path, c.theirs);
+      if (!placed) continue;
+      for (const path of textPaths(placed)) if (isWithin(path, c.path)) see(path, hostGet(placed, path).value);
+    }
+  };
+  host.seen = (path, value) => seen.get(path)?.has(canonical(value ?? null)) === true;
+  look();
+  let itemKeys = 0;
+  /** Values typed, by path (the latest), and whether the host has held them since. */
+  const typed = new Map<string, { value: JsonValue; saved: boolean }>();
+  const forget = (path: string) => {
+    for (const p of [...typed.keys()]) if (isWithin(p, path)) typed.delete(p);
+  };
+  const markSaved = () => {
+    for (const [path, t] of typed) if (!t.saved && sameStored(hostGet(host.fields, path).value, t.value)) t.saved = true;
+  };
+  const answer = async (how: "ok" | "lost" | "lostAnswer") => {
+    const next = queue.shift();
+    if (!next) return;
+    if (next.operation === "entries.get") {
+      if (how === "lost") next.reject(problem(503, "unavailable", "unreachable"));
+      else next.resolve(host.entry(host.fields, host.revision));
+      return;
+    }
+    const { set, unset, ops, baseRevision } = next.input as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[]; baseRevision: number };
+    const patch: Patch = { ...(set ? { set } : {}), ...(unset ? { unset } : {}), ...(ops ? { ops } : {}) };
+    if (how === "lost") {
+      next.reject(problem(503, "unavailable", "unreachable"));
+      return;
+    }
+    try {
+      const entry = host.update(patch, baseRevision, next.key ?? "", next.batch);
+      markSaved();
+      if (how === "lostAnswer") next.reject(problem(503, "unavailable", "timeout"));
+      else next.resolve({ entry, warnings: [] });
+    } catch (error) {
+      next.reject(error);
+    }
+  };
+  const check = () => {
+    // Every conflict shown is at a place another writer changed: a referenced entry published changes no place.
+    for (const c of session.conflictList()) {
+      if (![...host.othersChanged].some((p) => isWithin(p, c.path) || isWithin(c.path, p))) {
+        host.violations.push({ kind: "falseConflict", detail: `a conflict at ${c.path} (theirs ${canonical(c.theirs ?? null)}, yours ${canonical(c.mine)}) nobody else made` });
+      }
+    }
+    expect(host.violations, JSON.stringify(host.violations) + "\n" + host.trace.join("\n")).toEqual([]);
+    expect(session.buffer.revision, "the form went back to an older draft").toBeGreaterThanOrEqual(shown);
+    shown = session.buffer.revision;
+  };
+
+  for (const cmd of commands) {
+    const values = session.values;
+    switch (cmd.c) {
+      case "type": {
+        const path = pickOf(textPaths(values), cmd.pick);
+        if (!path) break;
+        session.set(path, cmd.value);
+        typed.set(path, { value: cmd.value, saved: sameStored(hostGet(host.fields, path).value, cmd.value) });
+        break;
+      }
+      case "unset": {
+        session.set("summary", null, true);
+        typed.set("summary", { value: null, saved: sameStored(hostGet(host.fields, "summary").value, null) });
+        break;
+      }
+      case "ref": {
+        // A reference chosen in the picker: what the form sends is `{ id, type }`; reads return the stub.
+        const id = AUTHORS[cmd.pick % AUTHORS.length]!;
+        const value: JsonValue = id === null ? null : { id, type: "author" };
+        session.set("author", value);
+        typed.set("author", { value, saved: sameStored(hostGet(host.fields, "author").value, value) });
+        break;
+      }
+      case "publish": {
+        // A referenced entry is published: its title (or the shared component's fields) changes in every read, with no
+        // write to this entry, no new revision.
+        if (cmd.what === 2) host.shared["R1"] = { headline: cmd.value };
+        else host.titles[cmd.what === 0 ? "A1" : "A2"] = cmd.value;
+        break;
+      }
+      case "insert": {
+        const list = pickOf(listsOf(values), cmd.list)!;
+        const existing = keysAt(values, list);
+        const anchor = pickOf(existing, cmd.anchor);
+        const key = `n${++itemKeys}`;
+        const value: JsonObject =
+          list === "sections" ? { key, type: cmd.anchor % 2 === 0 ? "hero" : "quote", fields: cmd.anchor % 2 === 0 ? { headline: cmd.value } : { text: cmd.value } } : { key, fields: { text: cmd.value } };
+        session.op({ op: "insert", path: list, value, ...(anchor ? { after: anchor } : {}) });
+        const field = list === "sections" ? (cmd.anchor % 2 === 0 ? "headline" : "text") : "text";
+        typed.set(`${list}[k:${key}].${field}`, { value: cmd.value, saved: false });
+        break;
+      }
+      case "remove": {
+        const list = pickOf(listsOf(values), cmd.list)!;
+        const key = pickOf(keysAt(values, list), cmd.pick);
+        if (!key) break;
+        session.op({ op: "remove", path: list, key });
+        forget(`${list}[k:${key}]`);
+        break;
+      }
+      case "move": {
+        const list = pickOf(listsOf(values), cmd.list)!;
+        const existing = keysAt(values, list);
+        const key = pickOf(existing, cmd.pick);
+        const others = existing.filter((k) => k !== key);
+        const anchor = pickOf(others, cmd.to);
+        if (!key || !anchor) break;
+        session.op({ op: "move", path: list, key, ...(cmd.to % 2 === 0 ? { before: anchor } : { after: anchor }) });
+        break;
+      }
+      case "box": {
+        // The single component: removed when there is one, chosen (with a title) when there isn't.
+        if (isObject(values["box"])) {
+          session.set("box", null);
+          forget("box");
+        } else {
+          session.set("box", { key: `b${++itemKeys}`, type: "factBox", fields: { title: cmd.value, facts: [], source: { name: "S" } } });
+          forget("box");
+          typed.set("box.title", { value: cmd.value, saved: false });
+        }
+        break;
+      }
+      case "send":
+        void session.flush();
+        break;
+      case "answer":
+        await answer(cmd.how);
+        break;
+      case "retry":
+        if (session.state === "unsaved") void session.retry();
+        break;
+      case "kari": {
+        // Kari writes straight to the host, against its current revision.
+        const f = host.fields;
+        const lists = listsOf(f);
+        let patch: Patch;
+        if (cmd.what <= 4) patch = { set: { [pickOf(textPaths(f), cmd.pick)!]: cmd.value } };
+        else if (cmd.what === 5) {
+          const list = pickOf(lists, cmd.pick)!;
+          const key = `kari${++itemKeys}`;
+          patch = { ops: [{ op: "insert", path: list, value: list === "sections" ? { key, type: "quote", fields: { text: cmd.value } } : { key, fields: { text: cmd.value } } }] };
+        } else if (cmd.what === 6) {
+          const list = pickOf(lists, cmd.pick)!;
+          const key = pickOf(keysAt(f, list), cmd.pick);
+          if (!key) break;
+          patch = { ops: [{ op: "remove", path: list, key }] };
+        } else if (cmd.what === 7) {
+          const list = pickOf(lists, cmd.pick)!;
+          const existing = keysAt(f, list);
+          const key = pickOf(existing, cmd.pick);
+          const anchor = existing.find((k) => k !== key);
+          if (!key || !anchor) break;
+          patch = { ops: [{ op: "move", path: list, key, before: anchor }] };
+        } else if (cmd.what === 8) {
+          patch = { set: { box: isObject(f["box"]) ? null : { key: `kb${++itemKeys}`, type: "factBox", fields: { title: cmd.value, facts: [], source: { name: "K" } } } } };
+        } else if (cmd.what === 9) patch = { set: { seo: { title: cmd.value } } };
+        else patch = { set: { author: { id: cmd.pick % 2 === 0 ? "A1" : "A2" } } };
+        host.external(patch);
+        markSaved();
+        break;
+      }
+      case "refresh": {
+        const h = host.history[Math.max(0, host.history.length - 1 - cmd.back)]!;
+        session.refreshed(host.entry(h.fields, h.revision));
+        break;
+      }
+      case "close":
+        host.closed = cmd.closed;
+        break;
+      case "keep": {
+        const c = pickOf(session.conflictList(), cmd.pick);
+        if (!c) break;
+        session.keepMine(c.path);
+        // Yours set again whole (or removed again): what was typed inside since goes with the choice.
+        if (!c.gone) forget(c.path);
+        if (!c.op && !c.gone) typed.set(c.path, { value: c.mine, saved: sameStored(hostGet(host.fields, c.path).value, c.mine) });
+        break;
+      }
+      case "theirs": {
+        const c = pickOf(session.conflictList(), cmd.pick);
+        if (!c) break;
+        session.takeTheirs(c.path);
+        forget(c.path);
+        break;
+      }
+      case "retryHeld":
+        session.retryHeld();
+        break;
+      case "own": {
+        // A write of the person's own through another operation (a restore, a conflict resolved): typed values go
+        // first, then it writes at the host's revision as it is then, then the form reads again (the read is answered
+        // like any other, so typing can come in between).
+        void session
+          .serverWrite(async () => {
+            const path = pickOf(textPaths(host.fields), cmd.pick);
+            if (!path) return;
+            host.external({ set: { [path]: cmd.value } });
+            markSaved();
+          })
+          .catch(() => undefined);
+        break;
+      }
+      case "discardHeld": {
+        const h = pickOf(session.heldAt(), cmd.pick);
+        if (!h) break;
+        const at = pathOf(h.change);
+        session.discardHeld(at);
+        forget(at);
+        if (h.change.kind === "op") forget(h.change.op.path);
+        break;
+      }
+    }
+    await settle();
+    look();
+    check();
+  }
+
+  // Quiet: the host stays open and answers everything, until nothing is waiting.
+  host.closed = false;
+  for (let i = 0; i < 60 && (session.dirty || queue.length > 0); i++) {
+    if (queue.length > 0) await answer("ok");
+    else if (session.state === "unsaved") void session.retry();
+    else void session.flush();
+    await settle();
+    look();
+    check();
+  }
+  expect(session.dirty, "the form still had changes waiting after the host answered everything").toBe(false);
+
+  // Every value typed is saved, held as refused (and still shown), or in a conflict.
+  const held = session.heldAt();
+  const conflicts = session.conflictList();
+  for (const [path, t] of typed) {
+    if (t.saved) continue;
+    const isHeld = held.some((h) => isWithin(path, pathOf(h.change))) && sameStored(session.valueAt(path), t.value);
+    const inConflict = conflicts.some((c) => (c.path === path ? sameStored(c.mine, t.value) : isWithin(path, c.path)));
+    expect(isHeld || inConflict, `the value typed at ${path} (${canonical(t.value)}) was lost: host ${canonical(hostGet(host.fields, path).value ?? null)}, form ${canonical(session.valueAt(path) ?? null)}`).toBe(true);
+  }
+  session.dispose();
+}
+
+const iterations = Number(process.env["ARONIA_PROPERTY_ITERATIONS"] ?? "") || 10_000;
+const seed = process.env["ARONIA_PROPERTY_SEED"] ? Number(process.env["ARONIA_PROPERTY_SEED"]) : undefined;
+
+describe("saving under concurrent edits (property)", () => {
+  it(
+    "never writes over another writer unseen, never goes back, never loses a typed value, and always sends a patch the core accepts",
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 40 }), (commands) => run(commands)),
+        { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+      );
+    },
+    Math.max(120_000, iterations * 5),
+  );
+
+  it("takes a draft read while a batch was out when the batch's retry is answered from its idempotency record", async () => {
+    // Kari writes, the batch lands but its answer is lost, the form's own write (a restore) lands and its read comes in
+    // while the batch is still out; then something is typed where both wrote. The retry is answered as the batch was
+    // first written (older than the read): the read is the base, so what was typed shows as a conflict, not as saved.
+    await run([
+      { c: "insert", list: 0, anchor: 0, value: "A" },
+      { c: "own", pick: 20, value: "K1" },
+      { c: "kari", what: 0, pick: 2, value: "A" },
+      { c: "answer", how: "lostAnswer" },
+      { c: "type", pick: 29, value: "A" },
+      { c: "refresh", back: 0 },
+    ]);
+  });
+});

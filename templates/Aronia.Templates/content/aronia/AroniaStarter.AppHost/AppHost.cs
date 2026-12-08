@@ -1,0 +1,36 @@
+// The local dev loop (docs/spec/11-dx-testing.md#the-local-dev-loop): `aspire run` (or `dotnet run` here) starts
+// Postgres with a persistent volume, the host, the seed and aronia codegen --watch, and the front end, wired together.
+
+var builder = DistributedApplication.CreateBuilder(args);
+
+//#if (tanstack)
+var aronia = builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms");
+// The remote MCP server (/mcp, in .mcp.json) signs the local developer in. To sign people in through your identity
+// provider instead: aronia.WithOidc("https://login.example.com", "aronia", builder.AddParameter("oidc-secret", secret: true));
+
+// The front end gets ARONIA_URL, and the host posts a signed revalidate webhook to it on every publish.
+// It listens on aronia.json's dev.webPort, so preview links (preview.url there) stay the same; the host's port is
+// aronia.json's local environment. aronia dev uses the same two.
+builder.AddViteApp("web", "../web")
+    .WithNpm(install: true)
+    .WithEndpoint("http", endpoint => endpoint.Port = aronia.WebPort)
+    .WithAronia(aronia);
+//#elseif (astro)
+var aronia = builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms");
+// The remote MCP server (/mcp, in .mcp.json) signs the local developer in. To sign people in through your identity
+// provider instead: aronia.WithOidc("https://login.example.com", "aronia", builder.AddParameter("oidc-secret", secret: true));
+
+// The front end (astro dev, its port in PORT) gets ARONIA_URL, and the host posts a signed revalidate webhook to it on
+// every publish. It listens on aronia.json's dev.webPort, so preview links (preview.url there) stay the same; the host's
+// port is aronia.json's local environment. aronia dev uses the same two.
+builder.AddJavaScriptApp("web", "../web")
+    .WithNpm(install: true)
+    .WithHttpEndpoint(port: aronia.WebPort, env: "PORT")
+    .WithAronia(aronia);
+//#else
+// No front end (--frontend none): nothing to generate TS types for.
+builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms", new AroniaResourceOptions { Codegen = false });
+// The remote MCP server (/mcp, in .mcp.json) signs the local developer in from its sign-in page; WithOidc(...) names your identity provider.
+//#endif
+
+builder.Build().Run();

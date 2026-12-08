@@ -1,0 +1,308 @@
+// M14-B, global search against the fake host: Ctrl/Cmd-K opens the palette from anywhere; typing searches the tab's
+// layer (entries.search) and lists each entry with its type, status and address; a pasted path or URL opens the page the
+// core resolves (entries.get takes it where it takes an entry); quick actions (new entry, go to a section) and recent
+// entries; combobox and listbox semantics with the keyboard; English and Norwegian.
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { isPaletteKey } from "../src/components/CommandPalette.js";
+import { readRecent, rememberRecent } from "../src/model/recent.js";
+import { accessOf, axeViolations, fakeHost, problem, renderAt, type Call, type Handler, type Json } from "./harness.js";
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+const BASE = "/api/authoring/v1";
+const CS = "0195f3b0-0000-7000-8000-00000000c503";
+const ABOUT = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e20";
+const STORY = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e21";
+const url = (call: Call) => new URL(call.path, "https://cms.example.com");
+const pathOf = (call: Call) => url(call).pathname;
+
+const manifest: Json = {
+  types: [
+    {
+      key: "page",
+      kind: "page",
+      name: "Page",
+      label: "Page",
+      localized: true,
+      titleField: "title",
+      route: { pattern: "{parent}/{slug}", tree: true },
+      fields: [
+        { key: "slug", kind: "slug", builtIn: true, required: true, nullable: false, localized: true },
+        { key: "title", kind: "text", label: "Title", required: true, localized: true },
+      ],
+    },
+    { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
+    { key: "settings", kind: "entry", name: "Site settings", label: "Site settings", singleton: true, fields: [{ key: "name", kind: "text", label: "Name" }] },
+  ],
+  objects: [],
+  enums: [],
+  labels: { nb: { page: "Side", author: "Forfatter" } },
+};
+
+const operations = ["access.mine", "schema.get", "sites.list", "sites.tree", "entries.find", "entries.search", "entries.get", "entries.create", "drafts.lease"];
+
+const summary = (id: string, title: string, type: string, status: string, path: string | null): Json => ({
+  id,
+  type,
+  locale: "en",
+  title,
+  status,
+  site: "main",
+  url: path,
+  locales: ["en"],
+  parent: null,
+  updatedAt: "2026-11-29T09:00:00Z",
+});
+
+const entry = (id: string, title: string): Json => ({
+  id,
+  type: "page",
+  locale: "en",
+  sys: { site: "main", version: 1, revision: 2, status: "published", title, url: "/about", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] },
+  fields: { slug: "about", title },
+});
+
+function host(extra: Handler = () => undefined) {
+  return fakeHost(async (call) => {
+    const answer = await extra(call);
+    if (answer) return answer;
+    const path = pathOf(call);
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/entries/search`) {
+      return {
+        status: 200,
+        body: {
+          items: [
+            { entry: summary(ABOUT, "About us", "page", "published", "/about"), matchedLocale: "en", score: 2 },
+            { entry: summary(STORY, "About the team", "page", "changed", "/about/team"), matchedLocale: "en", score: 1 },
+          ],
+          next: null,
+        },
+      };
+    }
+    if (path === `${BASE}/entries/${ABOUT}` || path === `${BASE}/entries/main:/about` || path === `${BASE}/entries/main%3A%2Fabout`) return { status: 200, body: entry(ABOUT, "About us") };
+    if (path.startsWith(`${BASE}/entries/${ABOUT}/`)) return { status: 200, body: { items: [], next: null } };
+    return undefined;
+  });
+}
+
+async function openPalette(keys: { metaKey?: boolean } = {}) {
+  fireEvent.keyDown(document.body, { key: "k", ...(keys.metaKey ? { metaKey: true } : { ctrlKey: true }) });
+  const palette = await screen.findByTestId("palette");
+  return { palette, input: within(palette).getByRole("combobox") };
+}
+
+const options = (palette: HTMLElement) => within(palette).queryAllByRole("option");
+
+describe("global search", () => {
+  it("opens with Ctrl-K (off a Mac) and the header's button, focused on the combobox, and closes with its button", async () => {
+    renderAt("/admin/", host());
+    await screen.findByRole("navigation", { name: "Sections" });
+    let { input, palette } = await openPalette();
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    // Cmd-K is a Mac's: elsewhere it is left alone.
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByTestId("palette")).toBeNull();
+    fireEvent.click(screen.getByTestId("search-button"));
+    ({ palette } = await openPalette());
+    // A visible close control (a phone has no Escape key).
+    fireEvent.click(within(palette).getByRole("button", { name: "Close search" }));
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+  });
+
+  it("takes Cmd-K on a Mac and Ctrl-K elsewhere, never both", () => {
+    const key = (mods: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }, k = "k") => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+    expect(isPaletteKey(key({ metaKey: true }), true)).toBe(true);
+    expect(isPaletteKey(key({ ctrlKey: true }), true)).toBe(false);
+    expect(isPaletteKey(key({ ctrlKey: true, metaKey: true }), true)).toBe(false);
+    expect(isPaletteKey(key({ ctrlKey: true }), false)).toBe(true);
+    expect(isPaletteKey(key({ metaKey: true }), false)).toBe(false);
+    expect(isPaletteKey(key({ ctrlKey: true }, "K"), false)).toBe(true);
+    expect(isPaletteKey(key({ ctrlKey: true, shiftKey: true }), false)).toBe(false);
+    expect(isPaletteKey(key({ metaKey: true, altKey: true }), true)).toBe(false);
+  });
+
+  it("leaves Ctrl-K to a shortcut handled below it (the rich-text editor's link dialog)", async () => {
+    renderAt("/admin/", host());
+    await screen.findByRole("navigation", { name: "Sections" });
+    const taken = (event: KeyboardEvent) => event.preventDefault();
+    document.body.addEventListener("keydown", taken);
+    try {
+      fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByTestId("palette")).toBeNull();
+    } finally {
+      document.body.removeEventListener("keydown", taken);
+    }
+  });
+
+  it("searches the tab's layer and lists each entry with its type, status and address, then opens one with the keyboard", async () => {
+    const h = host();
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "about" } });
+    const results = await within(palette).findByRole("group", { name: "Entries" });
+    const found = within(results).getAllByRole("option");
+    expect(found.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["About us", "About the team"]);
+    expect(within(found[0]!).getByText("Page")).toBeTruthy();
+    expect(within(found[0]!).getByText("Published")).toBeTruthy();
+    expect(within(found[1]!).getByText("/about/team")).toBeTruthy();
+    expect(within(found[1]!).getByText("Changed")).toBeTruthy();
+    const search = h.calls.find((c) => pathOf(c) === `${BASE}/entries/search`)!;
+    expect(url(search).searchParams.get("q")).toBe("about");
+    expect(url(search).searchParams.get("changeset")).toBeNull();
+    expect(screen.getByTestId("palette-status").textContent).toBe("2 entries found.");
+    // The first option is active; the arrows move it (aria-activedescendant), Enter opens it.
+    expect(input.getAttribute("aria-activedescendant")).toBe(found[0]!.id);
+    expect(found[0]!.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe(found[1]!.id);
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(input.getAttribute("aria-activedescendant")).toBe(options(palette).at(-1)!.id);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe(found[0]!.id);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}`)).toBe(true));
+  });
+
+  it("searches the changeset the tab works in", async () => {
+    sessionStorage.setItem("aronia:working-in", CS);
+    const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "team" } });
+    await within(palette).findByRole("group", { name: "Entries" });
+    expect(url(h.calls.find((c) => pathOf(c) === `${BASE}/entries/search`)!).searchParams.get("changeset")).toBe(CS);
+  });
+
+  it("opens the page at a pasted path or URL, as the core resolves it", async () => {
+    const h = host((call) => {
+      const path = decodeURIComponent(pathOf(call));
+      if (path === `${BASE}/entries/https://www.example.com/missing`) return problem(404, "not_found", "entry", "No page is published at https://www.example.com/missing.", "Check the address.");
+      return undefined;
+    });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    let { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "/about" } });
+    const address = await within(palette).findByRole("group", { name: "Address" });
+    expect(within(address).getByRole("option").textContent).toContain("Open the page at /about");
+    // Only the address is offered: no search, no actions.
+    expect(options(palette)).toHaveLength(1);
+    expect(screen.getByTestId("palette-status").textContent).toBe("Press Enter to open the page at this address.");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    const get = h.calls.find((c) => decodeURIComponent(pathOf(c)) === `${BASE}/entries/main:/about`);
+    expect(get).toBeTruthy();
+    expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/search`)).toBe(false);
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}`)).toBe(true));
+
+    // A URL goes as it is; the core's refusal shows in the palette, which stays open.
+    ({ palette, input } = await openPalette());
+    fireEvent.change(input, { target: { value: "https://www.example.com/missing" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect((await within(palette).findByTestId("palette-failure")).textContent).toBe("No page is published at https://www.example.com/missing.");
+    expect(screen.getByTestId("palette")).toBeTruthy();
+  });
+
+  it("keeps recent entries per user, each with the layer it was opened in", () => {
+    rememberRecent("ola@example.com", { id: ABOUT, title: "About us", type: "page", locale: "en", changeset: null });
+    rememberRecent("ola@example.com", { id: STORY, title: "A story", type: "page", locale: null, changeset: CS });
+    rememberRecent("ola@example.com", { id: ABOUT, title: "About us", type: "page", locale: "en", changeset: null });
+    rememberRecent("kari@example.com", { id: STORY, title: "Kari's", type: "page", locale: null, changeset: null });
+    rememberRecent(null, { id: STORY, title: "Nobody's", type: "page", locale: null, changeset: null });
+    expect(readRecent("ola@example.com").map((r) => [r.id, r.changeset])).toEqual([
+      [ABOUT, null],
+      [STORY, CS],
+    ]);
+    expect(readRecent("kari@example.com").map((r) => r.title)).toEqual(["Kari's"]);
+    expect(readRecent(null)).toEqual([]);
+    expect(localStorage.getItem("aronia:recent")).toBeNull();
+  });
+
+  it("opens a recent entry in the changeset it was opened in, and never shows another user's or the old shared list", async () => {
+    localStorage.setItem("aronia:recent", JSON.stringify([{ id: ABOUT, title: "Someone else's", type: "page", locale: "en" }]));
+    localStorage.setItem("aronia:recent:kari@example.com", JSON.stringify([{ id: ABOUT, title: "Kari's", type: "page", locale: "en", changeset: null }]));
+    localStorage.setItem("aronia:recent:ola@example.com", JSON.stringify([{ id: STORY, title: "Made in Spring", type: "page", locale: null, changeset: CS }]));
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/changesets/${CS}`) return { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } };
+      if (pathOf(call) === `${BASE}/entries/${STORY}`) return url(call).searchParams.get("changeset") === CS ? { status: 200, body: entry(STORY, "Made in Spring") } : problem(404, "not_found", "entry", "No entry.", "Check the id.");
+      return undefined;
+    });
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette } = await openPalette();
+    const recent = await within(palette).findByRole("group", { name: "Recent" });
+    const shown = within(recent).getAllByRole("option");
+    expect(shown.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["Made in Spring"]);
+    expect(within(shown[0]!).getByText("in a changeset")).toBeTruthy();
+    fireEvent.click(shown[0]!);
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${STORY}` && url(c).searchParams.get("changeset") === CS)).toBe(true));
+    expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${STORY}` && url(c).searchParams.get("changeset") === null)).toBe(false);
+  });
+
+  it("offers recent entries, new entries of a type and the sections, filtered by what is typed", async () => {
+    localStorage.setItem("aronia:recent:ola@example.com", JSON.stringify([{ id: ABOUT, title: "About us", type: "page", locale: "en", changeset: null }]));
+    const h = host();
+    renderAt("/admin/", h);
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    await waitFor(() => expect(within(palette).getByRole("group", { name: "Create" })).toBeTruthy());
+    expect(within(within(palette).getByRole("group", { name: "Recent" })).getByRole("option").textContent).toContain("About us");
+    // Singletons are opened, not made (a page type without parent types may go at the root).
+    expect(within(within(palette).getByRole("group", { name: "Create" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["New page", "New author"]);
+    expect(within(within(palette).getByRole("group", { name: "Go to" })).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Go to Home",
+      "Go to Content",
+      "Go to Assets",
+      "Go to Changesets",
+      "Go to People",
+      "Go to Settings",
+    ]);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.change(input, { target: { value: "assets" } });
+    await waitFor(() => expect(within(palette).queryByRole("group", { name: "Recent" })).toBeNull());
+    const go = within(within(palette).getByRole("group", { name: "Go to" })).getAllByRole("option");
+    expect(go.map((o) => o.textContent)).toEqual(["Go to Assets"]);
+    fireEvent.click(go[0]!);
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    await screen.findByTestId("asset-library").catch(() => screen.findByRole("heading", { level: 1, name: "Assets" }));
+  });
+
+  it("starts a new entry from its quick action", async () => {
+    renderAt("/admin/", host());
+    await screen.findByRole("navigation", { name: "Sections" });
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "new auth" } });
+    await waitFor(() => expect(options(palette).map((o) => o.textContent)).toContain("New author"));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByTestId("palette")).toBeNull());
+    expect(await screen.findByRole("heading", { name: "New author" })).toBeTruthy();
+  });
+
+  it("speaks Norwegian", async () => {
+    renderAt("/admin/", host(), { browserLanguages: ["nb-NO"] });
+    await screen.findByRole("navigation", { name: "Seksjoner" });
+    const { palette, input } = await openPalette();
+    expect(input.getAttribute("aria-label")).toBe("Søk i oppføringer, lim inn en adresse eller velg en handling");
+    await waitFor(() => expect(within(palette).getByRole("group", { name: "Gå til" })).toBeTruthy());
+    expect(await axeViolations()).toEqual([]);
+  });
+});

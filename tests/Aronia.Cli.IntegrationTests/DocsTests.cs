@@ -1,0 +1,182 @@
+using System.CommandLine;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Aronia.Cli.Skill;
+
+namespace Aronia.Cli.IntegrationTests;
+
+/// <summary>
+/// Docs as tested artifacts (docs/spec/11-dx-testing.md#docs-as-tested-artifacts), for the CLI, the skill and llms.txt:
+/// generated documents are current, every command and option is named in the reference next to its command, every
+/// command the skill or llms.txt mentions exists, and every operation has a reference entry.
+/// </summary>
+public sealed partial class DocsTests
+{
+    private static bool Update => Environment.GetEnvironmentVariable("ARONIA_UPDATE_SNAPSHOTS") == "1";
+
+    private static Command Root() => AroniaCli.Build(new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root }, () => null!);
+
+    private static void Current(string path, string generated)
+    {
+        var full = Repo.PathOf(path.Split('/'));
+        if (Update)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, generated);
+            return;
+        }
+        Assert.True(File.Exists(full) && File.ReadAllText(full).Replace("\r\n", "\n", StringComparison.Ordinal) == generated,
+            $"{path} is out of date: run the tests with ARONIA_UPDATE_SNAPSHOTS=1 and commit it.");
+    }
+
+    [Fact]
+    public void The_CLI_reference_is_current_and_names_every_command_and_option_next_to_its_command()
+    {
+        var root = Root();
+        var reference = CliReference.Generate(root);
+        Current("docs/reference/cli.md", reference);
+        var sections = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var section in reference.Split("\n## ").Skip(1))
+        {
+            var head = section[1..section.IndexOf('`', 1)];
+            sections[string.Join(' ', head.Split(' ').TakeWhile(w => !w.StartsWith('<') && !w.StartsWith('[')))] = section;
+        }
+        foreach (var (path, command) in CommandTree.Walk(root))
+        {
+            Assert.True(sections.TryGetValue(path, out var section), $"docs/reference/cli.md has no section for {path}.");
+            Assert.False(string.IsNullOrWhiteSpace(command.Description), $"{path} has no description.");
+            foreach (var option in command.Options.Where(o => !o.Recursive && o is not System.CommandLine.Help.HelpOption))
+            {
+                Assert.True(section!.Contains($"`{option.Name}`", StringComparison.Ordinal), $"{path}'s section doesn't name {option.Name}.");
+                Assert.False(string.IsNullOrWhiteSpace(option.Description), $"{path} {option.Name} has no description.");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task The_samples_skill_is_current_and_every_command_it_or_llms_txt_mentions_exists()
+    {
+        await using var host = await SampleHost.StartAsync(module: false);
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var printed = (await cli.RunAsync("skill", "print")).Ok().Data!;
+        Current("samples/.claude/skills/aronia/SKILL.md", (string)printed["skill"]!);
+        Current("samples/.claude/skills/aronia/reference.md", (string)printed["reference"]!);
+        // Installed, the committed copy reads as current; doctor agrees.
+        Assert.Equal("current", SkillCommands.State(Repo.PathOf("samples", ".claude", "skills", "aronia"), new GeneratedSkill((string)printed["skill"]!, (string)printed["reference"]!, (string)printed["hash"]!)));
+
+        var llms = await host.Query.GetStringAsync("/llms.txt", TestContext.Current.CancellationToken);
+        var llmsFull = await host.Query.GetStringAsync("/llms-full.txt", TestContext.Current.CancellationToken);
+        var root = Root();
+        foreach (var (source, text) in new[] { ("SKILL.md", (string)printed["skill"]!), ("reference.md", (string)printed["reference"]!), ("llms.txt", llms), ("llms-full.txt", llmsFull) })
+        {
+            foreach (Match mention in Mention().Matches(text))
+            {
+                Resolve(root, mention.Groups[1].Value, source);
+            }
+        }
+
+        // Options the skill names on their own (`--full`, `--select`) exist too.
+        var options = CommandTree.Walk(root).SelectMany(c => c.Command.Options).Concat(root.Options).SelectMany(o => o.Aliases.Prepend(o.Name)).ToHashSet(StringComparer.Ordinal);
+        foreach (Match option in Regex.Matches((string)printed["skill"]!, "`(--[a-z][a-z-]*)"))
+        {
+            Assert.Contains(option.Groups[1].Value, options);
+        }
+
+        // Every operation in the catalog has a reference entry, in the skill's reference and in llms.txt.
+        var operations = (await cli.RunAsync("ops")).Ok().Data!["items"]!.AsArray().Select(o => (string)o!["name"]!).ToList();
+        Assert.NotEmpty(operations);
+        foreach (var operation in operations)
+        {
+            Assert.Contains($"`{operation}`", (string)printed["reference"]!, StringComparison.Ordinal);
+            Assert.Contains($"`{operation}`", llms, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A mentioned command line: its words name commands down the tree, and its options exist on that command or an ancestor.</summary>
+    private static void Resolve(Command root, string line, string source)
+    {
+        var command = root;
+        var chain = new List<Command> { root };
+        foreach (var word in line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1))
+        {
+            if (word.StartsWith("--", StringComparison.Ordinal))
+            {
+                var name = word.Split('=')[0];
+                Assert.True(chain.Any(c => c.Options.Any(o => o.Name == name || o.Aliases.Contains(name))), $"{source} mentions `{line}`, but {name} isn't an option of {string.Join(" ", chain.Select(c => c.Name))}.");
+                continue;
+            }
+            if (command.Subcommands.FirstOrDefault(c => c.Name == word) is { } sub)
+            {
+                command = sub;
+                chain.Add(sub);
+                continue;
+            }
+            if (command.Subcommands.Count > 0 && command.Arguments.Count == 0 && Regex.IsMatch(word, "^[a-z]+$"))
+            {
+                Assert.Fail($"{source} mentions `{line}`, but {string.Join(" ", chain.Select(c => c.Name))} has no subcommand {word}.");
+            }
+        }
+        Assert.True(command != root || line.Trim() == "aronia", $"{source} mentions `{line}`, which names no command.");
+    }
+
+    [GeneratedRegex("`(aronia(?: [^`]*)?)`")]
+    private static partial Regex Mention();
+
+    [Fact]
+    public void The_rules_agents_are_given_are_the_ones_in_08()
+    {
+        var spec = File.ReadAllText(Repo.PathOf("docs", "spec", "08-agents.md"));
+        var section = spec[(spec.IndexOf("## Rules agents are given", StringComparison.Ordinal))..];
+        var rules = new List<string>();
+        foreach (var line in section.Split('\n').Skip(1))
+        {
+            if (Regex.Match(line, @"^\d+\. (.*)$") is { Success: true } start)
+            {
+                rules.Add(start.Groups[1].Value.Trim());
+            }
+            else if (line.StartsWith("   ", StringComparison.Ordinal) && rules.Count > 0)
+            {
+                rules[^1] += " " + line.Trim();
+            }
+            else if (line.StartsWith("## ", StringComparison.Ordinal))
+            {
+                break;
+            }
+        }
+        Assert.Equal(rules, SkillGenerator.Rules);
+    }
+
+    [Fact]
+    public async Task Doctor_reports_each_finding_with_a_severity_and_a_fix()
+    {
+        await using var host = await SampleHost.StartAsync(module: false);
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        var signedOut = await cli.RunAsync("doctor", "--env", "local");
+        Assert.Equal(0, signedOut.Exit);
+        var signIn = signedOut.Data!["findings"]!.AsArray().Single(f => (string?)f!["check"] == "signedIn")!;
+        Assert.Equal("warning", (string?)signIn["severity"]);
+        Assert.Equal("aronia login --env local", (string?)signIn["fix"]!["command"]);
+
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        var run = (await cli.RunAsync("doctor", "--env", "local")).Ok();
+        var findings = run.Data!["findings"]!.AsArray().Select(f => f!.AsObject()).ToList();
+        string Severity(string check) => (string)findings.First(f => (string?)f["check"] == check)["severity"]!;
+        Assert.All(findings, f => Assert.Contains((string?)f["severity"], new[] { "ok", "info", "warning", "error" }));
+        Assert.All(findings.Where(f => (string?)f["severity"] is "warning" or "error"), f => Assert.NotNull(f["fix"]));
+        Assert.Equal("ok", Severity("signedIn"));
+        Assert.Equal("ok", Severity("schema"));
+        Assert.Equal("ok", Severity("manifest"));
+        Assert.Equal("ok", Severity("codegen"));
+        Assert.Equal("ok", Severity("skill"));
+        Assert.Equal("ok", Severity("outbox"));
+        // The test host runs the web role only, so the scheduler is reported off, with what to change.
+        Assert.Equal("warning", Severity("scheduler"));
+        // The host stamped its database: it is this environment's (M10-B).
+        Assert.Equal("ok", Severity("restored"));
+        // The pools against the test server's max_connections (02).
+        Assert.Contains("connections for reads", (string?)findings.First(f => (string?)f["check"] == "connections")["message"], StringComparison.Ordinal);
+        Assert.Equal(0, (int)run.Data["errors"]!);
+    }
+}

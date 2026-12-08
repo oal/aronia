@@ -1,0 +1,111 @@
+using Aronia.Content;
+using Aronia.Events;
+using Aronia.Json;
+using Aronia.Operations.Changesets;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+/// <summary>
+/// Adds a variant: a new locale's shared draft, empty or copied from another locale's current values. The variant
+/// goes live when it is published (after the invariant part).
+/// </summary>
+internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWriteResult>
+{
+    public async ValueTask<EntryWriteResult> Handle(AddLocale op, OperationContext ctx, CancellationToken ct)
+    {
+        var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
+        var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
+        var type = loaded.Type;
+        if (!type.HasVariants)
+        {
+            throw Fail.Usage(UsageReason.NotSupported, $"'{type.Key}' has no localized fields, so its one invariant part is served in every locale.",
+                "Mark fields [Localized] in the model to give the type variants.");
+        }
+        var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, type, op.Locale)!;
+        if (loaded.VisibleVariant(locale) is not null)
+        {
+            throw Fail.Conflict(ConflictReason.VariantExists, $"The entry already has a '{locale}' variant.", "Write to it with entries.update and locale set.");
+        }
+        PartState? from = null;
+        if (op.From is { } fromLocale)
+        {
+            EntryLoader.ResolveLocale(ctx, loaded.Entry, type, fromLocale);
+            from = loaded.VisibleVariant(fromLocale)
+                ?? throw Fail.Usage(UsageReason.BadInput, $"The entry has no '{fromLocale}' variant to copy from.",
+                    $"It has: {string.Join(", ", loaded.Variants.Keys)}.");
+        }
+        foreach (var (path, _) in op.Fields ?? [])
+        {
+            if (type.FindField(EntryWrites.TopField(path)) is { Localized: false })
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{path}' is an invariant field; a variant holds localized fields only.",
+                    "Change invariant fields with entries.update.", [new ProblemError("/fields/" + path, "badInput", "Not a localized field")]);
+            }
+        }
+
+        // The new variant's view: the invariant part as it is, and the localized fields from the source locale or defaults.
+        var view = loaded.Invariant.CurrentFields;
+        // Without a source locale, a field localized since the invariant part was written starts from the value the other variants read.
+        var start = type.Variant.CreateDefaults();
+        foreach (var (key, value) in loaded.Fallback ?? [])
+        {
+            start[key] = type.FindField(key)?.UpgradeValue(value?.DeepClone()) ?? value?.DeepClone();
+        }
+        foreach (var (key, value) in from?.CurrentFields ?? start)
+        {
+            view[key] = value?.DeepClone();
+        }
+        var outcome = await EntryWrites.PatchAsync(ctx, loaded, type.Upgrade(view), op.Fields, null, ct).ConfigureAwait(false);
+
+        var revision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        var variantFields = type.Variant.Fields.Select(f => f.Key).ToList();
+        // The part's row may exist already: the variant was added in a changeset, or in the shared draft, but not in this layer.
+        var existing = loaded.Variant(locale);
+        PartRow row;
+        if (existing is null)
+        {
+            row = target.Layer is null
+                ? new PartRow(loaded.Entry.Id, locale, null, null, null, revision, CreateEntryHandler.Revisions(variantFields, revision), ctx.Now, ctx.Now)
+                : new PartRow(loaded.Entry.Id, locale, null, null, null, 0, [], ctx.Now, ctx.Now);
+            await ctx.Content.InsertPartAsync(row, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            row = existing.Part;
+            if (target.Layer is null)
+            {
+                row = ViewRevisions.Bump(row, variantFields, revision, ctx.Now);
+                await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
+            }
+        }
+        if (target.Changeset is { } changeset)
+        {
+            var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
+            Forking.EnsureNotTakenDown(existing ?? new PartState(type.Variant, row, null, null), changes);
+        }
+        var part = new PartState(type.Variant, row, null, null) { Layer = target.Layer, SharedInChangeset = target.Layer is null ? null : existing?.SharedDraft };
+        var draft = await EntryWrites.SaveDraftAsync(ctx, part, outcome.Snapshot, null, revision, ct, variantFields).ConfigureAwait(false);
+        var saved = part with { Draft = draft };
+
+        ctx.Emit(EventTypes.EntryVariantCreated, loaded.Entry.Id, target.Layer, new VariantCreatedPayload(locale, op.From), AroniaJson.Context.VariantCreatedPayload);
+        EntryWrites.EmitDraftSaved(ctx, loaded.Entry.Id, saved, revision, draft?.ChangedFields ?? [], variantFields);
+
+        var after = loaded.WithPart(saved);
+        var entryChanges = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        await DraftProjection.ProjectLayerAsync(ctx, after, entryChanges, ct).ConfigureAwait(false);
+        return new EntryWriteResult
+        {
+            Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false),
+            Target = target.ToResult(),
+            Draft = draft is null ? null : new DraftInfo(revision, draft.ChangedFields, []),
+            Changes = outcome.Changes,
+            Warnings = [.. EntryLoader.Warnings(ctx, type, outcome.Snapshot), .. outcome.Notes],
+            Links = new WriteLinks(null, null, null),
+            Undo = null,
+            Unchanged = false,
+            DryRun = ctx.DryRun,
+        };
+    }
+}

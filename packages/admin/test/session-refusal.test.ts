@@ -1,0 +1,60 @@
+// A refusal's index-based pointers placed on the change they name: the core counts items in the draft with the batch
+// applied (ops first, then values, outer paths first), so an item inserted before another shifts its position.
+import { AroniaError, type JsonValue } from "@aronia-cms/client";
+import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import { describe, expect, it } from "vitest";
+import { EditorSession, type Entry } from "../src/editor/session.js";
+import { pointerToPath } from "../src/model/problems.js";
+import { readForm } from "../src/model/form.js";
+import { pathOf } from "../src/model/patch.js";
+
+const manifest: JsonValue = {
+  types: [
+    { key: "article", fields: [{ key: "heading", kind: "text" }, { key: "sections", kind: "components", components: ["hero"] }] },
+    { key: "hero", kind: "component", fields: [{ key: "headline", kind: "text" }] },
+  ],
+};
+const model = readForm(manifest, "en");
+const article = model.types.get("article")!;
+
+const entry = (revision: number): Entry =>
+  ({
+    id: "e1",
+    type: "article",
+    locale: null,
+    sys: { site: "main", revision, status: "changed", title: null, updatedAt: "2026-12-01T10:00:00Z", leases: [] },
+    fields: { heading: "H", sections: [{ key: "s1", type: "hero", sys: { ref: null }, fields: { headline: "First" } }] },
+  }) as unknown as Entry;
+
+describe("a refusal named by an index-based pointer", () => {
+  it("holds the inserted item it names, not the item that was at that position before the batch", async () => {
+    const api = {
+      call: (operation: string, input: { ops?: unknown[] }) => {
+        if (operation === "entries.get") return Promise.resolve(entry(3));
+        if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
+        if (!input.ops) {
+          const saved = entry(4);
+          saved.fields = { heading: "H", sections: [{ key: "s1", type: "hero", sys: { ref: null }, fields: { headline: "Fine" } }] };
+          return Promise.resolve({ entry: saved, warnings: [] });
+        }
+        // The insert went before s1: the core's pointer counts it at position 0.
+        return Promise.reject(
+          new AroniaError({ title: "Invalid", status: 400, code: "validation", reason: "fieldInvalid", detail: "Invalid", hint: null, fix: null, errors: [{ pointer: "/fields/sections/0/fields/headline", code: "fieldInvalid", message: "'headline' is too long" }] }),
+        );
+      },
+    } as unknown as AuthoringClient;
+    const session = new EditorSession(api, { entry: "e1", locale: null, changeset: null }, entry(3), {
+      delay: 1e9,
+      locate: (pointer, values) => pointerToPath(model, article.fields, values, pointer),
+    });
+    session.op({ op: "insert", path: "sections", value: { key: "n1", type: "hero", fields: { headline: "Far too long" } }, before: "s1" });
+    session.set("sections[k:s1].headline", "Fine");
+    await session.flush();
+    const held = session.heldAt();
+    expect(held.map((h) => pathOf(h.change))).toEqual(["sections[k:n1]"]);
+    expect(held[0]!.refusal.message).toBe("'headline' is too long");
+    expect(session.valueAt("sections[k:s1].headline")).toBe("Fine");
+    expect(session.dirty).toBe(false);
+    session.dispose();
+  });
+});

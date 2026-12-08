@@ -1,0 +1,523 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Aronia.Events;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations;
+
+/// <summary>
+/// Runs every operation the same way (docs/spec/06-api.md#the-operation-catalog): authorize through the policy,
+/// validate the input, open a transaction, run the handler, append its events in the same transaction, then commit,
+/// or roll back for a dry run. Around that: idempotency keys (a retry returns the stored result), confirm tokens (a
+/// dry run hands one out, the real call claims it once and only if the state it read is unchanged), retries of
+/// deadlocks and serialization failures, and spans and metrics named after the operation.
+/// </summary>
+public sealed partial class OperationExecutor(
+    OperationCatalog catalog,
+    IStorage storage,
+    IOperationPolicy policy,
+    IConfirmationPolicy confirmationPolicy,
+    IChangesetPolicy changesetPolicy,
+    SchemaRegistry registry,
+    IServiceProvider services,
+    TimeProvider clock,
+    ILogger<OperationExecutor> logger)
+{
+    public static readonly ActivitySource ActivitySource = new("Aronia.Operations");
+
+    public static readonly Meter Meter = new("Aronia.Operations");
+
+    private static readonly Counter<long> Executions = Meter.CreateCounter<long>("aronia.operation.executions", description: "Operations run, by operation and outcome");
+
+    private static readonly Histogram<double> Duration = Meter.CreateHistogram<double>("aronia.operation.duration", "ms", "How long operations take, by operation and outcome");
+
+    /// <summary>How long a confirm token from a dry run stays valid.</summary>
+    public static readonly TimeSpan ConfirmTokenLifetime = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long a result is kept under its idempotency key.</summary>
+    public static readonly TimeSpan IdempotencyLifetime = TimeSpan.FromHours(24);
+
+    public OperationCatalog Catalog => catalog;
+
+    private Changesets.IApprovalPolicy Approvals =>
+        services.GetService(typeof(Changesets.IApprovalPolicy)) as Changesets.IApprovalPolicy ?? new Changesets.ApprovalPolicy(new Changesets.ApprovalOptions());
+
+    internal IStorage Storage => storage;
+
+    /// <summary>
+    /// Runs work as an operation's transaction outside a call (a chunk of a run): the same context, events and retries
+    /// as a call. The run's call was authorized when it started; each transaction checks its actor again first
+    /// (<see cref="Access.StoredActors"/>: the user's access lock shared, the user still there and enabled, the token not
+    /// revoked, rights read again), so a run stops (failing as <c>unauthenticated</c>) once its user is deleted or disabled,
+    /// and then authorizes the operation's input again with the rights read now (the policy, as for a call, with
+    /// <see cref="IRequiresPermissions"/>), so a run stops (failing as <c>refused</c>, and audited) once its user lost the
+    /// rights it needs: an editor demoted to viewer writes no further chunk and publishes nothing.
+    /// </summary>
+    internal async Task RunInTransactionAsync(OperationDescriptor operation, Actor actor, object input, Func<OperationContext, CancellationToken, ValueTask> work,
+        CancellationToken cancellationToken)
+    {
+        var access = (Access.AccessOptions)services.GetService(typeof(Access.AccessOptions))!;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+                var current = await Access.StoredActors.RecheckAsync(session, access, actor, cancellationToken).ConfigureAwait(false);
+                if (await policy.AuthorizeAsync(current, operation, input, cancellationToken).ConfigureAwait(false) is { } refusal)
+                {
+                    await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    await RecordRefusalAsync(operation, current, refusal, cancellationToken).ConfigureAwait(false);
+                    throw new ProblemException(refusal);
+                }
+                var context = new OperationContext(operation, current, false, clock, session, registry, changesetPolicy)
+                {
+                    AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
+                    History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
+                    Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new(),
+                    RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
+                    Approvals = Approvals,
+                    Access = access,
+                };
+                try
+                {
+                    await work(context, cancellationToken).ConfigureAwait(false);
+                    await Changesets.ChangesetReviews.FlushWritesAsync(context, cancellationToken).ConfigureAwait(false);
+                    if (context.Events.Count > 0)
+                    {
+                        await session.Events.AppendAsync(context.Events, cancellationToken).ConfigureAwait(false);
+                    }
+                    await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    throw;
+                }
+                foreach (var callback in context.CommittedCallbacks)
+                {
+                    callback();
+                }
+                return;
+            }
+            catch (Exception ex) when (attempt < MaxAttempts && ex is not ProblemException && storage.IsTransient(ex))
+            {
+                LogRetrying(logger, operation.Name, attempt);
+                await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Runs an operation and returns its result.</summary>
+    public async Task<TResult> ExecuteAsync<TResult>(IOperation<TResult> operation, ExecutionOptions options, CancellationToken cancellationToken = default)
+    {
+        var result = await ExecuteAsync(catalog.Get(operation.GetType()), operation, options, cancellationToken).ConfigureAwait(false);
+        return (TResult)result!;
+    }
+
+    /// <summary>Runs an operation found by descriptor, for surfaces that bind input generically.</summary>
+    public async Task<object?> ExecuteAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken = default) =>
+        (await RunAsync(operation, input, options, cancellationToken).ConfigureAwait(false)).Result;
+
+    /// <summary>
+    /// Binds JSON input as <see cref="BindInput"/> does, after replacing the paths and URLs it names entries by with their
+    /// ids (<see cref="Content.EntryAliases"/>): what the HTTP and MCP surfaces call.
+    /// </summary>
+    public async ValueTask<object> BindInputAsync(OperationDescriptor operation, JsonObject input, CancellationToken cancellationToken)
+    {
+        RefuseNul(operation, input); // before the aliases, which look paths up
+        await Content.EntryAliases.ResolveAsync(storage, registry, services.GetService(typeof(Content.IUrlSites)) as Content.IUrlSites,
+            catalog.InputSchema(operation), input, cancellationToken).ConfigureAwait(false);
+        return BindInput(operation, input);
+    }
+
+    /// <summary>
+    /// Binds JSON input (from any surface) to an operation's input record: validated against the operation's input
+    /// JSON Schema, every error reported with a pointer, then deserialized.
+    /// </summary>
+    public object BindInput(OperationDescriptor operation, JsonObject input)
+    {
+        RefuseNul(operation, input);
+        var errors = InputBinding.Validate(catalog.InputSchema(operation), input);
+        if (errors.Count > 0)
+        {
+            var reason = errors.All(e => e.Code == "badRef") ? UsageReason.BadRef : UsageReason.BadInput;
+            throw Fail.Usage(reason, $"The input for '{operation.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}".Replace("  ", " ", StringComparison.Ordinal),
+                $"See GET /api/authoring/v1/operations/{operation.Name} for the input schema.", errors);
+        }
+        try
+        {
+            return input.Deserialize(catalog.InputInfo(operation)) ?? throw Fail.Usage(UsageReason.BadInput, "The request has no input.");
+        }
+        catch (JsonException ex)
+        {
+            var pointer = ex.Path is { Length: > 1 } path ? "/" + path.TrimStart('$', '.').Replace('.', '/') : "";
+            throw Fail.Usage(UsageReason.BadInput, $"The input for '{operation.Name}' is invalid: {ex.Message}",
+                $"See GET /api/authoring/v1/operations/{operation.Name} for the input schema.",
+                [new ProblemError(pointer, "badInput", ex.Message)]);
+        }
+    }
+
+    /// <summary>No input carries a NUL character: storage can't hold one, so it is a usage problem here, not a 500 later.</summary>
+    private static void RefuseNul(OperationDescriptor operation, JsonObject input)
+    {
+        if (InputBinding.FindNul(input) is { } pointer)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The input for '{operation.Name}' is invalid: {pointer} holds a NUL character.",
+                "Remove the U+0000 character; no text Aronia stores can hold one.", [new ProblemError(pointer, "badInput", "holds a NUL character")]);
+        }
+    }
+
+    /// <summary>Runs an operation and returns its outcome: the result, and whether it was replayed, repeated or needs confirming.</summary>
+    public async Task<OperationOutcome> RunAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken = default)
+    {
+        using var activity = ActivitySource.StartActivity($"aronia {operation.Name}");
+        activity?.SetTag("aronia.operation", operation.Name);
+        activity?.SetTag("aronia.effect", operation.Metadata.Effect.ToString());
+        activity?.SetTag("aronia.dry_run", options.DryRun);
+        activity?.SetTag("aronia.actor", options.Actor.Id);
+        var started = Stopwatch.GetTimestamp();
+        var outcome = "ok";
+        try
+        {
+            return await RunCheckedAsync(operation, input, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ProblemException ex)
+        {
+            outcome = ex.Problem.Code.WireName();
+            activity?.SetTag("aronia.reason", ex.Problem.Reason);
+            throw;
+        }
+        catch
+        {
+            outcome = "internal";
+            throw;
+        }
+        finally
+        {
+            activity?.SetTag("aronia.outcome", outcome);
+            var tags = new TagList { { "aronia.operation", operation.Name }, { "aronia.outcome", outcome }, { "aronia.dry_run", options.DryRun } };
+            Executions.Add(1, tags);
+            Duration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds, tags);
+        }
+    }
+
+    /// <summary>
+    /// The policy's check alone, for an endpoint that does expensive work before it can call <see cref="RunAsync"/> (an
+    /// upload streams its file first): a caller the operation would refuse is refused (and audited) before any of it.
+    /// </summary>
+    public async Task AuthorizeAsync(OperationDescriptor operation, object input, Actor actor, CancellationToken cancellationToken = default)
+    {
+        var refusal = await policy.AuthorizeAsync(actor, operation, input, cancellationToken).ConfigureAwait(false);
+        if (refusal is not null)
+        {
+            await RecordRefusalAsync(operation, actor, refusal, cancellationToken).ConfigureAwait(false);
+            throw new ProblemException(refusal);
+        }
+    }
+
+    private async Task<OperationOutcome> RunCheckedAsync(OperationDescriptor operation, object input, ExecutionOptions options, CancellationToken cancellationToken)
+    {
+        var refusal = await policy.AuthorizeAsync(options.Actor, operation, input, cancellationToken).ConfigureAwait(false);
+        if (refusal is not null)
+        {
+            await RecordRefusalAsync(operation, options.Actor, refusal, cancellationToken).ConfigureAwait(false);
+            throw new ProblemException(refusal);
+        }
+
+        if (input is IValidatableOperation validatable && validatable.Validate().ToList() is { Count: > 0 } errors)
+        {
+            throw Fail.Usage(UsageReason.BadInput, errors[0].Message, errors: errors);
+        }
+
+        var isRead = operation.Metadata.Effect == Effect.Read;
+        if (!isRead && !registry.IsApplied && !operation.Name.StartsWith("schema.", StringComparison.Ordinal))
+        {
+            throw Fail.Unavailable(UnavailableReason.SchemaPending,
+                "The content model's schema hasn't been applied to this database yet.",
+                "Run 'schema.apply', or restart the host so it applies the schema plan at startup.");
+        }
+
+        var call = new Call(operation, input, options, isRead ? null : InputHash(operation, input));
+        if (!isRead && !options.DryRun && options.IdempotencyKey is { } key)
+        {
+            ValidateKey(key);
+            if (await ReplayAsync(call, key, cancellationToken).ConfigureAwait(false) is { } replay)
+            {
+                return replay;
+            }
+        }
+        if (!isRead && !options.DryRun && options.ConfirmToken is { } token)
+        {
+            var row = await CheckConfirmTokenAsync(call, token, cancellationToken).ConfigureAwait(false);
+            if (row.UsedAt is not null)
+            {
+                return new OperationOutcome(Deserialize(operation, row.ResultJson!), false) { Repeated = true };
+            }
+            call.Confirm = row;
+        }
+
+        // Deadlocks and serialization failures roll the transaction back; the operation runs again from the start,
+        // with a short randomised backoff (docs/spec/05-storage.md#transactions-and-concurrency).
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await RunOnceAsync(call, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (attempt < MaxAttempts && ex is not ProblemException && storage.IsTransient(ex))
+            {
+                LogRetrying(logger, operation.Name, attempt);
+                // Not on the TimeProvider: a test's fake clock would never let the retry run.
+                await Task.Delay(TimeSpan.FromMilliseconds((10 << attempt) + Random.Shared.Next(10)), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A user's write excludes the user's deletion (docs/spec/09-security.md#identity): it takes the user's access lock
+    /// shared before anything is written (<c>users.delete</c> takes it exclusive, so it waits for writes in flight and then
+    /// removes what they made), and a write that got the lock after a deletion committed finds the token it came with gone
+    /// and is refused, so nothing is made for (or names) a deleted user.
+    /// </summary>
+    private static async ValueTask ExcludeDeletionAsync(IStorageSession session, Actor actor, CancellationToken cancellationToken)
+    {
+        await session.Identity.LockUserAccessAsync(actor.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
+        if (actor.TokenId is { } tokenId && await session.Operations.GetTokenAsync(tokenId, cancellationToken).ConfigureAwait(false) is not { RevokedAt: null })
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token was revoked (or its user deleted).", "Sign in again.");
+        }
+    }
+
+    /// <summary>Attempts per operation when the database reports a deadlock or a serialization failure.</summary>
+    public const int MaxAttempts = 4;
+
+    private sealed class Call(OperationDescriptor operation, object input, ExecutionOptions options, string? inputHash)
+    {
+        public OperationDescriptor Operation { get; } = operation;
+
+        public object Input { get; } = input;
+
+        public ExecutionOptions Options { get; } = options;
+
+        public string? InputHash { get; } = inputHash;
+
+        public ConfirmTokenRow? Confirm { get; set; }
+    }
+
+    private async Task<OperationOutcome> RunOnceAsync(Call call, CancellationToken cancellationToken)
+    {
+        var (operation, options) = (call.Operation, call.Options);
+        var isRead = operation.Metadata.Effect == Effect.Read;
+        await using var session = isRead
+            ? await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false)
+            : await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        var context = new OperationContext(operation, options.Actor, options.DryRun, clock, session, registry, changesetPolicy, call.Confirm is not null)
+        {
+            ConfirmsPublishedChanges = confirmationPolicy.RequiresConfirmation(options.Actor, operation),
+            AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
+            History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
+            Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new(),
+            RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
+            Approvals = Approvals,
+            Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
+        };
+        try
+        {
+            if (!isRead && options.Actor.Kind == ActorKind.User)
+            {
+                await ExcludeDeletionAsync(session, options.Actor, cancellationToken).ConfigureAwait(false);
+            }
+            var result = await operation.Invoke(services, call.Input, context, cancellationToken).ConfigureAwait(false);
+            result = Entries.WarningResults.Attach(result, context.Warnings);
+            await Changesets.ChangesetReviews.FlushWritesAsync(context, cancellationToken).ConfigureAwait(false);
+            if (context.ConfirmsPublishedChanges && operation.Metadata.Destructive && !context.ChangedPublishedState)
+            {
+                // A destructive operation (entries.delete) is confirmed by such a client whatever it changes: deleting a
+                // draft-only entry, or recording a delete in a changeset, is still destructive (docs/spec/08-agents.md).
+                context.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired,
+                    "The operation needs confirming",
+                    $"'{operation.Name}' is destructive, and this client confirms that with the token from its dry run.");
+            }
+            if (context.ChangedPublishedState && context.ConfirmsPublishedChanges)
+            {
+                // Checked once the handler knows what it did: an agent's unpublish recorded in its changeset publishes
+                // nothing, so it needs no confirming; one applied to published content does.
+                context.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired,
+                    "The operation needs confirming",
+                    $"'{operation.Name}' changes published content, and this client confirms that with the token from its dry run.");
+            }
+            if (context.Events.Count > 0)
+            {
+                await session.Events.AppendAsync(context.Events, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (options.DryRun || isRead)
+            {
+                await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                LogExecuted(logger, operation.Name, options.Actor.Id, options.DryRun);
+                // A publishing operation's dry run issues a token only when it changed published state (or will, for a
+                // schedule): a move or unpublish recorded in a changeset publishes nothing, so there is nothing to confirm.
+                if (options.DryRun && (context.ConfirmationRequested || operation.Metadata.Effect is Effect.Destructive or Effect.External ||
+                                       (operation.Metadata.Effect is Effect.Publish && context.ChangedPublishedState)))
+                {
+                    var (token, expires) = await IssueConfirmTokenAsync(call, context.StateHash, cancellationToken).ConfigureAwait(false);
+                    return new OperationOutcome(result, true) { ConfirmToken = token, ConfirmTokenExpires = expires };
+                }
+                return new OperationOutcome(result, options.DryRun);
+            }
+
+            var resultJson = JsonSerializer.Serialize(result, catalog.ResultInfo(operation));
+            if (call.Confirm is { } confirm)
+            {
+                if (confirm.StateHash != context.StateHash)
+                {
+                    throw Fail.Conflict(ConflictReason.ApprovalStale,
+                        $"What the dry run of '{operation.Name}' showed has changed since it issued the confirm token.",
+                        "Run the dry run again, review what it shows now, and confirm with its new token.");
+                }
+                if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, context.Now, resultJson, cancellationToken).ConfigureAwait(false))
+                {
+                    // Another call claimed it first (a retry against another replica): its result is the answer.
+                    await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                    var claimed = await ReadConfirmTokenAsync(confirm.TokenHash, cancellationToken).ConfigureAwait(false);
+                    if (claimed?.ResultJson is { } first)
+                    {
+                        return new OperationOutcome(Deserialize(operation, first), false) { Repeated = true };
+                    }
+                    throw Fail.Usage(UsageReason.BadConfirmToken, "The confirm token has expired.", "Run the dry run again and confirm with its new token.");
+                }
+            }
+            if (options.IdempotencyKey is { } key)
+            {
+                var row = new IdempotencyRow(options.Actor.Id, key, operation.Name, call.InputHash!, resultJson, context.Now, context.Now + IdempotencyLifetime);
+                if (!await session.Operations.InsertIdempotencyAsync(row, cancellationToken).ConfigureAwait(false))
+                {
+                    // A request with the same key committed first: this one changes nothing and answers with its result.
+                    await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                    return await ReplayAsync(call, key, cancellationToken).ConfigureAwait(false)
+                        ?? throw Fail.Conflict(ConflictReason.ConcurrentChange, "Another request with the same idempotency key is running.", "Retry in a moment.");
+                }
+            }
+
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var callback in context.CommittedCallbacks)
+            {
+                callback();
+            }
+            LogExecuted(logger, operation.Name, options.Actor.Id, false);
+            return new OperationOutcome(result, false);
+        }
+        catch
+        {
+            await session.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task<OperationOutcome?> ReplayAsync(Call call, string key, CancellationToken cancellationToken)
+    {
+        IdempotencyRow? row;
+        await using (var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            row = await session.Operations.GetIdempotencyAsync(call.Options.Actor.Id, key, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        }
+        if (row is null)
+        {
+            return null;
+        }
+        if (row.Operation != call.Operation.Name || row.RequestHash != call.InputHash)
+        {
+            throw Fail.Conflict(ConflictReason.IdempotencyKeyReused,
+                $"The idempotency key '{key}' was used for a different request ({row.Operation}) in the last 24 hours.",
+                "Use a new key for a new request; reuse a key only to retry the same request.");
+        }
+        return new OperationOutcome(Deserialize(call.Operation, row.ResultJson), false) { Replayed = true };
+    }
+
+    private static void ValidateKey(string key)
+    {
+        if (key.Length is 0 or > 255 || key.Any(char.IsControl))
+        {
+            throw Fail.Usage(UsageReason.BadInput, "The idempotency key must be 1 to 255 printable characters.", "Use a UUID per request.");
+        }
+    }
+
+    private async Task<ConfirmTokenRow> CheckConfirmTokenAsync(Call call, string token, CancellationToken cancellationToken)
+    {
+        var row = await ReadConfirmTokenAsync(HashToken(token), cancellationToken).ConfigureAwait(false);
+        if (row is null || row.Actor != call.Options.Actor.Id || row.Operation != call.Operation.Name || row.InputHash != call.InputHash)
+        {
+            throw Fail.Usage(UsageReason.BadConfirmToken,
+                $"The confirm token wasn't issued for this call of '{call.Operation.Name}' (by this actor, with this input).",
+                "Run the same call with dryRun=true and confirm with the token it returns.");
+        }
+        if (row.UsedAt is null && row.ExpiresAt <= clock.GetUtcNow())
+        {
+            throw Fail.Usage(UsageReason.BadConfirmToken, "The confirm token has expired (they last 10 minutes).", "Run the dry run again and confirm with its new token.");
+        }
+        return row;
+    }
+
+    private async Task<ConfirmTokenRow?> ReadConfirmTokenAsync(byte[] hash, CancellationToken cancellationToken)
+    {
+        await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
+        return await session.Operations.GetConfirmTokenAsync(hash, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(string Token, DateTimeOffset Expires)> IssueConfirmTokenAsync(Call call, string stateHash, CancellationToken cancellationToken)
+    {
+        var token = "arc_" + Base64Url(RandomNumberGenerator.GetBytes(24));
+        var now = clock.GetUtcNow();
+        var expires = now + ConfirmTokenLifetime;
+        await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        await session.Operations.InsertConfirmTokenAsync(
+            new ConfirmTokenRow(HashToken(token), call.Options.Actor.Id, call.Operation.Name, call.InputHash!, stateHash, now, expires, null, null), cancellationToken).ConfigureAwait(false);
+        await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return (token, expires);
+    }
+
+    private object? Deserialize(OperationDescriptor operation, string json) => JsonSerializer.Deserialize(json, catalog.ResultInfo(operation));
+
+    private string InputHash(OperationDescriptor operation, object input) =>
+        "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operation.Name + "\n" + JsonSerializer.Serialize(input, catalog.InputInfo(operation)))));
+
+    /// <summary>The SHA-256 of a secret token: what storage keeps.</summary>
+    public static byte[] HashToken(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
+
+    public static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private async Task RecordRefusalAsync(OperationDescriptor operation, Actor actor, Problem refusal, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            var now = clock.GetUtcNow();
+            await session.Events.AppendAsync(
+                [new EventRecord(Guid.CreateVersion7(now), EventTypes.OperationRefused.Name, EventTypes.OperationRefused.Retention, null, null, actor.ToRef(),
+                    JsonSerializer.SerializeToNode(new OperationRefusedPayload(operation.Name, refusal.Reason), Json.AroniaJson.Context.OperationRefusedPayload)!.AsObject(),
+                    [], now)],
+                cancellationToken).ConfigureAwait(false);
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogRefusalNotRecorded(logger, ex, operation.Name);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Retrying {Operation} after a deadlock or serialization failure (attempt {Attempt})")]
+    private static partial void LogRetrying(ILogger logger, string operation, int attempt);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Executed {Operation} for {Actor} (dry run: {DryRun})")]
+    private static partial void LogExecuted(ILogger logger, string operation, string actor, bool dryRun);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not record the refusal of {Operation} in the event log")]
+    private static partial void LogRefusalNotRecorded(ILogger logger, Exception exception, string operation);
+}

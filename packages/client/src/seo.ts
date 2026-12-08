@@ -1,0 +1,102 @@
+// SEO and i18n helpers (docs/spec/07-frontend.md#seo-and-i18n-helpers): framework-free, from what the Query API
+// returns (an entry's `sys.url` and `sys.alternates`, `resolve`'s route, the `routes` listing).
+
+import type { RouteItem } from "./types.js";
+
+/** An alternate-language link for the page head: `<link rel="alternate" hreflang={hreflang} href={href}>`. */
+export interface AlternateLink {
+  hreflang: string;
+  href: string;
+}
+
+/** The parts of an entry the helpers read. */
+interface PageLike {
+  locale: string;
+  sys: { url: string | null; alternates?: Record<string, string> };
+}
+
+function absolute(path: string, baseUrl: string | undefined): string {
+  if (baseUrl === undefined || /^[a-z][a-z0-9+.-]*:/i.test(path)) return path;
+  return baseUrl.replace(/\/+$/, "") + (path.startsWith("/") ? path : `/${path}`);
+}
+
+/**
+ * The page's `hreflang` links: its own locale and every locale it has a path in (`sys.alternates`), sorted by locale,
+ * plus `x-default` when `xDefault` names one of them. Empty when the page has no path.
+ */
+export function alternateLinks(entry: PageLike, options: { baseUrl?: string; xDefault?: string } = {}): AlternateLink[] {
+  if (entry.sys.url === null) return [];
+  const paths: Record<string, string> = { ...(entry.sys.alternates ?? {}), [entry.locale]: entry.sys.url };
+  const links = Object.keys(paths)
+    .sort()
+    .map((locale) => ({ hreflang: locale, href: absolute(paths[locale]!, options.baseUrl) }));
+  const fallback = options.xDefault !== undefined ? paths[options.xDefault] : undefined;
+  if (fallback !== undefined) links.push({ hreflang: "x-default", href: absolute(fallback, options.baseUrl) });
+  return links;
+}
+
+/**
+ * The canonical URL of a resolved page: the route's `canonical` (a locale served from its fallback's content points
+ * there), else the page's own URL. Null when the page has no path.
+ */
+export function canonicalUrl(
+  page: PageLike | { entry: PageLike; route: { path: string; canonical?: string } },
+  options: { baseUrl?: string } = {},
+): string | null {
+  if ("entry" in page) {
+    return absolute(page.route.canonical ?? page.entry.sys.url ?? page.route.path, options.baseUrl);
+  }
+  return page.sys.url === null ? null : absolute(page.sys.url, options.baseUrl);
+}
+
+export interface SitemapOptions {
+  /** The site's public origin, such as `https://www.example.com`. Sitemaps need absolute URLs. */
+  baseUrl: string;
+}
+
+const escapeXml = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+
+/**
+ * A sitemap (sitemaps.org, with `xhtml:link` alternates) from the `routes` listing: one `<url>` per route with its
+ * `lastmod` and the page's other locales. Pass every page of `routes` (see `client.pages`).
+ */
+export function sitemap(routes: readonly RouteItem[], options: SitemapOptions): string {
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+  ];
+  for (const route of routes) {
+    lines.push("  <url>");
+    lines.push(`    <loc>${escapeXml(absolute(route.path, options.baseUrl))}</loc>`);
+    lines.push(`    <lastmod>${escapeXml(route.lastModified)}</lastmod>`);
+    const alternates = Object.keys(route.alternates);
+    if (alternates.length > 0) {
+      const all: Record<string, string> = { ...route.alternates, [route.locale]: route.path };
+      for (const locale of Object.keys(all).sort()) {
+        lines.push(`    <xhtml:link rel="alternate" hreflang="${escapeXml(locale)}" href="${escapeXml(absolute(all[locale]!, options.baseUrl))}"/>`);
+      }
+    }
+    lines.push("  </url>");
+  }
+  lines.push("</urlset>");
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * The locale of a path under a site's URL strategy (from the generated `schema.sites`), and the path without its
+ * locale prefix. `localePrefix` sites start every path with the locale; `localePrefixExceptDefault` all but the
+ * default locale's; single-locale sites never. A path whose first segment isn't a locale is the default locale's.
+ */
+export function localeFromPath(
+  path: string,
+  site: { readonly locales: readonly string[]; readonly defaultLocale: string; readonly urlStrategy?: string },
+): { locale: string; path: string } {
+  const strategy = site.urlStrategy ?? (site.locales.length > 1 ? "localePrefix" : "singleLocale");
+  if (strategy === "singleLocale") return { locale: site.defaultLocale, path };
+  const [, first = "", ...rest] = path.split("/");
+  if (site.locales.includes(first) && (strategy !== "localePrefixExceptDefault" || first !== site.defaultLocale)) {
+    return { locale: first, path: `/${rest.join("/")}` };
+  }
+  return { locale: site.defaultLocale, path };
+}

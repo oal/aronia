@@ -1,0 +1,92 @@
+// The tokens (src/styles.css) hold together: the forced dark theme and prefers-color-scheme's are the same values, the
+// host's pages (src/Aronia.Identity/Assets/pages.css) carry the admin's values, and the pairs the admin draws keep AA
+// contrast in both themes (text 4.5:1; control edges and focus 3:1).
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parseTokens, resolve, themes } from "../src/docs/tokens.js";
+
+const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+const admin = parseTokens(read("../src/styles.css"));
+const pages = parseTokens(read("../../../src/Aronia.Identity/Assets/pages.css"));
+
+describe.each([
+  ["styles.css", admin],
+  ["pages.css", pages],
+])("%s", (_, set) => {
+  it("has light and dark tokens", () => {
+    expect(set.light.length).toBeGreaterThan(20);
+    expect(set.dark.size).toBeGreaterThan(20);
+  });
+  it("writes the same dark values for data-theme and prefers-color-scheme", () => {
+    expect(Object.fromEntries(set.darkMedia)).toEqual(Object.fromEntries(set.dark));
+  });
+});
+
+it("gives the host's pages the admin's values", () => {
+  const a = themes(admin);
+  const p = themes(pages);
+  for (const [theme, ours, theirs] of [
+    ["light", a.light, p.light],
+    ["dark", a.dark, p.dark],
+  ] as const) {
+    for (const [name, value] of theirs) expect(`${theme} --${name}: ${value}`).toBe(`${theme} --${name}: ${ours.get(name)}`);
+  }
+});
+
+function luminance(hex: string): number {
+  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+const grounds = ["bg", "surface", "surface-2", "surface-3", "hover"];
+const TEXT: [string, string][] = [
+  ...["text", "text-2", "text-3", "accent"].flatMap((ink): [string, string][] => grounds.map((g) => [ink, g])),
+  ["accent", "accent-soft"],
+  ["accent-soft-text", "accent-soft"],
+  ["on-accent", "accent-solid"],
+  ["on-accent", "accent-solid-hover"],
+  ["cs-ink", "cs-soft"],
+  ["cs-ink", "surface"],
+  ["on-cs", "cs"],
+  ["agent-ink", "agent-soft"],
+  ["agent-ink", "surface"],
+  ["attn", "attn-soft"],
+  ["attn", "surface"],
+  ["attn", "bg"],
+  ["success", "success-soft"],
+  ["success", "surface"],
+  ["danger", "danger-soft"],
+  ["danger", "surface"],
+  ["danger", "bg"],
+  ["text", "info-soft"],
+  ["text", "added"],
+  ["text", "removed"],
+  ["text-2", "cs-shared-soft"],
+  ["rail-ink", "rail"],
+  ["rail-dim", "rail"],
+  ["rail-ink", "rail-2"],
+  ["rail-dim", "rail-2"],
+];
+const EDGES: [string, string][] = [
+  ...["control-border", "focus"].flatMap((edge): [string, string][] => grounds.map((g) => [edge, g])),
+  ["focus", "accent-soft"],
+  ["rail-focus", "rail"],
+  ["accent-solid", "surface"],
+  ["cs", "surface"],
+  ["cs", "bg"],
+  ["agent", "agent-soft"],
+];
+
+describe.each(["light", "dark"] as const)("contrast in the %s theme", (theme) => {
+  const values = themes(admin)[theme];
+  const colour = (name: string) => resolve(values.get(name) ?? "", values);
+  it.each([...TEXT.map(([a, b]) => [a, b, 4.5] as const), ...EDGES.map(([a, b]) => [a, b, 3] as const)])("%s on %s is at least %s:1", (a, b, min) => {
+    expect(contrast(colour(a), colour(b))).toBeGreaterThanOrEqual(min);
+  });
+});

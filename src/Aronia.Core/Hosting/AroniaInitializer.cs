@@ -1,0 +1,77 @@
+using Microsoft.Extensions.Logging;
+using Aronia.Operations;
+using Aronia.Operations.Schema;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Hosting;
+
+/// <summary>
+/// Startup: migrates the system schema, then applies the schema plan through the executor. A plan with a step
+/// that can't be applied stops the host with a message naming the step; startup never guesses.
+/// </summary>
+public sealed partial class AroniaInitializer(IStorage storage, OperationExecutor executor, ILogger<AroniaInitializer> logger,
+    IEnumerable<Webhooks.IAroniaStartupTask>? tasks = null)
+{
+    /// <summary>Whether startup finished (the readiness check waits for it).</summary>
+    public bool Completed { get; private set; }
+
+    public async Task InitializeAsync(CancellationToken cancellationToken)
+    {
+        await storage.MigrateAsync(cancellationToken).ConfigureAwait(false);
+        if (await storage.GetConnectionBudgetAsync(cancellationToken).ConfigureAwait(false) is { Exceeds: true } budget)
+        {
+            LogConnections(logger, budget.Operations, budget.Reads, budget.Other, budget.ServerMax, budget.Reserved);
+        }
+        foreach (var task in tasks ?? [])
+        {
+            await task.RunAsync(cancellationToken).ConfigureAwait(false);
+        }
+        await ApplySchemaAsync(cancellationToken).ConfigureAwait(false);
+        Completed = true;
+    }
+
+    private async Task ApplySchemaAsync(CancellationToken cancellationToken)
+    {
+        SchemaApplyResult result;
+        try
+        {
+            result = await executor.ExecuteAsync(new ApplySchema(), new ExecutionOptions(Actor.System), cancellationToken).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Code == ProblemCode.NeedsConfirmation)
+        {
+            // Destructive steps wait for an explicit schema.apply with allowDestructive (and, outside development, the
+            // confirm token of its dry run), which needs a running host. It starts with the schema pending, so reads work
+            // and writes are refused until the apply.
+            LogPending(logger, ex.Problem.Detail ?? "", ex.Problem.Hint ?? "");
+            return;
+        }
+        catch (ProblemException ex)
+        {
+            throw new AroniaStartupException($"Aronia can't start: {ex.Problem.Detail} {ex.Problem.Hint}".TrimEnd(), ex);
+        }
+
+        if (result.Applied)
+        {
+            LogApplied(logger, result.Revision ?? 0, result.Hash, result.Plan.Steps.Count);
+        }
+        else
+        {
+            LogUpToDate(logger, result.Hash);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Applied schema revision {Revision} ({Hash}) with {Steps} step(s)")]
+    private static partial void LogApplied(ILogger logger, int revision, string hash, int steps);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The schema plan waits for approval, so writes are refused until it is applied: {Detail} {Hint}")]
+    private static partial void LogPending(ILogger logger, string detail, string hint);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "This process may open {Operations} + {Reads} + {Other} connections, more than the database's max_connections ({ServerMax}) less {Reserved} reserved: a burst can make it refuse connections. Lower Maximum Pool Size in the connection string (or MaxConnections in UsePostgres) or raise max_connections.")]
+    private static partial void LogConnections(ILogger logger, int operations, int reads, int other, int serverMax, int reserved);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Schema {Hash} is already applied")]
+    private static partial void LogUpToDate(ILogger logger, string hash);
+}
+
+public sealed class AroniaStartupException(string message, Exception? inner = null) : Exception(message, inner);

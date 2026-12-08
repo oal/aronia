@@ -1,0 +1,77 @@
+{
+  "id": "00000000-0000-7000-8000-000000000001",
+  "type": "article",
+  "locale": "en",
+  "sys": {
+    "site": "docs",
+    "version": null,
+    "revision": 1,
+    "status": "unpublished",
+    "title": "Child",
+    "url": null,
+    "alternates": {},
+    "locales": [
+      "en"
+    ],
+    "createdAt": "2027-03-01T09:00:00Z",
+    "updatedAt": "2027-03-01T09:00:00Z",
+    "publishedAt": null,
+    "firstPublishedAt": null,
+    "parent": "00000000-0000-7000-8000-000000000002",
+    "leases": [],
+    "conflicts": []
+  },
+  "fields": {
+    "slug": "child",
+    "heading": "Child",
+    "summary": null,
+    "body": {
+      "type": "doc",
+      "attrs": {
+        "schemaVersion": 1
+      },
+      "content": []
+    },
+    "publishedOn": "2027-03-01",
+    "author": {
+      "id": "00000000-0000-7000-8000-000000000003",
+      "type": "author",
+      "sys": {
+        "title": "Kari",
+        "url": null
+      }
+    },
+    "tags": [],
+    "related": null,
+    "hero": null,
+    "sections": [
+      {
+        "key": "s1",
+        "type": "hero",
+        "sys": {
+          "ref": "00000000-0000-7000-8000-000000000004"
+        },
+        "fields": null
+      },
+      {
+        "key": "e1",
+        "type": "hero",
+        "sys": {
+          "ref": null
+        },
+        "fields": {
+          "headline": null,
+          "background": null,
+          "callToAction": null
+        }
+      }
+    ],
+    "seo": {
+      "title": null,
+      "noIndex": false
+    },
+    "social": null,
+    "feature": null,
+    "callToAction": null
+  }
+}

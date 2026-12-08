@@ -1,0 +1,380 @@
+// The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
+// label and description from the manifest in the UI language, its hints (required, constraints, shared by every
+// locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
+import type { ReactNode } from "react";
+import type { JsonValue } from "@aronia-cms/client";
+import { Button } from "../components/ui.js";
+import { Icon } from "../components/icons.js";
+import { useI18n, type I18n } from "../i18n/i18n.js";
+import { canonical, isObject, isRichText } from "../model/diff.js";
+import { emptyValue, fieldDescription, fieldLabel, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
+import type { Held } from "../model/patch.js";
+import { useForm } from "./context.js";
+import { JsonReadOnly, ValuePreview } from "./fields.js";
+import { actorName } from "../model/review.js";
+import { MarkerBox } from "./markers.js";
+import { builtInLabel } from "../components/fieldLabels.js";
+
+/** Kinds whose fields show on their own rows (translation mode shows the other locale beside those, not the whole). */
+const CONTAINERS = new Set(["component", "components", "object", "objects"]);
+
+/** A DOM id for a path (`sections[k:7Hq2].headline` → `f-sections-k-7Hq2-headline`). */
+export function idFor(path: string): string {
+  return `f-${path.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/-+$/, "")}`;
+}
+
+/** The constraint hints a field shows (hints only: the core decides). */
+export function hintsFor(field: FieldDef, i18n: Pick<I18n, "t" | "number">): string[] {
+  const { t } = i18n;
+  const c = field.constraints;
+  const out: string[] = [];
+  if (c.minLength !== undefined && c.maxLength !== undefined) out.push(t("form.hint.lengthBetween", { min: c.minLength, max: c.maxLength }));
+  else if (c.maxLength !== undefined) out.push(t("form.hint.maxLength", { count: c.maxLength }));
+  else if (c.minLength !== undefined) out.push(t("form.hint.minLength", { count: c.minLength }));
+  if (c.min !== undefined && c.max !== undefined) out.push(t("form.hint.between", { min: i18n.number(c.min), max: i18n.number(c.max) }));
+  else if (c.min !== undefined) out.push(t("form.hint.min", { min: i18n.number(c.min) }));
+  else if (c.max !== undefined) out.push(t("form.hint.max", { max: i18n.number(c.max) }));
+  if (c.maxItems !== undefined) out.push(t("form.hint.maxItems", { count: c.maxItems }));
+  if (c.unique) out.push(t("form.hint.unique"));
+  if (field.format === "email") out.push(t("form.hint.email"));
+  if (field.format === "url") out.push(t("form.hint.url"));
+  if (field.format === "color") out.push(t("form.hint.color"));
+  return out;
+}
+
+/** One field: its label, hints, editor, problems and any conflict. */
+export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; owner: FieldOwner; path: string; depth?: number }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const ctx = useForm();
+  const registered = ctx.registry.find(field);
+  const label = fieldLabel(ctx.model, owner, field, builtInLabel(t));
+  const description = fieldDescription(ctx.model, owner, field);
+  const value = ctx.valueAt(path) ?? emptyValue(field);
+  const isTop = depth === 0 && path === field.key;
+  const readOnly =
+    ctx.readOnly || field.readOnly || field.retired || field.computed || (isTop && ctx.readOnlyFields.has(field.key)) || registered === undefined;
+  const warnings = ctx.warningsAt(path);
+  const conflict = ctx.conflictAt(path);
+  const held = ctx.heldAt(path);
+  const marker = isTop ? ctx.markerAt(field.key) : undefined;
+  const beside = ctx.translation !== null && !CONTAINERS.has(field.kind) && ctx.isLocalized(path) && !field.computed;
+  const hints = hintsFor(field, i18n);
+  const id = idFor(path);
+  const labelId = `${id}-label`;
+  const descId = description ? `${id}-desc` : null;
+  const hintId = hints.length > 0 ? `${id}-hint` : null;
+  const warnId = warnings.length > 0 ? `${id}-problems` : null;
+  const heldId = held.length > 0 ? `${id}-refused` : null;
+  const required = field.required && !readOnly;
+  const shared = isTop && ctx.localized && !field.localized;
+  // The asterisk and the globe are hidden from screen readers; these say the same in the field's description.
+  const reqId = required ? `${id}-required` : null;
+  const sharedId = shared ? `${id}-shared` : null;
+  const describedBy = [reqId, sharedId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
+  const group = (registered?.labelling ?? "input") === "group";
+  const Editor = registered?.component ?? JsonReadOnly;
+  const why = field.computed
+    ? t("form.computed")
+    : field.retired
+      ? t("form.retired")
+      : isTop && ctx.readOnlyFields.has(field.key)
+        ? t("form.noPermission")
+        : field.readOnly
+          ? t("form.readOnly")
+          : registered === undefined
+            ? t("form.noEditor")
+            : null;
+  const editor = (
+    <Editor
+      field={field}
+      owner={owner}
+      path={path}
+      value={value}
+      id={id}
+      describedBy={describedBy}
+      label={label}
+      readOnly={readOnly}
+      invalid={warnings.length > 0 || held.length > 0}
+      onChange={(next: JsonValue) => (next === null && !field.nullable ? ctx.set(path, emptyValue(field), true) : ctx.set(path, next))}
+      onBlur={() => ctx.flush()}
+    />
+  );
+  return (
+    <div
+      className={`form-field${warnings.length > 0 || held.length > 0 ? " form-field-invalid" : ""}${conflict ? " form-field-conflict" : ""}`}
+      data-path={path}
+      data-kind={field.kind}
+    >
+      <div className="form-field-head">
+        {group ? (
+          <span className="field-label" id={labelId}>
+            {label}
+          </span>
+        ) : (
+          <label className="field-label" id={labelId} htmlFor={id}>
+            {label}
+          </label>
+        )}
+        {required ? <RequiredMark /> : null}
+        {reqId ? (
+          <span className="visually-hidden" id={reqId}>
+            {t("form.required")}
+          </span>
+        ) : null}
+        {isTop && ctx.changed?.fields.has(field.key) ? (
+          <span className="field-changed" data-testid="field-changed">
+            {t("form.changedIn", { name: ctx.changed.name })}
+          </span>
+        ) : null}
+        {shared ? (
+          <span className="field-shared" title={t("form.shared")} data-testid="field-shared">
+            <Icon name="globe" />
+            <span className="visually-hidden" id={sharedId ?? undefined}>
+              {ctx.sharedHint ? t("form.sharedChange") : t("form.shared")}
+            </span>
+          </span>
+        ) : null}
+        {why && !ctx.readOnly ? <span className="field-readonly">{why}</span> : null}
+      </div>
+      {shared && ctx.sharedHint && !readOnly ? (
+        <p className="field-shared-hint" aria-hidden="true">
+          <Icon name="globe" />
+          {t("form.sharedChange")}
+        </p>
+      ) : null}
+      {description ? (
+        <p className="field-description" id={descId ?? undefined}>
+          {description}
+        </p>
+      ) : null}
+      {beside ? (
+        <div className="translation-pair">
+          <div className="translation-here">{group ? (
+            <div role="group" aria-labelledby={labelId} aria-describedby={describedBy} className="field-group">
+              {editor}
+            </div>
+          ) : (
+            editor
+          )}</div>
+          <TranslationAside field={field} path={path} label={label} value={value} readOnly={readOnly} />
+        </div>
+      ) : group ? (
+        <div role="group" aria-labelledby={labelId} aria-describedby={describedBy} className="field-group">
+          {editor}
+        </div>
+      ) : (
+        editor
+      )}
+      {hints.length > 0 ? (
+        <p className="field-hint" id={hintId ?? undefined}>
+          {hints.join(" · ")}
+        </p>
+      ) : null}
+      {warnings.length > 0 ? (
+        <ul className="field-problems" id={warnId ?? undefined}>
+          {warnings.map((w, i) => (
+            <li key={i} className="field-problem" data-code={w.code}>
+              {w.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {held.length > 0 ? <RefusedBox id={heldId ?? undefined} path={path} held={held} /> : null}
+      {conflict ? <ConflictBox path={path} field={field} /> : null}
+      {marker ? <MarkerBox marker={marker} field={field} label={label} /> : null}
+    </div>
+  );
+}
+
+/** A required field's asterisk; the legend above the form explains it, and the field's description says it aloud. */
+function RequiredMark() {
+  return (
+    <span className="field-required-mark" aria-hidden="true">
+      *
+    </span>
+  );
+}
+
+/** One line above the form for the marks its fields use: the asterisk (required) and the globe (shared by all languages). */
+function FormLegend({ fields }: { fields: readonly FieldDef[] }): ReactNode {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const anyRequired = !ctx.readOnly && fields.some((f) => f.required && !f.hidden);
+  const anyShared = ctx.localized && fields.some((f) => !f.localized && !f.hidden);
+  if (!anyRequired && !anyShared) return null;
+  return (
+    <p className="form-legend" aria-hidden="true">
+      {anyRequired ? (
+        <span>
+          <span className="field-required-mark">*</span> {t("form.required")}
+        </span>
+      ) : null}
+      {anyShared ? (
+        <span>
+          <Icon name="globe" /> {t("form.shared")}
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
+function isBlank(value: JsonValue): boolean {
+  if (value === null || value === "" || (Array.isArray(value) && value.length === 0)) return true;
+  if (isRichText(value)) return value.content.every((block) => isObject(block) && block["type"] === "paragraph" && !(Array.isArray(block["content"]) && block["content"].length > 0));
+  return false;
+}
+
+/**
+ * Translation mode's other locale beside a field: its value read-only (its draft in the layer, else published; an item
+ * matched by its key) and Copy, which sets this locale's field to it as any edit does.
+ */
+function TranslationAside({ field, path, label, value, readOnly }: { field: FieldDef; path: string; label: string; value: JsonValue; readOnly: boolean }) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const tr = ctx.translation!;
+  const other = tr.valueAt(path);
+  const same = other !== undefined && canonical(other) === canonical(value);
+  // Nothing there to copy (an empty value would only clear this one).
+  const blank = other === undefined || isBlank(other);
+  return (
+    <div className="translation-aside" role="group" aria-label={`${tr.language}: ${label}`} data-testid="translation-aside" data-path={path} lang={tr.locale}>
+      <span className="translation-locale">{tr.language}</span>
+      <div className="translation-value">
+        {tr.loading ? (
+          <span className="muted">{t("translation.loading", { language: tr.language })}</span>
+        ) : other === undefined ? (
+          <span className="muted">{t("translation.missing", { language: tr.language })}</span>
+        ) : blank ? (
+          <span className="muted">{t("editor.empty")}</span>
+        ) : (
+          <ValuePreview field={field} value={other} />
+        )}
+      </div>
+      {readOnly || blank || tr.loading ? null : same ? (
+        <span className="translation-same muted">{t("translation.same")}</span>
+      ) : (
+        <Button
+          size="sm"
+          variant="quiet"
+          icon="copy"
+          aria-label={t("translation.copyLabel", { language: tr.language, label })}
+          onPress={() => {
+            ctx.set(path, other);
+            ctx.flush();
+            ctx.announce(t("translation.copied", { label, language: tr.language }));
+          }}
+        >
+          {t("translation.copy")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** "Not saved: {what the core said}" under a field whose change was refused; the typed value stays in the field. */
+function RefusedBox({ id, path, held }: { id: string | undefined; path: string; held: readonly Held[] }) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const messages = [...new Set(held.map((h) => h.refusal.message))];
+  return (
+    <div className="refused" id={id} data-testid="field-refused" data-reason={held[0]?.refusal.reason ?? held[0]?.refusal.code}>
+      <p className="refused-title">{t("refused.title")}</p>
+      {messages.map((m) => (
+        <p key={m} className="refused-message">
+          {m}
+        </p>
+      ))}
+      {ctx.readOnly ? null : (
+        <div className="buttons">
+          <Button size="sm" onPress={() => ctx.session.retryHeld(path)}>
+            {t("refused.retry")}
+          </Button>
+          <Button size="sm" variant="quiet" onPress={() => ctx.session.discardHeld(path)}>
+            {t("refused.discard")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Kari changed this while you were editing": an attention box with the two values side by side (stacked where the
+ * column is narrow), each with its action, Keep yours and Take theirs.
+ */
+function ConflictBox({ path, field }: { path: string; field: FieldDef }) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const conflict = ctx.conflictAt(path);
+  if (!conflict) return null;
+  const same = canonical(conflict.mine) === canonical(conflict.theirs ?? null);
+  const keep = conflict.gone ? null : (
+    <Button size="sm" onPress={() => ctx.session.keepMine(path)}>
+      {t("conflict.keepMine")}
+    </Button>
+  );
+  const take = (
+    <Button size="sm" onPress={() => ctx.session.takeTheirs(path)}>
+      {conflict.gone ? t("conflict.dismiss") : t("conflict.takeTheirs")}
+    </Button>
+  );
+  return (
+    <div className="conflict" role="alert" data-testid="field-conflict">
+      <p className="conflict-q">
+        <strong className="conflict-title">{conflict.by ? t("conflict.changedBy", { name: actorName(conflict.by, { t }) }) : t("conflict.changed")}</strong>{" "}
+        {same ? null : t("conflict.pick")}
+      </p>
+      {same ? (
+        <div className="conflict-actions buttons">
+          {keep}
+          {take}
+        </div>
+      ) : (
+        <div className="conflict-sides">
+          <div className="conflict-side">
+            <span className={`conflict-label${ctx.changeset ? " conflict-label-cs" : ""}`}>{t("conflict.yours")}</span>
+            <div className="conflict-value">
+              <ValuePreview field={field} value={conflict.mine} />
+            </div>
+            {keep}
+          </div>
+          <div className="conflict-side">
+            <span className="conflict-label">{t("conflict.theirs")}</span>
+            <div className="conflict-value">
+              <ValuePreview field={field} value={conflict.theirs ?? null} />
+            </div>
+            {take}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A type's form: its sections in order, each group with its heading. */
+export function FormSections({ fields, owner }: { fields: readonly FieldDef[]; owner: FieldOwner }): ReactNode {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const list = sections(fields);
+  const grouped = list.some((s) => s.group !== null);
+  const legend = <FormLegend key="legend" fields={fields} />;
+  return [legend, ...list.map((section, i) => {
+    const id = `section-${i}`;
+    const title = section.group ? groupLabel(ctx.model, section.group) : grouped ? t("form.section.main") : null;
+    return (
+      <section key={section.group ?? "-"} className="card form-section" aria-labelledby={title ? id : undefined}>
+        {title ? (
+          <h2 id={id} className="form-section-title">
+            {title}
+          </h2>
+        ) : null}
+        <div className="form-fields">
+          {section.fields.map((field) => (
+            <FieldRow key={field.key} field={field} owner={owner} path={field.key} />
+          ))}
+        </div>
+      </section>
+    );
+  })];
+}

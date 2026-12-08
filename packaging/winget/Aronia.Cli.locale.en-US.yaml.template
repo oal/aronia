@@ -1,0 +1,18 @@
+# winget default locale manifest.
+PackageIdentifier: Aronia.Cli
+PackageVersion: {{VERSION}}
+PackageLocale: en-US
+Publisher: Aronia
+PackageName: aronia
+PackageUrl: {{HOMEPAGE}}
+License: MPL-2.0
+LicenseUrl: {{HOMEPAGE}}/blob/main/LICENSE
+ShortDescription: The Aronia CLI for content, schema plans, codegen and MCP, for people and coding agents.
+Moniker: aronia
+Tags:
+  - cms
+  - cli
+  - mcp
+ReleaseNotesUrl: {{RELEASE_URL}}
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

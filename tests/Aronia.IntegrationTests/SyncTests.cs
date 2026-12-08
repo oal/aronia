@@ -1,0 +1,754 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Media.NetVips;
+using Aronia.Operations;
+using Aronia.Operations.Tokens;
+using Aronia.Problems;
+using Aronia.Sync;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// Environment sync (M10-B, docs/spec/11-dx-testing.md#environment-sync) between two hosts on two databases: a pull
+/// follows the source's change feed from the cursor the target keeps into a sync changeset, upserting by id, and publishes
+/// it; the three-way check leaves entries the target changed as conflicts until theirs; scrub replaces [PersonalData]
+/// values; files fall through from the source on first use, checked by their hash; a failed step resumes from the cursor;
+/// a push waits for approval on a production-like target and applies directly in development; another schema is refused.
+/// </summary>
+public sealed class SyncTests : IDisposable
+{
+    private readonly string _sourceBlobs = Directory.CreateTempSubdirectory("aronia-sync-source-").FullName;
+    private readonly string _targetBlobs = Directory.CreateTempSubdirectory("aronia-sync-target-").FullName;
+
+    public void Dispose()
+    {
+        foreach (var folder in new[] { _sourceBlobs, _targetBlobs })
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private Task<AroniaTestHost> SourceAsync() =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_sourceBlobs).UseNetVips(),
+            configuration: new Dictionary<string, string?> { ["Aronia:EnvironmentName"] = "prod" }, listen: true);
+
+    private async Task<AroniaTestHost> TargetAsync(AroniaTestHost source, Dictionary<string, string?>? extra = null, FlakySource? flaky = null)
+    {
+        var token = (await source.ExecuteAsync(new CreateToken { Name = "Sync to development", Scopes = ["content:read"] })).Secret;
+        var configuration = new Dictionary<string, string?>
+        {
+            ["Aronia:Sync:Sources:prod:Url"] = source.Address!.ToString(),
+            ["Aronia:Sync:Sources:prod:Token"] = token,
+        };
+        foreach (var (key, value) in extra ?? [])
+        {
+            configuration[key] = value;
+        }
+        return await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_targetBlobs).UseNetVips();
+            if (flaky is not null)
+            {
+                cms.Services.AddSingleton<ISyncSourceClient>(sp => flaky.Wrap(new HttpSyncSourceClient(sp.GetRequiredService<SyncOptions>(), sp.GetService<Operations.HostInfo>())));
+            }
+        }, configuration: configuration);
+    }
+
+    /// <summary>Runs sync.pull until it says there is nothing more (aronia sync pull's loop), and returns every step.</summary>
+    private static async Task<List<JsonObject>> PullAsync(AroniaTestHost target, JsonObject? options = null)
+    {
+        var steps = new List<JsonObject>();
+        for (var i = 0; i < 50; i++)
+        {
+            var input = (JsonObject?)options?.DeepClone() ?? [];
+            input["source"] = "prod";
+            if (i > 0)
+            {
+                input.Remove("reset");
+            }
+            var step = (await target.Authoring.PostJson("sync/pull", input)).Expect(HttpStatusCode.OK).Json;
+            steps.Add(step);
+            if ((bool?)step["more"] != true)
+            {
+                return steps;
+            }
+        }
+        throw new InvalidOperationException("sync.pull didn't finish");
+    }
+
+    /// <summary>
+    /// Waits until the source's change feed shows what a test wrote: the event log is read in transaction order, so other
+    /// tests' transactions on the shared server can hold a commit back for a moment (delayed, never skipped).
+    /// </summary>
+    private static async Task WaitForFeedAsync(AroniaTestHost source, Func<IReadOnlyList<SyncItem>, bool> shows, string? since = null)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!shows((await source.ExecuteAsync(new GetSyncChanges { Limit = 500, Since = since })).Items))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the source's change feed shows the change");
+            await Task.Delay(50, Ct);
+        }
+    }
+
+    /// <summary>The cursor in the source's feed the target keeps: an item's state is read as it is now, so a later change shows only in events after it.</summary>
+    private static async Task<string?> CursorAsync(AroniaTestHost target) =>
+        (string?)(await target.Authoring.GetJson("sync/sources")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().FirstOrDefault()?["cursor"];
+
+    private static bool Shows(IReadOnlyList<SyncItem> items, string entry, Func<SyncItem, bool>? state = null) =>
+        items.LastOrDefault(i => i.Entry == Guid.Parse(entry)) is { } item && (state ?? (i => i.Live))(item);
+
+    private static string? Name(SyncItem item) => (string?)item.Invariant?["name"];
+
+    /// <summary>A field of a Query API entry read (its document's fields).</summary>
+    private static string? Field(JsonObject read, string key) => (string?)(read["entry"]?["fields"]?[key] ?? read["fields"]?[key]);
+
+    private static List<string> Conflicts(IEnumerable<JsonObject> steps) =>
+        [.. steps.SelectMany(s => s["conflicts"]!.AsArray()).Select(c => (string)c!["entry"]!)];
+
+    [Fact]
+    public async Task A_pull_brings_published_content_by_id_into_a_sync_changeset_and_publishes_it()
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari Writer", "Writes about bikes.").Also(a => a["fields"]!["email"] = "kari@example.com"));
+        var (_, root) = await Entries.DocsRootAsync(source);
+        var article = await Entries.CreateAndPublishAsync(source, Entries.Article("bikes", "Bikes", author, parent: root));
+        // A Norwegian variant of the author, and a draft on the source that isn't published (it stays there).
+        (await source.Authoring.PostJson($"entries/{author}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Skriver om sykler." } }))
+            .Expect(HttpStatusCode.Created);
+        (await source.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        var draftOnly = await Entries.CreateAsync(source, Entries.Author("Ola"));
+        await WaitForFeedAsync(source, items => Shows(items, article) && Shows(items, author, i => i.Variants?.ContainsKey("nb") == true));
+
+        await using var target = await TargetAsync(source);
+        var steps = await PullAsync(target);
+        Assert.Equal("published", (string?)steps[^1]["step"]);
+        Assert.Empty(Conflicts(steps));
+        var changeset = (string)steps[^1]["changeset"]!;
+        var cs = (await target.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("published", (string?)cs["state"]);
+        Assert.Equal("sync", (string?)cs["kind"]);
+
+        // The same ids, published, with the source's values in each locale; nothing that was only a draft there.
+        var read = (await target.Query.GetJson($"entries/{article}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Bikes", Field(read, "heading"));
+        var nb = (await target.Query.GetJson($"entries/{author}?site=docs&locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Skriver om sykler.", Field(nb, "bio"));
+        Assert.Equal("kari@example.com", Field(nb, "email"));
+        (await target.Authoring.GetJson($"entries/{draftOnly}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        Assert.True(await Database.CountEventsAsync(target, "sync.applied") >= 1);
+
+        // The target keeps the cursor: pulling again finds nothing new and leaves no changeset behind.
+        var sources = (await target.Authoring.GetJson("sync/sources")).Expect(HttpStatusCode.OK).Json;
+        var kept = sources["items"]!.AsArray().Single()!;
+        Assert.Equal("prod", (string?)kept["name"]);
+        Assert.Equal("prod", (string?)kept["environment"]!["name"]);
+        Assert.NotNull((string?)kept["cursor"]);
+        var again = await PullAsync(target);
+        Assert.Equal("upToDate", (string?)again[^1]["step"]);
+        Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.changesets WHERE kind = 'sync'"));
+
+        // A change and a removal on the source come over as the next sync.
+        (await source.Authoring.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Bicycles" } })).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, article, i => (string?)i.Variants?["en"]["heading"] == "Bicycles"), await CursorAsync(target));
+        var third = await PullAsync(target);
+        Assert.True((string?)third[^1]["step"] == "published", string.Join("\n", third.Select(s => s.ToJsonString())));
+        Assert.Equal("Bicycles", Field((await target.Query.GetJson($"entries/{article}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "heading"));
+        (await source.Authoring.PostJson($"entries/{article}/unpublish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, article, i => !i.Live), await CursorAsync(target));
+        await PullAsync(target);
+        (await target.Query.GetJson($"entries/{article}?site=docs&locale=en")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+    }
+
+    [Fact]
+    public async Task Entries_the_target_changed_are_conflicts_until_theirs_and_scrub_replaces_personal_data()
+    {
+        await using var source = await SourceAsync();
+        var kari = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari").Also(a => a["fields"]!["email"] = "kari@example.com"));
+        var ola = await Entries.CreateAndPublishAsync(source, Entries.Author("Ola").Also(a => a["fields"]!["email"] = "ola@example.com"));
+        await WaitForFeedAsync(source, items => Shows(items, kari) && Shows(items, ola));
+        await using var target = await TargetAsync(source);
+
+        // Scrubbed: the personal data never leaves the source; the rest does.
+        var first = await PullAsync(target, new JsonObject { ["scrub"] = true });
+        Assert.Equal("published", (string?)first[^1]["step"]);
+        var scrubbed = (await target.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Kari", Field(scrubbed, "name"));
+        Assert.Null(Field(scrubbed, "email"));
+
+        // The target changes Kari; the source changes both.
+        (await target.Authoring.PatchJson($"entries/{kari}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari (local)" } })).Expect(HttpStatusCode.OK);
+        (await target.Authoring.PostJson($"entries/{kari}/publish")).Expect(HttpStatusCode.OK);
+        foreach (var (id, name) in new[] { (kari, "Kari Nordmann"), (ola, "Ola Nordmann") })
+        {
+            (await source.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["name"] = name } })).Expect(HttpStatusCode.OK);
+            (await source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        }
+        await WaitForFeedAsync(source, items => Shows(items, kari, i => Name(i) == "Kari Nordmann") && Shows(items, ola, i => Name(i) == "Ola Nordmann"), await CursorAsync(target));
+        var second = await PullAsync(target, new JsonObject { ["scrub"] = true });
+        Assert.True(Conflicts(second).SequenceEqual([kari]), string.Join("\n", second.Select(s => s.ToJsonString())));
+        Assert.Equal("changedHere", (string?)second.SelectMany(s => s["conflicts"]!.AsArray()).Single()!["reason"]);
+        Assert.Equal("Kari (local)", Field((await target.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
+        Assert.Equal("Ola Nordmann", Field((await target.Query.GetJson($"entries/{ola}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
+        // Without theirs the conflict stays (and is reported again only when the source changes it again).
+        Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // With theirs the conflicts an earlier pull left are read again and take the source's state.
+        var theirs = await PullAsync(target, new JsonObject { ["theirs"] = true, ["scrub"] = true });
+        Assert.Equal("published", (string?)theirs[^1]["step"]);
+        var taken = (await target.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Kari Nordmann", Field(taken, "name"));
+        Assert.Null(Field(taken, "email"));
+        Assert.Equal(0, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_entries WHERE conflict"));
+
+        // A conflict the source no longer has anything of (gone on both sides) is settled by the next pull with theirs, not read forever.
+        await Database.ExecuteAsync(target, "INSERT INTO aronia.sync_entries (source, entry_id, hash, conflict, synced_at) VALUES ('prod', $1, '', true, now())", Guid.NewGuid());
+        await PullAsync(target, new JsonObject { ["theirs"] = true });
+        Assert.Equal(0, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_entries WHERE conflict"));
+    }
+
+    [Fact]
+    public async Task Files_fall_through_from_the_source_on_first_use_checked_by_their_hash()
+    {
+        await using var source = await SourceAsync();
+        var upload = (await MediaTests.UploadAsync(source, MediaTests.Jpeg(320, 200), "lake.jpg", "image/jpeg")).Expect(HttpStatusCode.Created).Json;
+        var sha = (string)upload["blob"]!["sha256"]!;
+        var asset = await Entries.CreateAndPublishAsync(source, new JsonObject
+        {
+            ["type"] = "image",
+            ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
+        });
+        await WaitForFeedAsync(source, items => Shows(items, asset));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The blob is recorded with where it came from; its bytes aren't copied up front.
+        Assert.Equal("prod", await Database.ScalarTextAsync(target, "SELECT metadata -> 'fallthrough' ->> 'source' FROM aronia.blobs WHERE sha256 = $1", sha));
+        var key = Media.BlobKeys.Blob(sha);
+        Assert.False(File.Exists(Path.Combine(_targetBlobs, key)));
+
+        // The first request fetches them from the source (checked by their SHA-256) and keeps them.
+        var original = await target.Query.GetAsync(new Uri($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, original.StatusCode);
+        var bytes = await original.Content.ReadAsByteArrayAsync(Ct);
+        Assert.Equal(sha, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
+        Assert.True(File.Exists(Path.Combine(_targetBlobs, key)));
+        var resized = await target.Query.GetAsync(new Uri($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}&w=128", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, resized.StatusCode);
+
+        // The asset changes on the source: the next pull finds the blob here already (read without locking it before the entries).
+        (await source.Authoring.PatchJson($"entries/{asset}", new JsonObject { ["set"] = new JsonObject { ["alt"] = "A lake at dawn" } })).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PostJson($"entries/{asset}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, asset, i => (string?)(i.Variants?.Values.FirstOrDefault() ?? i.Invariant)?["alt"] == "A lake at dawn"), await CursorAsync(target));
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // A blob whose bytes the source doesn't answer with isn't kept (and the asset isn't served).
+        await Database.ExecuteAsync(target, "UPDATE aronia.blobs SET metadata = jsonb_set(metadata, '{fallthrough,asset}', to_jsonb($1::text)) WHERE sha256 = $2", Guid.NewGuid().ToString(), sha);
+        File.Delete(Path.Combine(_targetBlobs, key));
+        var missing = await target.Query.GetAsync(new Uri($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.False(File.Exists(Path.Combine(_targetBlobs, key)));
+    }
+
+    [Fact]
+    public async Task Requests_for_a_missing_file_share_one_fetch_a_slow_source_is_not_found_and_a_large_page_fails_the_step()
+    {
+        await using var source = await SourceAsync();
+        var upload = (await MediaTests.UploadAsync(source, MediaTests.Jpeg(320, 200), "lake.jpg", "image/jpeg")).Expect(HttpStatusCode.Created).Json;
+        var sha = (string)upload["blob"]!["sha256"]!;
+        var asset = await Entries.CreateAndPublishAsync(source, new JsonObject
+        {
+            ["type"] = "image",
+            ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["alt"] = "A lake" },
+        });
+        await WaitForFeedAsync(source, items => Shows(items, asset));
+        var flaky = new FlakySource { FileDelay = TimeSpan.FromSeconds(3) };
+        await using var target = await TargetAsync(source, new Dictionary<string, string?> { ["Aronia:Sync:Timeout"] = "00:00:01" }, flaky);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        var url = new Uri($"/api/query/v1/assets/{asset}/lake.jpg?v={sha[..12]}", UriKind.Relative);
+
+        // Slower than the timeout: not found (and logged), not a server error; nothing is kept.
+        Assert.Equal(HttpStatusCode.NotFound, (await target.Query.GetAsync(url, Ct)).StatusCode);
+        Assert.False(File.Exists(Path.Combine(_targetBlobs, Media.BlobKeys.Blob(sha))));
+
+        // Within it: five requests at once share one fetch.
+        flaky.FileDelay = TimeSpan.FromMilliseconds(300);
+        var before = flaky.FilesOpened;
+        var replies = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => target.Query.GetAsync(url, Ct)));
+        Assert.All(replies, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        Assert.Equal(before + 1, flaky.FilesOpened);
+
+        // A page larger than the target reads from a source fails the step, and changes nothing.
+        await using var capped = await TargetAsync(source, new Dictionary<string, string?> { ["Aronia:Sync:MaxResponseBytes"] = "200" });
+        var refused = (await capped.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "syncSourceUnavailable");
+        Assert.Contains("MaxResponseBytes", (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Equal(0, await Database.ScalarAsync(capped, "SELECT count(*) FROM aronia.sync_sources"));
+    }
+
+    [Fact]
+    public async Task A_failed_step_resumes_from_the_cursor_the_target_kept()
+    {
+        await using var source = await SourceAsync();
+        var authors = new List<string>();
+        for (var i = 0; i < 5; i++)
+        {
+            authors.Add(await Entries.CreateAndPublishAsync(source, Entries.Author($"Author {i}")));
+        }
+        await WaitForFeedAsync(source, items => authors.All(a => Shows(items, a)));
+        var flaky = new FlakySource();
+        await using var target = await TargetAsync(source, new Dictionary<string, string?> { ["Aronia:Sync:PageSize"] = "2" }, flaky);
+
+        // The first page is written into the sync changeset, with the cursor, in one transaction.
+        var first = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("pulled", (string?)first["step"]);
+        Assert.True((bool)first["more"]!);
+        var cursor = (string?)first["cursor"];
+        var changeset = (string)first["changeset"]!;
+
+        // The source goes away: the step fails and changes nothing.
+        flaky.Failing = true;
+        (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "syncSourceUnavailable");
+        var kept = (await target.Authoring.GetJson("sync/sources")).Expect(HttpStatusCode.OK).Json["items"]![0]!;
+        Assert.Equal(cursor, (string?)kept["cursor"]);
+        Assert.Equal(changeset, (string?)kept["pendingChangeset"]);
+
+        // Back: it goes on from there into the same changeset, and publishes every author once.
+        flaky.Failing = false;
+        var rest = await PullAsync(target);
+        Assert.Equal("published", (string?)rest[^1]["step"]);
+        Assert.Equal(changeset, (string?)rest[^1]["changeset"]);
+        foreach (var author in authors)
+        {
+            (await target.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
+        }
+        Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.changesets WHERE kind = 'sync'"));
+        Assert.Equal(5, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.entries WHERE type = 'author'"));
+    }
+
+    [Fact]
+    public async Task A_push_waits_for_approval_on_a_production_like_target_and_applies_directly_in_development()
+    {
+        await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var kari = await Entries.CreateAndPublishAsync(local, Entries.Author("Kari"));
+        await WaitForFeedAsync(local, items => Shows(items, kari));
+        var changes = await local.ExecuteAsync(new GetSyncChanges());
+        Assert.Contains(changes.Items, i => i.Entry == Guid.Parse(kari) && i.Live);
+
+        // Staging: the push becomes a sync changeset waiting for a person's approval; nothing is published.
+        await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+        var pushed = await staging.ExecuteAsync(new SyncPush { Changes = changes });
+        Assert.Equal("pushed", pushed.Step);
+        var finished = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+        Assert.Equal("awaitingApproval", finished.Step);
+        Assert.Equal($"/admin/changesets/{finished.Changeset}", finished.ApprovalPath);
+        Assert.Equal("in_review", await Database.ScalarTextAsync(staging, "SELECT state FROM aronia.changesets WHERE id = $1", finished.Changeset!.Value));
+        Assert.Equal(0, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND published_version_id IS NOT NULL", Guid.Parse(kari)));
+        // Pushing again while it waits says so.
+        Assert.Equal("awaitingApproval", (await staging.ExecuteAsync(new SyncPush { Changes = changes with { Since = changes.Next } })).Step);
+
+        // Development: applied directly.
+        await using var development = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        await development.ExecuteAsync(new SyncPush { Changes = changes });
+        // A page that doesn't continue from the cursor the target keeps is refused.
+        var gap = await Assert.ThrowsAsync<ProblemException>(() => development.ExecuteAsync(new SyncPush { Changes = changes with { Since = "1.1" } }));
+        Assert.Equal(ProblemCode.Conflict, gap.Problem.Code);
+        var direct = await development.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+        Assert.Equal("published", direct.Step);
+        (await development.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Another_schema_is_refused_with_a_hint_and_an_unknown_source_is_not_found()
+    {
+        await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var changes = await local.ExecuteAsync(new GetSyncChanges());
+        await using var other = await AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms => cms.AddSite<Example.Model.MainSite>());
+        var refused = await Assert.ThrowsAsync<ProblemException>(() => other.ExecuteAsync(new SyncPush { Changes = changes }));
+        Assert.Equal("schemaMismatch", refused.Problem.Reason);
+        Assert.Contains("content, not schema", refused.Problem.Detail, StringComparison.Ordinal);
+        (await other.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "nowhere" })).Problem(HttpStatusCode.NotFound, "not_found", "syncSource");
+    }
+
+    [Fact]
+    public async Task An_entry_deleted_and_restored_on_the_source_comes_back_and_one_deleted_here_comes_back_with_theirs()
+    {
+        await using var source = await SourceAsync();
+        var kari = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        var ola = await Entries.CreateAndPublishAsync(source, Entries.Author("Ola"));
+        await WaitForFeedAsync(source, items => Shows(items, kari) && Shows(items, ola));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The source deletes Kari: so does the pull.
+        (await source.Authoring.PostJson($"entries/{kari}/delete")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, kari, i => i.Deleted), await CursorAsync(target));
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        (await target.Query.GetJson($"entries/{kari}?site=docs")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+
+        // It restores and publishes Kari again: the next pull restores it here, with the source's values (and the one after
+        // finds nothing new, instead of failing on the deleted entry every time).
+        (await source.Authoring.PostJson($"entries/{kari}/restore")).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PatchJson($"entries/{kari}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari Again" } })).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PostJson($"entries/{kari}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, kari, i => i.Live), await CursorAsync(target));
+        var back = await PullAsync(target);
+        Assert.True((string?)back[^1]["step"] == "published", string.Join("\n", back.Select(s => s.ToJsonString())));
+        Assert.Empty(Conflicts(back));
+        Assert.Equal("Kari Again", Field((await target.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
+        Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The target deletes Ola itself while the source changes it: a conflict, and theirs restores it here.
+        (await target.Authoring.PostJson($"entries/{ola}/delete")).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PatchJson($"entries/{ola}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Ola Nordmann" } })).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PostJson($"entries/{ola}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, ola, i => Name(i) == "Ola Nordmann"), await CursorAsync(target));
+        Assert.Equal([ola], Conflicts(await PullAsync(target)));
+        (await target.Query.GetJson($"entries/{ola}?site=docs")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        var theirs = await PullAsync(target, new JsonObject { ["theirs"] = true });
+        Assert.True((string?)theirs[^1]["step"] == "published", string.Join("\n", theirs.Select(s => s.ToJsonString())));
+        Assert.Equal("Ola Nordmann", Field((await target.Query.GetJson($"entries/{ola}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
+    }
+
+    [Fact]
+    public async Task A_locale_the_source_no_longer_publishes_comes_down_on_the_target()
+    {
+        await using var source = await SourceAsync();
+        var kari = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari", "Writes about bikes."));
+        (await source.Authoring.PostJson($"entries/{kari}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Skriver om sykler." } }))
+            .Expect(HttpStatusCode.Created);
+        (await source.Authoring.PostJson($"entries/{kari}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, kari, i => i.Variants?.ContainsKey("nb") == true));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        const string publishedNb = "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = 'nb' AND published_version_id IS NOT NULL";
+        Assert.Equal(1, await Database.ScalarAsync(target, publishedNb, Guid.Parse(kari)));
+
+        // The source unpublishes its Norwegian variant: the pull unpublishes it here too, and leaves English live.
+        (await source.Authoring.PostJson($"entries/{kari}/unpublish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, kari, i => i.Live && i.Variants?.ContainsKey("nb") == false), await CursorAsync(target));
+        var steps = await PullAsync(target);
+        Assert.True((string?)steps[^1]["step"] == "published", string.Join("\n", steps.Select(s => s.ToJsonString())));
+        Assert.Equal(0, await Database.ScalarAsync(target, publishedNb, Guid.Parse(kari)));
+        Assert.Equal("Writes about bikes.", Field((await target.Query.GetJson($"entries/{kari}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
+        Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+    }
+
+    [Fact]
+    public async Task An_entry_that_would_not_write_or_publish_here_is_set_aside_and_the_rest_applies()
+    {
+        await using var source = await SourceAsync();
+        var kari = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await WaitForFeedAsync(source, items => Shows(items, kari));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+
+        // The target has an author named Ola of its own; the source makes another (names are unique), a third whose stored
+        // values lost their required name, and changes Kari.
+        var localOla = await Entries.CreateAndPublishAsync(target, Entries.Author("Ola"));
+        var ola = await Entries.CreateAndPublishAsync(source, Entries.Author("Ola"));
+        var broken = await Entries.CreateAndPublishAsync(source, Entries.Author("Per"));
+        await Database.ExecuteAsync(source, "UPDATE aronia.versions SET data = data - 'name' WHERE entry_id = $1", Guid.Parse(broken));
+        (await source.Authoring.PatchJson($"entries/{kari}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari Nordmann" } })).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PostJson($"entries/{kari}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, ola) && Shows(items, broken) && Shows(items, kari, i => Name(i) == "Kari Nordmann"), await CursorAsync(target));
+
+        var steps = await PullAsync(target);
+        Assert.True((string?)steps[^1]["step"] == "published", string.Join("\n", steps.Select(s => s.ToJsonString())));
+        var reported = steps.SelectMany(s => s["conflicts"]!.AsArray()).ToDictionary(c => (string)c!["entry"]!, c => (string)c!["reason"]!);
+        // The broken one is left out of the page; the duplicate name is found when the changeset validates, and set aside.
+        Assert.Equal("invalid", reported[broken]);
+        Assert.Equal("invalid", reported[ola]);
+        Assert.Equal(2, reported.Count);
+        Assert.Equal("Kari Nordmann", Field((await target.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
+        (await target.Query.GetJson($"entries/{localOla}?site=docs")).Expect(HttpStatusCode.OK);
+        (await target.Query.GetJson($"entries/{ola}?site=docs")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await target.Query.GetJson($"entries/{broken}?site=docs")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        // They don't block later pulls.
+        Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+    }
+
+    [Fact]
+    public async Task A_push_after_an_earlier_one_was_published_on_the_target_applies_the_change()
+    {
+        await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var kari = await Entries.CreateAndPublishAsync(local, Entries.Author("Kari"));
+        var ola = await Entries.CreateAndPublishAsync(local, Entries.Author("Ola"));
+        await WaitForFeedAsync(local, items => Shows(items, kari) && Shows(items, ola));
+        var changes = await local.ExecuteAsync(new GetSyncChanges());
+
+        await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+        Assert.Equal("pushed", (await staging.ExecuteAsync(new SyncPush { Changes = changes })).Step);
+        var waiting = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+        Assert.Equal("awaitingApproval", waiting.Step);
+        // A person publishes it there.
+        await staging.ExecuteAsync(new Operations.Changesets.PublishChangeset { Changeset = waiting.Changeset!.Value });
+
+        // Kari changes here: the next push applies the change, and reports nothing it brought before as a conflict.
+        (await local.Authoring.PatchJson($"entries/{kari}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari Nordmann" } })).Expect(HttpStatusCode.OK);
+        (await local.Authoring.PostJson($"entries/{kari}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(local, items => Shows(items, kari, i => Name(i) == "Kari Nordmann"), changes.Next);
+        var next = await local.ExecuteAsync(new GetSyncChanges { Since = changes.Next });
+        var second = await staging.ExecuteAsync(new SyncPush { Changes = next });
+        Assert.Equal("pushed", second.Step);
+        Assert.Empty(second.Conflicts);
+        Assert.Contains(second.Applied, a => a.Entry == Guid.Parse(kari) && a.Outcome == "updated");
+        Assert.Equal(2, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_entries WHERE NOT conflict AND entry_id = ANY($1)",
+            new[] { Guid.Parse(kari), Guid.Parse(ola) }));
+        Assert.Equal("awaitingApproval", (await staging.ExecuteAsync(new SyncPush { Changes = next with { Items = [], Since = next.Next }, Finish = true })).Step);
+    }
+
+    [Fact]
+    public async Task An_edit_on_the_target_after_a_person_published_a_pushed_changeset_is_a_conflict_on_the_next_push()
+    {
+        await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var kari = await Entries.CreateAndPublishAsync(local, Entries.Author("Kari"));
+        var ola = await Entries.CreateAndPublishAsync(local, Entries.Author("Ola"));
+        await WaitForFeedAsync(local, items => Shows(items, kari) && Shows(items, ola));
+        var changes = await local.ExecuteAsync(new GetSyncChanges());
+
+        await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+        await staging.ExecuteAsync(new SyncPush { Changes = changes });
+        var waiting = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+        Assert.Equal("awaitingApproval", waiting.Step);
+        await staging.ExecuteAsync(new Operations.Changesets.PublishChangeset { Changeset = waiting.Changeset!.Value });
+        // An editor on staging renames Kari and publishes, after the sync's publish.
+        await staging.ExecuteAsync(new Operations.Entries.UpdateEntry { Entry = Guid.Parse(kari), Set = new JsonObject { ["name"] = "Kari (staging)" } });
+        await staging.PublishAsync(Guid.Parse(kari));
+
+        // Both change here: Ola's change applies; Kari's is a conflict, and staging's edit stays.
+        foreach (var (id, name) in new[] { (kari, "Kari Nordmann"), (ola, "Ola Nordmann") })
+        {
+            (await local.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["name"] = name } })).Expect(HttpStatusCode.OK);
+            (await local.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        }
+        await WaitForFeedAsync(local, items => Shows(items, kari, i => Name(i) == "Kari Nordmann") && Shows(items, ola, i => Name(i) == "Ola Nordmann"), changes.Next);
+        var next = await local.ExecuteAsync(new GetSyncChanges { Since = changes.Next });
+        var second = await staging.ExecuteAsync(new SyncPush { Changes = next });
+        Assert.Equal([Guid.Parse(kari)], second.Conflicts.Select(c => c.Entry));
+        Assert.Equal("changedHere", second.Conflicts.Single().Reason);
+        Assert.Contains(second.Applied, a => a.Entry == Guid.Parse(ola) && a.Outcome == "updated");
+        Assert.DoesNotContain(second.Applied, a => a.Entry == Guid.Parse(kari));
+        Assert.Equal("Kari (staging)", await Database.ScalarTextAsync(staging,
+            "SELECT v.data->>'name' FROM aronia.parts p JOIN aronia.versions v ON v.id = p.published_version_id WHERE p.entry_id = $1 AND p.locale = ''", Guid.Parse(kari)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_pushed_changeset_published_without_recorded_hashes_takes_what_it_published_as_the_bases(bool reviewedBeforeHashes)
+    {
+        // M10-C2: a person publishes the sync changeset before it goes to review (or it waited in review from before
+        // before hashes were recorded, so none was): the bases are the states it published, so only a real edit conflicts.
+        await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var kari = await Entries.CreateAndPublishAsync(local, Entries.Author("Kari"));
+        var ola = await Entries.CreateAndPublishAsync(local, Entries.Author("Ola"));
+        await WaitForFeedAsync(local, items => Shows(items, kari) && Shows(items, ola));
+        var changes = await local.ExecuteAsync(new GetSyncChanges());
+
+        await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+        var pushed = await staging.ExecuteAsync(new SyncPush { Changes = changes });
+        Guid changeset;
+        if (reviewedBeforeHashes)
+        {
+            changeset = (await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true })).Changeset!.Value;
+            await Database.ExecuteAsync(staging, "DELETE FROM aronia.sync_pending_bases");
+        }
+        else
+        {
+            changeset = pushed.Changeset!.Value;
+        }
+        await staging.ExecuteAsync(new Operations.Changesets.PublishChangeset { Changeset = changeset });
+        // An editor on staging renames Kari and publishes, after the sync's publish.
+        await staging.ExecuteAsync(new Operations.Entries.UpdateEntry { Entry = Guid.Parse(kari), Set = new JsonObject { ["name"] = "Kari (staging)" } });
+        await staging.PublishAsync(Guid.Parse(kari));
+
+        foreach (var (id, name) in new[] { (kari, "Kari Nordmann"), (ola, "Ola Nordmann") })
+        {
+            (await local.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["name"] = name } })).Expect(HttpStatusCode.OK);
+            (await local.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        }
+        await WaitForFeedAsync(local, items => Shows(items, kari, i => Name(i) == "Kari Nordmann") && Shows(items, ola, i => Name(i) == "Ola Nordmann"), changes.Next);
+        var next = await local.ExecuteAsync(new GetSyncChanges { Since = changes.Next });
+        var second = await staging.ExecuteAsync(new SyncPush { Changes = next });
+        Assert.Equal([Guid.Parse(kari)], second.Conflicts.Select(c => c.Entry));
+        Assert.Contains(second.Applied, a => a.Entry == Guid.Parse(ola) && a.Outcome == "updated");
+        Assert.Equal("Kari (staging)", await Database.ScalarTextAsync(staging,
+            "SELECT v.data->>'name' FROM aronia.parts p JOIN aronia.versions v ON v.id = p.published_version_id WHERE p.entry_id = $1 AND p.locale = ''", Guid.Parse(kari)));
+    }
+
+    [Fact]
+    public async Task Hashes_recorded_for_review_go_when_the_changeset_is_abandoned_or_published()
+    {
+        await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var kari = await Entries.CreateAndPublishAsync(local, Entries.Author("Kari"));
+        await WaitForFeedAsync(local, items => Shows(items, kari));
+        var changes = await local.ExecuteAsync(new GetSyncChanges());
+        await using var staging = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null });
+        await staging.ExecuteAsync(new SyncPush { Changes = changes });
+        var waiting = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+        Assert.Equal(1, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
+
+        // Abandoned in review: the next step settles it, and its hashes go (a finish, then a page).
+        await staging.ExecuteAsync(new Operations.Changesets.AbandonChangeset { Changeset = waiting.Changeset!.Value });
+        Assert.Equal("abandoned", (await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true })).Step);
+        Assert.Equal(0, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
+
+        // Again, abandoned, and settled by the next page instead of a finish.
+        await staging.ExecuteAsync(new SyncPush { Changes = changes with { Since = changes.Next }, Reset = true });
+        waiting = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
+        Assert.Equal("awaitingApproval", waiting.Step);
+        Assert.Equal(1, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
+        await staging.ExecuteAsync(new Operations.Changesets.AbandonChangeset { Changeset = waiting.Changeset!.Value });
+        await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next } });
+        Assert.Equal(0, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
+    }
+
+    [Fact]
+    public async Task An_edit_on_the_target_after_a_person_published_a_pulled_changeset_is_a_conflict_on_the_next_pull()
+    {
+        await using var source = await SourceAsync();
+        var kari = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        var ola = await Entries.CreateAndPublishAsync(source, Entries.Author("Ola"));
+        await WaitForFeedAsync(source, items => Shows(items, kari) && Shows(items, ola));
+        await using var target = await TargetAsync(source, new() { ["Aronia:Approvals:Required"] = "true" });
+
+        // The pull waits for an approval; a person approves and publishes it.
+        var first = await PullAsync(target);
+        Assert.Equal("awaitingApproval", (string?)first[^1]["step"]);
+        await ApproveAndPublishAsync(target, Guid.Parse((string)first[^1]["changeset"]!));
+        // An editor on the target renames Kari (in a changeset, approved and published: approvals are required here).
+        var edit = await target.ExecuteAsync(new Operations.Changesets.CreateChangeset { Title = "Kari's name" });
+        await target.ExecuteAsync(new Operations.Entries.UpdateEntry { Entry = Guid.Parse(kari), Changeset = edit.Id, Set = new JsonObject { ["name"] = "Kari (local)" } });
+        await target.ExecuteAsync(new Operations.Changesets.RequestChangesetReview { Changeset = edit.Id });
+        await ApproveAndPublishAsync(target, edit.Id);
+
+        foreach (var (id, name) in new[] { (kari, "Kari Nordmann"), (ola, "Ola Nordmann") })
+        {
+            (await source.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["name"] = name } })).Expect(HttpStatusCode.OK);
+            (await source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        }
+        await WaitForFeedAsync(source, items => Shows(items, kari, i => Name(i) == "Kari Nordmann") && Shows(items, ola, i => Name(i) == "Ola Nordmann"), await CursorAsync(target));
+        // The first step settles the published changeset; the next reads the page.
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        var second = await PullAsync(target);
+        Assert.True(Conflicts(second).SequenceEqual([kari]), string.Join("\n", second.Select(s => s.ToJsonString())));
+        Assert.Equal("awaitingApproval", (string?)second[^1]["step"]);
+        Assert.Equal("Kari (local)", Field((await target.Query.GetJson($"entries/{kari}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
+        var waiting = Guid.Parse((string)second[^1]["changeset"]!);
+        Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(DISTINCT entry_id) FROM aronia.drafts WHERE changeset_id = $1", waiting));
+        Assert.Equal("Ola Nordmann", await Database.ScalarTextAsync(target, "SELECT data->>'name' FROM aronia.drafts WHERE changeset_id = $1 AND entry_id = $2", waiting, Guid.Parse(ola)));
+    }
+
+    /// <summary>The local developer approves the changeset in a session that stepped up just now (what the approval page does), and publishes it.</summary>
+    private static async Task ApproveAndPublishAsync(AroniaTestHost host, Guid changeset)
+    {
+        var now = host.Clock.GetUtcNow();
+        var session = Guid.CreateVersion7(now);
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.users (id, name, created_at) VALUES ('local-developer', 'Local developer', $1) ON CONFLICT DO NOTHING", now);
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.user_sessions (id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, stepped_up_at, step_up_method)
+            VALUES ($1, 'local-developer', $2, 'passkey', $3, $3, $4, $3, 'passkey')
+            """, session, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), now, now.AddHours(1));
+        var hash = (await host.ExecuteAsync(new Operations.Changesets.GetChangeset { Changeset = changeset })).ContentHash!;
+        await host.Executor.ExecuteAsync(new Operations.Changesets.ApproveChangeset { Changeset = changeset, ContentHash = hash },
+            new ExecutionOptions(Actor.LocalDeveloper("aronia-admin") with { SessionId = session }), Ct);
+        await host.ExecuteAsync(new Operations.Changesets.PublishChangeset { Changeset = changeset });
+    }
+
+    [Fact]
+    public async Task Outside_development_the_feed_is_always_scrubbed_and_unscrubbed_needs_the_setting_off_and_the_permission()
+    {
+        var staging = new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Access:Roles:sync-source:0"] = "content.read", ["Aronia:Access:Roles:sync-source:1"] = "sync.readPersonalData",
+            ["Aronia:Access:Grants:ops@example.com:Roles:0"] = "sync-source", ["Aronia:Access:Grants:kari@example.com:Roles:0"] = "admin",
+        };
+        async Task<string?> EmailAsync(AroniaTestHost host, string author, Actor actor) =>
+            (string?)(await host.Executor.ExecuteAsync(new GetSyncChanges { Entries = author }, new ExecutionOptions(actor), Ct)).Items.Single().Invariant?["email"];
+
+        // RequireScrub unset outside development: scrubbed, even for an admin who didn't ask.
+        await using (var required = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: staging))
+        {
+            var kari = await required.ExecuteAsync(new Operations.Entries.CreateEntry { Type = "author", Fields = new JsonObject { ["name"] = "Kari", ["email"] = "kari@example.com" } });
+            await required.PublishAsync(kari.Entry.Id);
+            var page = await required.ExecuteAsync(new GetSyncChanges { Entries = kari.Entry.Id.ToString() });
+            Assert.True(page.Scrubbed);
+            Assert.Null(page.Items.Single().Invariant?["email"]);
+            var access = required.Services.GetRequiredService<Operations.Access.AccessOptions>();
+            Assert.Null(await EmailAsync(required, kari.Entry.Id.ToString(), Actor.ForUser("ops@example.com", access, ["content:read"])));
+        }
+
+        // Off: only a reader with sync.readPersonalData gets the values; * (admin) doesn't stand for it.
+        await using var allowed = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?>(staging) { ["Aronia:Sync:RequireScrub"] = "false" });
+        var ola = await allowed.ExecuteAsync(new Operations.Entries.CreateEntry { Type = "author", Fields = new JsonObject { ["name"] = "Ola", ["email"] = "ola@example.com" } });
+        await allowed.PublishAsync(ola.Entry.Id);
+        var options = allowed.Services.GetRequiredService<Operations.Access.AccessOptions>();
+        Assert.Equal("ola@example.com", await EmailAsync(allowed, ola.Entry.Id.ToString(), Actor.ForUser("ops@example.com", options, ["content:read"])));
+        Assert.Null(await EmailAsync(allowed, ola.Entry.Id.ToString(), Actor.ForUser("kari@example.com", options, ["admin"])));
+
+        // A scrubbed page isn't pushed over real values: the target has Ola with her email (an unscrubbed push brought it).
+        var scrubbed = await allowed.Executor.ExecuteAsync(new GetSyncChanges { Entries = ola.Entry.Id.ToString() }, new ExecutionOptions(Actor.ForUser("kari@example.com", options, ["admin"])), Ct);
+        Assert.True(scrubbed.Scrubbed);
+        var full = await allowed.Executor.ExecuteAsync(new GetSyncChanges { Entries = ola.Entry.Id.ToString() }, new ExecutionOptions(Actor.ForUser("ops@example.com", options, ["content:read"])), Ct);
+        Assert.False(full.Scrubbed);
+        await using var target = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var hash = target.Services.GetRequiredService<Schema.SchemaRegistry>().Schema.Hash;
+        await target.ExecuteAsync(new SyncPush { Changes = full with { Schema = hash } });
+        Assert.Equal("published", (await target.ExecuteAsync(new SyncPush { Changes = full with { Schema = hash, Items = [], Since = full.Next }, Finish = true })).Step);
+        var refused = await Assert.ThrowsAsync<ProblemException>(() => target.ExecuteAsync(new SyncPush { Changes = scrubbed with { Schema = hash, Since = full.Next } }));
+        Assert.Equal("environmentPolicy", refused.Problem.Reason);
+        Assert.Contains(ola.Entry.Id.ToString(), refused.Problem.Detail, StringComparison.Ordinal);
+
+        // Where the target has nothing of it (or nothing personal), a scrubbed page is pushed: it replaces no real value.
+        await using var fresh = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        Assert.Equal("pushed", (await fresh.ExecuteAsync(new SyncPush { Changes = scrubbed with { Schema = hash } })).Step);
+    }
+
+    /// <summary>A sync source client that can be made to fail, or to be slow with files, around the real one; it counts the files it is asked for.</summary>
+    internal sealed class FlakySource
+    {
+        public bool Failing { get; set; }
+
+        /// <summary>How long a file takes to start arriving.</summary>
+        public TimeSpan FileDelay { get; set; }
+
+        public int FilesOpened => _opened;
+
+        private int _opened;
+
+        public ISyncSourceClient Wrap(ISyncSourceClient inner) => new Client(this, inner);
+
+        private sealed class Client(FlakySource owner, ISyncSourceClient inner) : ISyncSourceClient
+        {
+            public ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null) =>
+                owner.Failing
+                    ? throw Fail.Unavailable(UnavailableReason.SyncSourceUnavailable, "The source is down.")
+                    : inner.GetChangesAsync(source, since, limit, scrub, cancellationToken, entries);
+
+            public async ValueTask<Stream?> OpenAssetAsync(string source, Guid asset, string name, CancellationToken cancellationToken)
+            {
+                Interlocked.Increment(ref owner._opened);
+                await Task.Delay(owner.FileDelay, cancellationToken);
+                return await inner.OpenAssetAsync(source, asset, name, cancellationToken);
+            }
+        }
+    }
+}

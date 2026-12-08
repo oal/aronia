@@ -1,0 +1,6 @@
+<Project>
+  <!-- The manifest target reads the model generator's output from obj/generated. -->
+  <PropertyGroup>
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+  </PropertyGroup>
+</Project>

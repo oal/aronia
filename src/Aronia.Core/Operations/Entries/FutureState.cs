@@ -1,0 +1,438 @@
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+/// <summary>
+/// Future published state: what is published now (read from storage), with the after-states of changes laid over it
+/// in order. A publish validates against the state that includes its own change, so rules that span entries (required
+/// references, <c>[Unique]</c>, routes, live children) see every entry the publish changes as it will be. Scheduled
+/// changesets are validated against the state that includes every change due before them
+/// (docs/spec/03-content-model.md#scheduled-changesets-are-future-published-state).
+/// </summary>
+/// <remarks>
+/// Only published facts of the overlaid entries matter: their parts' published versions, lifecycle and placement, and
+/// the routes planned for them. Their drafts are ignored.
+/// </remarks>
+internal sealed class FutureState
+{
+    private readonly OperationContext _ctx;
+    private readonly Dictionary<Guid, LoadedEntry> _entries;
+    private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _routes;
+    private readonly Dictionary<Guid, IReadOnlyList<RouteRow>> _redirects;
+    private readonly StoredCache _stored;
+
+    /// <summary>Stored facts read during validation, which don't change until the publish writes.</summary>
+    private sealed class StoredCache
+    {
+        public Dictionary<(string, string, Guid), RouteRow?> Canonical { get; } = [];
+        public Dictionary<Guid, PlacementRow?> Placements { get; } = [];
+        public Dictionary<(string, string?, string), Guid?> Singletons { get; } = [];
+
+        /// <summary>Entries whose stored routes were read in bulk (<see cref="PrefetchRoutesAsync"/>): a route missing for them is none.</summary>
+        public Dictionary<Guid, IReadOnlyList<RouteRow>> Routes { get; } = [];
+
+        /// <summary>The stored canonical routes at full paths, read in bulk (<see cref="PrefetchHoldersAsync"/>).</summary>
+        public Dictionary<(string, string, string), IReadOnlyList<RouteRow>> Holders { get; } = [];
+    }
+
+    /// <summary>
+    /// Reads the stored routes (canonical and fallback) of many entries in one statement, so the validation's route
+    /// lookups for them read nothing more.
+    /// </summary>
+    public async ValueTask PrefetchRoutesAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var wanted = ids.Where(id => !_stored.Routes.ContainsKey(id)).Distinct().ToList();
+        if (wanted.Count == 0)
+        {
+            return;
+        }
+        var routes = await _ctx.Content.GetEntryRoutesAsync(wanted, ct).ConfigureAwait(false);
+        foreach (var id in wanted)
+        {
+            _stored.Routes[id] = [.. routes[id]];
+        }
+    }
+
+    /// <summary>Reads who holds each of these full paths in storage, in one statement (what <see cref="RouteHolderAsync"/> asks).</summary>
+    public async ValueTask PrefetchHoldersAsync(IEnumerable<(string SiteId, string Locale, string Path)> paths, CancellationToken ct)
+    {
+        var wanted = paths.Where(p => !_stored.Holders.ContainsKey(p)).Distinct().ToList();
+        if (wanted.Count == 0)
+        {
+            return;
+        }
+        var holders = await _ctx.Content.FindRouteHoldersAsync(wanted, ct).ConfigureAwait(false);
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            _stored.Holders[wanted[i]] = holders[i];
+        }
+    }
+
+    public FutureState(OperationContext ctx)
+        : this(ctx, [], [], [], new StoredCache())
+    {
+    }
+
+    private FutureState(OperationContext ctx, Dictionary<Guid, LoadedEntry> entries, Dictionary<Guid, IReadOnlyList<RouteRow>> routes,
+        Dictionary<Guid, IReadOnlyList<RouteRow>> redirects, StoredCache stored)
+    {
+        _ctx = ctx;
+        _entries = entries;
+        _routes = routes;
+        _redirects = redirects;
+        _stored = stored;
+    }
+
+    /// <summary>The entries whose published state differs from storage, with their after-states.</summary>
+    public IReadOnlyDictionary<Guid, LoadedEntry> Entries => _entries;
+
+    public FutureState Clone() => new(_ctx, new Dictionary<Guid, LoadedEntry>(_entries), new Dictionary<Guid, IReadOnlyList<RouteRow>>(_routes),
+        new Dictionary<Guid, IReadOnlyList<RouteRow>>(_redirects), _stored);
+
+    public OperationContext Context => _ctx;
+
+    /// <summary>Every route planned so far, of every overlaid entry.</summary>
+    public IEnumerable<RouteRow> AllPlannedRoutes => _routes.Values.SelectMany(r => r);
+
+    /// <summary>The overlaid entry, other than <paramref name="except"/>, whose planned canonical route is at a full path.</summary>
+    public Guid? PlannedHolder(string siteId, string locale, string path, Guid except)
+    {
+        foreach (var (id, routes) in _routes.OrderBy(r => r.Key))
+        {
+            if (id != except && routes.Any(r => r.Kind == RouteRow.Canonical && r.SiteId == siteId && r.Locale == locale && r.Path == path))
+            {
+                return id;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The routes planned for an overlaid entry (canonical and fallback), if planned.</summary>
+    public IReadOnlyList<RouteRow>? PlannedRoutes(Guid entryId) => _routes.GetValueOrDefault(entryId);
+
+    /// <summary>The redirect routes planned for an overlaid manual redirect entry.</summary>
+    public void SetRedirects(Guid entryId, IReadOnlyList<RouteRow> rows) => _redirects[entryId] = rows;
+
+    public IReadOnlyDictionary<Guid, IReadOnlyList<RouteRow>> PlannedRedirects => _redirects;
+
+    public bool Contains(Guid id) => _entries.ContainsKey(id);
+
+    public LoadedEntry? Get(Guid id) => _entries.GetValueOrDefault(id);
+
+    /// <summary>Lays an entry's after-state over the state. Its routes are planned separately (<see cref="SetRoutes"/>).</summary>
+    public void Apply(LoadedEntry after)
+    {
+        _entries[after.Entry.Id] = after;
+        _routes.Remove(after.Entry.Id);
+        _redirects.Remove(after.Entry.Id);
+    }
+
+    public void SetRoutes(Guid entryId, IReadOnlyList<RouteRow> routes) => _routes[entryId] = routes;
+
+    /// <summary>Where an entry in an after-state is live (no documents when it is deleted or exists only in a changeset).</summary>
+    public IReadOnlyList<DocumentKey> LiveKeys(LoadedEntry after) =>
+        after.Entry.Lifecycle == "active" && after.Entry.CreatedIn is null ? Publishing.LiveKeys(_ctx.Schema, after) : [];
+
+    /// <summary>Where each of these entries will have published documents.</summary>
+    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<DocumentKey>>> LiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var stored = ids.Where(id => !_entries.ContainsKey(id)).ToList();
+        var result = new Dictionary<Guid, IReadOnlyList<DocumentKey>>(
+            stored.Count == 0 ? new Dictionary<Guid, IReadOnlyList<DocumentKey>>() : await _ctx.Content.GetLiveDocumentsAsync(stored, ct).ConfigureAwait(false));
+        foreach (var id in ids.Where(_entries.ContainsKey))
+        {
+            result[id] = LiveKeys(_entries[id]);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The required references published content will hold to an entry: the reference index's published rows from
+    /// entries the state doesn't overlay, plus the references in the overlaid entries' published values.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(Guid entryId, CancellationToken ct)
+    {
+        var rows = (await _ctx.Content.GetReferencesToAsync(entryId, publishedOnly: true, ct).ConfigureAwait(false))
+            .Where(r => r.Required && r.FromEntryId != entryId && !_entries.ContainsKey(r.FromEntryId))
+            .ToList();
+        foreach (var (id, after) in _entries)
+        {
+            if (id == entryId || after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)
+            {
+                continue;
+            }
+            foreach (var part in after.AllParts.Where(p => p.Published is not null))
+            {
+                foreach (var reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(part.Published!.Data)))
+                {
+                    if (reference.Required && reference.Target == entryId)
+                    {
+                        rows.Add(new ReferenceRow(id, part.Locale, part.Published.Id, null, false, true, reference.Path, entryId, EntryWrites.Kind(reference.Kind), true));
+                    }
+                }
+            }
+        }
+        return rows;
+    }
+
+    /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale.</summary>
+    public async ValueTask<Guid?> FindDuplicateAsync(string type, string? siteId, string locale, string field, JsonNode value, Guid except, CancellationToken ct)
+    {
+        foreach (var (id, after) in _entries.OrderBy(e => e.Key))
+        {
+            if (id == except || after.Type.Key != type || after.Entry.SiteId != siteId || !LiveKeys(after).Any(k => k.Locale == locale))
+            {
+                continue;
+            }
+            if (JsonNode.DeepEquals(after.Type.Upgrade(Publishing.PublishedValues(after, locale))[field], value))
+            {
+                return id;
+            }
+        }
+        return await _ctx.Content.FindLiveDuplicateAsync(type, siteId, locale, field, value.ToJsonString(), [except, .. _entries.Keys], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A stored canonical route (full path), cached for the validation.</summary>
+    public async ValueTask<RouteRow?> StoredCanonicalRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct)
+    {
+        if (!_stored.Canonical.TryGetValue((siteId, locale, entryId), out var route))
+        {
+            route = _stored.Routes.TryGetValue(entryId, out var routes)
+                ? routes.FirstOrDefault(r => r.Kind == RouteRow.Canonical && r.SiteId == siteId && r.Locale == locale)
+                : await _ctx.Content.GetCanonicalRouteAsync(siteId, locale, entryId, ct).ConfigureAwait(false);
+            _stored.Canonical[(siteId, locale, entryId)] = route;
+        }
+        return route;
+    }
+
+    /// <summary>A stored placement, cached for the validation.</summary>
+    public async ValueTask<PlacementRow?> StoredPlacementAsync(Guid entryId, CancellationToken ct)
+    {
+        if (!_stored.Placements.TryGetValue(entryId, out var placement))
+        {
+            placement = await _ctx.Content.GetPlacementAsync(entryId, ct).ConfigureAwait(false);
+            _stored.Placements[entryId] = placement;
+        }
+        return placement;
+    }
+
+    /// <summary>An entry's tree parent in this state: an overlaid entry's after-state, or its stored placement.</summary>
+    public async ValueTask<(bool Placed, Guid? Parent)> ParentAsync(Guid entryId, CancellationToken ct)
+    {
+        if (_entries.TryGetValue(entryId, out var after))
+        {
+            return (after.Placement is not null || LiveKeys(after).Count > 0, after.CurrentParent);
+        }
+        return await StoredPlacementAsync(entryId, ct).ConfigureAwait(false) is { } placement ? (true, placement.ParentId) : (false, null);
+    }
+
+    /// <summary>
+    /// An entry's canonical route (a full path) in a site and locale in this state: planned for an overlaid entry;
+    /// otherwise the stored route, moved with its nearest overlaid tree ancestor whose path changes, or with its anchor
+    /// when the anchor's path changes. Null when it won't have one.
+    /// </summary>
+    public async ValueTask<RouteRow?> CanonicalRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct)
+    {
+        if (_routes.TryGetValue(entryId, out var planned))
+        {
+            return planned.FirstOrDefault(r => r.Kind == RouteRow.Canonical && r.SiteId == siteId && r.Locale == locale);
+        }
+        if (_entries.TryGetValue(entryId, out var after) && !LiveKeys(after).Any(k => k.Locale == locale))
+        {
+            return null;
+        }
+        var stored = await StoredCanonicalRouteAsync(siteId, locale, entryId, ct).ConfigureAwait(false);
+        if (stored is null)
+        {
+            return null;
+        }
+        if (stored.AnchorKey is { } key)
+        {
+            var anchorPath = await AnchorPathAsync(siteId, locale, key, stored.AnchorEntryId, stored.AnchorPath, ct).ConfigureAwait(false);
+            return anchorPath is null ? null
+                : anchorPath == stored.AnchorPath ? stored
+                : stored with { Path = RouteRow.Join(anchorPath, stored.StoredPath), AnchorPath = anchorPath };
+        }
+        return await MovedWithAncestorAsync(stored, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>A stored full-path route as it will be: rewritten under its nearest overlaid ancestor whose path changes.</summary>
+    private async ValueTask<RouteRow?> MovedWithAncestorAsync(RouteRow stored, CancellationToken ct)
+    {
+        if (await StoredPlacementAsync(stored.EntryId, ct).ConfigureAwait(false) is not { } placement)
+        {
+            return stored;
+        }
+        foreach (var ancestor in placement.Ancestors.Reverse())
+        {
+            if (!_routes.TryGetValue(ancestor, out var planned))
+            {
+                continue;
+            }
+            var before = await StoredCanonicalRouteAsync(stored.SiteId, stored.Locale, ancestor, ct).ConfigureAwait(false);
+            var now = planned.FirstOrDefault(r => r.Kind == RouteRow.Canonical && r.SiteId == stored.SiteId && r.Locale == stored.Locale);
+            if (before is null)
+            {
+                break;
+            }
+            if (now is null)
+            {
+                return null;
+            }
+            return now.Path == before.Path ? stored : stored with { Path = Rewrite(stored.Path, before.Path, now.Path) };
+        }
+        return stored;
+    }
+
+    /// <summary>A path below <paramref name="oldPrefix"/> moved below <paramref name="newPrefix"/> (the root's '/' extends to '/x').</summary>
+    public static string Rewrite(string path, string oldPrefix, string newPrefix)
+    {
+        var rest = oldPrefix == "/" ? path : path[oldPrefix.Length..];
+        return newPrefix == "/" ? rest : newPrefix + rest;
+    }
+
+    /// <summary>An entry's fallback route in a site and locale, when planned or stored.</summary>
+    public async ValueTask<RouteRow?> FallbackRouteAsync(string siteId, string locale, Guid entryId, CancellationToken ct)
+    {
+        if (_routes.TryGetValue(entryId, out var planned))
+        {
+            return planned.FirstOrDefault(r => r.Kind == RouteRow.Fallback && r.SiteId == siteId && r.Locale == locale);
+        }
+        var stored = _stored.Routes.TryGetValue(entryId, out var routes) ? routes : await _ctx.Content.GetEntryRoutesAsync(entryId, ct).ConfigureAwait(false);
+        return stored.FirstOrDefault(r => r.Kind == RouteRow.Fallback && r.SiteId == siteId && r.Locale == locale);
+    }
+
+    /// <summary>
+    /// The entry, other than <paramref name="except"/>, that will hold a canonical full path: one this publish plans
+    /// there, or a stored one that stays there (one that moves with an ancestor or an anchor doesn't).
+    /// </summary>
+    public async ValueTask<Guid?> RouteHolderAsync(string siteId, string locale, string path, Guid except, CancellationToken ct)
+    {
+        foreach (var (id, routes) in _routes.OrderBy(r => r.Key))
+        {
+            if (id != except && routes.Any(r => r.Kind == RouteRow.Canonical && r.SiteId == siteId && r.Locale == locale && r.Path == path))
+            {
+                return id;
+            }
+        }
+        var holders = _stored.Holders.TryGetValue((siteId, locale, path), out var known) ? known
+            : await _ctx.Content.FindRouteHoldersAsync(siteId, locale, path, ct).ConfigureAwait(false);
+        foreach (var holder in holders)
+        {
+            // An overlaid entry's stored route is replaced by what is planned for it (or removed with its documents).
+            if (holder.EntryId == except || _routes.ContainsKey(holder.EntryId) || _entries.ContainsKey(holder.EntryId))
+            {
+                continue;
+            }
+            if ((await CanonicalRouteAsync(siteId, locale, holder.EntryId, ct).ConfigureAwait(false))?.Path == path)
+            {
+                return holder.EntryId;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>The singleton of a type in a site (overlaid, or stored).</summary>
+    public async ValueTask<Guid?> SingletonAsync(string type, string siteId, CancellationToken ct)
+    {
+        foreach (var (id, after) in _entries.OrderBy(e => e.Key))
+        {
+            if (after.Type.Key == type && after.Entry.SiteId == siteId && after.Entry.SingletonKey == "")
+            {
+                return id;
+            }
+        }
+        if (!_stored.Singletons.TryGetValue((type, siteId, ""), out var stored))
+        {
+            stored = await _ctx.Content.FindSingletonAsync(type, siteId, "", ct).ConfigureAwait(false);
+            _stored.Singletons[(type, siteId, "")] = stored;
+        }
+        return stored;
+    }
+
+    /// <summary>
+    /// A field's published value of an entry as a read in a site and locale finds it: in the first locale of the
+    /// fallback chain where it will be live. Null when it won't be live there.
+    /// </summary>
+    public async ValueTask<JsonNode?> PublishedValueAsync(Guid entryId, SiteDefinition site, string locale, string field, CancellationToken ct)
+    {
+        var chain = site.FallbackChain(locale);
+        if (_entries.TryGetValue(entryId, out var after))
+        {
+            var live = LiveKeys(after);
+            foreach (var candidate in chain)
+            {
+                if (live.Any(k => k.Locale == candidate && (k.SiteId is null || k.SiteId == site.Id)))
+                {
+                    return after.Type.Upgrade(Publishing.PublishedValues(after, candidate))[field]?.DeepClone();
+                }
+            }
+            return null;
+        }
+        var rows = await _ctx.Content.GetReferencedAsync(site.Id, chain, [entryId], ct).ConfigureAwait(false);
+        return rows.FirstOrDefault()?.DocumentJson is { } json && JsonNode.Parse(json)?["fields"]?[field] is { } value ? value.DeepClone() : null;
+    }
+
+    /// <summary>
+    /// A mount's path in a site and locale in this state: the site's singleton of the settings type, live in the
+    /// locale's fallback chain, points to a page whose canonical route in the locale is the mount. Null without one.
+    /// </summary>
+    public async ValueTask<(string Path, Guid Page)?> MountAsync(SiteDefinition site, string locale, string settingsType, string field, CancellationToken ct)
+    {
+        if (await SingletonAsync(settingsType, site.Id, ct).ConfigureAwait(false) is not { } settings ||
+            Routing.RefId(await PublishedValueAsync(settings, site, locale, field, ct).ConfigureAwait(false)) is not { } page)
+        {
+            return null;
+        }
+        return await CanonicalRouteAsync(site.Id, locale, page, ct).ConfigureAwait(false) is { } route ? (route.Path, page) : null;
+    }
+
+    /// <summary>
+    /// An anchor's path in this state: a mount's, or a reference prefix's (recomputed when its referenced entry is
+    /// overlaid; otherwise <paramref name="stored"/>).
+    /// </summary>
+    public async ValueTask<string?> AnchorPathAsync(string siteId, string locale, string key, Guid? anchorEntry, string? stored, CancellationToken ct)
+    {
+        if (_ctx.Schema.FindSite(siteId) is not { } site)
+        {
+            return stored;
+        }
+        if (RouteSchema.TryParseMountKey(key, out var settingsType, out var field))
+        {
+            return (await MountAsync(site, locale, settingsType, field, ct).ConfigureAwait(false))?.Path;
+        }
+        if (anchorEntry is { } target && _entries.ContainsKey(target))
+        {
+            return await Routing.ReferencePrefixAsync(_ctx, this, site, locale, key, target, ct).ConfigureAwait(false);
+        }
+        return stored;
+    }
+
+    /// <summary>A term's published parent term in this state: the overlaid after-state's, or the reference index's published row.</summary>
+    public async ValueTask<Guid?> TermParentAsync(Guid termId, CancellationToken ct)
+    {
+        if (_entries.TryGetValue(termId, out var after))
+        {
+            return after.Entry.Lifecycle == "active" && after.Invariant.Published?.Data["parent"] is JsonObject parent &&
+                Guid.TryParse((string?)parent["id"], out var id) ? id : null;
+        }
+        var rows = await _ctx.Content.GetReferencesFromAsync(termId, publishedOnly: true, ct).ConfigureAwait(false);
+        return rows.FirstOrDefault(r => r.FieldPath == "parent" && r.FromLocale.Length == 0)?.ToEntryId;
+    }
+
+    /// <summary>The tree children of a page that will have a route in a locale.</summary>
+    public async ValueTask<IReadOnlyList<Guid>> RoutedChildrenAsync(Guid entryId, string siteId, string locale, CancellationToken ct)
+    {
+        var children = (await _ctx.Content.GetRoutedChildrenAsync(entryId, siteId, locale, ct).ConfigureAwait(false))
+            .Where(id => !_entries.ContainsKey(id))
+            .ToList();
+        children.AddRange(_entries
+            .Where(e => e.Key != entryId && e.Value.CurrentParent == entryId && LiveKeys(e.Value).Any(k => k.Locale == locale))
+            .Select(e => e.Key)
+            .Order());
+        return children;
+    }
+}

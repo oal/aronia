@@ -1,0 +1,724 @@
+// M14-A, the Content section against the fake host: the page tree (levels read lazily with sites.tree, Show more, each
+// locale's status and leases), moves from the keyboard and the menu (entries.move in the tab's layer, only where the
+// manifest's tree rules allow, focus and an announcement after), New child page with the allowed types, the actions'
+// dry runs and confirm tokens, deleted pages, changeset mode, the type lists' sorts, filters and paging, and the
+// singletons opened directly. The admin holds no rules: these check what it sends and how it shows what comes back.
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { readForm } from "../src/model/form.js";
+import { canPlace, childTypesFor, contentGroups, mayPlace, moveInput, type Placed } from "../src/pages/content/rules.js";
+import { accessOf, axeViolations, fakeHost, renderAt, type Answer, type Call, type Json } from "./harness.js";
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
+
+const BASE = "/api/authoring/v1";
+const CS = "0195f3b0-0000-7000-8000-00000000c501";
+const url = (call: Call) => new URL(call.path, "https://cms.example.com");
+const pathOf = (call: Call) => url(call).pathname;
+
+const ids = {
+  home: "00000000-0000-7000-8000-000000000001",
+  news: "00000000-0000-7000-8000-000000000002",
+  about: "00000000-0000-7000-8000-000000000003",
+  contact: "00000000-0000-7000-8000-000000000004",
+  story: "00000000-0000-7000-8000-000000000005",
+  team: "00000000-0000-7000-8000-000000000006",
+};
+
+const page = (key: string, label: string, extra: { [key: string]: Json } = {}): Json => ({
+  key,
+  kind: "page",
+  name: label,
+  label,
+  localized: true,
+  titleField: "title",
+  route: { pattern: "{parent}/{slug}", tree: true },
+  fields: [
+    { key: "slug", kind: "slug", builtIn: true, required: true, nullable: false, localized: true },
+    { key: "title", kind: "text", label: "Title", required: true, localized: true },
+  ],
+  ...extra,
+});
+
+const manifest: Json = {
+  types: [
+    page("section", "Section", { description: "A page with pages under it" }),
+    page("news", "News page", { childTypes: ["story"] }),
+    page("story", "Story", { parentTypes: ["news"], leaf: true }),
+    { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
+    { key: "settings", kind: "entry", name: "Site settings", label: "Site settings", singleton: true, fields: [{ key: "name", kind: "text", label: "Name" }] },
+    { key: "menu", kind: "entry", name: "Menu", label: "Menu", singleton: true, singletonKey: "key", localized: true, titleField: "key", fields: [{ key: "key", kind: "text", label: "Key", required: true }] },
+    { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt" }] },
+    { key: "hero", kind: "component", name: "Hero", label: "Hero", fields: [] },
+  ],
+  objects: [],
+  enums: [],
+  labels: { nb: { section: "Seksjon", "news": "Nyhetsside", story: "Sak", author: "Forfatter", settings: "Nettstedsinnstillinger", menu: "Meny", image: "Bilde" } },
+};
+
+const operations = [
+  "access.mine",
+  "schema.get",
+  "sites.list",
+  "sites.tree",
+  "entries.find",
+  "entries.search",
+  "entries.get",
+  "entries.create",
+  "entries.move",
+  "entries.unpublish",
+  "entries.delete",
+  "entries.restore",
+  "entries.duplicate",
+  "entries.singleton",
+];
+
+type Node = { [key: string]: Json };
+
+const node = (id: string, type: string, title: string, depth: number, parent: string | null, extra: Node = {}): Node => ({
+  id,
+  type,
+  locale: "en",
+  title,
+  status: "published",
+  statuses: [
+    { locale: "en", status: "published" },
+    { locale: "nb", status: "changed" },
+  ],
+  locales: ["en", "nb"],
+  parent,
+  url: null,
+  updatedAt: "2026-11-28T10:00:00Z",
+  depth,
+  hasChildren: false,
+  moved: false,
+  leases: [],
+  ...extra,
+});
+
+const lease = { locale: "en", layer: null, actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nordmann", since: "2026-11-29T09:58:00Z", expiresAt: "2026-11-29T10:03:00Z" };
+
+/** The site's tree as the fake host has it: Home (About, Contact, Team), News (a story). */
+function treeAnswer(call: Call, order: string[] = ["about", "contact", "team"]): Answer {
+  const q = url(call).searchParams;
+  const root = q.get("root");
+  if (!root) {
+    return {
+      status: 200,
+      body: {
+        site: "main",
+        changeset: q.get("changeset"),
+        items: [node(ids.home, "section", "Home", 0, null, { hasChildren: true, leases: [lease] }), node(ids.news, "news", "News", 0, null, { hasChildren: true })],
+        next: null,
+      },
+    };
+  }
+  if (root === ids.home) {
+    const children = order.map((k) => node(ids[k as keyof typeof ids], "section", k[0]!.toUpperCase() + k.slice(1), 1, ids.home));
+    const cursor = q.get("cursor");
+    const limit = Number(q.get("limit"));
+    // Pages of two when the tree asks for a page (50): enough to show "Show more".
+    if (limit === 50 && !cursor) return { status: 200, body: { site: "main", changeset: null, items: [node(ids.home, "section", "Home", 0, null, { hasChildren: true }), ...children.slice(0, 2)], next: "c2" } };
+    if (cursor === "c2") return { status: 200, body: { site: "main", changeset: null, items: children.slice(2), next: null } };
+    return { status: 200, body: { site: "main", changeset: null, items: [node(ids.home, "section", "Home", 0, null, { hasChildren: true }), ...children], next: null } };
+  }
+  if (root === ids.news) return { status: 200, body: { site: "main", changeset: null, items: [node(ids.news, "news", "News", 0, null, { hasChildren: true }), node(ids.story, "story", "A story", 1, ids.news)], next: null } };
+  return { status: 200, body: { site: "main", changeset: null, items: [], next: null } };
+}
+
+const writeResult = (id: string, type = "section"): Json => ({
+  entry: { id, type, locale: "en", sys: { site: "main", version: null, revision: 1, status: "unpublished", title: "Copy", url: null, createdAt: "2026-11-29T10:00:00Z", updatedAt: "2026-11-29T10:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null }, fields: {} },
+  target: { kind: "shared" },
+  draft: null,
+  changes: [],
+  sideEffects: [{ path: "children", before: null, after: null }],
+  warnings: [],
+  links: { preview: null, admin: null, live: null },
+  undo: null,
+  unchanged: false,
+  dryRun: false,
+});
+
+function host(extra: (call: Call) => Answer | undefined = () => undefined) {
+  return fakeHost((call) => {
+    const answer = extra(call);
+    if (answer) return answer;
+    const path = pathOf(call);
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+    if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
+    if (path === `${BASE}/sites/main/tree`) return treeAnswer(call);
+    if (path.startsWith(`${BASE}/entries/`) && call.method === "POST") {
+      const id = path.split("/")[4]!;
+      return { status: id === "new" ? 201 : 200, body: writeResult(id) };
+    }
+    return undefined;
+  });
+}
+
+const treeCalls = (h: ReturnType<typeof fakeHost>) => h.calls.filter((c) => pathOf(c) === `${BASE}/sites/main/tree`);
+const row = (name: string) => screen.getByRole("row", { name: new RegExp(`^${name}`) });
+
+async function openTree(h: ReturnType<typeof fakeHost>, path = "/admin/content") {
+  renderAt(path, h);
+  await screen.findByRole("treegrid", { name: "The site's pages" });
+  await screen.findByRole("row", { name: /^Home/ });
+}
+
+async function expand(name: string) {
+  fireEvent.click(within(row(name)).getByRole("button", { name: `Show the pages under ${name}` }));
+}
+
+async function menuOf(name: string): Promise<HTMLElement> {
+  fireEvent.click(within(row(name)).getByRole("button", { name: `Actions for ${name}` }));
+  return await screen.findByRole("menu", { name: `Actions for ${name}` });
+}
+
+describe("the manifest's tree rules", () => {
+  const model = readForm(manifest, "en");
+  const placed: { [id: string]: Placed } = {
+    home: { id: "home", type: "section", parent: null },
+    about: { id: "about", type: "section", parent: "home" },
+    deep: { id: "deep", type: "section", parent: "about" },
+    news: { id: "news", type: "news", parent: null },
+    story: { id: "story", type: "story", parent: "news" },
+  };
+  const find = (id: string) => placed[id];
+
+  it("allow a page only under the parents both sides name, and at the top only without parent types", () => {
+    expect(canPlace(model, "section", null)).toBe(true);
+    expect(canPlace(model, "story", null)).toBe(false);
+    expect(canPlace(model, "story", "news")).toBe(true);
+    expect(canPlace(model, "section", "news")).toBe(false);
+    expect(canPlace(model, "section", "story")).toBe(false);
+    expect(childTypesFor(model, "section").map((t) => t.key)).toEqual(["section", "news"]);
+    expect(childTypesFor(model, "news").map((t) => t.key)).toEqual(["story"]);
+    expect(childTypesFor(model, null).map((t) => t.key)).toEqual(["section", "news"]);
+  });
+
+  it("never drop a page on itself or under its own descendant", () => {
+    expect(mayPlace(model, placed["home"]!, { kind: "on", target: "about" }, find)).toBe(false);
+    expect(mayPlace(model, placed["home"]!, { kind: "after", target: "deep" }, find)).toBe(false);
+    expect(mayPlace(model, placed["about"]!, { kind: "on", target: "about" }, find)).toBe(false);
+    expect(mayPlace(model, placed["deep"]!, { kind: "after", target: "home" }, find)).toBe(true);
+    expect(mayPlace(model, placed["story"]!, { kind: "after", target: "news" }, find)).toBe(false);
+    expect(mayPlace(model, placed["about"]!, { kind: "on", target: "news" }, find)).toBe(false);
+  });
+
+  it("turn a drop into entries.move's input in the tab's layer", () => {
+    expect(moveInput({ kind: "on", target: "news" }, find, null)).toEqual({ parent: "news", target: "shared" });
+    expect(moveInput({ kind: "before", target: "about" }, find, CS)).toEqual({ parent: "home", before: "about", changeset: CS });
+    expect(moveInput({ kind: "after", target: "news" }, find, null)).toEqual({ root: true, after: "news", target: "shared" });
+  });
+
+  it("group the types for the Content index, components left out", () => {
+    const groups = contentGroups(model, (k) => k);
+    expect(groups.pages.map((t) => t.key)).toEqual(["news", "section", "story"]);
+    expect(groups.entries.map((t) => t.key)).toEqual(["author"]);
+    expect(groups.assets.map((t) => t.key)).toEqual(["image"]);
+    expect(groups.singletons.map((t) => t.key)).toEqual(["settings"]);
+    expect(groups.keyed.map((t) => t.key)).toEqual(["menu"]);
+  });
+});
+
+describe("the page tree", () => {
+  it("is a section of its own, between Home and Changesets, with each page's type, statuses and leases", async () => {
+    const h = host();
+    await openTree(h);
+    const nav = screen.getByRole("navigation", { name: "Sections" });
+    expect(within(nav).getAllByRole("link").map((l) => l.textContent)).toEqual(["Home", "Content", "Assets", "Changesets", "People", "Settings"]);
+    expect(within(nav).getByRole("link", { name: "Content" }).getAttribute("aria-current")).toBe("page");
+    const home = row("Home");
+    expect(within(home).getByText("Section")).toBeTruthy();
+    expect(within(home).getByText("English: Published")).toBeTruthy();
+    expect(within(home).getByText("Norwegian Bokmål: Changed")).toBeTruthy();
+    expect(within(home).getByText("Open in a form by Kari Nordmann")).toBeTruthy();
+    expect(home.getAttribute("aria-expanded")).toBe("false");
+    // The top level is a walk of depth 0 in the shared drafts, titles in the site's default locale.
+    const first = url(treeCalls(h)[0]!).searchParams;
+    expect(first.get("depth")).toBe("0");
+    expect(first.get("locale")).toBe("en");
+    expect(first.has("changeset")).toBe(false);
+    // The index lists each kind's types, the settings and the menus.
+    const index = screen.getByRole("navigation", { name: "Content" });
+    expect(within(index).getByRole("link", { name: "Author" })).toBeTruthy();
+    expect(within(index).getByRole("link", { name: "Image" })).toBeTruthy();
+    expect(within(index).getByRole("button", { name: "Site settings" })).toBeTruthy();
+    expect(within(index).queryByText("Hero")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("reads a page's children when it opens, a page at a time with Show more", async () => {
+    const h = host();
+    await openTree(h);
+    await expand("Home");
+    await screen.findByText("About");
+    const asked = url(treeCalls(h).at(-1)!).searchParams;
+    expect(asked.get("root")).toBe(ids.home);
+    expect(asked.get("depth")).toBe("1");
+    // The walk's root (depth 0) isn't listed again under itself.
+    expect(within(screen.getByRole("treegrid")).getAllByText("Home")).toHaveLength(1);
+    expect(screen.queryByText("Team")).toBeNull();
+    fireEvent.click(screen.getByRole("row", { name: "Show more pages" }));
+    await screen.findByText("Team");
+    expect(url(treeCalls(h).at(-1)!).searchParams.get("cursor")).toBe("c2");
+    expect(screen.queryByRole("row", { name: "Show more pages" })).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("moves a page among its siblings from the keyboard, then focuses it and says where it went", async () => {
+    let order = ["about", "contact", "team"];
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/sites/main/tree`) return treeAnswer(call, order);
+      if (pathOf(call) === `${BASE}/entries/${ids.about}/move`) {
+        order = ["contact", "about", "team"];
+        return { status: 200, body: writeResult(ids.about) };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    await expand("Home");
+    const about = await screen.findByRole("row", { name: /^About/ });
+    act(() => about.focus());
+    fireEvent.keyDown(about, { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ids.about}/move`)).toBe(true));
+    const move = h.calls.find((c) => pathOf(c) === `${BASE}/entries/${ids.about}/move`)!;
+    expect(move.body).toEqual({ parent: ids.home, after: ids.contact, target: "shared" });
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("About: moved after Contact"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("row", { name: /^About/ })));
+    // The level was read again: About is second now.
+    const rows = screen.getAllByRole("row").map((r) => r.getAttribute("data-key"));
+    expect(rows.indexOf(ids.about)).toBeGreaterThan(rows.indexOf(ids.contact));
+  });
+
+  it("cuts and pastes only where the tree rules allow, and says so where they don't", async () => {
+    const h = host();
+    await openTree(h);
+    await expand("News");
+    const story = await screen.findByRole("row", { name: /^A story/ });
+    act(() => story.focus());
+    fireEvent.keyDown(story, { key: "x", ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toMatch(/^A story is cut/));
+    expect(within(row("A story")).getByText("Cut")).toBeTruthy();
+    // A story goes under a news page only: not under Home, nor beside it at the top.
+    const home = row("Home");
+    act(() => home.focus());
+    fireEvent.keyDown(home, { key: "v", ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("A story can't go there"));
+    expect(h.calls.some((c) => pathOf(c).endsWith("/move"))).toBe(false);
+    // Home itself may sit after News at the top (not under it: News takes stories only).
+    fireEvent.keyDown(home, { key: "Escape" });
+    fireEvent.keyDown(home, { key: "x", ctrlKey: true });
+    const news = row("News");
+    act(() => news.focus());
+    fireEvent.keyDown(news, { key: "v", ctrlKey: true });
+    await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries/${ids.home}/move`)?.body).toEqual({ root: true, after: ids.news, target: "shared" }));
+  });
+
+  it("shows the core's refusal of a move and moves nothing", async () => {
+    const h = host((call) =>
+      pathOf(call).endsWith("/move")
+        ? { status: 409, body: { type: "about:blank", title: "Refused", status: 409, code: "conflict", reason: "treeRule", detail: "A section can't go there.", hint: "Pick another parent." } }
+        : undefined,
+    );
+    await openTree(h);
+    await expand("Home");
+    const contact = await screen.findByRole("row", { name: /^Contact/ });
+    act(() => contact.focus());
+    fireEvent.keyDown(contact, { key: "ArrowUp", altKey: true });
+    expect(await screen.findByText("A section can't go there.")).toBeTruthy();
+    expect(screen.getByTestId("tree-announcer").textContent).toBe("Contact wasn't moved");
+  });
+
+  it("asks before moving a published page in the shared draft, with the addresses that change, and moves with the dry run's token (M14-A2)", async () => {
+    const moved = { routes: [{ entry: ids.about, site: "main", locale: "en", from: "/about", to: "/about-us" }], total: 3 };
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries/${ids.about}/move`) {
+        const dry = url(call).searchParams.get("dryRun") === "true";
+        return { status: 200, body: { ...(writeResult(ids.about) as { [key: string]: Json }), moved, dryRun: dry }, ...(dry ? { headers: { "aronia-confirm-token": "ct-move" } } : {}) };
+      }
+      return undefined;
+    });
+    const moves = () => h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.about}/move`);
+    await openTree(h);
+    await expand("Home");
+    const about = await screen.findByRole("row", { name: /^About/ });
+    act(() => about.focus());
+    fireEvent.keyDown(about, { key: "ArrowDown", altKey: true });
+    const dialog = await screen.findByTestId("move-confirm-dialog");
+    expect(within(dialog).getByRole("heading", { name: "Move About on the site?" })).toBeTruthy();
+    expect(within(dialog).getByRole("listitem", { name: "/about becomes /about-us" })).toBeTruthy();
+    expect(within(dialog).getByText("And 2 more addresses.")).toBeTruthy();
+    expect(moves()).toHaveLength(1);
+    expect(await axeViolations()).toEqual([]);
+    // Cancel moves nothing and focus goes back to the page.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByTestId("move-confirm-dialog")).toBeNull());
+    expect(moves()).toHaveLength(1);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("row", { name: /^About/ })));
+    // Again, confirmed: the real call carries the token.
+    fireEvent.keyDown(screen.getByRole("row", { name: /^About/ }), { key: "ArrowDown", altKey: true });
+    fireEvent.click(within(await screen.findByTestId("move-confirm-dialog")).getByTestId("move-confirm-routes"));
+    await waitFor(() => expect(moves()).toHaveLength(3));
+    const real = moves()[2]!;
+    expect(url(real).searchParams.get("dryRun")).toBeNull();
+    expect(real.confirmToken).toBe("ct-move");
+    expect(real.body).toEqual({ parent: ids.home, after: ids.contact, target: "shared" });
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("About: moved after Contact"));
+  });
+
+  it("moves an unpublished page (no token from the dry run) without asking, and a changeset's move without a dry run", async () => {
+    const h = host();
+    await openTree(h);
+    await expand("Home");
+    const contact = await screen.findByRole("row", { name: /^Contact/ });
+    act(() => contact.focus());
+    fireEvent.keyDown(contact, { key: "ArrowUp", altKey: true });
+    await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.contact}/move`)).toHaveLength(2));
+    expect(screen.queryByTestId("move-confirm-dialog")).toBeNull();
+    const [dry, real] = h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.contact}/move`);
+    expect(url(dry!).searchParams.get("dryRun")).toBe("true");
+    expect(real!.confirmToken).toBeNull();
+  });
+
+  it("offers to move in a new changeset when direct changes need an approval (M14-A2)", async () => {
+    const created = "0195f3b0-0000-7000-8000-00000000c502";
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries/${ids.about}/move` && !url(call).searchParams.has("changeset") && (call.body as { changeset?: string } | null)?.changeset === undefined) {
+        return { status: 403, body: { type: "about:blank", title: "Refused", status: 403, code: "refused", reason: "approvalRequired", detail: "This change to published content needs a person's approval: the site needs one.", hint: "Make it in a changeset." } };
+      }
+      if (pathOf(call) === `${BASE}/changesets` && call.method === "POST") {
+        return { status: 201, body: { id: created, title: (call.body as { title: string }).title, state: "open" } };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    await expand("Home");
+    const about = await screen.findByRole("row", { name: /^About/ });
+    act(() => about.focus());
+    fireEvent.keyDown(about, { key: "ArrowDown", altKey: true });
+    const dialog = await screen.findByTestId("move-confirm-dialog");
+    expect(within(dialog).getByRole("heading", { name: "This needs an approval" })).toBeTruthy();
+    expect(within(dialog).getByText(/needs a person's approval: the site needs one/)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("move-in-changeset"));
+    await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/changesets` && c.method === "POST")?.body).toEqual({ title: "Move About" }));
+    await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.about}/move`).at(-1)?.body).toEqual({ parent: ids.home, after: ids.contact, changeset: created }));
+    const notice = await screen.findByTestId("move-recorded");
+    expect(notice.textContent).toContain("“Move About”");
+    expect(within(notice).getByRole("link", { name: "Open the changeset" }).getAttribute("href")).toBe(`/admin/changesets/${created}`);
+  });
+
+  it("focuses the new parent and says so when the moved page lands beyond the pages shown (M14-A2)", async () => {
+    let movedAway = false;
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/sites/main/tree` && movedAway && !url(call).searchParams.get("root")) {
+        return { status: 200, body: { site: "main", changeset: null, items: [node(ids.home, "section", "Home", 0, null, { hasChildren: true })], next: null } };
+      }
+      if (pathOf(call) === `${BASE}/entries/${ids.news}/move`) {
+        movedAway = url(call).searchParams.get("dryRun") !== "true";
+        return { status: 200, body: writeResult(ids.news) };
+      }
+      if (pathOf(call) === `${BASE}/entries`) {
+        return { status: 200, body: { items: [{ id: ids.home, type: "section", locale: "en", title: "Home", status: "published", site: "main", url: "/", locales: ["en"], parent: null, updatedAt: "2026-11-28T10:00:00Z" }], next: null } };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    fireEvent.click(within(await menuOf("News")).getByRole("menuitem", { name: "Move to…" }));
+    const dialog = await screen.findByTestId("move-dialog");
+    fireEvent.click(await within(dialog).findByRole("radio", { name: "Home · Section" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /At the end/ })).toBeTruthy());
+    fireEvent.click(within(dialog).getByTestId("move-confirm"));
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("News moved under Home, further down than the pages shown. Show more pages to see it."));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("row", { name: /^Home/ })));
+  });
+
+  it("never offers the page itself or its descendants as Move to…'s parent (M14-A2)", async () => {
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries`) {
+        const item = (id: string, title: string) => ({ id, type: "section", locale: "en", title, status: "published", site: "main", url: null, locales: ["en"], parent: null, updatedAt: "2026-11-28T10:00:00Z" });
+        return { status: 200, body: { items: [item(ids.home, "Home"), item(ids.about, "About"), item(ids.team, "Team"), item(ids.news, "Elsewhere")], next: null } };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    fireEvent.click(within(await menuOf("Home")).getByRole("menuitem", { name: "Move to…" }));
+    const dialog = await screen.findByTestId("move-dialog");
+    await within(dialog).findByRole("radio", { name: "Elsewhere · Section" });
+    await waitFor(() => expect(within(dialog).queryByRole("radio", { name: "About · Section" })).toBeNull());
+    expect(within(dialog).queryByRole("radio", { name: "Team · Section" })).toBeNull();
+    expect(within(dialog).queryByRole("radio", { name: "Home · Section" })).toBeNull();
+    const subtree = treeCalls(h).find((c) => url(c).searchParams.get("root") === ids.home && url(c).searchParams.get("limit") === "200");
+    expect(subtree && url(subtree).searchParams.get("depth")).toBeNull();
+  });
+
+  it("moves a page with Move to…: a parent the rules allow, then a place among its children", async () => {
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries`) {
+        return { status: 200, body: { items: [{ id: ids.home, type: "section", locale: "en", title: "Home", status: "published", site: "main", url: "/", locales: ["en"], parent: null, updatedAt: "2026-11-28T10:00:00Z" }], next: null } };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    const menu = await menuOf("News");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Move to…" }));
+    const dialog = await screen.findByTestId("move-dialog");
+    // A news page may go at the top, or under a section (the search asks for those types only).
+    await within(dialog).findByRole("radio", { name: "Home · Section" });
+    const find = h.calls.find((c) => pathOf(c) === `${BASE}/entries` && url(c).searchParams.get("type") !== "menu")!;
+    expect(url(find).searchParams.getAll("type")).toEqual(["section"]);
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Home · Section" }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /At the end/ })).toBeTruthy());
+    fireEvent.click(within(dialog).getByTestId("move-confirm"));
+    await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries/${ids.news}/move`)?.body).toEqual({ parent: ids.home, target: "shared" }));
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("offers New child page with the types allowed under the page, and opens the new page", async () => {
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries` && call.method === "POST") return { status: 201, body: writeResult("0195f3b0-0000-7000-8000-0000000000aa", "story") };
+      if (pathOf(call) === `${BASE}/entries/0195f3b0-0000-7000-8000-0000000000aa`) {
+        return { status: 200, body: { id: "0195f3b0-0000-7000-8000-0000000000aa", type: "story", locale: "en", sys: { site: "main", version: null, revision: 1, status: "unpublished", title: "Big news", url: null, createdAt: "2026-11-29T10:00:00Z", updatedAt: "2026-11-29T10:00:00Z", publishedAt: null, firstPublishedAt: null, parent: ids.news }, fields: {} } };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    // Under Home: a section or a news page (stories go under news pages only), chosen first.
+    fireEvent.click(within(await menuOf("Home")).getByRole("menuitem", { name: "New child page…" }));
+    const choice = await screen.findByTestId("new-entry-types");
+    expect(within(choice).getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["SectionA page with pages under it", "News page"]);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(screen.getByTestId("new-entry-dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
+    // Under News: stories only, so straight to the create step, the parent fixed.
+    fireEvent.click(within(await menuOf("News")).getByRole("menuitem", { name: "New child page…" }));
+    const step = await screen.findByTestId("create-step");
+    expect(within(step).getByTestId("create-fixed-parent").textContent).toBe("It goes under News.");
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Big news" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "story", site: "main", parent: ids.news, locale: "en", target: "shared", fields: { title: "Big news", slug: "big-news" } }));
+    await screen.findByRole("heading", { level: 1, name: /Big news|Untitled/ });
+  });
+
+  it("deletes after a dry run, with the confirm token it gave", async () => {
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries/${ids.news}/delete`) {
+        const dry = url(call).searchParams.get("dryRun") === "true";
+        return { status: 200, body: { ...(writeResult(ids.news) as { [key: string]: Json }), dryRun: dry }, ...(dry ? { headers: { "aronia-confirm-token": "ct-1" } } : {}) };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    fireEvent.click(within(await menuOf("News")).getByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByTestId("entry-action-dialog");
+    expect(within(dialog).getByText("Delete this page?")).toBeTruthy();
+    await within(dialog).findByText("It changes 1 other thing as well.");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("entry-action-confirm"));
+    await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.news}/delete`)).toHaveLength(2));
+    const [dry, real] = h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.news}/delete`);
+    expect(url(dry!).searchParams.get("dryRun")).toBe("true");
+    expect(url(real!).searchParams.get("dryRun")).toBeNull();
+    expect(real!.confirmToken).toBe("ct-1");
+    expect(real!.body).toEqual({ target: "shared" });
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("Done: News"));
+  });
+
+  it("says how many pages under it a delete hides, from the dry run's unplacedChildren warning (M14-B)", async () => {
+    const warning: Json = { code: "unplacedChildren", path: null, message: "2 pages under it aren't published.", count: 2, entries: [ids.about, ids.contact] };
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries/${ids.news}/delete`) {
+        const dry = url(call).searchParams.get("dryRun") === "true";
+        return { status: 200, body: { ...(writeResult(ids.news) as { [key: string]: Json }), sideEffects: [], warnings: [warning], dryRun: dry }, ...(dry ? { headers: { "aronia-confirm-token": "ct-2" } } : {}) };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    fireEvent.click(within(await menuOf("News")).getByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByTestId("entry-action-dialog");
+    const notice = await within(dialog).findByTestId("unplaced-children");
+    expect(notice.textContent).toContain("2 pages under it aren't published");
+    // The warning is the UI language's, not the host's English message, and isn't listed twice.
+    expect(within(dialog).queryByTestId("entry-action-warnings")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("entry-action-confirm"));
+    await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.news}/delete`)).toHaveLength(2));
+    expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.news}/delete`)[1]!.confirmToken).toBe("ct-2");
+  });
+
+  it("says how many pages a deleted page hides in the deleted list (M14-B)", async () => {
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries` && url(call).searchParams.get("deleted") === "true") {
+        return {
+          status: 200,
+          body: { items: [{ id: ids.team, type: "section", locale: "en", title: "Old team", status: "unpublished", site: "main", url: null, locales: ["en"], parent: null, updatedAt: "2026-11-20T10:00:00Z", deleted: true, unplacedChildren: 3 }], next: null },
+        };
+      }
+      return undefined;
+    });
+    renderAt("/admin/content", h, { browserLanguages: ["nb-NO"] });
+    await screen.findByRole("row", { name: /^Home/ });
+    fireEvent.click(screen.getByRole("checkbox", { name: /slettede/i }));
+    expect((await screen.findByTestId("deleted-children")).textContent).toBe("3 sider under den");
+  });
+
+  it("lists deleted pages under the filter, each with Restore", async () => {
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries` && url(call).searchParams.get("deleted") === "true") {
+        return { status: 200, body: { items: [{ id: ids.team, type: "section", locale: "en", title: "Old team", status: "unpublished", site: "main", url: null, locales: ["en"], parent: null, updatedAt: "2026-11-20T10:00:00Z", deleted: true }], next: null } };
+      }
+      return undefined;
+    });
+    await openTree(h);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show deleted pages" }));
+    const table = await screen.findByTestId("deleted-pages");
+    const find = h.calls.find((c) => pathOf(c) === `${BASE}/entries` && url(c).searchParams.get("deleted") === "true")!;
+    expect(url(find).searchParams.getAll("type")).toEqual(["section", "news", "story"]);
+    expect(url(find).searchParams.get("site")).toBe("main");
+    fireEvent.click(within(table).getByRole("button", { name: "Restore" }));
+    const dialog = await screen.findByTestId("entry-action-dialog");
+    await waitFor(() => expect(within(dialog).getByTestId("entry-action-confirm").hasAttribute("disabled")).toBe(false));
+    fireEvent.click(within(dialog).getByTestId("entry-action-confirm"));
+    await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.team}/restore`)).toHaveLength(2));
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("reads and writes the working changeset in changeset mode", async () => {
+    sessionStorage.setItem("aronia:working-in", CS);
+    const h = host((call) => (pathOf(call) === `${BASE}/changesets/${CS}` ? { status: 200, body: { id: CS, title: "Spring", state: "open", kind: "named" } } : undefined));
+    await openTree(h);
+    expect(url(treeCalls(h)[0]!).searchParams.get("changeset")).toBe(CS);
+    expect(screen.getByText(/as the changeset you work in has them/)).toBeTruthy();
+    const news = row("News");
+    act(() => news.focus());
+    fireEvent.keyDown(news, { key: "ArrowUp", altKey: true });
+    await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries/${ids.news}/move`)?.body).toEqual({ root: true, before: ids.home, changeset: CS }));
+  });
+
+  it("speaks Norwegian", async () => {
+    const h = host();
+    renderAt("/admin/content", h, { browserLanguages: ["nb-NO"] });
+    await screen.findByRole("treegrid", { name: "Sidene på nettstedet" });
+    await screen.findByRole("row", { name: /^Home/ });
+    expect(within(row("Home")).getByText("Seksjon")).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: "Seksjoner" })).getByRole("link", { name: "Innhold" })).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("a type's list", () => {
+  const authors = (n: number, from = 0) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `00000000-0000-7000-8000-0000000001${String(from + i).padStart(2, "0")}`,
+      type: "author",
+      locale: null,
+      title: `Author ${from + i}`,
+      status: "published",
+      site: null,
+      url: null,
+      locales: [],
+      parent: null,
+      updatedAt: "2026-11-28T10:00:00Z",
+      statuses: [{ locale: null, status: i % 2 ? "changed" : "published" }],
+      lastEdit: { at: "2026-11-28T10:00:00Z", by: { kind: "user", id: "kari@example.com", client: null, name: "Kari Nordmann" } },
+      leases: i === 0 ? [lease] : [],
+    }));
+
+  it("sorts, filters and pages with the cursor, the filters in the address", async () => {
+    const h = host((call) => {
+      if (pathOf(call) !== `${BASE}/entries` || call.method !== "GET") return undefined;
+      const cursor = url(call).searchParams.get("cursor");
+      return { status: 200, body: cursor ? { items: authors(1, 2), next: null } : { items: authors(2), next: "n1" } };
+    });
+    renderAt("/admin/content/types/author", h);
+    const table = await screen.findByTestId("type-list");
+    const lastFind = () => url(h.calls.filter((c) => pathOf(c) === `${BASE}/entries`).at(-1)!).searchParams;
+    expect(lastFind().getAll("type")).toEqual(["author"]);
+    expect(lastFind().get("sort")).toBe("-updatedAt");
+    // Not a site's type: no site.
+    expect(lastFind().has("site")).toBe(false);
+    expect(within(table).getByText("Open in a form by Kari Nordmann")).toBeTruthy();
+    expect(within(table).getAllByText("Kari Nordmann").length).toBeGreaterThan(0);
+    expect(screen.getByRole("columnheader", { name: /Last edited/ }).getAttribute("aria-sort")).toBe("descending");
+    expect(await axeViolations()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await screen.findByText("Author 2");
+    expect(lastFind().get("cursor")).toBe("n1");
+
+    fireEvent.click(within(table).getByRole("button", { name: /^Title/ }));
+    await waitFor(() => expect(lastFind().get("sort")).toBe("title"));
+    expect(screen.getByRole("columnheader", { name: /Title/ }).getAttribute("aria-sort")).toBe("ascending");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Edited by me" }));
+    await waitFor(() => expect(lastFind().get("editedBy")).toBe("me"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Deleted" }));
+    await waitFor(() => expect(lastFind().get("deleted")).toBe("true"));
+    expect(lastFind().get("sort")).toBe("title");
+  });
+
+  it("creates a new one with New and opens it", async () => {
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/entries` && call.method === "POST") return { status: 201, body: writeResult("0195f3b0-0000-7000-8000-0000000000bb", "author") };
+      return undefined;
+    });
+    renderAt("/admin/content/types/author", h);
+    await screen.findByRole("heading", { level: 1, name: "Author" });
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const step = await screen.findByTestId("create-step");
+    fireEvent.change(within(step).getByRole("textbox", { name: "Name" }), { target: { value: "Kari" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "author", target: "shared", fields: { name: "Kari" } }));
+  });
+});
+
+describe("singletons and menus", () => {
+  it("open their entry directly from the Content index", async () => {
+    const settings = "0195f3b0-0000-7000-8000-0000000000cc";
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/singletons/settings`) {
+        return { status: 200, body: { id: settings, type: "settings", locale: null, sys: { site: "main", version: null, revision: 1, status: "published", title: null, url: null, createdAt: "2026-11-29T10:00:00Z", updatedAt: "2026-11-29T10:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null }, fields: {} } };
+      }
+      if (pathOf(call) === `${BASE}/entries` && url(call).searchParams.get("type") === "menu") {
+        return { status: 200, body: { items: [{ id: "0195f3b0-0000-7000-8000-0000000000dd", type: "menu", locale: "en", title: "main", status: "published", site: "main", url: null, locales: ["en"], parent: null, updatedAt: "2026-11-28T10:00:00Z" }], next: null } };
+      }
+      return undefined;
+    });
+    const view = renderAt("/admin/content", h);
+    await screen.findByRole("row", { name: /^Home/ });
+    const index = screen.getByRole("navigation", { name: "Content" });
+    const menuLink = await within(index).findByRole("link", { name: "main" });
+    expect(menuLink.getAttribute("href")).toBe("/admin/entries/0195f3b0-0000-7000-8000-0000000000dd?locale=en");
+    expect(within(index).getByRole("button", { name: "New menu" })).toBeTruthy();
+    fireEvent.click(within(index).getByRole("button", { name: "Site settings" }));
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/singletons/settings`)).toBe(true));
+    expect(url(h.calls.find((c) => pathOf(c) === `${BASE}/singletons/settings`)!).searchParams.get("site")).toBe("main");
+    await waitFor(() => expect(view.container.querySelector(".content-tree-page")).toBeNull());
+  });
+
+  it("open the singleton someone else made meanwhile when creating it races (M14-A2)", async () => {
+    const settings = "0195f3b0-0000-7000-8000-0000000000cc";
+    let asked = 0;
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/singletons/settings`) {
+        asked += 1;
+        if (asked === 1) return { status: 404, body: { type: "about:blank", code: "not_found", reason: "entryNotFound", title: "Not found", status: 404 } };
+        return { status: 200, body: { id: settings, type: "settings", locale: null, sys: { site: "main", version: null, revision: 1, status: "unpublished", title: null, url: null, createdAt: "2026-11-29T10:00:00Z", updatedAt: "2026-11-29T10:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null }, fields: {} } };
+      }
+      if (pathOf(call) === `${BASE}/entries` && call.method === "POST") {
+        return { status: 409, body: { type: "about:blank", code: "conflict", reason: "singletonExists", title: "Conflict", detail: "The site already has the singleton.", status: 409 } };
+      }
+      return undefined;
+    });
+    const view = renderAt("/admin/content", h);
+    await screen.findByRole("row", { name: /^Home/ });
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Content" })).getByRole("button", { name: "Site settings" }));
+    await waitFor(() => expect(asked).toBe(2));
+    expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")).toBe(true);
+    await waitFor(() => expect(view.container.querySelector(".content-tree-page")).toBeNull());
+    expect(screen.queryByText("The site already has the singleton.")).toBeNull();
+  });
+});

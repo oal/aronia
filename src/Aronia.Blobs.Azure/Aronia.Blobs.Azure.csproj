@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Blobs.Azure</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>An Azure Blob Storage blob store for Aronia on Azure.Storage.Blobs: content-addressed blobs and transforms, streamed in and served with range reads, signed in with a connection string or the default Azure credential chain.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Azure.Storage.Blobs" />
+    <PackageReference Include="Azure.Identity" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+</Project>

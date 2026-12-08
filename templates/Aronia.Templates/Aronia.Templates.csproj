@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    dotnet new aronia (docs/spec/11-dx-testing.md#project-template). The project in content/aronia is packed as is,
+    except that the Aronia version placeholder (0.0.0-aronia) in the package references, the local tool manifest and the
+    front end's package.json and the skill's version becomes this package's version: every Aronia package and the CLI share one version.
+  -->
+  <PropertyGroup>
+    <PackageType>Template</PackageType>
+    <PackageId>Aronia.Templates</PackageId>
+    <Description>dotnet new aronia: an Aronia host, content model, integration tests, Aspire AppHost, seed plan and a TanStack Start or Astro front end with preview and revalidation.</Description>
+    <PackageTags>aronia;cms;template;aspire;tanstack;astro</PackageTags>
+    <!-- What dotnet new writes becomes the user's own code: MIT-0 (LICENSE here), not Aronia' MPL-2.0. -->
+    <PackageLicenseExpression>MIT-0</PackageLicenseExpression>
+    <IsPackable>true</IsPackable>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeContentInPack>false</IncludeContentInPack>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <NoWarn>$(NoWarn);NU5128;NU5110;NU5111</NoWarn>
+    <AroniaVersionPlaceholder>0.0.0-aronia</AroniaVersionPlaceholder>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <_TemplateSource Include="content/**/*" Exclude="content/**/bin/**;content/**/obj/**;content/**/node_modules/**;content/**/dist/**;content/**/.astro/**;content/**/*.user" />
+    <_TemplateStamped Include="content/aronia/Directory.Packages.props" StampTo="aronia/Directory.Packages.props" />
+    <_TemplateStamped Include="content/aronia/.config/dotnet-tools.json" StampTo="aronia/.config/dotnet-tools.json" />
+    <_TemplateStamped Include="content/aronia/web/package.json" StampTo="aronia/web/package.json" />
+    <_TemplateStamped Include="content/aronia/web-astro/package.json" StampTo="aronia/web-astro/package.json" />
+    <_TemplateStamped Include="content/aronia/.claude/skills/aronia/SKILL.md" StampTo="aronia/.claude/skills/aronia/SKILL.md" />
+  </ItemGroup>
+
+  <Target Name="AroniaStampTemplate" AfterTargets="_GetPackageFiles" BeforeTargets="GenerateNuspec">
+    <PropertyGroup>
+      <_StampedContent>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)template/</_StampedContent>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_StampedContent)" />
+    <Copy SourceFiles="@(_TemplateSource)" DestinationFiles="@(_TemplateSource->'$(_StampedContent)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="false" />
+    <WriteLinesToFile File="$(_StampedContent)%(_TemplateStamped.StampTo)"
+                      Lines="$([MSBuild]::Escape($([System.IO.File]::ReadAllText('%(_TemplateStamped.FullPath)').Replace('$(AroniaVersionPlaceholder)', '$(Version)').TrimEnd())))"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <_AroniaTemplateFile Include="$(_StampedContent)**/*" />
+      <_PackageFiles Include="@(_AroniaTemplateFile)" PackagePath="content" BuildAction="None" />
+    </ItemGroup>
+  </Target>
+</Project>

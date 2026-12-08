@@ -1,0 +1,348 @@
+// A changeset's entries on its page (docs/spec/13-admin.md#changesets): each entry it holds with its type, whether it
+// is new or changes structure, the fields it changes per locale, and its conflicts (linked to the editor, where they
+// are resolved); Add an entry (a picker over the shared view, then changesets.addEntry from the shared draft, or a
+// move, or from what is published) and Remove one (changesets.removeEntry, after a dry run). The core decides.
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useEffect, useId, useRef, useState } from "react";
+import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { useApp } from "../../app.js";
+import { builtInLabel } from "../../components/fieldLabels.js";
+import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { refreshAfterChange } from "../../components/refresh.js";
+import { Badge, Button, EmptyState, EntryStatusBadge } from "../../components/ui.js";
+import { useI18n, type I18n } from "../../i18n/i18n.js";
+import { changeKey } from "../../model/diff.js";
+import { fieldLabel, typeLabel, type FormModel } from "../../model/form.js";
+import { useFormModel } from "./PublishProblems.js";
+
+type View = AuthoringResult<"changesets.get">;
+type Held = View["entries"][number];
+type Found = AuthoringResult<"entries.find">["items"][number];
+
+/** A field key's label for a type (the key itself when the model doesn't know it). */
+function labelOf(model: FormModel, type: string, key: string, builtIn: (key: string) => string | null): string {
+  const def = model.types.get(type)?.fields.find((f) => f.key === key);
+  return def ? fieldLabel(model, { type }, def, builtIn) : key;
+}
+
+/** The first locale with a conflict, else the first changed locale: where the editor opens. */
+function openLocale(entry: Held): string | null {
+  return entry.parts.find((p) => p.conflicts.length > 0 && p.locale !== null)?.locale ?? entry.parts.find((p) => p.locale !== null)?.locale ?? null;
+}
+
+/**
+ * An entry's changes in one line: the fields it changes and the languages they are in ("Heading and Summary in
+ * English"); the review below shows each change in full.
+ */
+function summaryOf(entry: Held, model: FormModel, builtIn: (key: string) => string | null, i18n: I18n): string {
+  const changed = entry.parts.filter((p) => p.changedFields.length > 0);
+  if (changed.length === 0) return i18n.t("csEntries.noFields");
+  const fields = [...new Set(changed.flatMap((p) => p.changedFields))].map((f) => labelOf(model, entry.type, f, builtIn));
+  const languages = changed.flatMap((p) => (p.locale ? [i18n.languageName(p.locale, true)] : []));
+  const fieldText = fields.length <= 3 ? i18n.list(fields) : i18n.t("csEntries.fieldCount", { count: fields.length });
+  return languages.length > 0 ? i18n.t("csEntries.summary", { fields: fieldText, languages: i18n.list(languages) }) : fieldText;
+}
+
+export function ChangesetEntries({ view, canAdd, canRemove }: { view: View; canAdd: boolean; canRemove: boolean }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const model = useFormModel();
+  const builtIn = builtInLabel(t);
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<Held | null>(null);
+  return (
+    <section className="card changeset-entries" aria-labelledby="cs-entries" data-testid="changeset-entries">
+      <div className="section-head-row">
+        <h2 id="cs-entries" className="section-title">
+          {t("csEntries.title")}
+        </h2>
+        <p className="section-count">{t("csEntries.count", { count: view.entries.length })}</p>
+        {canAdd ? (
+          <Button size="sm" icon="plus" onPress={() => setAdding(true)} data-testid="add-entry">
+            {t("csEntries.add")}
+          </Button>
+        ) : null}
+      </div>
+      {view.entries.length === 0 ? (
+        <EmptyState icon="content" title={t("csEntries.empty")}>
+          {canAdd ? t("csEntries.emptyText") : null}
+        </EmptyState>
+      ) : (
+        <ul className="cs-entry-list">
+          {view.entries.map((entry) => {
+            const title = entry.title ?? t("entry.untitled");
+            const locale = openLocale(entry);
+            const conflicts = entry.parts.reduce((n, p) => n + p.conflicts.length, 0);
+            const conflictLocale = conflicts > 0 ? (entry.parts.find((p) => p.conflicts.length > 0)?.locale ?? null) : undefined;
+            return (
+              <li key={entry.id} className="cs-entry" data-entry={entry.id}>
+                <div className="cs-entry-head">
+                  <Link to="/entries/$id" params={{ id: entry.id }} search={{ changeset: view.id, ...(locale ? { locale } : {}) }} className="cs-entry-title">
+                    {title}
+                  </Link>
+                  <span className="chip">{typeLabel(model, entry.type)}</span>
+                  {entry.created ? <Badge tone="success">{t("review.newEntry")}</Badge> : null}
+                  {entry.changes
+                    .filter((c) => !(entry.created && c.kind === "create"))
+                    .map((c, i) => {
+                      const key = changeKey(c.kind);
+                      return (
+                        <span key={i} className={`badge badge-${c.kind}`}>
+                          {key ? t(key) : c.kind}
+                          {c.locale ? ` (${i18n.languageName(c.locale)})` : ""}
+                        </span>
+                      );
+                    })}
+                  {canRemove ? (
+                    <Button size="sm" variant="quiet" className="cs-entry-remove" onPress={() => setRemoving(entry)} aria-label={t("csEntries.removeNamed", { title })}>
+                      {t("csEntries.remove")}
+                    </Button>
+                  ) : null}
+                </div>
+                <p className="cs-entry-summary">
+                  {summaryOf(entry, model, builtIn, i18n)}
+                  {conflictLocale !== undefined ? (
+                    <>
+                      {" · "}
+                      <Link
+                        to="/entries/$id"
+                        params={{ id: entry.id }}
+                        search={{ changeset: view.id, ...(conflictLocale ? { locale: conflictLocale } : {}) }}
+                        className="text-link cs-entry-conflict"
+                        data-testid="entry-conflict"
+                      >
+                        {t("csEntries.conflicts", { count: conflicts })}
+                      </Link>
+                    </>
+                  ) : null}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <AddEntryDialog view={view} isOpen={adding} onClose={() => setAdding(false)} />
+      <RemoveEntryDialog view={view} entry={removing} onClose={() => setRemoving(null)} />
+    </section>
+  );
+}
+
+function RemoveEntryDialog({ view, entry, onClose }: { view: View; entry: Held | null; onClose: () => void }) {
+  const { t } = useI18n();
+  const { api } = useApp();
+  const client = useQueryClient();
+  const [checked, setChecked] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (entry === null) return;
+    let live = true;
+    setChecked(false);
+    setError(null);
+    api
+      .call("changesets.removeEntry", { changeset: view.id, entry: entry.id }, { dryRun: true })
+      .then(() => {
+        if (live) setChecked(true);
+      })
+      .catch((err: unknown) => {
+        if (live) setError(err);
+      });
+    return () => {
+      live = false;
+    };
+  }, [entry?.id]);
+  const remove = () => {
+    if (entry === null) return;
+    setBusy(true);
+    setError(null);
+    api
+      .call("changesets.removeEntry", { changeset: view.id, entry: entry.id })
+      .then(async () => {
+        await refreshAfterChange(client, view.id);
+        onClose();
+      })
+      .catch((err: unknown) => setError(err))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <ModalOverlay className="modal-overlay" isOpen={entry !== null} onOpenChange={(o) => (o ? undefined : onClose())} isDismissable={!busy}>
+      <Modal className="modal">
+        <Dialog role="alertdialog" className="dialog" data-testid="remove-entry">
+          {entry === null ? null : (
+            <>
+              <Heading slot="title" className="dialog-title">
+                {t("csEntries.removeTitle", { title: entry.title ?? t("entry.untitled") })}
+              </Heading>
+              <div className="dialog-body">
+                <p>{entry.created ? t("csEntries.removeCreated") : t("csEntries.removeText")}</p>
+                {!checked && !error ? <Loading label={t("content.action.checking")} /> : null}
+                {error ? <ProblemNotice error={error} /> : null}
+              </div>
+              <div className="dialog-actions">
+                <Button onPress={onClose}>{t("common.cancel")}</Button>
+                <Button variant="danger" onPress={remove} isDisabled={busy || !checked} data-testid="remove-entry-confirm">
+                  {t("csEntries.remove")}
+                </Button>
+              </div>
+            </>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+type From = "shared" | "move" | "published";
+
+function useDebounced(value: string, ms: number): string {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return debounced;
+}
+
+/** The ways an entry can come in, by its status: never published has only its shared draft; unchanged only what is published. */
+export function sourcesFor(status: string): From[] {
+  if (status === "unpublished") return ["shared", "move"];
+  if (status === "changed") return ["shared", "move", "published"];
+  return ["published"];
+}
+
+function AddEntryDialog({ view, isOpen, onClose }: { view: View; isOpen: boolean; onClose: () => void }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api } = useApp();
+  const client = useQueryClient();
+  const model = useFormModel();
+  const [text, setText] = useState("");
+  const [chosen, setChosen] = useState<Found | null>(null);
+  const [from, setFrom] = useState<From>("shared");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const q = useDebounced(text.trim(), 250);
+  const inputId = useId();
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    setText("");
+    setChosen(null);
+    setError(null);
+  }, [isOpen]);
+  // What the shared draft has: the entries to bring in are found where people edit them.
+  const results = useQuery({
+    queryKey: ["entries", "add-to-changeset", q],
+    enabled: isOpen,
+    queryFn: async (): Promise<Found[]> => {
+      if (q.length > 0) return (await api.call("entries.search", { q, limit: 20 })).items.map((i) => i.entry);
+      return (await api.call("entries.find", { sort: "-updatedAt", limit: 20 })).items;
+    },
+  });
+  const held = new Set(view.entries.map((e) => e.id));
+  const choose = (entry: Found) => {
+    setChosen(entry);
+    setFrom(sourcesFor(entry.status)[0] ?? "shared");
+    setError(null);
+  };
+  const add = () => {
+    if (!chosen) return;
+    setBusy(true);
+    setError(null);
+    const how = from === "move" ? { move: true } : { from };
+    api
+      .call("changesets.addEntry", { changeset: view.id, entry: chosen.id, ...how })
+      .then(async () => {
+        await refreshAfterChange(client, view.id);
+        onClose();
+      })
+      .catch((err: unknown) => setError(err))
+      .finally(() => setBusy(false));
+  };
+  const sources = chosen ? sourcesFor(chosen.status) : [];
+  const SOURCE_TEXT = {
+    shared: { label: t("csEntries.from.shared"), text: t("csEntries.from.sharedText") },
+    move: { label: t("csEntries.from.move"), text: t("csEntries.from.moveText") },
+    published: { label: t("csEntries.from.published"), text: t("csEntries.from.publishedText") },
+  } as const;
+  return (
+    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(o) => (o ? undefined : onClose())} isDismissable={!busy}>
+      <Modal className="modal modal-wide">
+        <Dialog className="dialog picker" data-testid="add-entry-dialog">
+          <Heading slot="title" className="dialog-title">
+            {chosen ? t("csEntries.addHow", { title: chosen.title ?? chosen.asset?.name ?? t("entry.untitled") }) : t("csEntries.addTitle")}
+          </Heading>
+          {chosen === null ? (
+            <>
+              <div className="field">
+                <label className="field-label" htmlFor={inputId}>
+                  {t("picker.search")}
+                </label>
+                <input ref={input} id={inputId} className="input" type="search" value={text} autoFocus onChange={(e) => setText(e.target.value)} data-testid="add-entry-search" />
+              </div>
+              <div className="picker-results" aria-live="polite" aria-busy={results.isFetching}>
+                {results.isPending ? <Loading label={t("common.loading")} /> : null}
+                {results.isError ? <ProblemNotice error={results.error} /> : null}
+                {results.isSuccess && results.data.length === 0 ? <p className="muted">{q ? t("picker.noMatches") : t("picker.none")}</p> : null}
+                {results.data && results.data.length > 0 ? (
+                  <ul className="picker-list" aria-label={t("picker.results")}>
+                    {results.data.map((entry) => {
+                      const inIt = held.has(entry.id);
+                      return (
+                        <li key={entry.id} className="picker-item">
+                          <Button variant="quiet" className="picker-choice" isDisabled={inIt} onPress={() => choose(entry)}>
+                            <span className="picker-title">{entry.title ?? entry.asset?.name ?? t("entry.untitled")}</span>
+                            <span className="picker-meta">
+                              <span className="chip">{typeLabel(model, entry.type)}</span>
+                              <EntryStatusBadge status={entry.status} />
+                              {inIt ? <span className="muted">{t("csEntries.alreadyIn")}</span> : null}
+                            </span>
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </div>
+              <div className="dialog-actions">
+                <Button onPress={onClose}>{t("common.cancel")}</Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="dialog-body">
+                {sources.length > 1 ? (
+                  <RadioGroup className="radio-group" value={from} onChange={(v) => setFrom(v === "move" ? "move" : v === "published" ? "published" : "shared")}>
+                    <Label className="field-label">{t("csEntries.from")}</Label>
+                    {sources.map((s) => (
+                      <Radio key={s} value={s} className="radio-card" data-testid={`add-from-${s}`}>
+                        <span className="radio-dot" aria-hidden="true" />
+                        <span className="radio-text">
+                          <span className="radio-label">{SOURCE_TEXT[s].label}</span>
+                          <Text slot="description" className="radio-description">
+                            {SOURCE_TEXT[s].text}
+                          </Text>
+                        </span>
+                      </Radio>
+                    ))}
+                  </RadioGroup>
+                ) : (
+                  <p>{SOURCE_TEXT[sources[0] ?? "published"].text}</p>
+                )}
+                {error ? <ProblemNotice error={error} /> : null}
+              </div>
+              <div className="dialog-actions">
+                <Button onPress={() => setChosen(null)}>{t("csEntries.back")}</Button>
+                <Button variant="primary" icon="plus" onPress={add} isDisabled={busy} data-testid="add-entry-confirm">
+                  {t("csEntries.addConfirm")}
+                </Button>
+              </div>
+            </>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}

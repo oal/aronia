@@ -1,0 +1,21 @@
+// @aronia-cms/astro (docs/spec/07-frontend.md#per-framework): wiring only; behaviour lives in the framework-free packages.
+// Components are .astro files: @aronia-cms/astro/RichText.astro, Image.astro, PageTemplate.astro, AroniaPreview.astro and
+// SeoHead.astro. The content layer loader is @aronia-cms/astro/loader.
+
+export { aroniaMiddleware } from "./middleware.js";
+export type { AroniaMiddlewareOptions } from "./middleware.js";
+export { aroniaOf } from "./locals.js";
+export type { AroniaLocals } from "./locals.js";
+export { resolvePage } from "./page.js";
+export type { PageContext, PageResult, ResolvedPage } from "./page.js";
+export { defineTemplates, pageHead, templateFor } from "./templates.js";
+export type { Template, TemplateHead, TemplateProps, Templates } from "./templates.js";
+export { seoHead } from "./seo.js";
+export type { AroniaHead } from "./seo.js";
+export { richTextSegments } from "./richtext.js";
+export type { RichTextComponents, RichTextNodes, RichTextSegment } from "./richtext.js";
+export { editableFor } from "./editable.js";
+export type { Editable } from "./editable.js";
+export { createTagCache, pictureOf } from "@aronia-cms/client";
+export type { TagCache } from "@aronia-cms/client";
+export type { PreviewSession } from "@aronia-cms/preview";

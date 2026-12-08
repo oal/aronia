@@ -1,0 +1,125 @@
+using System.Text.Json.Serialization;
+using Aronia.Json;
+
+namespace Aronia.Operations;
+
+[JsonConverter(typeof(CamelCaseEnumConverter<ActorKind>))]
+public enum ActorKind
+{
+    User,
+    Service,
+    System,
+}
+
+/// <summary>The user and client behind an action, with the scopes the request carries.</summary>
+public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Client, IReadOnlyList<string> Scopes)
+{
+    /// <summary>
+    /// Whether the client is an agent (an MCP host, or the CLI reporting <c>agent: true</c>). Self-reported, so it
+    /// drives defaults and labels (agents write to their per-client changeset by default), never boundaries.
+    /// </summary>
+    public bool Agent { get; init; }
+
+    /// <summary>Aronia itself, for startup work such as applying schema plans.</summary>
+    public static Actor System { get; } = new(ActorKind.System, "system", "Aronia", null, ["*"]) { Permissions = [Access.Permissions.All] };
+
+    /// <summary>The local developer identity: development environments only. It is granted everything.</summary>
+    public static Actor LocalDeveloper(string client) =>
+        new(ActorKind.User, LocalDeveloperId, "Local developer", client, ["*"]) { Permissions = LocalDeveloperPermissions };
+
+    /// <summary>
+    /// What the local developer (an identity of development only) may do: everything, the explicit permissions included,
+    /// so a push from a development environment carries its personal data as it is.
+    /// </summary>
+    public static IReadOnlyList<string> LocalDeveloperPermissions { get; } = [Access.Permissions.All, .. Access.Permissions.Explicit];
+
+    /// <summary>
+    /// A user acting with the rights their grants give them (<c>Aronia:Access:Grants</c>), narrowed by
+    /// <paramref name="scopes"/>: what host code (a bootstrap command) runs operations as, for example to issue a
+    /// user's first token. Without a grant the user may do nothing.
+    /// </summary>
+    public static Actor ForUser(string userId, Access.AccessOptions access, IReadOnlyList<string> scopes, string? client = null) =>
+        new(ActorKind.User, userId, userId == LocalDeveloperId ? "Local developer" : userId, client, scopes)
+        {
+            Permissions = Access.AccessRules.Effective(access.GrantedTo(userId), scopes),
+        };
+
+    /// <summary>The user id of the local developer identity.</summary>
+    public const string LocalDeveloperId = "local-developer";
+
+    public bool HasScope(string scope) => Scopes.Contains("*") || Scopes.Contains(scope) || (scope != "" && Scopes.Contains(Operations.Scopes.Admin));
+
+    /// <summary>
+    /// The effective permissions: the user's grants, narrowed by the token's scopes (and the client's policy). They are
+    /// always explicit: an actor constructed without them may do nothing (scopes alone grant no permission). Use
+    /// <see cref="ForUser"/> to derive them from the configured grants.
+    /// </summary>
+    public IReadOnlyList<string> Permissions { get; init; } = [];
+
+    public bool HasPermission(string permission) => Access.AccessRules.Allows(Permissions, permission);
+
+    /// <summary>The token this actor signed in with (its id), if any: client identity and audit come from it.</summary>
+    public Guid? TokenId { get; init; }
+
+    /// <summary>When the token this actor signed in with expires: a token it creates for itself can't outlive it.</summary>
+    public DateTimeOffset? TokenExpiresAt { get; init; }
+
+    /// <summary>
+    /// When the user's row was created, as the token named it (<c>details.userSince</c>): work stored to run later as this
+    /// actor (a run, a scheduled changeset, an approval) counts only while that same row exists, never for a later user
+    /// with the same id (<see cref="Access.StoredActors"/>).
+    /// </summary>
+    public DateTimeOffset? UserSince { get; init; }
+
+    /// <summary>
+    /// The first-party session this actor's token was issued to (a session-bound token, for the host's own pages), if
+    /// any: approving needs one with a recent step-up (docs/spec/09-security.md#approvals).
+    /// </summary>
+    public Guid? SessionId { get; init; }
+
+    /// <summary>The actor as recorded in the event log and on versions.</summary>
+    public ActorRef ToRef() => new(Kind, Id, Client);
+}
+
+/// <summary>An actor as recorded in storage: who, and through which client.</summary>
+public sealed record ActorRef(ActorKind Kind, string Id, string? Client);
+
+/// <summary>
+/// An actor as a view shows it: the stored reference (<see cref="ActorRef"/>'s fields) and the display name Aronia knows
+/// for it now (a user's name or email, a service token's or service client's name; the local developer and Aronia itself
+/// by their names), null when it knows none. Surfaces render it in their own language.
+/// </summary>
+public sealed record ActorView(ActorKind Kind, string Id, string? Client, string? Name);
+
+/// <summary>Display names for actors, read once for a result (<see cref="ActorView"/>).</summary>
+public sealed class ActorNames
+{
+    private readonly IReadOnlyDictionary<string, string> _names;
+
+    private ActorNames(IReadOnlyDictionary<string, string> names) => _names = names;
+
+    /// <summary>The names of the actors with these ids, in one read.</summary>
+    public static async ValueTask<ActorNames> LoadAsync(OperationContext ctx, IEnumerable<string> ids, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        var wanted = ids.Where(id => id is not (Actor.LocalDeveloperId or "system")).Distinct(StringComparer.Ordinal).ToList();
+        return new ActorNames(wanted.Count == 0 ? new Dictionary<string, string>() : await ctx.Session.Identity.GetActorNamesAsync(wanted, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>The name of the actor with this id, if Aronia knows one.</summary>
+    public string? NameOf(ActorKind kind, string id) => kind switch
+    {
+        ActorKind.System => "Aronia",
+        _ when id == Actor.LocalDeveloperId => "Local developer",
+        _ when _names.TryGetValue(id, out var name) => name,
+        // A user granted in configuration by email who never signed in has no row: the email names them.
+        ActorKind.User when id.Contains('@', StringComparison.Ordinal) => id,
+        _ => null,
+    };
+
+    public ActorView View(ActorRef actor)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return new(actor.Kind, actor.Id, actor.Client, NameOf(actor.Kind, actor.Id));
+    }
+}

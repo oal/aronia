@@ -1,0 +1,33 @@
+{
+  "name": "@aronia-cms/preview",
+  "version": "0.1.0",
+  "description": "Aronia preview, framework-free: the preview handshake (token in the fragment, swapped for an HttpOnly cookie), exit, the SSE bridge that refreshes on draft changes, the preview badge and the visual-editing overlay, and editable() attributes.",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oal/aronia.git",
+    "directory": "packages/preview"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@aronia-cms/client": "workspace:*"
+  },
+  "devDependencies": {
+    "happy-dom": "21.0.4"
+  }
+}

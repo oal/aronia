@@ -1,0 +1,202 @@
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Aronia.Cli.Host;
+
+/// <summary>An HTTP response from a host: the status, the JSON body (null when empty) and the headers that matter.</summary>
+internal sealed record HostResponse(int Status, JsonNode? Json, HttpResponseHeaders Headers)
+{
+    public string? Header(string name) => Headers.TryGetValues(name, out var values) ? values.FirstOrDefault() : null;
+}
+
+/// <summary>
+/// The CLI's HTTP client of an Aronia host (ADR 0014): JSON in and out, the bearer token, the client's name and whether
+/// an agent runs it, and every failure as a <see cref="CliProblem"/> that keeps the server's code, reason, hint and fix.
+/// </summary>
+internal sealed class HostClient : IDisposable
+{
+    public const string AuthoringBase = "api/authoring/v1/";
+
+    private readonly HttpClient _http;
+
+    public HostClient(CliContext context, Uri baseUrl, string? token, string client, bool agent)
+    {
+        BaseUrl = baseUrl.AbsoluteUri.EndsWith('/') ? baseUrl : new Uri(baseUrl.AbsoluteUri + "/");
+        _http = new HttpClient(context.CreateHttpHandler(), disposeHandler: true) { Timeout = context.HttpTimeout, BaseAddress = BaseUrl };
+        _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("aronia-cli", Output.CliOutput.Version));
+        _http.DefaultRequestHeaders.Add("Aronia-Client", client);
+        if (agent)
+        {
+            _http.DefaultRequestHeaders.Add("Aronia-Agent", "true");
+        }
+        Token = token;
+    }
+
+    public Uri BaseUrl { get; }
+
+    /// <summary>The bearer token sent with each request (null: none).</summary>
+    public string? Token { get; set; }
+
+    /// <summary>A request to a path under the host (<c>api/authoring/v1/entries</c>, or a path from <c>GET /operations</c>).</summary>
+    public async Task<HostResponse> SendAsync(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+    {
+        var url = new Uri(BaseUrl, path.TrimStart('/'));
+        if (!CatalogPaths.IsOnHost(BaseUrl, url))
+        {
+            // A request (and the token with it) only ever goes to the host signed in to (docs/spec/08-agents.md#install-and-connect).
+            throw new CliProblemException(new CliProblem("internal", "unsafeCatalogPath",
+                $"Refused to send a request to {url.GetLeftPart(UriPartial.Path)}: it isn't on {BaseUrl.GetLeftPart(UriPartial.Path)}.",
+                Hint: "A path from the host's catalog or a response pointed elsewhere. Check the environment's URL in aronia.json, and run aronia doctor."));
+        }
+        using var request = new HttpRequestMessage(method, url);
+        if (Token is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        }
+        foreach (var (name, value) in headers ?? new Dictionary<string, string>())
+        {
+            request.Headers.TryAddWithoutValidation(name, value);
+        }
+        if (body is not null)
+        {
+            request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        }
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException e)
+        {
+            throw Unreachable(url, e.Message);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw Unreachable(url, "the request timed out");
+        }
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new CliProblemException(FromServerProblem((int)response.StatusCode, text, method, url));
+            }
+            JsonNode? json = null;
+            if (text.Length > 0)
+            {
+                try
+                {
+                    json = JsonNode.Parse(text);
+                }
+                catch (JsonException e)
+                {
+                    throw new CliProblemException(new CliProblem("internal", "badResponse", $"{method} {url} answered with something that isn't JSON: {e.Message}",
+                        Hint: "Is this an Aronia host? Check the URL in aronia.json."));
+                }
+            }
+            return new HostResponse((int)response.StatusCode, json, response.Headers);
+        }
+    }
+
+    /// <summary>
+    /// A file streamed as multipart/form-data (one part named <c>file</c>), never read into memory whole: the upload
+    /// endpoint (<c>uploads.create</c>) takes it this way.
+    /// </summary>
+    public async Task<HostResponse> UploadAsync(string path, string file, CancellationToken cancellationToken)
+    {
+        var url = new Uri(BaseUrl, path.TrimStart('/'));
+        if (!CatalogPaths.IsOnHost(BaseUrl, url))
+        {
+            throw new CliProblemException(new CliProblem("internal", "unsafeCatalogPath", $"Refused to send a request to {url.GetLeftPart(UriPartial.Path)}: it isn't on {BaseUrl.GetLeftPart(UriPartial.Path)}."));
+        }
+        await using var stream = File.OpenRead(file);
+        using var content = new MultipartFormDataContent();
+        var part = new StreamContent(stream, 81920);
+        part.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        content.Add(part, "file", Path.GetFileName(file));
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+        if (Token is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        }
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException e)
+        {
+            throw Unreachable(url, e.Message);
+        }
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new CliProblemException(FromServerProblem((int)response.StatusCode, text, HttpMethod.Post, url));
+            }
+            return new HostResponse((int)response.StatusCode, text.Length > 0 ? JsonNode.Parse(text) : null, response.Headers);
+        }
+    }
+
+    public void Dispose() => _http.Dispose();
+
+    public static CliProblemException Unreachable(Uri url, string reason) =>
+        new(new CliProblem("unavailable", "unreachable", $"Can't reach {url.GetLeftPart(UriPartial.Authority)}: {reason}.",
+            Hint: "Check that the host is running and that the environment's URL in aronia.json points at it.",
+            Details: new JsonObject { ["url"] = url.ToString() }));
+
+    /// <summary>Turns a problem-details response into a CLI problem, keeping the server's code, reason, hint and fix.</summary>
+    public static CliProblem FromServerProblem(int status, string body, HttpMethod method, Uri url)
+    {
+        JsonObject? problem = null;
+        try
+        {
+            problem = JsonNode.Parse(body) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            // Not JSON: fall back to the status.
+        }
+        var code = Str(problem, "code") ?? status switch
+        {
+            400 => "usage",
+            401 => "unauthenticated",
+            403 => "refused",
+            404 => "not_found",
+            409 => "conflict",
+            422 => "validation",
+            428 => "needs_confirmation",
+            429 => "rate_limited",
+            503 => "unavailable",
+            _ => "internal",
+        };
+        var message = Str(problem, "detail") ?? Str(problem, "title") ?? $"{method} {url} failed with HTTP {status}.";
+        var details = new JsonObject { ["status"] = status };
+        if (problem?["errors"] is JsonArray { Count: > 0 } errors)
+        {
+            details["errors"] = errors.DeepClone();
+        }
+        if (Str(problem, "traceId") is { } trace)
+        {
+            details["traceId"] = trace;
+        }
+        foreach (var (key, value) in problem ?? [])
+        {
+            if (key is not ("type" or "title" or "status" or "code" or "reason" or "detail" or "hint" or "fix" or "errors" or "traceId"))
+            {
+                details[key] = value?.DeepClone();
+            }
+        }
+        var hint = Str(problem, "hint") ?? (code == "unauthenticated" ? "Sign in with aronia login." : null);
+        var fix = problem?["fix"] as JsonObject is { } serverFix ? (JsonObject)serverFix.DeepClone()
+            : code == "unauthenticated" ? CliProblem.Command("aronia login") : null;
+        return new CliProblem(code, Str(problem, "reason") ?? $"http{status}", message, hint, fix, details);
+    }
+
+    private static string? Str(JsonObject? obj, string name) =>
+        obj?[name] is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
+}

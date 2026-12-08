@@ -1,0 +1,573 @@
+using System.CommandLine;
+using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Output;
+
+namespace Aronia.Cli.Commands;
+
+/// <summary>The read and write verbs (docs/spec/08-agents.md#commands-outline), each a thin layer over one operation.</summary>
+internal static class ContentCommands
+{
+    public static IEnumerable<Command> Create(CliContext context, Func<CliOutput> output)
+    {
+        yield return Get(context, output);
+        yield return Find(context, output);
+        yield return Search(context, output);
+        yield return Tree(context, output);
+        yield return Refs(context, output);
+        yield return Types(context, output);
+        yield return TypeCommand(context, output);
+        yield return CreateEntry(context, output);
+        yield return Set(context, output);
+        yield return Move(context, output);
+        yield return Duplicate(context, output);
+        yield return Discard(context, output);
+        yield return LocaleCommand(context, output);
+        foreach (var command in Lifecycle(context, output))
+        {
+            yield return command;
+        }
+    }
+
+    private static Command Get(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref();
+        var locale = Common.Locale();
+        var version = new Option<string?>("--version") { Description = "Read a published version (the same as ref@version).", HelpName = "id" };
+        var changeset = Common.Changeset();
+        var path = new Option<string?>("--path") { Description = "Return one field's value only (a field, or a path such as seo.title).", HelpName = "field" };
+        var full = Common.Full();
+        var select = new Option<string?>("--select", "-s") { Description = "Only these fields (comma-separated), returned whole, to keep the response small.", HelpName = "fields" };
+        var command = new Command("get", "Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or a changeset's view.")
+        {
+            reference, locale, version, changeset, path, select, full,
+        };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var entry = parse.GetValue(reference)!;
+            if (parse.GetValue(version) is { } v)
+            {
+                entry = $"{entry}@{v}";
+            }
+            var input = new JsonObject { ["entry"] = entry };
+            Put(input, "locale", parse.GetValue(locale));
+            Put(input, "changeset", parse.GetValue(changeset));
+            var result = await Exec.RunAsync(connection, "entries.get", input, new ExecOptions(), ct).ConfigureAwait(false);
+            var data = result.Data;
+            if (parse.GetValue(path) is { } field)
+            {
+                data = field.Split('.').Aggregate(data?["fields"], (node, key) => node?[key])?.DeepClone();
+                return Exec.Print(output(), data, full: true);
+            }
+            if (parse.GetValue(select) is { } fields && data?["fields"] is JsonObject all)
+            {
+                data = data.DeepClone();
+                data["fields"] = Select(all, fields);
+                return Exec.Print(output(), data, full: true);
+            }
+            return Exec.Print(output(), data, parse.GetValue(full));
+        });
+        return command;
+    }
+
+    /// <summary>The fields a <c>--select</c> (or the MCP's <c>select</c>) names, in its order; unknown names are left out.</summary>
+    public static JsonObject Select(JsonObject fields, string select)
+    {
+        var selected = new JsonObject();
+        foreach (var name in select.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (fields.TryGetPropertyValue(name, out var value))
+            {
+                selected[name] = value?.DeepClone();
+            }
+        }
+        return selected;
+    }
+
+    private static Command Find(CliContext context, Func<CliOutput> output)
+    {
+        var type = new Argument<string?>("type") { Description = "The content type (leave out for every type).", Arity = ArgumentArity.ZeroOrOne };
+        var q = new Option<string?>("--q", "-q") { Description = "Text to look for in titles.", HelpName = "text" };
+        var site = new Option<string?>("--site") { Description = "Only entries of this site.", HelpName = "site" };
+        var locale = new Option<string?>("--locale", "-l") { Description = "Only entries in this locale, each summarised in it.", HelpName = "locale" };
+        var changeset = Common.Changeset();
+        var deleted = new Option<bool>("--deleted") { Description = "Find deleted entries (to restore one)." };
+        var status = new Option<string?>("--status") { Description = "Only entries with this status (in --locale when given): draft, published, changed, scheduled or deleted.", HelpName = "status" };
+        var editedBy = new Option<string?>("--edited-by") { Description = "Only entries a part of which this actor last wrote: me, or an actor's id.", HelpName = "actor" };
+        var mediaType = new Option<string?>("--media-type") { Description = "Only assets whose file has this media type (image/png, or image/* for any image).", HelpName = "type" };
+        var sort = new Option<string?>("--sort") { Description = "createdAt, updatedAt (the last edit) or title; a leading - for descending (default -createdAt).", HelpName = "key" };
+        var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 100, default 20).", HelpName = "n" };
+        var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
+        var command = new Command("find", "Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).")
+        {
+            type, q, site, locale, changeset, deleted, status, editedBy, mediaType, sort, limit, cursor,
+        };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject();
+            if (parse.GetValue(type) is { } t)
+            {
+                input["type"] = new JsonArray(t);
+            }
+            Put(input, "q", parse.GetValue(q));
+            Put(input, "site", parse.GetValue(site));
+            Put(input, "locale", parse.GetValue(locale));
+            Put(input, "changeset", parse.GetValue(changeset));
+            if (parse.GetValue(deleted))
+            {
+                input["deleted"] = true;
+            }
+            Put(input, "status", parse.GetValue(status));
+            Put(input, "editedBy", parse.GetValue(editedBy));
+            Put(input, "mediaType", parse.GetValue(mediaType));
+            Put(input, "sort", parse.GetValue(sort));
+            if (parse.GetValue(limit) is { } n)
+            {
+                input["limit"] = n;
+            }
+            Put(input, "cursor", parse.GetValue(cursor));
+            var result = await Exec.RunAsync(connection, "entries.find", input, new ExecOptions(), ct).ConfigureAwait(false);
+            var text = new StringBuilder();
+            foreach (var item in result.Data?["items"]?.AsArray() ?? [])
+            {
+                text.Append($"{item!["id"]}  {item["type"],-12} {item["status"],-11} {item["title"]}  {item["url"]}\n");
+            }
+            if (result.Data?["next"] is JsonValue next)
+            {
+                text.Append($"(more: --cursor {next})\n");
+            }
+            return Exec.Print(output(), result.Data, text: text.Length == 0 ? "(no entries)" : text.ToString().TrimEnd());
+        });
+        return command;
+    }
+
+    private static Command Search(CliContext context, Func<CliOutput> output)
+    {
+        var q = new Argument<string>("words") { Description = "What to find: words, \"a phrase\", or, -word." };
+        var type = new Option<string[]>("--type", "-t") { Description = "Only entries of these content types (repeat it for several).", HelpName = "type", AllowMultipleArgumentsPerToken = true };
+        var site = new Option<string?>("--site") { Description = "Only entries of this site (and shared entries).", HelpName = "site" };
+        var locale = new Option<string?>("--locale", "-l") { Description = "Only this locale's text.", HelpName = "locale" };
+        var changeset = Common.Changeset();
+        var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 50, default 20).", HelpName = "n" };
+        var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
+        var command = new Command("search", "Search entries' text (entries.search), drafts and unpublished entries included, best match first, with a snippet of each.")
+        {
+            q, type, site, locale, changeset, limit, cursor,
+        };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["q"] = parse.GetValue(q) };
+            if (parse.GetValue(type) is { Length: > 0 } types)
+            {
+                input["type"] = new JsonArray([.. types.Select(t => (JsonNode)t)]);
+            }
+            Put(input, "site", parse.GetValue(site));
+            Put(input, "locale", parse.GetValue(locale));
+            Put(input, "changeset", parse.GetValue(changeset));
+            if (parse.GetValue(limit) is { } n)
+            {
+                input["limit"] = n;
+            }
+            Put(input, "cursor", parse.GetValue(cursor));
+            var result = await Exec.RunAsync(connection, "entries.search", input, new ExecOptions(), ct).ConfigureAwait(false);
+            var text = new StringBuilder();
+            foreach (var hit in result.Data?["items"]?.AsArray() ?? [])
+            {
+                var entry = hit!["entry"];
+                text.Append($"{entry?["id"]}  {entry?["type"],-12} {entry?["status"],-11} {entry?["title"]}  [{hit["matchedLocale"]}{((bool?)hit["drafted"] == true ? ", draft" : "")}]\n");
+                text.Append($"    {((string?)hit["snippet"]?["text"])?.ReplaceLineEndings(" ")}\n");
+            }
+            if (result.Data?["next"] is JsonValue next)
+            {
+                text.Append($"(more: --cursor {next})\n");
+            }
+            return Exec.Print(output(), result.Data, text: text.Length == 0 ? "(no matches)" : text.ToString().TrimEnd());
+        });
+        return command;
+    }
+
+    private static Command Tree(CliContext context, Func<CliOutput> output)
+    {
+        var site = new Argument<string?>("site") { Description = "The site (default: the only site).", Arity = ArgumentArity.ZeroOrOne };
+        var root = new Option<string?>("--root") { Description = "Start at this page (default: the site's root pages).", HelpName = "ref" };
+        var depth = new Option<int?>("--depth") { Description = "Levels below the start (default: every level).", HelpName = "n" };
+        var drafts = new Option<bool>("--drafts") { Description = "Include pages that aren't live (never published, unpublished) and their children." };
+        var changeset = Common.Changeset();
+        var locale = Common.Locale();
+        var limit = new Option<int?>("--limit") { Description = "At most this many pages (default 500).", HelpName = "n" };
+        var command = new Command("tree", "A site's page tree as editors see it (sites.tree): depth first, each page with its status; a changeset's moves and new pages with --changeset.")
+        {
+            site, root, depth, drafts, changeset, locale, limit,
+        };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var siteId = parse.GetValue(site);
+            if (siteId is null)
+            {
+                var sites = await Exec.RunAsync(connection, "sites.list", [], new ExecOptions(), ct).ConfigureAwait(false);
+                var all = sites.Data?["items"]?.AsArray() ?? [];
+                siteId = all.Count == 1 ? (string?)all[0]!["id"]
+                    : throw new CliProblemException(new CliProblem("usage", "badInput", "This host has several sites: name one.",
+                        Hint: $"The sites: {string.Join(", ", all.Select(s => (string?)s!["id"]))}.", Fix: CliProblem.Command($"aronia tree {(string?)all.FirstOrDefault()?["id"]}")));
+            }
+            var max = parse.GetValue(limit) ?? 500;
+            var withDrafts = parse.GetValue(drafts);
+            var nodes = new JsonArray();
+            var text = new StringBuilder();
+            int? hiddenBelow = null;
+            string? cursor = null;
+            do
+            {
+                var input = new JsonObject { ["site"] = siteId, ["limit"] = 200 };
+                Put(input, "root", parse.GetValue(root));
+                if (parse.GetValue(depth) is { } d)
+                {
+                    input["depth"] = d;
+                }
+                Put(input, "changeset", parse.GetValue(changeset));
+                Put(input, "locale", parse.GetValue(locale));
+                Put(input, "cursor", cursor);
+                var page = await Exec.RunAsync(connection, "sites.tree", input, new ExecOptions(), ct).ConfigureAwait(false);
+                foreach (var node in page.Data?["items"]?.AsArray() ?? [])
+                {
+                    var level = (int?)node!["depth"] ?? 0;
+                    if (hiddenBelow is { } hidden && level > hidden)
+                    {
+                        continue;
+                    }
+                    hiddenBelow = null;
+                    if (!withDrafts && (string?)node["status"] == "unpublished")
+                    {
+                        hiddenBelow = level;
+                        continue;
+                    }
+                    if (nodes.Count >= max)
+                    {
+                        cursor = null;
+                        break;
+                    }
+                    nodes.Add(node.DeepClone());
+                    text.Append($"{new string(' ', level * 2)}{node["title"]}  [{node["status"]}{((bool?)node["moved"] == true ? ", moved" : "")}]  {node["url"]}  {node["id"]}\n");
+                }
+                cursor = nodes.Count >= max ? null : (string?)page.Data?["next"];
+            }
+            while (cursor is not null);
+            return Exec.Print(output(), new JsonObject { ["site"] = siteId, ["items"] = nodes }, text: text.Length == 0 ? "(no pages)" : text.ToString().TrimEnd());
+        });
+        return command;
+    }
+
+    private static Command Refs(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref();
+        var changeset = Common.Changeset();
+        var shared = new Option<bool>("--shared") { Description = "Read the shared draft's view, even when the current target is a changeset or an agent runs the CLI." };
+        var command = new Command("refs", "Where an entry is used (entries.whereUsed): the entries that reference it, as the current write target sees them (published, the shared drafts, and the target changeset's drafts).")
+        {
+            reference, changeset, shared,
+        };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            // The layer is the write target's, as for writes: --changeset, else aronia cs use, else an agent's own changeset.
+            var target = parse.GetValue(changeset) ?? (parse.GetValue(shared) ? "shared" : connection.Target);
+            if (target is null && connection.Context.IsAgent)
+            {
+                target = await ChangesetCommands.AgentChangesetAsync(connection, ct).ConfigureAwait(false);
+            }
+            // entries.whereUsed answers a page at a time: follow its cursor to the end.
+            var items = new JsonArray();
+            string? cursor = null;
+            do
+            {
+                var input = new JsonObject { ["entry"] = parse.GetValue(reference), ["limit"] = 200 };
+                if (target is not null and not "shared")
+                {
+                    input["changeset"] = target;
+                }
+                if (cursor is not null)
+                {
+                    input["cursor"] = cursor;
+                }
+                var result = await Exec.RunAsync(connection, "entries.whereUsed", input, new ExecOptions(), ct).ConfigureAwait(false);
+                foreach (var item in result.Data?["items"]?.AsArray() ?? [])
+                {
+                    items.Add(item?.DeepClone());
+                }
+                cursor = (string?)result.Data?["next"];
+            }
+            while (cursor is not null);
+            return Exec.Print(output(), new JsonObject { ["items"] = items, ["next"] = null });
+        });
+        return command;
+    }
+
+    private static Command Types(CliContext context, Func<CliOutput> output)
+    {
+        var command = new Command("types", "List the content types in the host's schema (schema.get), with their kind and fields.");
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var result = await Exec.RunAsync(connection, "schema.get", [], new ExecOptions(), ct).ConfigureAwait(false);
+            var types = new JsonArray();
+            var text = new StringBuilder();
+            foreach (var type in result.Data?["manifest"]?["types"]?.AsArray() ?? [])
+            {
+                var fields = type!["fields"]?.AsArray().Select(f => (string?)f!["key"]).ToList() ?? [];
+                types.Add((JsonNode)new JsonObject { ["key"] = type["key"]?.DeepClone(), ["kind"] = type["kind"]?.DeepClone(), ["localized"] = type["localized"]?.DeepClone(), ["fields"] = new JsonArray([.. fields.Select(f => (JsonNode?)f)]) });
+                text.Append($"{type["key"],-16} {type["kind"],-10} {string.Join(", ", fields)}\n");
+            }
+            return Exec.Print(output(), new JsonObject { ["types"] = types }, text: text.ToString().TrimEnd());
+        });
+        return command;
+    }
+
+    private static Command TypeCommand(CliContext context, Func<CliOutput> output)
+    {
+        var name = new Argument<string>("name") { Description = "The content type's key." };
+        var command = new Command("type", "Describe a content type: its fields, their kinds and constraints (schema.get).") { name };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var result = await Exec.RunAsync(connection, "schema.get", [], new ExecOptions(), ct).ConfigureAwait(false);
+            var key = parse.GetValue(name)!;
+            var types = result.Data?["manifest"]?["types"]?.AsArray() ?? [];
+            var type = types.FirstOrDefault(t => (string?)t!["key"] == key)
+                ?? throw new CliProblemException(new CliProblem("usage", "unknownType", $"There is no content type '{key}'.",
+                    Hint: Suggestions.Closest(key, types.Select(t => (string?)t!["key"] ?? "")) is { } close ? $"Did you mean '{close}'?" : "See aronia types.",
+                    Fix: CliProblem.Command("aronia types")));
+            var text = new StringBuilder($"{key} ({type["kind"]}{((bool?)type["localized"] == true ? ", localized" : "")})\n");
+            foreach (var field in type["fields"]?.AsArray() ?? [])
+            {
+                text.Append($"  {field!["key"],-16} {field["kind"]}{((bool?)field["required"] == true ? " required" : "")}{((bool?)field["localized"] == true ? " localized" : "")}\n");
+            }
+            return Exec.Print(output(), type.DeepClone(), text: text.ToString().TrimEnd());
+        });
+        return command;
+    }
+
+    private static Command CreateEntry(CliContext context, Func<CliOutput> output)
+    {
+        var type = new Argument<string>("type") { Description = "The content type's key." };
+        var fields = new Argument<string[]>("field=value") { Description = "Field values (field=@file reads a file; Markdown for rich text).", Arity = ArgumentArity.ZeroOrMore };
+        var site = new Option<string?>("--site") { Description = "The site, for a type that belongs to one (default: the only site).", HelpName = "site" };
+        var parent = new Option<string?>("--parent") { Description = "The tree parent's id, for a tree page.", HelpName = "ref" };
+        var after = new Option<string?>("--after") { Description = "Place the page after this sibling (in a changeset; by default after the siblings as the changeset leaves them).", HelpName = "ref" };
+        var before = new Option<string?>("--before") { Description = "Place the page before this sibling (in a changeset).", HelpName = "ref" };
+        var locale = Common.Locale();
+        var markdown = new Option<bool>("--markdown") { Description = "Read rich-text values as Markdown even when they look like JSON." };
+        var changeset = Common.Changeset();
+        var shared = Common.Shared();
+        var command = new Command("create", "Create an entry (entries.create) in the current write target.") { type, fields, site, parent, after, before, locale, markdown, changeset, shared };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
+            var manifestType = FieldValues.Type(schema, parse.GetValue(type)!);
+            var input = new JsonObject
+            {
+                ["type"] = manifestType.Key,
+                ["fields"] = FieldValues.Parse(context, manifestType, parse.GetValue(fields) ?? [], parse.GetValue(markdown)),
+            };
+            Put(input, "site", parse.GetValue(site));
+            Put(input, "parent", parse.GetValue(parent));
+            Put(input, "after", parse.GetValue(after));
+            Put(input, "before", parse.GetValue(before));
+            Put(input, "locale", parse.GetValue(locale));
+            Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+            var result = await Exec.RunAsync(connection, "entries.create", input, write.From(parse), ct).ConfigureAwait(false);
+            return Exec.Print(output(), result.Data, text: WriteText(result.Data));
+        });
+        return command;
+    }
+
+    private static Command Set(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref();
+        var fields = new Argument<string[]>("field=value") { Description = "Changes: field=value, a path (seo.title=…), field=@file, or field= to clear.", Arity = ArgumentArity.OneOrMore };
+        var locale = Common.Locale();
+        var markdown = new Option<bool>("--markdown") { Description = "Read rich-text values as Markdown even when they look like JSON." };
+        var changeset = Common.Changeset();
+        var shared = Common.Shared();
+        var command = new Command("set", "Change an entry's fields (entries.update) in the current write target.") { reference, fields, locale, markdown, changeset, shared };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var entry = parse.GetValue(reference)!;
+            var read = await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = entry }, new ExecOptions(), ct).ConfigureAwait(false);
+            var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
+            var manifestType = FieldValues.Type(schema, (string?)read.Data?["type"] ?? "");
+            var input = new JsonObject { ["entry"] = entry, ["set"] = FieldValues.Parse(context, manifestType, parse.GetValue(fields) ?? [], parse.GetValue(markdown)) };
+            Put(input, "locale", parse.GetValue(locale));
+            Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+            var result = await Exec.RunAsync(connection, "entries.update", input, write.From(parse), ct).ConfigureAwait(false);
+            return Exec.Print(output(), result.Data, text: WriteText(result.Data));
+        });
+        return command;
+    }
+
+    private static Command Move(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref();
+        var parent = new Option<string?>("--parent") { Description = "The new tree parent's id.", HelpName = "ref" };
+        var root = new Option<bool>("--root") { Description = "Make it a root page." };
+        var after = new Option<string?>("--after") { Description = "Place it after this sibling.", HelpName = "ref" };
+        var before = new Option<string?>("--before") { Description = "Place it before this sibling.", HelpName = "ref" };
+        var changeset = Common.Changeset();
+        var shared = Common.Shared();
+        var command = new Command("move", "Move a tree page (entries.move): to another parent, and/or among its siblings. Its URLs follow, and the old ones redirect.")
+        {
+            reference, parent, root, after, before, changeset, shared,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["entry"] = parse.GetValue(reference) };
+            Put(input, "parent", parse.GetValue(parent));
+            if (parse.GetValue(root))
+            {
+                input["root"] = true;
+            }
+            Put(input, "after", parse.GetValue(after));
+            Put(input, "before", parse.GetValue(before));
+            Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+            var result = await Exec.RunAsync(connection, "entries.move", input, write.From(parse), ct).ConfigureAwait(false);
+            return Exec.Print(output(), result.Data, text: WriteText(result.Data));
+        });
+        return command;
+    }
+
+    private static Command Duplicate(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref();
+        var changeset = Common.Changeset();
+        var shared = Common.Shared();
+        var command = new Command("duplicate", "Copy an entry into a new draft entry (entries.duplicate): every locale, a page with a fresh slug ({slug}-copy, -copy-2, …), after the original in a changeset. Nothing is published.")
+        {
+            reference, changeset, shared,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["entry"] = parse.GetValue(reference) };
+            Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+            var result = await Exec.RunAsync(connection, "entries.duplicate", input, write.From(parse), ct).ConfigureAwait(false);
+            return Exec.Print(output(), result.Data, text: WriteText(result.Data));
+        });
+        return command;
+    }
+
+    private static Command Discard(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref();
+        var locale = new Option<string?>("--locale", "-l") { Description = "Only this part: a locale, or invariant (default: every part with a draft).", HelpName = "locale" };
+        var changeset = Common.Changeset();
+        var shared = Common.Shared();
+        var command = new Command("discard", "Throw away an entry's draft in the current write target (drafts.discard): it is kept as a checkpoint first, so aronia restore-version brings it back. An agent confirms it first.")
+        {
+            reference, locale, changeset, shared,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["entry"] = parse.GetValue(reference) };
+            Put(input, "locale", parse.GetValue(locale));
+            Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+            var result = await Exec.RunAsync(connection, "drafts.discard", input, write.From(parse), ct).ConfigureAwait(false);
+            var text = new StringBuilder($"{result.Data?["entry"]}  → {(result.Data?["target"]?["changeset"] is { } c ? $"changeset {Render.ChangesetName(c)} ({c["id"]})" : "the shared draft")}");
+            foreach (var part in result.Data?["parts"]?.AsArray() ?? [])
+            {
+                var fields = part!["changedFields"]?.AsArray().Select(f => (string?)f) ?? [];
+                text.Append($"\n  {(string?)part["locale"] ?? "invariant"}: {string.Join(", ", fields)}{(part["checkpoint"]?["id"] is { } id ? $"  (kept as {id})" : "")}");
+            }
+            return Exec.Print(output(), result.Data, text: text.ToString());
+        });
+        return command;
+    }
+
+    private static Command LocaleCommand(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref();
+        var locale = new Argument<string>("locale") { Description = "The locale to add a variant in." };
+        var from = new Option<string?>("--from") { Description = "Start from this locale's values.", HelpName = "locale" };
+        var changeset = Common.Changeset();
+        var shared = Common.Shared();
+        var add = new Command("add", "Add a variant in a locale (entries.addLocale).") { reference, locale, from, changeset, shared };
+        var write = Common.WriteOptions.Add(add);
+        Verb.Connected(add, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["entry"] = parse.GetValue(reference), ["locale"] = parse.GetValue(locale) };
+            Put(input, "from", parse.GetValue(from));
+            Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+            var result = await Exec.RunAsync(connection, "entries.addLocale", input, write.From(parse), ct).ConfigureAwait(false);
+            return Exec.Print(output(), result.Data, text: WriteText(result.Data));
+        });
+        return new Command("locale", "Work with an entry's locales.") { add };
+    }
+
+    /// <summary>delete, restore, publish and unpublish: an entry and, for some, locales.</summary>
+    private static IEnumerable<Command> Lifecycle(CliContext context, Func<CliOutput> output)
+    {
+        foreach (var (name, operation, description, takesLocales) in new[]
+        {
+            ("delete", "entries.delete", "Delete an entry (entries.delete): it leaves the site and can be restored. Confirmed first.", false),
+            ("restore", "entries.restore", "Restore a deleted entry (entries.restore).", false),
+            ("publish", "entries.publish", "Publish an entry's shared draft (entries.publish), or some locales of it. Confirmed first.", true),
+            ("unpublish", "entries.unpublish", "Unpublish an entry (entries.unpublish), or some locales of it. Confirmed first.", true),
+        })
+        {
+            var reference = Verb.Ref();
+            var locales = new Option<string[]>("--locale", "-l") { Description = "Only these locales' variants (repeat it for several).", HelpName = "locale", AllowMultipleArgumentsPerToken = true };
+            var changeset = Common.Changeset();
+            var shared = Common.Shared();
+            var command = new Command(name, description) { reference };
+            if (takesLocales)
+            {
+                command.Options.Add(locales);
+            }
+            if (name != "publish")
+            {
+                command.Options.Add(changeset);
+                command.Options.Add(shared);
+            }
+            var write = Common.WriteOptions.Add(command);
+            Verb.Connected(command, context, output, async (parse, connection, ct) =>
+            {
+                var input = new JsonObject { ["entry"] = parse.GetValue(reference) };
+                if (takesLocales && parse.GetValue(locales) is { Length: > 0 } list)
+                {
+                    input["locales"] = new JsonArray([.. list.Select(l => (JsonNode)l)]);
+                }
+                if (name != "publish")
+                {
+                    Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+                }
+                var result = await Exec.RunAsync(connection, operation, input, write.From(parse), ct).ConfigureAwait(false);
+                return Exec.Print(output(), result.Data, text: WriteText(result.Data));
+            });
+            yield return command;
+        }
+    }
+
+    /// <summary>A write's result for a person: the entry, its status, where the write went, and what changed.</summary>
+    public static string WriteText(JsonNode? data)
+    {
+        var entry = data?["entry"];
+        var target = data?["target"]?["changeset"] is { } changeset ? $"changeset {Render.ChangesetName(changeset)} ({changeset["id"]})" : "the shared draft";
+        var text = new StringBuilder($"{entry?["id"]}  {entry?["type"]}  {entry?["sys"]?["title"]}  [{entry?["sys"]?["status"]}]  → {target}");
+        if ((bool?)data?["unchanged"] == true)
+        {
+            text.Append("\n(unchanged)");
+        }
+        foreach (var change in data?["changes"]?.AsArray() ?? [])
+        {
+            text.Append($"\n  {change!["path"]}");
+        }
+        return text.ToString();
+    }
+
+    internal static void Put(JsonObject input, string name, string? value)
+    {
+        if (value is not null)
+        {
+            input[name] = value;
+        }
+    }
+}

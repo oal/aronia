@@ -1,0 +1,29 @@
+using System.Text.Json.Nodes;
+using Aronia.Testing;
+using AroniaStarter.Model;
+
+namespace AroniaStarter.Tests;
+
+/// <summary>
+/// Integration tests on a real Postgres (Testcontainers; rootless Podman works too) with a database cloned per test
+/// (docs/spec/11-dx-testing.md#net-aroniatesting).
+/// </summary>
+public sealed class SiteTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_published_page_resolves_on_the_query_api()
+    {
+        await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>());
+        // The first page of a site is its front page ("/"); the next goes under it.
+        var home = await host.CreateAsync(new Page { Heading = "Home" }, slug: "home", site: "main");
+        await host.PublishAsync(home.Entry.Id);
+        var created = await host.CreateAsync(new Page { Heading = "Hello" }, slug: "hello", parent: home.Entry.Id, site: "main");
+        await host.PublishAsync(created.Entry.Id);
+
+        var resolved = JsonNode.Parse(await host.Query.GetStringAsync(new Uri("sites/main/resolve?path=/hello", UriKind.Relative), Ct))!;
+        Assert.Equal("entry", (string?)resolved["kind"]);
+        Assert.Equal("Hello", (string?)resolved["entry"]!["fields"]!["heading"]);
+    }
+}

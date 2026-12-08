@@ -1,0 +1,278 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Aronia.Plans;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>Trims the names of authors: a content migration written with the typed plan builder.</summary>
+public sealed class TrimAuthorNames() : ContentMigration<Author>("2027-03-trim-author-names")
+{
+    public override void Migrate(Author current, EntryPlan<Author> plan)
+    {
+        if (current.Name != current.Name.Trim())
+        {
+            plan.Set(a => a.Name, current.Name.Trim());
+        }
+    }
+}
+
+/// <summary>Plans (docs/spec/08-agents.md#plans): the typed C# builder, plan documents over HTTP, idempotent seeds and content migrations.</summary>
+public sealed class PlanTests
+{
+    private static readonly Guid Seed = new("4b0d6f2e-8c3a-4e1f-9d7b-2a5c6e8f1b30");
+
+    private static Task<AroniaTestHost> StartAsync() =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddContentMigration<TrimAuthorNames>());
+
+    private static PlanBuilder SeedPlan(AroniaTestHost host)
+    {
+        var plan = host.Plan("Seed the main site", Seed);
+        var kari = plan.Create("kari", new Author { Name = "Kari Nordmann" });
+        var home = plan.Create("home", new LandingPage { Heading = "Home", PublishedOn = new DateOnly(2027, 3, 1) }, site: "main", slug: "home");
+        plan.Create("about", new LandingPage
+        {
+            Heading = "About",
+            PublishedOn = new DateOnly(2027, 3, 1),
+            Summary = "Who we are",
+        }, site: "main", parent: home, slug: "about");
+        plan.Update<Author>(kari, a => a.Set(x => x.Bio, "Writes about bikes"));
+        return plan.Publish();
+    }
+
+    [Fact]
+    public async Task A_typed_plan_seeds_content_in_one_changeset_and_applying_it_again_changes_nothing()
+    {
+        await using var host = await StartAsync();
+        var plan = SeedPlan(host);
+
+        var first = await host.ApplyAsync(plan);
+        Assert.True(first.Published);
+        // The update of an entry the plan creates goes into its create step.
+        Assert.Equal(["created", "created", "created"], first.Steps.Select(s => s.Outcome));
+        Assert.Equal("Writes about bikes", (string?)(await host.Authoring.GetJson($"entries/{plan.IdOf("kari")}")).Json["fields"]!["bio"]);
+        Assert.Equal(plan.IdOf("about"), first.Steps[2].Entry);
+        Assert.Equal(plan.IdOf("about").ToString(), await Routes.EntryAtAsync(host, "/about"));
+        Assert.Equal("named", await KindAsync(host, first.Changeset!.Value));
+
+        // Again: the same ids, nothing to write, nothing to publish, and no empty changeset left behind.
+        var changesets = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets");
+        var second = await host.ApplyAsync(SeedPlan(host));
+        Assert.All(second.Steps, s => Assert.Equal("unchanged", s.Outcome));
+        Assert.False(second.Published);
+        Assert.Null(second.Changeset);
+        await host.ApplyAsync(SeedPlan(host));
+        Assert.Equal(changesets, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.changesets"));
+
+        // Someone changed the page since: applying the seed repairs it.
+        var about = plan.IdOf("about").ToString();
+        (await host.Authoring.PatchJson($"entries/{about}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Changed" } })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, about);
+        var third = await host.ApplyAsync(SeedPlan(host));
+        Assert.Equal("updated", third.Steps[2].Outcome);
+        Assert.True(third.Published);
+        Assert.Equal("Who we are", (string?)(await Routes.ResolveAsync(host, "/about")).Json["entry"]!["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task A_plan_document_over_http_refers_to_its_entries_by_key_and_a_dry_run_writes_nothing()
+    {
+        await using var host = await StartAsync();
+        await Routes.PageAsync(host, "home");
+        var plan = JsonNode.Parse($$"""
+            {
+              "version": 1,
+              "namespace": "{{Seed}}",
+              "changeset": { "title": "Seed the news section" },
+              "steps": [
+                { "create": "author", "key": "ola", "fields": { "name": "Ola" } },
+                { "create": "landingPage", "key": "news", "site": "main", "parent": { "path": "/" },
+                  "fields": { "slug": "news", "heading": "News", "publishedOn": "2027-03-01" } },
+                { "set": { "$key": "news" }, "fields": { "summary": "What's new" } }
+              ],
+              "publish": true
+            }
+            """)!;
+
+        var dry = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)dry["dryRun"]!);
+        Assert.Equal(3, dry["steps"]!.AsArray().Count);
+        Assert.Null(await Routes.EntryAtAsync(host, "/news"));
+
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)applied["published"]!);
+        var news = (string)applied["steps"]![1]!["entry"]!;
+        Assert.Equal(DeterministicId.Create(Seed, "news").ToString(), news);
+        Assert.Equal("What's new", (string?)(await Routes.ResolveAsync(host, "/news")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["summary"]);
+
+        // A failing step names itself, and nothing of the plan stays.
+        var broken = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Broken" },
+              "steps": [ { "create": "author", "key": "per", "fields": { "name": "Per" } }, { "set": { "$key": "nobody" }, "fields": { "name": "X" } } ] }
+            """)!;
+        var problem = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = broken })).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        // By the plan's own names: the step's target key, and the key beside any id of the plan in the message.
+        Assert.StartsWith("Step 1 (set 'nobody')", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains($"nobody ({DeterministicId.Create(Seed, "nobody")})", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1", DeterministicId.Create(Seed, "per")));
+
+        // A locale on a step that sets only invariant fields changes them for every locale: the result warns.
+        var translated = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Translate" },
+              "steps": [ { "set": { "$key": "ola" }, "locale": "nb", "fields": { "name": "Ola N." } },
+                         { "set": { "$key": "ola" }, "locale": "nb", "fields": { "bio": "Skriver" } } ] }
+            """)!;
+        var warned = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = translated })).Expect(HttpStatusCode.OK).Json;
+        var warning = Assert.Single(warned["warnings"]!.AsArray());
+        Assert.Equal("invariantFields", (string?)warning!["code"]);
+        Assert.Equal("/steps/0", (string?)warning["path"]);
+        Assert.StartsWith("Step 0 (set 'ola'): The locale 'nb' was given, but 'name' is invariant", (string?)warning["message"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_step_may_refer_to_an_entry_a_later_step_creates_and_pages_are_placed_in_step_order()
+    {
+        await using var host = await StartAsync();
+        await Routes.PageAsync(host, "home");
+        // The parent links to its children (a cycle through the tree), and the keys' ids sort in another order than the steps.
+        var plan = JsonNode.Parse($$"""
+            {
+              "version": 1,
+              "namespace": "{{Seed}}",
+              "changeset": { "title": "Docs" },
+              "steps": [
+                { "create": "landingPage", "key": "docs", "site": "main", "parent": { "path": "/" },
+                  "fields": { "slug": "docs", "heading": "Docs", "publishedOn": "2027-03-01",
+                              "links": [ { "key": "l1", "fields": { "label": "Start", "target": { "kind": "internal", "ref": { "$key": "start" } } } } ] } },
+                { "create": "landingPage", "key": "zeta", "site": "main", "parent": { "$key": "docs" }, "fields": { "slug": "zeta", "heading": "Zeta", "publishedOn": "2027-03-01" } },
+                { "create": "landingPage", "key": "start", "site": "main", "parent": { "$key": "docs" }, "fields": { "slug": "start", "heading": "Start", "publishedOn": "2027-03-01" } },
+                { "create": "landingPage", "key": "alpha", "site": "main", "parent": { "$key": "docs" }, "fields": { "slug": "alpha", "heading": "Alpha", "publishedOn": "2027-03-01" } }
+              ],
+              "publish": true
+            }
+            """)!;
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)applied["published"]!);
+        Assert.All(applied["steps"]!.AsArray(), s => Assert.Equal("created", (string?)s!["outcome"]));
+        Assert.Equal(["zeta", "start", "alpha"], await ChildSlugsAsync(host, "/docs"));
+        Assert.Equal("/docs/start", (string?)(await Routes.ResolveAsync(host, "/docs")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["links"]![0]!["fields"]!["target"]!["url"]);
+
+        // Applied again, nothing changes: every page is where its step puts it.
+        var again = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        Assert.All(again["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
+        Assert.Null(again["changeset"]);
+
+        // A create step takes after or before (a placed sibling, or one the changeset put somewhere), and so does a move
+        // step; an existing page's create step with after moves it. Applied again, nothing changes.
+        var reorder = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Reorder" }, "publish": true,
+              "steps": [ { "move": { "$key": "alpha" }, "parent": { "$key": "docs" }, "before": { "$key": "start" } },
+                         { "create": "landingPage", "key": "first", "site": "main", "parent": { "$key": "docs" }, "before": { "$key": "alpha" },
+                           "fields": { "slug": "first", "heading": "First", "publishedOn": "2027-03-01" } },
+                         { "create": "landingPage", "key": "zeta", "site": "main", "parent": { "$key": "docs" }, "after": { "$key": "start" } } ] }
+            """)!;
+        var reordered = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = reorder.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["moved", "created", "moved"], reordered["steps"]!.AsArray().Select(s => (string?)s!["outcome"]));
+        Assert.Equal(["first", "alpha", "start", "zeta"], await ChildSlugsAsync(host, "/docs"));
+        var reapplied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = reorder })).Expect(HttpStatusCode.OK).Json;
+        Assert.All(reapplied["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
+    }
+
+    [Fact]
+    public async Task A_create_step_with_a_key_and_an_id_writes_that_id_and_the_key_names_it()
+    {
+        await using var host = await StartAsync();
+        await Routes.PageAsync(host, "home");
+        // An entry made elsewhere (its id isn't the key's UUIDv5), kept in a seed under a key: $key names its id.
+        var made = Guid.CreateVersion7();
+        JsonNode Plan(Guid other) => JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Keyed" }, "publish": true,
+              "steps": [
+                { "create": "landingPage", "key": "guide", "id": "{{made}}", "site": "main", "parent": { "path": "/" },
+                  "fields": { "slug": "guide", "heading": "Guide", "publishedOn": "2027-03-01" } },
+                { "create": "landingPage", "key": "child", "site": "main", "parent": { "$key": "guide" },
+                  "fields": { "slug": "child", "heading": "Child", "publishedOn": "2027-03-01",
+                              "links": [ { "key": "l1", "fields": { "label": "Up", "target": { "kind": "internal", "ref": { "$key": "guide" } } } } ] } },
+                { "create": "landingPage", "key": "guide", "id": "{{other}}", "mode": "update" }
+              ] }
+            """)!;
+        // One key with two ids is refused.
+        (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = Plan(Guid.CreateVersion7()) })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        var plan = Plan(made);
+        (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK);
+        var child = (await Routes.ResolveAsync(host, "/guide/child")).Expect(HttpStatusCode.OK).Json["entry"]!;
+        Assert.Equal(made.ToString(), (string?)child["sys"]!["parent"]);
+        Assert.Equal(made.ToString(), (string?)child["fields"]!["links"]![0]!["fields"]!["target"]!["ref"]!["id"]);
+        var again = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+        Assert.All(again["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
+    }
+
+    [Fact]
+    public async Task Pages_created_one_by_one_in_a_changeset_publish_in_the_order_they_were_created()
+    {
+        await using var host = await StartAsync();
+        var home = await Routes.PageAsync(host, "home");
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Section" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        var slugs = new[] { "c", "a", "d", "b" };
+        foreach (var slug in slugs)
+        {
+            (await host.Authoring.PostJson("entries", new JsonObject
+            {
+                ["type"] = "landingPage", ["site"] = "main", ["parent"] = home, ["changeset"] = changeset,
+                ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = slug.ToUpperInvariant(), ["publishedOn"] = "2027-03-01" },
+            })).Expect(HttpStatusCode.Created);
+        }
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(slugs, await ChildSlugsAsync(host, "/"));
+
+        // Created in the shared draft at a position, a page keeps it as its draft sort key and takes it when published.
+        var e = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main", ["parent"] = home, ["after"] = (await Routes.EntryAtAsync(host, "/a"))!, ["target"] = "shared",
+            ["fields"] = new JsonObject { ["slug"] = "e", ["heading"] = "E", ["publishedOn"] = "2027-03-01" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{e}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        Assert.Equal(["c", "a", "e", "d", "b"], await ChildSlugsAsync(host, "/"));
+    }
+
+    private static async Task<List<string>> ChildSlugsAsync(AroniaTestHost host, string path)
+    {
+        var parent = await Routes.EntryAtAsync(host, path);
+        var tree = (await host.Query.GetJson($"sites/main/tree?root={parent}&depth=1&select=slug")).Expect(HttpStatusCode.OK).Json;
+        return [.. tree["items"]!.AsArray().Skip(1).Select(c => (string)c!["fields"]!["slug"]!)];
+    }
+
+    [Fact]
+    public async Task A_content_migration_writes_a_migration_changeset_published_as_one_step_and_runs_once()
+    {
+        await using var host = await StartAsync();
+        var spaced = await Entries.CreateAndPublishAsync(host, Entries.Author("  Kari  "));
+        var tidy = await Entries.CreateAndPublishAsync(host, Entries.Author("Ola"));
+        var tidyVersions = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", tidy);
+
+        var dry = (await host.Authoring.PostJson("migrations/2027-03-trim-author-names/run?dryRun=true", new JsonObject { ["publish"] = true })).Expect(HttpStatusCode.OK).Json;
+        var step = Assert.Single(dry["steps"]!.AsArray())!;
+        Assert.Equal(spaced, (string?)step["entry"]);
+        Assert.Equal("  Kari  ", (string?)(await host.Authoring.GetJson($"entries/{spaced}")).Json["fields"]!["name"]);
+
+        var run = (await host.Authoring.PostJson("migrations/2027-03-trim-author-names/run", new JsonObject { ["publish"] = true })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)run["published"]!);
+        Assert.Equal("migration", await KindAsync(host, Guid.Parse((string)run["changeset"]!)));
+        Assert.Equal("Kari", (string?)(await host.Authoring.GetJson($"entries/{spaced}")).Json["fields"]!["name"]);
+        Assert.Equal(tidyVersions, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", tidy));
+
+        var again = (await host.Authoring.PostJson("migrations/2027-03-trim-author-names/run", new JsonObject { ["publish"] = true })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)again["alreadyApplied"]!);
+        (await host.Authoring.PostJson("migrations/nope/run", new JsonObject())).Problem(HttpStatusCode.NotFound, "not_found", "migration");
+    }
+
+    private static async Task<string> KindAsync(AroniaTestHost host, Guid changeset)
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new Npgsql.NpgsqlCommand("SELECT kind FROM aronia.changesets WHERE id = $1", connection);
+        command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = changeset });
+        return (string)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+    }
+}

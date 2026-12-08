@@ -1,0 +1,213 @@
+using System.CommandLine;
+using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Host;
+using Aronia.Cli.Output;
+using Aronia.Cli.Plans;
+
+namespace Aronia.Cli.Commands;
+
+/// <summary>
+/// <c>sync pull</c> and <c>sync push</c> (docs/spec/11-dx-testing.md#environment-sync): thin loops over the target's
+/// <c>sync.pull</c> and <c>sync.push</c>, one step a call; the rules (the cursor the target keeps, the three-way check,
+/// scrubbing, publishing or waiting for approval) are the host's.
+/// </summary>
+internal static class SyncCommands
+{
+    private const int MaxSteps = 10_000;
+
+    public static IEnumerable<Command> Create(CliContext context, Func<CliOutput> output)
+    {
+        yield return new Command("sync", "Environment sync: pull content from a source into this environment, or push this environment's changes to another as a changeset.")
+        {
+            Pull(context, output), Push(context, output),
+        };
+    }
+
+    private static Command Pull(CliContext context, Func<CliOutput> output)
+    {
+        var from = new Option<string>("--from") { Description = "The source: its name in the target host's Aronia:Sync:Sources (name it as in aronia.json).", Required = true, HelpName = "env" };
+        var scrub = new Option<bool>("--scrub") { Description = "Replace the values of fields marked [PersonalData] (the source scrubs them before they leave)." };
+        var theirs = new Option<bool>("--theirs") { Description = "Take the source's state for entries this environment changed since the last sync (they are left alone as conflicts otherwise)." };
+        var reset = new Option<bool>("--reset") { Description = "Read the source's change feed from the start (after the source was replaced or restored)." };
+        var command = new Command("pull",
+            "Pull content from a source environment into this one (--env) with sync.pull, step by step: the source's change feed from the cursor this environment keeps, into a sync changeset, published at the end (or waiting for approval where publishing needs one). Conflicts are listed.")
+        {
+            from, scrub, theirs, reset,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var options = write.From(parse);
+            var conflicts = new JsonArray();
+            var written = 0;
+            JsonObject? last = null;
+            for (var step = 0; step < MaxSteps; step++)
+            {
+                var input = new JsonObject { ["source"] = parse.GetValue(from) };
+                if (parse.GetValue(scrub))
+                {
+                    input["scrub"] = true;
+                }
+                if (parse.GetValue(theirs))
+                {
+                    input["theirs"] = true;
+                }
+                if (parse.GetValue(reset) && step == 0)
+                {
+                    input["reset"] = true;
+                }
+                last = (await Exec.RunAsync(connection, "sync.pull", input, options, ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+                Tally(last, conflicts, ref written);
+                // A dry run changes nothing, so the next step would be the same one.
+                if (options.DryRun || (bool?)last["more"] != true || (string?)last["step"] is "awaitingApproval" or "upToDate" or "abandoned")
+                {
+                    break;
+                }
+            }
+            return Report(connection, last, conflicts, written);
+        });
+        return command;
+    }
+
+    private static Command Push(CliContext context, Func<CliOutput> output)
+    {
+        var to = new Option<string>("--to") { Description = "The target environment from aronia.json.", Required = true, HelpName = "env" };
+        var theirs = new Option<bool>("--theirs") { Description = "Take this environment's state for entries the target changed since the last push." };
+        var reset = new Option<bool>("--reset") { Description = "Send this environment's change feed from the start." };
+        var command = new Command("push",
+            "Push this environment's (--env) changes to another (--to) as a sync changeset there (sync.changes here, sync.push there): applied directly in a development target, waiting for a person's approval everywhere else. Files the target lacks are uploaded first.")
+        {
+            to, theirs, reset,
+        };
+        Verb.Connected(command, context, output, async (parse, local, ct) =>
+        {
+            using var target = Connection.Open(context, local.Output, parse.GetValue(to));
+            var status = (await Exec.RunAsync(local, "system.status", [], new ExecOptions(), ct).ConfigureAwait(false)).Data;
+            var identity = status?["identity"];
+            var key = "push:" + ((string?)identity?["id"] ?? (string?)status?["environment"] ?? "unknown");
+            var sources = (await Exec.RunAsync(target, "sync.sources", [], new ExecOptions(), ct).ConfigureAwait(false)).Data;
+            var since = parse.GetValue(reset) ? null : (string?)sources?["items"]?.AsArray().FirstOrDefault(s => (string?)s!["name"] == key)?["cursor"];
+            var conflicts = new JsonArray();
+            var written = 0;
+            JsonObject? page = null;
+            JsonObject? last = null;
+            for (var step = 0; step < MaxSteps; step++)
+            {
+                var read = new JsonObject { ["limit"] = 100 };
+                if (since is not null)
+                {
+                    read["since"] = since;
+                }
+                page = (await Exec.RunAsync(local, "sync.changes", read, new ExecOptions(), ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+                last = await SendAsync(local, target, page, parse.GetValue(theirs), parse.GetValue(reset) && step == 0, ct).ConfigureAwait(false);
+                Tally(last, conflicts, ref written);
+                if ((string?)last["step"] == "awaitingApproval")
+                {
+                    // An earlier push's changeset still waits for its approval there.
+                    return Report(target, last, conflicts, written);
+                }
+                since = (string?)page["next"];
+                if ((bool?)page["more"] != true)
+                {
+                    break;
+                }
+            }
+            var finish = (JsonObject)page!.DeepClone();
+            finish["items"] = new JsonArray();
+            finish["since"] = since;
+            finish["more"] = false;
+            // Finishing may set entries aside that wouldn't publish there first (more: true); the next call publishes the rest.
+            for (var step = 0; step < MaxSteps; step++)
+            {
+                last = (await Exec.RunAsync(target, "sync.push", new JsonObject { ["changes"] = finish.DeepClone(), ["finish"] = true }, new ExecOptions(), ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+                Tally(last, conflicts, ref written);
+                if ((bool?)last["more"] != true)
+                {
+                    break;
+                }
+            }
+            return Report(target, last, conflicts, written);
+        });
+        return command;
+    }
+
+    /// <summary>Sends a page; when the target lacks files the page names, downloads them here, uploads them there and sends it again.</summary>
+    private static async Task<JsonObject> SendAsync(Connection local, Connection target, JsonObject page, bool theirs, bool reset, CancellationToken ct)
+    {
+        var input = new JsonObject { ["changes"] = page.DeepClone() };
+        if (theirs)
+        {
+            input["theirs"] = true;
+        }
+        if (reset)
+        {
+            input["reset"] = true;
+        }
+        var result = (await Exec.RunAsync(target, "sync.push", input, new ExecOptions(), ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+        if ((string?)result["step"] != "missingBlobs")
+        {
+            return result;
+        }
+        var folder = Directory.CreateTempSubdirectory("aronia-sync-").FullName;
+        try
+        {
+            foreach (var blob in result["missingBlobs"]?.AsArray() ?? [])
+            {
+                var sha = (string)blob!["sha256"]!;
+                var name = (string?)blob["name"] ?? "file";
+                var path = Path.Combine(folder, sha[..12] + "-" + Path.GetFileName(name));
+                if (!await PlanExport.DownloadAsync(local, (string)blob["asset"]!, name, sha, path, ct).ConfigureAwait(false))
+                {
+                    throw new CliProblemException(new CliProblem("not_found", "asset", $"The file of the asset {blob["asset"]} ({sha[..12]}…) couldn't be read here to push it."));
+                }
+                await PlanAssets.EnsureUploadedAsync(target, path, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+        return (await Exec.RunAsync(target, "sync.push", input, new ExecOptions(), ct).ConfigureAwait(false)).Data as JsonObject ?? [];
+    }
+
+    private static void Tally(JsonObject result, JsonArray conflicts, ref int written)
+    {
+        written += result["applied"]?.AsArray().Count(a => (string?)a!["outcome"] is not "unchanged") ?? 0;
+        foreach (var conflict in result["conflicts"]?.AsArray() ?? [])
+        {
+            conflicts.Add(conflict!.DeepClone());
+        }
+    }
+
+    private static int Report(Connection connection, JsonObject? last, JsonArray conflicts, int written)
+    {
+        var data = new JsonObject
+        {
+            ["step"] = (string?)last?["step"],
+            ["changeset"] = (string?)last?["changeset"],
+            ["written"] = written,
+            ["conflicts"] = conflicts,
+            ["cursor"] = (string?)last?["cursor"],
+        };
+        if ((string?)last?["approvalPath"] is { } path)
+        {
+            data["approvalUrl"] = new Uri(connection.BaseUrl, path.TrimStart('/')).ToString();
+        }
+        var text = new StringBuilder();
+        text.Append($"{data["step"]}: {written} change(s) written");
+        if (data["changeset"] is not null)
+        {
+            text.Append($" in changeset {data["changeset"]}");
+        }
+        if (data["approvalUrl"] is { } url)
+        {
+            text.Append($"; it waits for approval: {url}");
+        }
+        foreach (var conflict in conflicts)
+        {
+            text.Append($"\nconflict {conflict!["entry"]} ({conflict["type"]}): {conflict["reason"]}: {conflict["detail"]}");
+        }
+        return Exec.Print(connection.Output, data, text: text.ToString());
+    }
+}

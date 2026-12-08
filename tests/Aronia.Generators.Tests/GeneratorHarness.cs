@@ -1,0 +1,111 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Aronia.Generators.Tests;
+
+/// <summary>Runs a generator over source text against the real Aronia assemblies.</summary>
+internal static class GeneratorHarness
+{
+    private static readonly ImmutableArray<MetadataReference> References = LoadReferences();
+
+    private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
+
+    public sealed record Run(GeneratorDriverRunResult Result, Compilation Output)
+    {
+        public IReadOnlyList<Diagnostic> GeneratorDiagnostics => Result.Diagnostics;
+
+        public IReadOnlyList<Diagnostic> CompileErrors =>
+            [.. Output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)];
+
+        public string Source(string hintName) =>
+            Result.Results.SelectMany(r => r.GeneratedSources).Single(s => s.HintName == hintName).SourceText.ToString();
+
+        public IReadOnlyList<string> HintNames => [.. Result.Results.SelectMany(r => r.GeneratedSources).Select(s => s.HintName).Order(StringComparer.Ordinal)];
+    }
+
+    public static Run RunGenerator(IIncrementalGenerator generator, params string[] sources) => RunGenerator(generator, [], sources);
+
+    /// <summary>Runs the generator with additional files (a model's <c>Labels.{language}.resx</c>), each a path and its text.</summary>
+    public static Run RunGenerator(IIncrementalGenerator generator, IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Sample.Model",
+            sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, ParseOptions, path: $"Source{i}.cs")),
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()],
+            additionalTexts: [.. additionalFiles.Select(f => (AdditionalText)new InMemoryText(f.Path, f.Text))], parseOptions: ParseOptions);
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        return new Run(driver.GetRunResult(), output);
+    }
+
+    private sealed class InMemoryText(string path, string text) : AdditionalText
+    {
+        public override string Path => path;
+
+        public override Microsoft.CodeAnalysis.Text.SourceText GetText(CancellationToken cancellationToken = default) =>
+            Microsoft.CodeAnalysis.Text.SourceText.From(text);
+    }
+
+    private static ImmutableArray<MetadataReference> LoadReferences()
+    {
+        var paths = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal) || Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll")
+            .ToList();
+        paths.Add(typeof(RichText).Assembly.Location);
+        paths.Add(typeof(Aronia.Operations.OperationDescriptor).Assembly.Location);
+        paths.Add(typeof(IServiceCollection).Assembly.Location);
+        return [.. paths.Distinct().Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))];
+    }
+}
+
+/// <summary>
+/// Snapshot assertions against files in Snapshots/. A mismatch writes a <c>.received</c> file next to the
+/// snapshot. Set <c>ARONIA_UPDATE_SNAPSHOTS=1</c> to accept new output.
+/// </summary>
+internal static class Snapshot
+{
+    // Found from the test binary, not [CallerFilePath]: deterministic CI builds map source paths to /_/.
+    private static readonly string Directory_ = Path.Combine(RepositoryRoot(), "tests", "Aronia.Generators.Tests", "Snapshots");
+
+    public static void Match(string name, string actual)
+    {
+        var directory = Directory_;
+        var verified = Path.Combine(directory, name + ".verified.txt");
+        var received = Path.Combine(directory, name + ".received.txt");
+        actual = actual.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var update = Environment.GetEnvironmentVariable("ARONIA_UPDATE_SNAPSHOTS") == "1";
+
+        if (update || !File.Exists(verified))
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(verified, actual);
+            File.Delete(received);
+            Assert.True(update, $"A new snapshot was written to {verified}. Review it and run the tests again.");
+            return;
+        }
+
+        var expected = File.ReadAllText(verified).Replace("\r\n", "\n", StringComparison.Ordinal);
+        if (expected == actual)
+        {
+            File.Delete(received);
+            return;
+        }
+        File.WriteAllText(received, actual);
+        Assert.Fail($"Generated output differs from {verified}. See {received}; set ARONIA_UPDATE_SNAPSHOTS=1 to accept it.");
+    }
+
+    private static string RepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Aronia.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+        throw new InvalidOperationException("Can't find the repository root (Aronia.slnx).");
+    }
+}

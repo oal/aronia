@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# The M8-C proof (docs/spec/12-roadmap.md) in a real browser: the review and approval UI the host serves at /admin, and
+# since M11-B the admin's shell (Home, the changeset list, Settings) in English and Norwegian, light and dark.
+#
+#   1. Postgres 18 in Podman, the fake OIDC provider (scripts/mcp-claude.mjs oidc) for "Claude", and the sample host
+#      (AddMcp() and AddAdmin()) on http://localhost (WebAuthn needs a host name, not an IP address), with changesets an
+#      agent wrote needing a person's approval and a short step-up window (Aronia:Approvals:StepUpWindow).
+#   2. A published front page; Ola (ola@example.com) invited as an administrator (the invitation email lands in a folder).
+#   3. "Claude" signs in over OAuth, edits the front page through /mcp into its changeset and asks for a review
+#      (request_review), getting the approval page's URL.
+#   4. Headless Chromium (Playwright, with its virtual WebAuthn authenticator; scripts/admin-e2e.mjs): Ola registers a
+#      passkey from the invitation, opens the approval URL, sees the rendered diff, is asked to step up, confirms with
+#      her passkey and the page approves; an edit after the approval shows it dropped; approved again, it publishes;
+#      Settings revokes Claude's connection and adds and removes a passkey; sign-out from the person's menu.
+#   5. Before that, realistic work for the shell (scripts/admin-shots.mjs: Ola's pages and drafts, Kari's changeset in
+#      review and her open one, Ola's open and scheduled ones, a writing assistant's open changeset), and the screenshot
+#      tour: Home, the changeset list, a review page, Settings and Passkeys in both languages and themes at desktop and
+#      phone width, each checked with axe-core (no serious or critical violations) and for CSP violations, saved to
+#      artifacts/admin-shots/m16/ (m11-c before M16-B); then (M11-D) the host's own pages in their languages: the sign-in page in Norwegian
+#      (light) and English (dark), Ingrid's invitation page and email in the Norwegian she was invited in, and the
+#      step-up page (since M12-B in the admin's look: the host's stylesheet, no inline styles, the mark), saved to
+#      artifacts/admin-shots/m12-b/ (the email as an .html page and its PNG).
+#   6. Since M12-A, the entry editor (scripts/admin-shots.mjs editorFlow): an article with every kind the sample model
+#      has; a text field autosaved; a component added and moved; an image uploaded in place; a conflict between two of
+#      Ola's browsers (Keep yours) and one with Kari's change (Take theirs); the problems panel; Kari's lease taken over,
+#      and Kari taking the article over (read-only until taken back); axe and CSP checked, screenshots in
+#      artifacts/admin-shots/m12-a/.
+#   7. Since M12-B (scripts/admin-shots.mjs m12bFlow): Add locale from the locale switcher (a copy of English), translation
+#      mode with Copy, the history with a diff between two versions and Restore, Discard, a conflict marker resolved,
+#      working in a new changeset from the header (the frame, the editor following it) and the picker's Create new
+#      there; each checked over the API, with axe and CSP; screenshots in artifacts/admin-shots/m12-b/.
+#   8. Since M13-A rich text (m13aFlow, artifacts/admin-shots/m13-a/), and since M13-B the preview pane (m13bFlow): the
+#      sample front end (samples/web, built and served on http://localhost, the same site as the host) is the host's
+#      preview site (Aronia:Admin:PreviewUrl); the article's page shows beside the form, an edit shows there after
+#      autosave, a region clicked there focuses its field, a focused field outlines its regions there, an author shows
+#      the pages that use it, the pane is a tab at tablet width and the device toggle sizes the page; axe and CSP;
+#      screenshots in artifacts/admin-shots/m13-b/.
+#   9. Since M14-A (m14aFlow): the Content section (the page tree with statuses and a lease, a keyboard move, a drag move,
+#      Move to…, New child page, a type's list with filters, delete and restore under the deleted filter, changeset mode,
+#      phone width) and the preview's carry-overs (an image uploaded in place and never published, a client-side
+#      navigation heard, two tabs on different layers); then the host restarts with its preview site on 127.0.0.1, another
+#      site than the admin's localhost (crossSiteFlow: the page, the unpublished image and an edit through partitioned
+#      cookies); screenshots in artifacts/admin-shots/m14-a/. E2E_ONLY=m14a (passed through) skips the earlier tours.
+#  10. Since M14-B (m14bFlow): the media library (thumbnails of published and unpublished images, a focal point crop,
+#      search by alt text, the list), two files dropped on it with the upload throttled (progress shown, one refused by
+#      the core with its reason), the focal point moved by keyboard and saved, where used, the asset picker's thumbnails,
+#      Ctrl-K search and a pasted path opening its page, a delete warning for unpublished pages under a section and the
+#      deleted list's count, phone width; axe and CSP on each, screenshots in artifacts/admin-shots/m14-b/.
+#      E2E_ONLY=m14b skips the other milestones' flows.
+#  11. Since M15-A (m15aFlow): a changeset created from the list and worked in, an entry added with the picker from the
+#      shared view and another removed, scheduled at 09:00 in New York (shown in the browser's Oslo time too) and
+#      unscheduled, published after a dry run with its confirm token; an agent's changeset reviewed, worked in and edited,
+#      approved with a step-up, its approval dropped live by the agent's next edit, approved again and published; Request
+#      review from the shared draft of a tag (the host needs approval for tags: Aronia:Approvals:Types), approved and
+#      published; shared-draft-only entries marked in the library and the tree in a changeset and added there; the
+#      changeset page in Norwegian (dark) and at phone width; axe and CSP on each, screenshots in
+#      artifacts/admin-shots/m15-a/. E2E_ONLY=m15a skips the other milestones' flows.
+#  12. Since M15-B (m15bFlow): People (the list in English and Norwegian, light and dark, and at phone width; Nora
+#      invited in Norwegian as an editor; Kari's roles set with her configured editor role read-only; Ola's own
+#      administrator role refused by the core; Kari disabled after the dry run's count and enabled); the whole way in
+#      Norwegian as Nora (her invitation's language in an English browser: a passkey, a changeset, a page made in the
+#      tree and edited beside the preview, an upload, the diff with the file's details, review requested), approved
+#      with a step-up and published by Ola; the schedule's zone names; the accessibility sweep (keyboard only with focus
+#      shown, kept in dialogs and returned; reflow at 320 and 640 px; reduced motion; axe's WCAG 2.2 target size on
+#      these pages). Then the host restarts with Aronia:Approvals:FourEyes (fourEyesFlow): Ola can't approve what she
+#      wrote, Kari signs in from an invitation and approves it, Ola publishes; an agent's changeset is approved by Ola
+#      and published. Screenshots in artifacts/admin-shots/m15-b/. E2E_ONLY=m15b skips the other milestones' flows.
+#  11. Since M16-B the screenshot tour (step 5's) is the Enamel frame: the sidebar, the top line with the breadcrumbs and
+#      the working-in switch as the changeset frame (in place of the banner), the phone's tab bar and More sheet, and
+#      the Content section's tree (also framed in a changeset) and a type list; saved to artifacts/admin-shots/m16/.
+#      E2E_ONLY=m16 runs the tour alone after the main pass. Since M16-C the entry editor's arrangements, and since
+#      M16-D the rest (a changeset's Schedule and Publish dialogs, the schema plan, the media library with an upload,
+#      an asset's form, the asset picker, People with its invitation dialog, Connections, and the host's own pages as
+#      host-…: sign-in, recovery, the device page, an invitation, step-up, the email), at phone width too.
+#
+# Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
+# ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is
+# stopped and removed on exit (by PID, in a uniquely named container); it changes no tracked file. It builds the sample
+# front end (`pnpm build` must have built the packages first). Ports: ARONIA_E2E_ADMIN_{PG,CMS,OIDC,WEB}_PORT. Screenshots land in artifacts/e2e-admin/shots, artifacts/admin-shots/m16
+# (the admin's pages), artifacts/admin-shots/m12-a (the entry editor) and artifacts/admin-shots/m12-b (M12-B, and the
+# host's sign-in, invitation and step-up pages and an email).
+# ARONIA_E2E_ADMIN_KEEP=1 leaves the host running after a pass (the tour again: E2E_HOST=… node scripts/admin-shots.mjs
+# <playwright dir> artifacts/e2e-admin) until the script is interrupted.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PG_PORT="${ARONIA_E2E_ADMIN_PG_PORT:-55434}"
+CMS_PORT="${ARONIA_E2E_ADMIN_CMS_PORT:-5184}"
+OIDC_PORT="${ARONIA_E2E_ADMIN_OIDC_PORT:-3291}"
+WEB_PORT="${ARONIA_E2E_ADMIN_WEB_PORT:-3292}"
+PLAYWRIGHT="${ARONIA_E2E_ADMIN_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright}"
+PLAYWRIGHT_VERSION="1.65.0"
+STEP_UP_SECONDS=20
+CONTAINER="aronia-e2e-admin-pg-$$"
+WORK="$ROOT/artifacts/e2e-admin"
+CMS="http://localhost:$CMS_PORT"
+OIDC="http://127.0.0.1:$OIDC_PORT"
+# The preview site on localhost too: the same site as the host, as a front end beside its CMS usually is.
+WEB="http://localhost:$WEB_PORT"
+DEV_TOKEN="aru_dev_local_example_token"
+CONTAINER_CLI="$(command -v podman || command -v docker)"
+export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
+
+CMS_PID=""
+OIDC_PID=""
+WEB_PID=""
+step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
+ok() { printf '  ok: %s\n' "$*"; }
+json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const $=JSON.parse(s);const v=eval(process.argv[1]);console.log(typeof v==="string"?v:JSON.stringify(v));})' "$@"; }
+
+cleanup() {
+  local status=$?
+  set +e
+  [[ -n "$CMS_PID" ]] && kill "$CMS_PID" 2>/dev/null && wait "$CMS_PID" 2>/dev/null
+  [[ -n "$OIDC_PID" ]] && kill "$OIDC_PID" 2>/dev/null && wait "$OIDC_PID" 2>/dev/null
+  [[ -n "$WEB_PID" ]] && kill "$WEB_PID" 2>/dev/null && wait "$WEB_PID" 2>/dev/null
+  "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
+  [[ $status -ne 0 ]] && echo "Logs and screenshots are in $WORK (cms.log, oidc.log, web.log, browser.log, shots/)." >&2
+  exit $status
+}
+trap cleanup EXIT INT TERM
+
+rm -rf "$WORK"
+mkdir -p "$WORK/mail"
+cd "$ROOT"
+
+step "Playwright and headless Chromium ($PLAYWRIGHT)"
+if [[ ! -f "$PLAYWRIGHT/node_modules/playwright-core/package.json" ]] || [[ "$(json '$.version' <"$PLAYWRIGHT/node_modules/playwright-core/package.json")" != "$PLAYWRIGHT_VERSION" ]]; then
+  mkdir -p "$PLAYWRIGHT"
+  (cd "$PLAYWRIGHT" && [[ -f package.json ]] || echo '{"private":true}' >"$PLAYWRIGHT/package.json")
+  (cd "$PLAYWRIGHT" && npm install --no-audit --no-fund --no-save "playwright-core@$PLAYWRIGHT_VERSION" >"$WORK/playwright-install.log" 2>&1) || { cat "$WORK/playwright-install.log" >&2; fail "installing playwright-core failed"; }
+fi
+export PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT/browsers"
+node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless-shell >"$WORK/playwright-browser.log" 2>&1 || { cat "$WORK/playwright-browser.log" >&2; fail "installing headless Chromium failed"; }
+ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
+
+step "Postgres, the fake OIDC provider, the sample host and its front end"
+"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
+node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
+OIDC_PID=$!
+dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
+pnpm --filter example-web build >"$WORK/web-build.log" 2>&1 || { cat "$WORK/web-build.log" >&2; fail "the sample front end didn't build"; }
+for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
+HOST_ENV=(
+  ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$CMS"
+  "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Database=aronia_e2e;Username=postgres;Password=postgres"
+  "Aronia__Identity__Oidc__Authority=$OIDC" Aronia__Identity__Oidc__ClientId=aronia-host Aronia__Identity__Oidc__RequireHttpsMetadata=false "Aronia__Identity__Oidc__DisplayName=Example Login"
+  "Aronia__Access__Grants__kari__User=kari@example.com" "Aronia__Access__Grants__kari__Roles__0=editor" "Blobs__Root=$WORK/blobs" "Aronia__Email__Directory=$WORK/mail"
+  Aronia__Approvals__AgentChangesets=true "Aronia__Approvals__StepUpWindow=00:00:$STEP_UP_SECONDS"
+  # Tags need a person's approval to publish (no earlier flow publishes one): M15-A's Request review from the shared draft.
+  Aronia__Approvals__Types__0=tag
+  "Aronia__Admin__PreviewUrl=$WEB/__aronia/preview?path=/#token={token}"
+  # Asset URLs point at the host (the sample front end doesn't proxy /api), so the preview's images load from it.
+  "Aronia__Media__BaseUrl=$CMS"
+)
+# Kari (an editor by configuration) writes a changeset and asks Ola to review it: her token from the host's bootstrap.
+KARI_TOKEN="$(cd samples/Example.Cms && env "${HOST_ENV[@]}" dotnet run --no-build --no-launch-profile -- bootstrap-token kari@example.com "Kari's laptop" content:read content:write 2>"$WORK/bootstrap.log" | tail -1)"
+[[ "$KARI_TOKEN" == aru_* ]] || { cat "$WORK/bootstrap.log" >&2; fail "bootstrap-token didn't print a token for kari@example.com"; }
+(
+  cd samples/Example.Cms
+  exec env "${HOST_ENV[@]}" dotnet run --no-build --no-launch-profile
+) >"$WORK/cms.log" 2>&1 &
+CMS_PID=$!
+for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms.log" >&2; fail "the host exited"; }; sleep 0.5; done
+curl -fsS -o /dev/null "$CMS/health/ready" || fail "the host didn't become ready"
+curl -fsS "$CMS/admin/" | grep -q '<div id="root">' || fail "the host doesn't serve the review UI at /admin"
+ok "the host is ready at $CMS and serves the review UI at $CMS/admin/"
+grep -qi "^content-security-policy:.*frame-src $WEB" <(curl -fsS -D - -o /dev/null "$CMS/admin/") || fail "the admin's CSP doesn't allow framing the preview site ($WEB) only"
+(
+  cd samples/web
+  NODE_ENV=production ARONIA_URL="$CMS" exec node node_modules/srvx/bin/srvx.mjs serve --prod --entry ./dist/server/server.js \
+    --static ../client --port "$WEB_PORT" --host 127.0.0.1
+) >"$WORK/web.log" 2>&1 &
+WEB_PID=$!
+for _ in $(seq 1 60); do curl -fsS -o /dev/null "http://127.0.0.1:$WEB_PORT/__aronia/preview?path=/" 2>/dev/null && break; kill -0 "$WEB_PID" 2>/dev/null || { tail -30 "$WORK/web.log" >&2; fail "the front end exited"; }; sleep 0.5; done
+curl -fsS -o /dev/null "http://127.0.0.1:$WEB_PORT/__aronia/preview?path=/" || fail "the front end didn't start"
+ok "the sample front end is the preview site at $WEB; the admin's CSP frames it and nothing else"
+
+step "A published front page, and Ola invited"
+HOME_ID="$(curl -fsS -X POST "$CMS/api/authoring/v1/entries" -H "Authorization: Bearer $DEV_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"type":"landingPage","site":"main","fields":{"slug":"home","heading":"Welcome","body":{"$markdown":"The old text."}}}' | json '$.entry.id')"
+curl -fsS -o /dev/null -X POST "$CMS/api/authoring/v1/entries/$HOME_ID/publish" -H "Authorization: Bearer $DEV_TOKEN" -H 'Content-Type: application/json' --data '{}'
+curl -fsS -o /dev/null -X POST "$CMS/api/authoring/v1/users" -H "Authorization: Bearer $DEV_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"email":"ola@example.com","name":"Ola Nordmann","roles":["admin"]}'
+INVITATION=""
+for _ in $(seq 1 40); do INVITATION="$(grep -rhoE "$CMS/auth/invitation\?token=[A-Za-z0-9_-]+" "$WORK/mail" 2>/dev/null | head -1 || true)"; [[ -n "$INVITATION" ]] && break; sleep 0.25; done
+[[ -n "$INVITATION" ]] || fail "no invitation email for ola@example.com in $WORK/mail"
+ok "the front page $HOME_ID is published; ola@example.com is invited"
+
+step "Claude edits the front page through /mcp and asks for a review"
+node scripts/mcp-claude.mjs claude "$CMS" "$OIDC" >"$WORK/claude.json" 2> >(sed 's/^/  claude: /' >&2)
+CHANGESET="$(tail -1 "$WORK/claude.json" | json '$.changeset')"
+APPROVAL="$(tail -1 "$WORK/claude.json" | json '$.approvalUrl')"
+[[ "$APPROVAL" == "$CMS/admin/changesets/$CHANGESET" ]] || fail "request_review didn't return the approval page: $APPROVAL"
+ok "Claude asked for a review: $APPROVAL"
+
+step "Ola reviews and approves in the browser"
+USER_TOKEN="$(curl -fsS -X POST "$CMS/api/authoring/v1/auth/local" -H 'Content-Type: application/json' --data '{"client":"e2e-admin"}' | json '$.secret')"
+E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
+  E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser.log" >&2) || fail "the browser run failed"
+
+step "The preview on another site: 127.0.0.1 framed by localhost"
+kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
+CMS_PID=""
+# The same front end by another host name: another site than the admin's (localhost), so the preview's cookies are
+# third-party in the frame (Secure, SameSite=None, Partitioned; Chromium treats http://127.0.0.1 as secure).
+WEB_CROSS="http://127.0.0.1:$WEB_PORT"
+(
+  cd samples/Example.Cms
+  exec env "${HOST_ENV[@]}" "Aronia__Admin__PreviewUrl=$WEB_CROSS/__aronia/preview?path=/#token={token}" dotnet run --no-build --no-launch-profile
+) >"$WORK/cms-cross-site.log" 2>&1 &
+CMS_PID=$!
+for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-cross-site.log" >&2; fail "the host exited"; }; sleep 0.5; done
+grep -qi "^content-security-policy:.*frame-src $WEB_CROSS" <(curl -fsS -D - -o /dev/null "$CMS/admin/") || fail "the admin's CSP doesn't frame $WEB_CROSS after the restart"
+E2E_PHASE=cross-site E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
+  E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB_CROSS" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-cross-site.log" >&2) || fail "the cross-site preview run failed"
+
+step "Four-eyes: the host again with Aronia:Approvals:FourEyes"
+kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
+CMS_PID=""
+(
+  cd samples/Example.Cms
+  exec env "${HOST_ENV[@]}" Aronia__Approvals__FourEyes=true dotnet run --no-build --no-launch-profile
+) >"$WORK/cms-four-eyes.log" 2>&1 &
+CMS_PID=$!
+for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-four-eyes.log" >&2; fail "the host exited"; }; sleep 0.5; done
+E2E_PHASE=four-eyes E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
+  E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-four-eyes.log" >&2) || fail "the four-eyes run failed"
+
+printf '\n\033[32mThe admin E2E passed: a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a and m15-b).\033[0m\n'
+if [[ "${ARONIA_E2E_ADMIN_KEEP:-0}" == "1" ]]; then
+  echo "The host stays at $CMS (Ctrl-C stops it). The tour again: E2E_HOST=$CMS node scripts/admin-shots.mjs $PLAYWRIGHT $WORK"
+  wait "$CMS_PID"
+fi

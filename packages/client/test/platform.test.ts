@@ -1,0 +1,212 @@
+import { describe, expect, it } from "vitest";
+import {
+  createTagCache,
+  focalPosition,
+  handleRevalidate,
+  createRevalidateHandler,
+  imageSize,
+  imageSrcSet,
+  imageUrl,
+  signWebhook,
+  verifyWebhook,
+  WebhookVerificationError,
+  type AssetStub,
+} from "../src/index.js";
+
+const hero: AssetStub<"image"> = {
+  id: "0195f0e0-0000-7000-8000-000000000001",
+  type: "image",
+  sys: { title: "Lake", url: null },
+  url: "https://media.example.com/api/query/v1/assets/0195f0e0-0000-7000-8000-000000000001/lake.jpg?v=0123456789ab",
+  mediaType: "image/jpeg",
+  width: 1200,
+  height: 800,
+  alt: "A lake at dawn",
+  focalPoint: { x: 0.25, y: 0.5 },
+  placeholder: null,
+};
+
+describe("image URLs", () => {
+  it("append transform parameters within the unsigned policy", () => {
+    expect(imageUrl(hero, { width: 640, format: "webp" })).toBe(`${hero.url}&w=640&fmt=webp`);
+    expect(imageUrl(hero, { preset: "card", width: 384, dpr: 2 })).toBe(`${hero.url}&preset=card&w=384&dpr=2`);
+    expect(imageUrl(hero)).toBe(hero.url);
+    expect(imageUrl({ ...hero, mediaType: "image/svg+xml" }, { width: 640 })).toBe(hero.url);
+    expect(imageUrl({ ...hero, url: null })).toBeNull();
+  });
+
+  it("offer width buckets up to the image's width (the server never enlarges)", () => {
+    expect(imageSrcSet(hero, { format: "webp", widths: [256, 640, 1200, 1600] })).toBe(
+      `${hero.url}&w=256&fmt=webp 256w, ${hero.url}&w=640&fmt=webp 640w, ${hero.url}&w=1200&fmt=webp 1200w`,
+    );
+    expect(imageSrcSet(hero, { preset: "card", presetInfo: { width: 640, height: 360 }, widths: [256, 640, 1200] })).toBe(
+      `${hero.url}&preset=card&w=256 256w, ${hero.url}&preset=card&w=640 640w`,
+    );
+    expect(imageSrcSet({ ...hero, mediaType: "video/mp4" })).toBeNull();
+  });
+
+  it("size presets and focal points", () => {
+    expect(imageSize(hero, { width: 640, height: 360 })).toEqual({ width: 640, height: 360 });
+    expect(imageSize({ ...hero, width: 320, height: 200 }, { width: 640, height: 360 })).toEqual({ width: 320, height: 180 });
+    expect(imageSize(hero)).toEqual({ width: 1200, height: 800 });
+    expect(focalPosition(hero.focalPoint)).toBe("25% 50%");
+    expect(focalPosition(null)).toBeUndefined();
+  });
+});
+
+describe("revalidate webhooks", () => {
+  const secret = "whsec_" + btoa("a-secret-of-thirty-two-bytes-ok!");
+  const body = JSON.stringify({
+    type: "aronia.revalidate",
+    timestamp: "2027-03-01T09:30:00Z",
+    data: { tags: ["e:1", "r:main:en"], event: { id: "x", type: "changeset.published", at: "2027-03-01T09:30:00Z" }, part: 1, parts: 1 },
+  });
+
+  async function request(timestamp: number, signature?: string): Promise<Request> {
+    return new Request("https://www.example.com/__aronia/revalidate", {
+      method: "POST",
+      body,
+      headers: { "webhook-id": "msg_1", "webhook-timestamp": String(timestamp), "webhook-signature": signature ?? (await signWebhook(secret, "msg_1", timestamp, body)) },
+    });
+  }
+
+  it("verify the signature over the raw body and the timestamp window", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await expect(verifyWebhook((await request(now)).headers, body, { secret })).resolves.toBeUndefined();
+    await expect(verifyWebhook((await request(now)).headers, body + " ", { secret })).rejects.toBeInstanceOf(WebhookVerificationError);
+    await expect(verifyWebhook((await request(now - 600)).headers, body, { secret })).rejects.toThrow(/timestamp/);
+    // Rotated secrets: any one of several signatures matches.
+    const both = `v1,bm9wZQ== ${await signWebhook(secret, "msg_1", now, body)}`;
+    await expect(verifyWebhook((await request(now, both)).headers, body, { secret })).resolves.toBeUndefined();
+  });
+
+  it("purge the payload's tags and answer 204, or 401 when it isn't signed", async () => {
+    const purged: string[] = [];
+    const now = Math.floor(Date.now() / 1000);
+    const ok = await handleRevalidate(await request(now), { secret, purge: (tags) => void purged.push(...tags) });
+    expect(ok.status).toBe(204);
+    expect(purged).toEqual(["e:1", "r:main:en"]);
+    const bad = await handleRevalidate(await request(now, "v1,AAAA"), { secret, purge: () => {} });
+    expect(bad.status).toBe(401);
+    expect((await handleRevalidate(new Request("https://www.example.com/x"), { secret, purge: () => {} })).status).toBe(405);
+  });
+
+  it("check the headers and timestamp before reading the body, and cap the body (413)", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    let pulled = false;
+    const stream = new ReadableStream<Uint8Array>({ pull: () => void (pulled = true) }, { highWaterMark: 0 });
+    const stale = new Request("https://www.example.com/__aronia/revalidate", {
+      method: "POST",
+      body: stream,
+      duplex: "half",
+      headers: { "webhook-id": "msg_2", "webhook-timestamp": String(now - 3600), "webhook-signature": "v1,AAAA" },
+    } as RequestInit);
+    expect((await handleRevalidate(stale, { secret, purge: () => {} })).status).toBe(401);
+    expect(pulled).toBe(false);
+    const big = "x".repeat(2048);
+    const large = new Request("https://www.example.com/__aronia/revalidate", {
+      method: "POST",
+      body: big,
+      headers: { "webhook-id": "msg_3", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_3", now, big) },
+    });
+    expect((await handleRevalidate(large, { secret, purge: () => {}, maxBodyBytes: 1024 })).status).toBe(413);
+  });
+
+  it("purge a message id once within the window (a replay is answered 204 without purging)", async () => {
+    let purges = 0;
+    const now = Math.floor(Date.now() / 1000);
+    const handler = createRevalidateHandler({ secret, purge: () => void purges++ });
+    expect((await handler(await request(now))).status).toBe(204);
+    expect((await handler(await request(now))).status).toBe(204);
+    expect(purges).toBe(1);
+    // A failed purge isn't remembered, so the retry purges.
+    let fail = true;
+    const flaky = createRevalidateHandler({ secret, purge: () => { if (fail) throw new Error("CDN down"); purges++; } });
+    await expect(flaky(await request(now))).rejects.toThrow("CDN down");
+    fail = false;
+    expect((await flaky(await request(now))).status).toBe(204);
+    expect(purges).toBe(2);
+  });
+});
+
+describe("the tag cache", () => {
+  function page(tags: string, body: string, init: ResponseInit = {}) {
+    return async () => new Response(body, { status: 200, ...init, headers: { "Cache-Tag": tags, ...(init.headers as Record<string, string> | undefined) } });
+  }
+
+  it("serves a page until a purge names one of its tags", async () => {
+    let renders = 0;
+    const cache = createTagCache();
+    const render = async () => {
+      renders++;
+      return page("e:1,r:main:en", `v${renders}`)();
+    };
+    const get = () => cache.handle(new Request("https://www.example.com/news"), render);
+    expect(await (await get()).text()).toBe("v1");
+    const hit = await get();
+    expect(hit.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(await hit.text()).toBe("v1");
+    expect(cache.purge(["e:2"])).toBe(0);
+    expect(cache.purge(["e:1"])).toBe(1);
+    expect(await (await get()).text()).toBe("v2");
+    expect(cache.purge(["s:main"])).toBe(1);
+    expect(cache.size).toBe(0);
+  });
+
+  it("never keeps private, untagged, failed or cookie-setting responses, nor bypassed requests", async () => {
+    const cache = createTagCache({ bypass: (r) => r.headers.has("cookie") });
+    await cache.handle(new Request("https://www.example.com/a"), page("e:1", "x", { headers: { "Cache-Control": "private, no-store" } }));
+    await cache.handle(new Request("https://www.example.com/b"), async () => new Response("x"));
+    await cache.handle(new Request("https://www.example.com/c"), page("e:1", "x", { status: 404 }));
+    await cache.handle(new Request("https://www.example.com/d"), page("e:1", "x", { headers: { "Set-Cookie": "a=b" } }));
+    await cache.handle(new Request("https://www.example.com/e", { headers: { cookie: "aronia_preview=arp_x" } }), page("e:1", "x"));
+    expect(cache.size).toBe(0);
+  });
+
+  it("expires pages after the ttl", async () => {
+    let time = 0;
+    const cache = createTagCache({ ttlMs: 1000, now: () => time });
+    await cache.handle(new Request("https://www.example.com/a"), page("e:1", "x"));
+    time = 2000;
+    const again = await cache.handle(new Request("https://www.example.com/a"), page("e:1", "y"));
+    expect(await again.text()).toBe("y");
+  });
+
+  it("never stores a HEAD, and answers a HEAD from a stored GET without a body", async () => {
+    const cache = createTagCache();
+    const head = await cache.handle(new Request("https://www.example.com/a", { method: "HEAD" }), async () => new Response(null, { headers: { "Cache-Tag": "e:1" } }));
+    expect(head.headers.get("X-Aronia-Cache")).toBeNull();
+    expect(cache.size).toBe(0);
+    const get = await cache.handle(new Request("https://www.example.com/a"), page("e:1", "the page"));
+    expect(await get.text()).toBe("the page");
+    const headHit = await cache.handle(new Request("https://www.example.com/a", { method: "HEAD" }), page("e:1", "other"));
+    expect(headHit.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(await headHit.text()).toBe("");
+    expect(await (await cache.handle(new Request("https://www.example.com/a"), page("e:1", "other"))).text()).toBe("the page");
+  });
+
+  it("is bounded by bytes, drops tracking parameters, caps query variants per path, and honours Vary", async () => {
+    const cache = createTagCache({ maxBytes: 4000, maxVariantsPerPath: 2 });
+    const kb = "x".repeat(900);
+    for (const path of ["/a", "/b", "/c", "/d", "/e"]) await cache.handle(new Request(`https://www.example.com${path}`), page("e:1", kb));
+    expect(cache.bytes).toBeLessThanOrEqual(4000);
+    expect(cache.size).toBe(4);
+    await cache.handle(new Request("https://www.example.com/q?b=2&a=1"), page("e:2", "q"));
+    const sorted = await cache.handle(new Request("https://www.example.com/q?a=1&b=2&utm_source=mail"), page("e:2", "other"));
+    expect(sorted.headers.get("X-Aronia-Cache")).toBe("hit");
+    await cache.handle(new Request("https://www.example.com/q?a=2"), page("e:2", "q2"));
+    const third = await cache.handle(new Request("https://www.example.com/q?a=3"), page("e:2", "q3"));
+    expect(third.headers.get("X-Aronia-Cache")).toBeNull();
+    expect((await cache.handle(new Request("https://www.example.com/q?a=3"), page("e:2", "q3"))).headers.get("X-Aronia-Cache")).toBeNull();
+
+    const varied = createTagCache();
+    const render = (lang: string) => page("e:3", lang, { headers: { Vary: "Accept-Language" } });
+    await varied.handle(new Request("https://www.example.com/v", { headers: { "accept-language": "en" } }), render("en"));
+    const nb = await varied.handle(new Request("https://www.example.com/v", { headers: { "accept-language": "nb" } }), render("nb"));
+    expect(await nb.text()).toBe("nb");
+    const en = await varied.handle(new Request("https://www.example.com/v", { headers: { "accept-language": "en" } }), render("xx"));
+    expect(await en.text()).toBe("en");
+    await varied.handle(new Request("https://www.example.com/star"), page("e:3", "s", { headers: { Vary: "*" } }));
+    expect(varied.size).toBe(2);
+  });
+});

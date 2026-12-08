@@ -1,0 +1,11 @@
+zip: 0150
+ver: 1.10
+hex: 0x1F
+oct: 0o17
+neg: -12
+exp: 1e3
+d: 2027-03-01
+t: 12:30
+yes: yes
+empty:
+tilde: ~

@@ -1,0 +1,460 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Aronia.Events;
+using Aronia.Jobs;
+using Aronia.Storage;
+
+namespace Aronia.Webhooks;
+
+/// <summary>Webhook settings (<c>Aronia:Webhooks</c>).</summary>
+public sealed class WebhookOptions
+{
+    /// <summary>
+    /// Whether webhooks may target private, loopback and link-local addresses. Null (the default) allows them in a
+    /// development environment only, where the front end runs on localhost.
+    /// </summary>
+    public bool? AllowPrivateTargets { get; set; }
+
+    /// <summary>Attempts per delivery before it is dead (default 8: about 2 hours of exponential backoff).</summary>
+    public int MaxAttempts { get; set; } = 8;
+
+    /// <summary>Consecutive failed attempts after which a webhook is disabled (default 20), once they also span <see cref="FailurePeriod"/>.</summary>
+    public int FailureThreshold { get; set; } = 20;
+
+    /// <summary>
+    /// How long a webhook must have been failing, besides <see cref="FailureThreshold"/> attempts in a row, before it is
+    /// disabled (default 24 hours): a receiver down for a while during a burst of publishing isn't switched off, and its
+    /// deliveries catch up when it is back.
+    /// </summary>
+    public TimeSpan FailurePeriod { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>How long one attempt may take (default 10 seconds).</summary>
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Cache tags per revalidation delivery; a publish with more is sent in several (default 250, which fits common CDN purge APIs).</summary>
+    public int MaxTagsPerDelivery { get; set; } = 250;
+
+    /// <summary>How often the delivery loop looks for work when nothing wakes it (default 2 seconds).</summary>
+    public TimeSpan Interval { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Webhooks declared in configuration, by name (<c>Aronia:Webhooks:Endpoints:{name}</c>): kept in step with the table at startup, read-only through the API.</summary>
+    public Dictionary<string, ConfiguredWebhook> Endpoints { get; set; } = new(StringComparer.Ordinal);
+
+    internal bool AllowsPrivate(string environment) => AllowPrivateTargets ?? environment == "development";
+}
+
+/// <summary>A webhook from configuration: where it goes, its secret (<c>whsec_…</c>), its kind and the events it gets.</summary>
+public sealed class ConfiguredWebhook
+{
+    public string Url { get; set; } = "";
+
+    public string Secret { get; set; } = "";
+
+    /// <summary><c>events</c> (the default) or <c>revalidate</c>.</summary>
+    public string Kind { get; set; } = WebhookKinds.Events;
+
+    /// <summary>Event types for an <c>events</c> webhook (<c>entry.*</c> and <c>*</c> match by prefix); ignored for <c>revalidate</c>.</summary>
+    public List<string> Events { get; set; } = [];
+}
+
+public static class WebhookKinds
+{
+    /// <summary>Each matching event, as it is in the log.</summary>
+    public const string Events = "events";
+
+    /// <summary>The cache tags of each publish, for framework adapters and CDN purges (docs/spec/07-frontend.md#caching-and-revalidation).</summary>
+    public const string Revalidate = "revalidate";
+
+    /// <summary>The message type of a revalidation delivery.</summary>
+    public const string RevalidateType = "aronia.revalidate";
+
+    /// <summary>The message type of <c>webhooks.test</c>.</summary>
+    public const string TestType = "webhook.test";
+}
+
+/// <summary>Runs at startup after the system schema is migrated.</summary>
+public interface IAroniaStartupTask
+{
+    Task RunAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Webhook payloads (docs/spec/10-platform.md#webhooks). Thin: the event's ids, type, actor, typed payload and cache
+/// tags. Every body has the Standard Webhooks shape <c>{ "type", "timestamp", "data" }</c>.
+/// </summary>
+public static class WebhookPayloads
+{
+    /// <summary>An <c>events</c> webhook's message for one event.</summary>
+    public static JsonObject ForEvent(LoggedEvent logged) => new()
+    {
+        ["type"] = logged.Event.Type,
+        ["timestamp"] = Serialization.FieldJson.FormatInstant(logged.Event.At),
+        ["data"] = new JsonObject
+        {
+            ["id"] = logged.Event.Id.ToString(),
+            ["type"] = logged.Event.Type,
+            ["at"] = Serialization.FieldJson.FormatInstant(logged.Event.At),
+            ["entryId"] = logged.Event.EntryId?.ToString(),
+            ["changesetId"] = logged.Event.ChangesetId?.ToString(),
+            ["actor"] = JsonSerializer.SerializeToNode(logged.Event.Actor, Json.AroniaJson.Context.ActorRef),
+            ["payload"] = logged.Event.Payload.DeepClone(),
+            ["cacheTags"] = EventPayloads.Strings(logged.Event.CacheTags),
+        },
+    };
+
+    /// <summary>
+    /// A <c>revalidate</c> webhook's messages for one event: its cache tags in parts of at most
+    /// <paramref name="maxTags"/>. Entry events of a changeset publish are left out (the changeset's event carries every
+    /// tag of the publish), so one publish is one revalidation.
+    /// </summary>
+    public static IReadOnlyList<JsonObject> ForRevalidation(LoggedEvent logged, int maxTags)
+    {
+        var e = logged.Event;
+        if (e.CacheTags.Count == 0 || (e.ChangesetId is not null && e.Type.StartsWith("entry.", StringComparison.Ordinal)))
+        {
+            return [];
+        }
+        var parts = e.CacheTags.Chunk(Math.Max(1, maxTags)).ToList();
+        return [.. parts.Select((tags, i) => new JsonObject
+        {
+            ["type"] = WebhookKinds.RevalidateType,
+            ["timestamp"] = Serialization.FieldJson.FormatInstant(e.At),
+            ["data"] = new JsonObject
+            {
+                ["tags"] = EventPayloads.Strings(tags),
+                ["event"] = new JsonObject { ["id"] = e.Id.ToString(), ["type"] = e.Type, ["at"] = Serialization.FieldJson.FormatInstant(e.At) },
+                ["part"] = i + 1,
+                ["parts"] = parts.Count,
+            },
+        })];
+    }
+
+    /// <summary>Whether an <c>events</c> webhook gets an event: its type is subscribed (exactly, by <c>prefix.*</c> or <c>*</c>) and the filters match.</summary>
+    public static bool Matches(WebhookRow webhook, EventRecord e)
+    {
+        if (!webhook.Events.Any(pattern => pattern == "*" || pattern == e.Type || (pattern.EndsWith(".*", StringComparison.Ordinal) && e.Type.StartsWith(pattern[..^1], StringComparison.Ordinal))))
+        {
+            return false;
+        }
+        var site = e.Payload["site"] is JsonValue s && s.GetValueKind() == JsonValueKind.String ? s.GetValue<string>() : null;
+        if (webhook.Sites.Count > 0 && site is not null && !webhook.Sites.Contains(site))
+        {
+            return false;
+        }
+        var types = new List<string>();
+        if (e.Payload["type"] is JsonValue t && t.GetValueKind() == JsonValueKind.String)
+        {
+            types.Add(t.GetValue<string>());
+        }
+        types.AddRange((e.Payload["entries"] as JsonArray ?? []).OfType<JsonObject>().Select(x => (string?)x["type"]).OfType<string>());
+        if (webhook.Types.Count > 0 && types.Count > 0 && !types.Any(webhook.Types.Contains))
+        {
+            return false;
+        }
+        var locales = (e.Payload["locales"] as JsonArray ?? []).Select(l => (string?)l).OfType<string>().ToList();
+        if (e.Payload["locale"] is JsonValue l && l.GetValueKind() == JsonValueKind.String)
+        {
+            locales.Add(l.GetValue<string>());
+        }
+        return webhook.Locales.Count == 0 || locales.Count == 0 || locales.Any(webhook.Locales.Contains);
+    }
+}
+
+/// <summary>
+/// The webhook dispatcher (docs/spec/10-platform.md#webhooks): an event consumer (<see cref="Consumer"/>) that turns each
+/// event into deliveries for the webhooks it matches (created no later than the event), with a message id per event, so
+/// a batch processed again after a crash adds nothing twice. Deliveries are then sent by <see cref="WebhookSender"/>.
+/// </summary>
+public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null)
+{
+    public const string Consumer = "webhooks";
+
+    public const int BatchSize = 200;
+
+    /// <summary>Dispatches everything after the consumer's cursor (nothing on a restored database until it is adopted). Returns how many events it read.</summary>
+    public async Task<int> RunAsync(CancellationToken cancellationToken = default)
+    {
+        var processed = 0;
+        if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return 0;
+        }
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            await using var batch = await storage.EventLog.ClaimAsync(Consumer, BatchSize, cancellationToken).ConfigureAwait(false);
+            if (batch is null || batch.Events.Count == 0)
+            {
+                return processed;
+            }
+            IReadOnlyList<WebhookRow> webhooks;
+            await using (var read = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            {
+                webhooks = [.. (await read.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).Where(w => w.Enabled)];
+                await read.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            var deliveries = new List<DeliveryRow>();
+            var now = clock.GetUtcNow();
+            foreach (var logged in batch.Events)
+            {
+                if (logged.Event.CacheTags.Count > 0)
+                {
+                    WorkerTelemetry.CacheTagFanOut.Record(logged.Event.CacheTags.Count, new KeyValuePair<string, object?>("type", logged.Event.Type));
+                }
+                foreach (var webhook in webhooks.Where(w => w.CreatedAt <= logged.Event.At))
+                {
+                    if (webhook.Kind == WebhookKinds.Revalidate)
+                    {
+                        var parts = WebhookPayloads.ForRevalidation(logged, options.MaxTagsPerDelivery);
+                        for (var i = 0; i < parts.Count; i++)
+                        {
+                            deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}" + (parts.Count > 1 ? $"_{i + 1}" : ""), logged.Event.Id, WebhookKinds.RevalidateType, parts[i], now));
+                        }
+                    }
+                    else if (WebhookPayloads.Matches(webhook, logged.Event))
+                    {
+                        deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}", logged.Event.Id, logged.Event.Type, WebhookPayloads.ForEvent(logged), now));
+                    }
+                }
+            }
+            if (deliveries.Count > 0)
+            {
+                await using var write = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+                await write.Platform.InsertDeliveriesAsync(deliveries, cancellationToken).ConfigureAwait(false);
+                await write.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            await batch.AcknowledgeAsync(batch.Events[^1].Cursor, cancellationToken).ConfigureAwait(false);
+            processed += batch.Events.Count;
+        }
+        return processed;
+    }
+
+    internal static DeliveryRow NewDelivery(WebhookRow webhook, string messageId, Guid? eventId, string type, JsonObject payload, DateTimeOffset now) =>
+        new(Guid.CreateVersion7(now), webhook.Id, messageId, eventId, type, payload, DeliveryStates.Pending, 0, now, null, null, null, null, now, null);
+}
+
+/// <summary>
+/// Sends webhook deliveries (docs/spec/10-platform.md#webhooks): claims due ones with <c>FOR UPDATE SKIP LOCKED</c> under a
+/// lease, posts each signed body through <see cref="SafeHttp"/> (no private targets outside development, no redirects,
+/// a timeout and a capped response read), and records the outcome: succeeded on a 2xx, otherwise pending again with
+/// exponential backoff, dead after the last attempt. A webhook whose consecutive failures reach the threshold is
+/// disabled.
+/// </summary>
+public sealed partial class WebhookSender : IDisposable
+{
+    private readonly IStorage _storage;
+    private readonly WebhookOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<WebhookSender> _logger;
+    private readonly HttpClient _http;
+
+    private readonly Hosting.EnvironmentState? _environment;
+
+    public WebhookSender(IStorage storage, WebhookOptions options, TimeProvider clock, ILogger<WebhookSender> logger, Operations.HostInfo? host = null,
+        HttpMessageHandler? handler = null, Hosting.EnvironmentState? environment = null)
+    {
+        _environment = environment;
+        _storage = storage;
+        _options = options;
+        _clock = clock;
+        _logger = logger;
+        _http = new HttpClient(handler ?? SafeHttp.CreateHandler(options.AllowsPrivate(host?.Environment ?? "production"), options.Timeout), disposeHandler: true)
+        {
+            Timeout = options.Timeout,
+        };
+        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Aronia-Webhooks", "1.0"));
+    }
+
+    /// <summary>Sends every due delivery (none on a restored database until it is adopted). Returns how many attempts it made.</summary>
+    public async Task<int> RunAsync(CancellationToken cancellationToken = default)
+    {
+        var attempted = 0;
+        if (_environment is not null && !await _environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return 0;
+        }
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            IReadOnlyList<DeliveryRow> claimed;
+            Dictionary<Guid, WebhookRow> webhooks;
+            await using (var session = await _storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var now = _clock.GetUtcNow();
+                claimed = await session.Platform.ClaimDeliveriesAsync(now, now + _options.Timeout + TimeSpan.FromSeconds(30), 20, cancellationToken).ConfigureAwait(false);
+                webhooks = (await session.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(w => w.Id);
+                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            if (claimed.Count == 0)
+            {
+                return attempted;
+            }
+            await Parallel.ForEachAsync(claimed, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = cancellationToken }, async (delivery, ct) =>
+            {
+                if (webhooks.TryGetValue(delivery.WebhookId, out var webhook))
+                {
+                    var outcome = await SendAsync(webhook, delivery, ct).ConfigureAwait(false);
+                    await RecordAsync(webhook, delivery, outcome, ct).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+            attempted += claimed.Count;
+        }
+        return attempted;
+    }
+
+    /// <summary>What one attempt got: the HTTP status (null when there was no response), the start of the response body, and the error.</summary>
+    public sealed record Attempt(bool Success, int? Status, string? Response, string? Error);
+
+    /// <summary>Posts one delivery, signed. Never throws for the receiver's failures; they are the attempt's outcome.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure to deliver is recorded on the delivery.")]
+    public async Task<Attempt> SendAsync(WebhookRow webhook, DeliveryRow delivery, CancellationToken cancellationToken)
+    {
+        using var activity = WorkerTelemetry.ActivitySource.StartActivity("aronia webhook delivery");
+        activity?.SetTag("aronia.webhook", webhook.Name);
+        activity?.SetTag("aronia.webhook.type", delivery.Type);
+        var body = delivery.Payload.ToJsonString();
+        var timestamp = _clock.GetUtcNow().ToUnixTimeSeconds();
+        Attempt attempt;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, webhook.Url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            foreach (var (name, value) in webhook.Headers)
+            {
+                if (value is JsonValue v && v.GetValueKind() == JsonValueKind.String)
+                {
+                    request.Headers.TryAddWithoutValidation(name, v.GetValue<string>());
+                }
+            }
+            request.Headers.Remove("webhook-id");
+            request.Headers.Add("webhook-id", delivery.MessageId);
+            request.Headers.Add("webhook-timestamp", timestamp.ToString(CultureInfo.InvariantCulture));
+            request.Headers.Add("webhook-signature", WebhookSignature.Sign(webhook.Secret, delivery.MessageId, timestamp, body));
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            var text = await ReadCappedAsync(response, cancellationToken).ConfigureAwait(false);
+            var status = (int)response.StatusCode;
+            attempt = new Attempt(response.IsSuccessStatusCode, status, text, response.IsSuccessStatusCode ? null : $"HTTP {status}");
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            attempt = new Attempt(false, null, null, ex is TaskCanceledException ? $"No response within {_options.Timeout.TotalSeconds:0} seconds." : ex.Message);
+        }
+        WorkerTelemetry.WebhookDeliveries.Add(1, new KeyValuePair<string, object?>("outcome", attempt.Success ? "succeeded" : "failed"));
+        if (!attempt.Success)
+        {
+            WorkerTelemetry.WebhookFailures.Add(1);
+            activity?.SetStatus(ActivityStatusCode.Error, attempt.Error);
+        }
+        return attempt;
+    }
+
+    private static async Task<string> ReadCappedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var buffer = new byte[2048];
+        var read = 0;
+        while (read < buffer.Length)
+        {
+            var n = await stream.ReadAsync(buffer.AsMemory(read), cancellationToken).ConfigureAwait(false);
+            if (n == 0)
+            {
+                break;
+            }
+            read += n;
+        }
+        return Encoding.UTF8.GetString(buffer, 0, read);
+    }
+
+    /// <summary>Records an attempt on its delivery (and the webhook's failure count).</summary>
+    public async Task RecordAsync(WebhookRow webhook, DeliveryRow delivery, Attempt attempt, CancellationToken cancellationToken)
+    {
+        var now = _clock.GetUtcNow();
+        var dead = !attempt.Success && delivery.Attempts >= _options.MaxAttempts;
+        var backoff = TimeSpan.FromSeconds(Math.Min(30 * Math.Pow(2, Math.Max(0, delivery.Attempts - 1)), 6 * 3600) * (0.9 + (Random.Shared.NextDouble() * 0.2)));
+        await using var session = await _storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        await session.Platform.CompleteDeliveryAsync(delivery.Id, delivery.Attempts,
+            attempt.Success ? DeliveryStates.Succeeded : dead ? DeliveryStates.Dead : DeliveryStates.Pending,
+            attempt.Status, attempt.Response, attempt.Error, attempt.Success || dead ? now : now + backoff, attempt.Success ? now : null, cancellationToken).ConfigureAwait(false);
+        var disabled = await session.Platform.RecordWebhookOutcomeAsync(webhook.Id, attempt.Success, _options.FailureThreshold, _options.FailurePeriod,
+            $"Disabled after {_options.FailureThreshold} or more failed attempts in a row over at least {_options.FailurePeriod} (the last: {attempt.Error}).", now, cancellationToken).ConfigureAwait(false);
+        await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        if (disabled)
+        {
+            LogDisabled(_logger, webhook.Name, _options.FailureThreshold);
+        }
+    }
+
+    public void Dispose() => _http.Dispose();
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Webhook {Webhook} was disabled after {Threshold} or more failed attempts in a row over the failure period")]
+    private static partial void LogDisabled(ILogger logger, string webhook, int threshold);
+}
+
+/// <summary>Keeps the webhooks from configuration (<c>Aronia:Webhooks:Endpoints</c>) in step with the table at startup.</summary>
+public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions options, TimeProvider clock, Operations.HostInfo? host = null) : IAroniaStartupTask
+{
+    public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        var existing = (await session.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).Where(w => w.Source == "config").ToDictionary(w => w.Name, StringComparer.Ordinal);
+        foreach (var (name, configured) in options.Endpoints)
+        {
+            var url = WebhookRules.CheckUrl(configured.Url, options.AllowsPrivate(host?.Environment ?? "production"), $"Aronia:Webhooks:Endpoints:{name}:Url");
+            if (!WebhookSignature.IsValidSecret(configured.Secret))
+            {
+                throw new InvalidOperationException($"Aronia: Aronia:Webhooks:Endpoints:{name}:Secret must be a secret like whsec_<base64 of at least 24 bytes>.");
+            }
+            var kind = configured.Kind is WebhookKinds.Revalidate ? WebhookKinds.Revalidate : configured.Kind is WebhookKinds.Events ? WebhookKinds.Events
+                : throw new InvalidOperationException($"Aronia: Aronia:Webhooks:Endpoints:{name}:Kind is '{configured.Kind}'; use events or revalidate.");
+            var events = kind == WebhookKinds.Revalidate ? (IReadOnlyList<string>)["*"] : configured.Events.Count > 0 ? configured.Events : ["*"];
+            if (existing.Remove(name, out var row))
+            {
+                await session.Platform.UpdateWebhookAsync(row with { Kind = kind, Url = url, Events = events, Secret = configured.Secret, UpdatedAt = now }, cancellationToken).ConfigureAwait(false);
+            }
+            else if (await session.Platform.GetWebhookByNameAsync(name, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                throw new InvalidOperationException($"Aronia: the configured webhook '{name}' has the name of a webhook created through the API. Rename one of them.");
+            }
+            else
+            {
+                await session.Platform.InsertWebhookAsync(new WebhookRow(Guid.CreateVersion7(now), name, kind, "config", url, events, [], [], [], [], configured.Secret,
+                    true, 0, null, now, null, now), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        foreach (var gone in existing.Values)
+        {
+            await session.Platform.DeleteWebhookAsync(gone.Id, cancellationToken).ConfigureAwait(false);
+        }
+        await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>The rules a webhook's URL follows, wherever it comes from.</summary>
+public static class WebhookRules
+{
+    /// <summary>
+    /// An absolute http(s) URL without credentials; http and private or loopback literal addresses only where private
+    /// targets are allowed (the connect-time check in <see cref="SafeHttp"/> covers names that resolve to them).
+    /// </summary>
+    public static string CheckUrl(string url, bool allowPrivate, string what)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
+        {
+            throw Problems.Fail.Usage(Problems.UsageReason.UnsafeUrl, $"{what} '{url}' isn't an absolute http or https URL (without credentials or a fragment).",
+                "Use a URL like https://www.example.com/__aronia/revalidate.");
+        }
+        if (!allowPrivate && uri.Scheme != "https")
+        {
+            throw Problems.Fail.Usage(Problems.UsageReason.UnsafeUrl, $"{what} must use https outside development.", "Use the receiver's https URL.");
+        }
+        if (!allowPrivate && (uri.IsLoopback || (System.Net.IPAddress.TryParse(uri.IdnHost.Trim('[', ']'), out var address) && !SafeHttp.IsPublic(address))))
+        {
+            throw Problems.Fail.Usage(Problems.UsageReason.UnsafeUrl, $"{what} points to a private or loopback address, which webhooks may not reach here.",
+                "Use a public address, or allow private targets (Aronia:Webhooks:AllowPrivateTargets) where that is safe.");
+        }
+        return uri.AbsoluteUri;
+    }
+}

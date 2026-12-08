@@ -1,0 +1,548 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Entries;
+
+/// <summary>
+/// One part (the invariant part or a variant) with its published version and its draft in one layer:
+/// <see cref="Draft"/> is the shared draft when <see cref="Layer"/> is null, otherwise that changeset's draft.
+/// </summary>
+internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draft, VersionRow? Published)
+{
+    /// <summary>The changeset whose draft <see cref="Draft"/> is; null for the shared drafts.</summary>
+    public Guid? Layer { get; init; }
+
+    /// <summary>In a changeset layer, the part's shared draft (what forking "from shared" copies).</summary>
+    public DraftRow? SharedInChangeset { get; init; }
+
+    /// <summary>The part's shared draft, whichever layer this state reads.</summary>
+    public DraftRow? SharedDraft => Layer is null ? Draft : SharedInChangeset;
+
+    /// <summary>Whether the part exists in this layer's view: it is published, or the layer has a draft of it.</summary>
+    public bool Exists => Published is not null || Draft is not null;
+
+    /// <summary>
+    /// The revision of this part's view in its layer: the shared view's lives on the part; a changeset's on its draft,
+    /// or, for a part it hasn't forked, the published view's.
+    /// </summary>
+    public long ViewRevision => Layer is null ? Part.Revision : Draft?.Revision ?? Part.PublishedRevision;
+
+    /// <summary>The revision at which a field of this part's view last changed.</summary>
+    public long FieldRevision(string field)
+    {
+        var revisions = Layer is null ? Part.FieldRevisions : Draft?.FieldRevisions ?? Part.PublishedFieldRevisions;
+        return revisions[field] is JsonValue value ? (long)FieldValues.AsDouble(value) : 0;
+    }
+
+    public string Locale => Part.Locale;
+
+    public bool IsInvariant => Schema.IsInvariant;
+
+    /// <summary>
+    /// For a part that was published and then unpublished, the version it was last published as. Its drafts stay based
+    /// on it, so unpublishing changes no draft's view or changed fields.
+    /// </summary>
+    public VersionRow? LastPublished { get; init; }
+
+    /// <summary>What the part's drafts are based on: the published version, or the last one for an unpublished part.</summary>
+    public VersionRow? Base => Published ?? LastPublished;
+
+    /// <summary>
+    /// A variant's values for fields localized since its base was written: the invariant part's value from before the
+    /// field was localized, read until the variant sets (and publishes) its own.
+    /// </summary>
+    public JsonObject? Fallback { get; init; }
+
+    /// <summary>
+    /// A variant's draft values for fields localized since: the invariant draft's (in this layer) change to the field,
+    /// made before the field was localized and not yet published. The variant shows it until it sets its own.
+    /// </summary>
+    public JsonObject? DraftFallback { get; init; }
+
+    /// <summary>The stored values the part's drafts are based on (the defaults when never published), with <see cref="Fallback"/> filled in.</summary>
+    private JsonObject BaseData()
+    {
+        var data = (JsonObject?)Base?.Data.DeepClone() ?? Schema.CreateDefaults();
+        foreach (var (key, value) in Fallback ?? [])
+        {
+            if (Base is null || !Base.Data.ContainsKey(key))
+            {
+                data[key] = value?.DeepClone();
+            }
+        }
+        return data;
+    }
+
+    /// <summary>The values the part's drafts are based on, in this part's shape; the defaults when never published.</summary>
+    public JsonObject BaseFields => Schema.Upgrade(Fallback is null ? Base?.Data : BaseData());
+
+    /// <summary>
+    /// The stored values the authoring view is made of: the shared draft's changed fields over what is published now,
+    /// including keys the running schema doesn't know. Writes start from this, so they keep those keys.
+    /// </summary>
+    public JsonObject RawCurrent
+    {
+        get
+        {
+            var published = BaseData();
+            var current = Draft is null ? published : Drafts.Overlay(published, Draft.Data, Draft.ChangedFields);
+            foreach (var (key, value) in DraftFallback ?? [])
+            {
+                if ((Draft is null || !Draft.ChangedFields.Contains(key)) && (Base is null || !Base.Data.ContainsKey(key)))
+                {
+                    current[key] = value?.DeepClone();
+                }
+            }
+            return current;
+        }
+    }
+
+    /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>
+    public JsonObject CurrentFields => Schema.Upgrade(RawCurrent);
+
+    /// <summary>The draft's changed fields that the running schema doesn't know; they are carried, never dropped.</summary>
+    public IEnumerable<string> UnknownChangedFields => Draft?.ChangedFields.Where(f => Schema.Type.FindField(f) is null) ?? [];
+
+    /// <summary>Whether publishing this layer's draft of the part would write a version: it changes fields, or the part was never published.</summary>
+    public bool HasPending => Draft is not null && (Draft.ChangedFields.Count > 0 || Published is null);
+
+    /// <summary>The fields of the draft with an unresolved conflict marker.</summary>
+    public IReadOnlyList<string> ConflictedFields => Draft is null ? [] : Conflicts.Fields(Draft.Conflicts);
+}
+
+/// <summary>
+/// An entry with its type, every part, and its published placement, loaded for one operation in one layer (the shared
+/// drafts, or a changeset's drafts).
+/// </summary>
+/// <summary>
+/// Where a changeset's create put a tree page under <paramref name="Parent"/>: at <paramref name="SortKey"/> (when the
+/// create named <c>after</c> or <c>before</c>), or after its siblings when the changeset publishes, ordered among the
+/// pages the changeset created there by <paramref name="Order"/> (a fractional key, so they keep the order they were
+/// created in).
+/// </summary>
+internal sealed record CreatedPlace(Guid? Parent, string? SortKey, string? Order);
+
+internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartState Invariant, IReadOnlyDictionary<string, PartState> Variants, PlacementRow? Placement)
+{
+    /// <summary>The changeset whose drafts the parts carry; null for the shared drafts.</summary>
+    public Guid? Layer => Invariant.Layer;
+
+    /// <summary>
+    /// The values a variant reads for fields localized since the invariant part was written (published, then this
+    /// layer's draft over it): what a variant added now starts from, as the existing ones read it.
+    /// </summary>
+    public JsonObject? Fallback { get; init; }
+
+    public PartState? Variant(string? locale) => locale is not null && Variants.TryGetValue(locale, out var part) ? part : null;
+
+    /// <summary>A variant that exists in this layer's view (published, or drafted in the layer).</summary>
+    public PartState? VisibleVariant(string? locale) => Variant(locale) is { Exists: true } part ? part : null;
+
+    /// <summary>Every part: the invariant part, then the variants.</summary>
+    public IEnumerable<PartState> AllParts => new[] { Invariant }.Concat(Variants.Values);
+
+    /// <summary>
+    /// The page's tree parent in this view: its placement's (published, or moved to in this layer's changeset), or, for a
+    /// page that isn't placed, its drafted place's (<see cref="SharedPlace"/>), else the parent its drafts record (a page a
+    /// changeset created). Null for a root page.
+    /// </summary>
+    public Guid? CurrentParent => Placement is { } placement ? placement.ParentId
+        : SharedPlace is { } place ? place.ParentId
+        : Invariant.Draft?.ParentId ?? Invariant.SharedDraft?.ParentId ?? Invariant.Base?.ParentId;
+
+    /// <summary>
+    /// The parent the shared draft's tree shows the page under: its placement's, else its drafted place's, else what its
+    /// shared draft or published version records. Null for a root page (and for entries outside the tree).
+    /// </summary>
+    public Guid? SharedParent => Placement is { } placement ? placement.ParentId
+        : SharedPlace is { } place ? place.ParentId
+        : Invariant.SharedDraft?.ParentId ?? Invariant.Base?.ParentId;
+
+    /// <summary>
+    /// A tree page's drafted place in the shared draft while it has no placement (draft_places): the parent and sort key
+    /// the shared draft's tree shows it at, in every layer that doesn't move it.
+    /// </summary>
+    public DraftPlaceRow? SharedPlace { get; init; }
+
+    /// <summary>Whether this layer (a changeset) moves the page: <see cref="Placement"/> is then where it moves to.</summary>
+    public bool Moved { get; init; }
+
+    /// <summary>
+    /// For a page this layer (a changeset) created and doesn't move: where its create put it; for another page without a
+    /// placement, the parent and sort key its drafts record (its draft key). Publishing takes it while the page is still
+    /// under that parent.
+    /// </summary>
+    public CreatedPlace? Created { get; init; }
+
+    /// <summary>The parts a read in a locale combines: the invariant part, and the locale's variant when the type has variants.</summary>
+    public IEnumerable<PartState> PartsFor(string? locale)
+    {
+        yield return Invariant;
+        if (Type.HasVariants && Variant(locale) is { } variant)
+        {
+            yield return variant;
+        }
+    }
+
+    /// <summary>The authoring view of the entry in a locale, from stored values (unknown keys included).</summary>
+    public JsonObject RawCurrent(string? locale)
+    {
+        var combined = Invariant.RawCurrent;
+        if (Type.HasVariants)
+        {
+            foreach (var (key, value) in Variant(locale)?.RawCurrent ?? Type.Variant.CreateDefaults())
+            {
+                combined[key] = value?.DeepClone();
+            }
+        }
+        return combined;
+    }
+
+    /// <summary>The authoring view in a locale, in the type's shape.</summary>
+    public JsonObject CurrentFields(string? locale) => Type.Upgrade(RawCurrent(locale));
+
+    /// <summary>The revision of a read in a locale: the newest of the parts it combines.</summary>
+    public long Revision(string? locale) => PartsFor(locale).Max(p => p.ViewRevision);
+
+    /// <summary>The revision at which a field's view last changed, from the part that holds it.</summary>
+    public long FieldRevision(string field, string? locale)
+    {
+        var part = Type.FindField(field) is { Localized: true } ? Variant(locale) : Invariant;
+        return part?.FieldRevision(field) ?? 0;
+    }
+
+    /// <summary>Whether the entry is live in a locale: its invariant part is published and, with variants, the locale's variant too.</summary>
+    public bool IsLive(string locale) =>
+        Invariant.Published is not null && (!Type.HasVariants || Variant(locale)?.Published is not null);
+
+    public LoadedEntry WithPart(PartState part) => part.IsInvariant
+        ? this with { Invariant = part }
+        : this with { Variants = new Dictionary<string, PartState>(Variants) { [part.Locale] = part } };
+}
+
+/// <summary>Per-field revisions of a part's authoring view.</summary>
+internal static class ViewRevisions
+{
+    /// <summary>The part after the authoring view of <paramref name="fields"/> changed at <paramref name="revision"/>.</summary>
+    public static PartRow Bump(PartRow part, IEnumerable<string> fields, long revision, DateTimeOffset now)
+    {
+        var revisions = (JsonObject)part.FieldRevisions.DeepClone();
+        foreach (var field in fields)
+        {
+            revisions[field] = revision;
+        }
+        return part with { Revision = revision, FieldRevisions = revisions, UpdatedAt = now };
+    }
+}
+
+/// <summary>Shared loading and view-building for the entry operations.</summary>
+internal static class EntryLoader
+{
+    /// <summary>
+    /// Loads an entry with all of its parts. With <paramref name="lockEntry"/>, the entry row is locked first, which
+    /// serialises every writer of the entry. Deleted entries are not found unless <paramref name="includeDeleted"/>.
+    /// </summary>
+    public static async ValueTask<LoadedEntry> LoadAsync(OperationContext ctx, EntryRef reference, bool lockEntry, CancellationToken ct, bool includeDeleted = false, Guid? layer = null)
+    {
+        if (reference.Version is not null)
+        {
+            throw Fail.Usage(UsageReason.BadRef, "A specific version (id@version) can only be read with entries.get.", "Use the entry's plain id.");
+        }
+
+        var entry = lockEntry
+            ? await ctx.Content.LockEntryAsync(reference.Id, ct).ConfigureAwait(false)
+            : await ctx.Content.GetEntryAsync(reference.Id, ct).ConfigureAwait(false);
+        // An entry created in a changeset exists only there until the changeset publishes.
+        if (entry is null || (entry.CreatedIn is { } createdIn && createdIn != layer)
+            || (entry.Lifecycle != "active" && !includeDeleted && !(layer is { } restoring && await RestoredInAsync(ctx, entry.Id, restoring, ct).ConfigureAwait(false))))
+        {
+            throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{reference.Id}'.");
+        }
+        var type = TypeOf(ctx, entry);
+        var parts = await ctx.Content.GetPartsAsync(entry.Id, ct).ConfigureAwait(false);
+        var allDrafts = layer is null
+            ? await ctx.Content.GetSharedDraftsAsync(entry.Id, ct).ConfigureAwait(false)
+            : await ctx.Content.GetDraftsAsync(entry.Id, ct).ConfigureAwait(false);
+        var versions = await ctx.Content.GetVersionsAsync([.. parts.Where(p => p.PublishedVersionId is not null).Select(p => p.PublishedVersionId!.Value)], ct).ConfigureAwait(false);
+        var unpublished = parts.Where(p => p.PublishedVersionId is null && p.FirstPublishedAt is not null).Select(p => p.Locale).ToList();
+        var lastVersions = await ctx.Content.GetLastVersionsAsync(entry.Id, unpublished, ct).ConfigureAwait(false);
+        var placement = type.IsTreePage ? await ctx.Content.GetPlacementAsync(entry.Id, ct).ConfigureAwait(false) : null;
+        var place = type.IsTreePage && placement is null && entry.CreatedIn is null ? await ctx.Content.GetDraftPlaceAsync(entry.Id, ct).ConfigureAwait(false) : null;
+        var changes = layer is not null && type.IsTreePage ? await ctx.Content.GetEntryChangesAsync(entry.Id, ct).ConfigureAwait(false) : [];
+        return Build(ctx, new EntryInputs(entry, parts, allDrafts, versions, lastVersions, placement, changes) { Place = place }, layer);
+    }
+
+    /// <summary>
+    /// Whether the changeset records the deleted entry's restore: it can draft the entry then, as publishing it restores
+    /// the entry and publishes those drafts in one step (environment sync brings back an entry the source restored).
+    /// </summary>
+    private static async ValueTask<bool> RestoredInAsync(OperationContext ctx, Guid entry, Guid layer, CancellationToken ct) =>
+        (await ctx.Content.GetEntryChangesAsync(entry, ct).ConfigureAwait(false)).Any(c => c.ChangesetId == layer && c.Kind == Changesets.ChangeKinds.Restore);
+
+    private static ContentTypeSchema TypeOf(OperationContext ctx, EntryRow entry) =>
+        ctx.Schema.FindType(entry.Type)
+            ?? throw Fail.Unavailable(UnavailableReason.SchemaPending, $"The entry's type '{entry.Type}' isn't in the content model.", "Check the model and the applied schema plan.");
+
+    /// <summary>
+    /// An entry as a layer has it, from inputs read beforehand in bulk (<see cref="IContentStore.GetEntryInputsAsync"/>,
+    /// the preview overlay): the same view <see cref="LoadAsync"/> builds, without reading anything. Deleted entries are
+    /// included; an entry created in another changeset is not found.
+    /// </summary>
+    public static LoadedEntry Load(OperationContext ctx, EntryInputs inputs, Guid? layer)
+    {
+        if (inputs.Entry.CreatedIn is { } createdIn && createdIn != layer)
+        {
+            throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{inputs.Entry.Id}'.");
+        }
+        var type = TypeOf(ctx, inputs.Entry);
+        return Build(ctx, inputs with
+        {
+            Drafts = layer is null ? [.. inputs.Drafts.Where(d => d.ChangesetId is null)] : inputs.Drafts,
+            Placement = type.IsTreePage ? inputs.Placement : null,
+            Place = type.IsTreePage && inputs.Placement is null ? inputs.Place : null,
+            Changes = layer is not null && type.IsTreePage ? inputs.Changes : [],
+        }, layer);
+    }
+
+    private static LoadedEntry Build(OperationContext ctx, EntryInputs inputs, Guid? layer)
+    {
+        var (entry, parts, allDrafts, versionRows, lastVersionRows, placement, changes) = inputs;
+        var type = TypeOf(ctx, entry);
+        var drafts = allDrafts.Where(d => d.ChangesetId == layer).ToDictionary(d => d.Locale, StringComparer.Ordinal);
+        var shared = allDrafts.Where(d => d.ChangesetId is null).ToDictionary(d => d.Locale, StringComparer.Ordinal);
+        // Versions are read through the key history: values under a key that was pruned and added again aren't the new field's.
+        var history = ctx.Schema.History;
+        var versions = versionRows.ToDictionary(v => v.Id, v => v with { Data = history.DropStale(type, v.Data, v.SchemaHash) });
+        var lastVersions = lastVersionRows.ToDictionary(v => v.Locale, v => v with { Data = history.DropStale(type, v.Data, v.SchemaHash) }, StringComparer.Ordinal);
+        var moved = false;
+        CreatedPlace? created = null;
+        if (layer is { } changeset && type.IsTreePage && changes.FirstOrDefault(c => c.ChangesetId == changeset && c.Kind == Changesets.ChangeKinds.Move) is { } move)
+        {
+            // The changeset moves the page: its view has the new parent (and sort key, when one was chosen).
+            var parent = Guid.TryParse((string?)move.Payload["parent"], out var p) ? p : (Guid?)null;
+            placement = new PlacementRow(entry.Id, parent, (string?)move.Payload["sortKey"] ?? "", entry.SiteId ?? "") { TreePath = placement?.TreePath ?? entry.Id.ToString() };
+            moved = true;
+        }
+        else if (layer is { } creating && type.IsTreePage && changes.FirstOrDefault(c => c.ChangesetId == creating && c.Kind == Changesets.ChangeKinds.Create) is { } create &&
+                 ((string?)create.Payload["sortKey"] ?? (string?)create.Payload["order"]) is not null)
+        {
+            created = new CreatedPlace(Guid.TryParse((string?)create.Payload["parent"], out var cp) ? cp : null, (string?)create.Payload["sortKey"], (string?)create.Payload["order"]);
+        }
+
+        PartState State(PartRow part) => new(
+            type.Part(part.Locale == PartRow.Invariant),
+            part,
+            drafts.GetValueOrDefault(part.Locale),
+            part.PublishedVersionId is { } id ? versions.GetValueOrDefault(id) : null)
+        {
+            Layer = layer,
+            SharedInChangeset = layer is null ? null : shared.GetValueOrDefault(part.Locale),
+            LastPublished = part.PublishedVersionId is null ? lastVersions.GetValueOrDefault(part.Locale) : null,
+        };
+
+        var invariant = parts.FirstOrDefault(p => p.Locale == PartRow.Invariant)
+            ?? throw new InvalidOperationException($"Entry {entry.Id} has no invariant part.");
+        var invariantState = State(invariant);
+        // Fields localized after the invariant part was written keep their value there; variants read it until they set their own.
+        var legacy = invariantState.Base?.Data ?? invariantState.Draft?.Data;
+        JsonObject? fallback = null;
+        JsonObject? draftFallback = null;
+        foreach (var field in type.Variant.Fields)
+        {
+            if (legacy is not null && field.TryRead(legacy, out var value))
+            {
+                (fallback ??= [])[field.Key] = value?.DeepClone();
+            }
+            // An unpublished change to the field in the invariant draft, made before it was localized, shows in the drafts.
+            if (invariantState.Draft is { } invariantDraft && invariantState.Base is not null && invariantDraft.ChangedFields.Contains(field.Key) &&
+                field.TryRead(invariantDraft.Data, out var drafted))
+            {
+                (draftFallback ??= [])[field.Key] = drafted?.DeepClone();
+            }
+        }
+        var variants = parts.Where(p => p.Locale != PartRow.Invariant)
+            .ToDictionary(p => p.Locale, p => State(p) with { Fallback = fallback, DraftFallback = draftFallback }, StringComparer.Ordinal);
+        JsonObject? entryFallback = null;
+        foreach (var (key, value) in (fallback ?? []).Concat(draftFallback ?? []))
+        {
+            (entryFallback ??= [])[key] = value?.DeepClone();
+        }
+        // What a confirm token binds to: the entry's lifecycle, parts and drafts as this operation read them.
+        ctx.Observe($"entry:{entry.Id}:{layer}", string.Join(";",
+            parts.Select(p => $"{p.Locale}:{p.Revision}:{p.PublishedVersionId}").Concat(allDrafts.Select(d => $"d{d.Locale}:{d.ChangesetId}:{d.Revision}")).Prepend(entry.Lifecycle)));
+        var sharedPlace = placement is null && type.IsTreePage ? inputs.Place : null;
+        var loaded = new LoadedEntry(entry, type, invariantState, variants, placement) { Moved = moved, Created = created, Fallback = entryFallback, SharedPlace = sharedPlace };
+        if (created is null && !moved && sharedPlace is { SortKey: { Length: > 0 } draftKey })
+        {
+            // A page without a placement has its drafted place: publishing takes its key as a recorded one.
+            loaded = loaded with { Created = new CreatedPlace(sharedPlace.ParentId, draftKey, null) };
+        }
+        return loaded;
+    }
+
+    /// <summary>The locales an entry can have documents and variants in: its site's, or every site's for a shared entry.</summary>
+    public static IReadOnlyList<string> EntryLocales(ContentSchema schema, EntryRow entry) =>
+        entry.SiteId is { } siteId ? schema.FindSite(siteId)?.Locales ?? [] : schema.AllLocales;
+
+    /// <summary>The locale a read or write uses when none is named: the site's default (the first site's for a shared entry).</summary>
+    public static string DefaultLocale(ContentSchema schema, string? siteId) =>
+        (siteId is not null ? schema.FindSite(siteId) : null)?.DefaultLocale ?? schema.Sites[0].DefaultLocale;
+
+    /// <summary>
+    /// The locale an operation works in. Types with variants always work in one (the default locale when none is
+    /// named); types without stay invariant-only unless a locale is named. A named locale must be one of the entry's.
+    /// </summary>
+    public static string? ResolveLocale(OperationContext ctx, EntryRow entry, ContentTypeSchema type, string? requested)
+    {
+        if (requested is not null)
+        {
+            var locales = EntryLocales(ctx.Schema, entry);
+            if (!locales.Contains(requested))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"The locale '{requested}' isn't one of the entry's site locales.",
+                    $"Use one of: {string.Join(", ", locales)}.");
+            }
+            return requested;
+        }
+        return type.HasVariants ? DefaultLocale(ctx.Schema, entry.SiteId) : null;
+    }
+
+    /// <summary>
+    /// The locales to look for an entry in, in order: the locale and its fallback chain in the site (for a shared
+    /// entry, in the first site that has the locale).
+    /// </summary>
+    public static IReadOnlyList<string> FallbackChain(ContentSchema schema, string? siteId, string locale)
+    {
+        var site = (siteId is not null ? schema.FindSite(siteId) : null) ?? schema.Sites.FirstOrDefault(s => s.Locales.Contains(locale));
+        return site?.FallbackChain(locale) ?? [locale];
+    }
+
+    /// <summary>Loads what reference stubs show, for a read in a site and locale.</summary>
+    public static ReferenceExpander.Loader StubLoader(OperationContext ctx, string? siteId, string locale) =>
+        async (ids, ct) => ToReferenced(await ctx.Content.GetReferencedAsync(siteId, FallbackChain(ctx.Schema, siteId, locale), ids, ct).ConfigureAwait(false));
+
+    public static IReadOnlyDictionary<Guid, ReferencedEntry> ToReferenced(IReadOnlyList<ReferencedRow> rows)
+    {
+        var result = new Dictionary<Guid, ReferencedEntry>();
+        foreach (var row in rows)
+        {
+            if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
+            {
+                result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject);
+            }
+            else
+            {
+                result[row.Id] = new ReferencedEntry(row.Id, row.Type, null, null, false, null);
+            }
+        }
+        return result;
+    }
+
+    public static async ValueTask<EntryView> BuildViewAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct)
+    {
+        var type = loaded.Type;
+        var entry = loaded.Entry;
+        var fields = loaded.CurrentFields(locale);
+        var title = Title(type, fields);
+        var site = entry.SiteId is { } siteId ? ctx.Schema.FindSite(siteId) : null;
+        var readLocale = locale ?? DefaultLocale(ctx.Schema, entry.SiteId);
+
+        string? url = null;
+        var alternates = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (type.IsPage && site is not null)
+        {
+            foreach (var route in await ctx.Content.GetCanonicalRoutesAsync(entry.Id, ct).ConfigureAwait(false))
+            {
+                if (route.SiteId != site.Id)
+                {
+                    continue;
+                }
+                if (route.Locale == readLocale)
+                {
+                    url = route.Path;
+                }
+                else
+                {
+                    alternates[route.Locale] = route.Path;
+                }
+            }
+        }
+
+        var computed = new JsonObject();
+        if (type.Computed.Count > 0)
+        {
+            var source = (JsonObject)fields.DeepClone();
+            ComputedValues.Add(ctx.Registry, type, source, strict: false);
+            foreach (var c in type.Computed)
+            {
+                computed[c.Key] = source[c.Key]?.DeepClone();
+            }
+        }
+        await ReferenceExpander.ExpandAsync(ctx.Schema, type, fields, StubLoader(ctx, entry.SiteId, readLocale), new ExpandOptions(DropNotLive: false, ctx.AssetUrls), ct).ConfigureAwait(false);
+        foreach (var (key, value) in computed)
+        {
+            fields[key] = value?.DeepClone();
+        }
+
+        // The part a locale read reports timestamps and the version of: the variant for a type with variants.
+        var main = type.HasVariants ? loaded.Variant(readLocale) : loaded.Invariant;
+        var live = type.HasVariants ? loaded.IsLive(readLocale) : loaded.Invariant.Published is not null;
+        var changed = loaded.PartsFor(readLocale).Any(p => p.Draft is { ChangedFields.Count: > 0 });
+        var status = !live ? EntryStatus.Unpublished : changed ? EntryStatus.Changed : EntryStatus.Published;
+
+        return new EntryView
+        {
+            Id = entry.Id,
+            Type = entry.Type,
+            Locale = locale,
+            Sys = new EntrySys
+            {
+                Site = entry.SiteId,
+                Version = main?.Published?.Id,
+                Revision = loaded.Revision(readLocale),
+                Status = status,
+                Title = title,
+                Url = url,
+                Alternates = alternates,
+                Locales = [.. loaded.Variants.Values.Where(v => v.Exists).Select(v => v.Locale).Order(StringComparer.Ordinal)],
+                CreatedAt = entry.CreatedAt,
+                UpdatedAt = loaded.PartsFor(readLocale).Max(p => p.Part.UpdatedAt),
+                PublishedAt = main?.Part.PublishedAt,
+                FirstPublishedAt = main?.Part.FirstPublishedAt,
+                Parent = type.IsPage ? loaded.CurrentParent : null,
+            },
+            Fields = fields,
+        };
+    }
+
+    /// <summary>
+    /// An entry's title (<c>sys.title</c>, and every summary's): its title field's text. An asset whose title field is
+    /// empty (an upload nobody has described yet) goes by its file's name, so every surface names it alike; the name is
+    /// never written into a field (an image's alt text stays empty).
+    /// </summary>
+    public static string? Title(ContentTypeSchema type, JsonObject fields)
+    {
+        var title = type.TitleField is { } key && fields[key] is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
+        if (type.Manifest.AssetKind is null || !IsBlank(title))
+        {
+            return title;
+        }
+        return type.Fields.FirstOrDefault(f => f.Kind == FieldKind.Blob) is { } blob && fields[blob.Key] is JsonObject file
+            && file["name"] is JsonValue name && name.GetValueKind() == JsonValueKind.String && name.GetValue<string>() is { Length: > 0 } text
+            ? text
+            : title;
+    }
+
+    /// <summary>
+    /// Whether a title is blank: null, or nothing but spaces, tabs and line breaks (what `refresh_entry_find_keys` trims
+    /// with <c>btrim(…, E' \t\n\r')</c>, so stored documents and the core agree on which assets go by their file).
+    /// </summary>
+    internal static bool IsBlank(string? title) => title is null || title.AsSpan().Trim(" \t\n\r").IsEmpty;
+
+    public static IReadOnlyList<WriteWarning> Warnings(OperationContext ctx, ContentTypeSchema type, JsonObject fields) =>
+        [.. FieldValues.Check(type, fields, ctx.Schema).Select(i => new WriteWarning(i.Code, i.Path, i.Message + (i.Code == "requiredMissing" ? "" : " (enforced when publishing)")))];
+}

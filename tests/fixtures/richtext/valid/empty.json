@@ -1,0 +1,13 @@
+{
+  "description": "The empty document renders as nothing.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": []
+  },
+  "html": "",
+  "text": "",
+  "markdown": ""
+}

@@ -1,0 +1,382 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Operations;
+using Aronia.Operations.Access;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Webhooks;
+
+[Operation("webhooks.create", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage],
+    Summary = "Register a webhook: a URL, the event types it gets (events kind; entry.* and * match by prefix) or kind revalidate (the cache tags of each publish), optional site, type and locale filters and headers. Deliveries are signed with its secret (Standard Webhooks); a secret is generated when none is given and returned once.")]
+[HttpEndpoint("POST", "webhooks", SuccessStatus = 201)]
+[OperationExample("Revalidate the front end on publish", """{ "name": "front-end", "url": "https://www.example.com/__aronia/revalidate", "kind": "revalidate" }""")]
+[OperationExample("Published articles to a search service", """{ "name": "search", "url": "https://search.example.com/hooks/aronia", "events": ["entry.published", "entry.unpublished"], "types": ["article"] }""")]
+[OperationReasons(UsageReason.UnsafeUrl, UsageReason.BadInput, ConflictReason.ConcurrentChange)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateWebhook : IOperation<WebhookCreated>
+{
+    public required string Name { get; init; }
+
+    public required string Url { get; init; }
+
+    /// <summary><c>events</c> (default) or <c>revalidate</c>.</summary>
+    public string? Kind { get; init; }
+
+    /// <summary>The event types an <c>events</c> webhook gets (required for that kind).</summary>
+    public IReadOnlyList<string>? Events { get; init; }
+
+    public IReadOnlyList<string>? Sites { get; init; }
+
+    public IReadOnlyList<string>? Types { get; init; }
+
+    public IReadOnlyList<string>? Locales { get; init; }
+
+    /// <summary>Extra request headers (an API key the receiver wants, say).</summary>
+    public IReadOnlyDictionary<string, string>? Headers { get; init; }
+
+    /// <summary>The signing secret, <c>whsec_</c> and base64 of at least 24 bytes. Generated when absent.</summary>
+    public string? Secret { get; init; }
+}
+
+[Operation("webhooks.list", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage],
+    Summary = "List the webhooks (from the API and from configuration), with whether each is enabled and why one was disabled. Secrets are never returned.")]
+[HttpEndpoint("GET", "webhooks")]
+[OperationExample("Every webhook", "{}")]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ListWebhooks : IOperation<WebhookList>;
+
+[Operation("webhooks.get", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage], Summary = "Read a webhook: its kind, URL, events, filters, whether it is enabled and its failure count.")]
+[HttpEndpoint("GET", "webhooks/{webhook}")]
+[OperationExample("A webhook", """{ "webhook": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Webhook)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetWebhook : IOperation<WebhookView>
+{
+    public required Guid Webhook { get; init; }
+}
+
+[Operation("webhooks.update", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage], Idempotent = true,
+    Summary = "Change a webhook: its URL, events, filters, headers or secret, or enable it again (which resets its failure count). Webhooks from configuration are changed there.")]
+[HttpEndpoint("PATCH", "webhooks/{webhook}")]
+[OperationExample("Enable a disabled webhook", """{ "webhook": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "enabled": true }""")]
+[OperationReasons(NotFoundReason.Webhook, RefusedReason.ConfiguredInCode, UsageReason.UnsafeUrl)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record UpdateWebhook : IOperation<WebhookView>
+{
+    public required Guid Webhook { get; init; }
+
+    public string? Url { get; init; }
+
+    public IReadOnlyList<string>? Events { get; init; }
+
+    public IReadOnlyList<string>? Sites { get; init; }
+
+    public IReadOnlyList<string>? Types { get; init; }
+
+    public IReadOnlyList<string>? Locales { get; init; }
+
+    public IReadOnlyDictionary<string, string>? Headers { get; init; }
+
+    public string? Secret { get; init; }
+
+    public bool? Enabled { get; init; }
+}
+
+[Operation("webhooks.delete", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage], Idempotent = true,
+    Summary = "Remove a webhook and its deliveries. Webhooks from configuration are removed there.")]
+[HttpEndpoint("POST", "webhooks/{webhook}/delete")]
+[OperationExample("Remove a webhook", """{ "webhook": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Webhook, RefusedReason.ConfiguredInCode)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record DeleteWebhook : IOperation<WebhookDeleted>
+{
+    public required Guid Webhook { get; init; }
+}
+
+[Operation("webhooks.test", Effect = Effect.External, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage],
+    Summary = "Send a signed webhook.test message to a webhook now and return the delivery with the receiver's response (aronia webhooks test).")]
+[HttpEndpoint("POST", "webhooks/{webhook}/test")]
+[OperationExample("Ping a webhook", """{ "webhook": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Webhook)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record TestWebhook : IOperation<DeliveryView>
+{
+    public required Guid Webhook { get; init; }
+}
+
+[Operation("webhooks.deliveries", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage],
+    Summary = "List a webhook's deliveries, newest first: each message's state (pending, sending, succeeded, dead), attempts, and the last response or error. Kept 30 days.")]
+[HttpEndpoint("GET", "webhooks/{webhook}/deliveries")]
+[OperationExample("Recent deliveries", """{ "webhook": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Webhook)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ListDeliveries : IOperation<DeliveryList>
+{
+    public required Guid Webhook { get; init; }
+
+    /// <summary>At most this many (default 50, at most 200).</summary>
+    [System.ComponentModel.DataAnnotations.Range(1, 200)]
+    public int? Limit { get; init; }
+
+    /// <summary>Include each delivery's payload.</summary>
+    public bool Payloads { get; init; }
+}
+
+[Operation("webhooks.redeliver", Effect = Effect.External, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage],
+    Summary = "Send a delivery again (a dead one too) with the same message id, so the receiver can tell it is the same message.")]
+[HttpEndpoint("POST", "webhooks/deliveries/{delivery}/redeliver")]
+[OperationExample("Replay a delivery", """{ "delivery": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Delivery)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RedeliverWebhook : IOperation<DeliveryView>
+{
+    public required Guid Delivery { get; init; }
+}
+
+/// <summary>A webhook as the API shows it (no secret).</summary>
+public sealed record WebhookView(
+    Guid Id,
+    string Name,
+    string Kind,
+    string Source,
+    string Url,
+    IReadOnlyList<string> Events,
+    IReadOnlyList<string> Sites,
+    IReadOnlyList<string> Types,
+    IReadOnlyList<string> Locales,
+    IReadOnlyList<string> Headers,
+    bool Enabled,
+    int Failures,
+    string? DisabledReason,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt)
+{
+    public static WebhookView From(WebhookRow w) => new(w.Id, w.Name, w.Kind, w.Source, w.Url, w.Events, w.Sites, w.Types, w.Locales, [.. w.Headers.Select(h => h.Key)],
+        w.Enabled, w.Failures, w.DisabledReason, w.CreatedAt, w.UpdatedAt);
+}
+
+/// <summary>A created webhook with its secret, returned this once.</summary>
+public sealed record WebhookCreated(WebhookView Webhook, string Secret) : ICreatedResult
+{
+    string ICreatedResult.ResourcePath => $"webhooks/{Webhook.Id}";
+}
+
+public sealed record WebhookList(IReadOnlyList<WebhookView> Items);
+
+public sealed record WebhookDeleted(Guid Id, bool Deleted);
+
+/// <summary>A delivery: its message id (the <c>webhook-id</c> header), type, state, attempts, the last response and when it is tried next.</summary>
+public sealed record DeliveryView(
+    Guid Id,
+    Guid Webhook,
+    string MessageId,
+    Guid? EventId,
+    string Type,
+    string State,
+    int Attempts,
+    int? LastStatus,
+    string? LastResponse,
+    string? LastError,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset NextAttemptAt,
+    DateTimeOffset? DeliveredAt,
+    JsonObject? Payload)
+{
+    public static DeliveryView From(DeliveryRow d, bool payload) => new(d.Id, d.WebhookId, d.MessageId, d.EventId, d.Type, d.State, d.Attempts, d.LastStatus,
+        d.LastResponse, d.LastError, d.CreatedAt, d.NextAttemptAt, d.DeliveredAt, payload ? (JsonObject)d.Payload.DeepClone() : null);
+}
+
+public sealed record DeliveryList(IReadOnlyList<DeliveryView> Items);
+
+internal static class WebhookHandlers
+{
+    public static async ValueTask<WebhookRow> FindAsync(OperationContext ctx, Guid id, CancellationToken ct) =>
+        await ctx.Platform.GetWebhookAsync(id, ct).ConfigureAwait(false)
+            ?? throw Fail.NotFound(NotFoundReason.Webhook, $"There is no webhook {id}.", "List the webhooks with webhooks.list.");
+
+    public static void CheckEvents(IReadOnlyList<string> events)
+    {
+        foreach (var e in events)
+        {
+            if (e != "*" && !System.Text.RegularExpressions.Regex.IsMatch(e, @"^[a-z]+(\.(\*|[a-zA-Z]+))?$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{e}' isn't an event type (entry.published), a prefix (entry.*) or *.", errors: [new ProblemError("/events", "badInput", e)]);
+            }
+        }
+    }
+
+    public static JsonObject Headers(IReadOnlyDictionary<string, string>? headers)
+    {
+        var result = new JsonObject();
+        foreach (var (name, value) in headers ?? new Dictionary<string, string>())
+        {
+            if (name.StartsWith("webhook-", StringComparison.OrdinalIgnoreCase) || name.Equals("content-type", StringComparison.OrdinalIgnoreCase)
+                || !System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9-]{1,64}$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't be a webhook header (webhook-* and Content-Type are set by Aronia).", errors: [new ProblemError("/headers", "badInput", name)]);
+            }
+            result[name] = value;
+        }
+        return result;
+    }
+
+    public static string Secret(string? secret) =>
+        secret is null ? WebhookSignature.NewSecret()
+        : WebhookSignature.IsValidSecret(secret) ? secret
+        : throw Fail.Usage(UsageReason.BadInput, "A webhook secret is whsec_ followed by base64 of at least 24 bytes.", "Leave it out to have one generated.", [new ProblemError("/secret", "badInput", "malformed")]);
+
+    public static void Configurable(WebhookRow webhook)
+    {
+        if (webhook.Source == "config")
+        {
+            throw Fail.Refused(RefusedReason.ConfiguredInCode, $"The webhook '{webhook.Name}' comes from configuration (Aronia:Webhooks:Endpoints:{webhook.Name}).",
+                "Change or remove it in the host's configuration.");
+        }
+    }
+}
+
+internal sealed class CreateWebhookHandler(WebhookOptions options, HostInfo? host = null) : IOperationHandler<CreateWebhook, WebhookCreated>
+{
+    public async ValueTask<WebhookCreated> Handle(CreateWebhook op, OperationContext ctx, CancellationToken ct)
+    {
+        var kind = op.Kind ?? WebhookKinds.Events;
+        if (kind is not (WebhookKinds.Events or WebhookKinds.Revalidate))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"A webhook's kind is events or revalidate, not '{kind}'.", errors: [new ProblemError("/kind", "badInput", kind)]);
+        }
+        if (string.IsNullOrWhiteSpace(op.Name) || op.Name.Length > 100)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "A webhook needs a name of at most 100 characters.", errors: [new ProblemError("/name", "badInput", "empty or too long")]);
+        }
+        var events = kind == WebhookKinds.Revalidate ? (IReadOnlyList<string>)["*"] : op.Events is { Count: > 0 } e ? e
+            : throw Fail.Usage(UsageReason.BadInput, "An events webhook needs the event types it gets (events: [\"entry.published\"], or [\"*\"]).", errors: [new ProblemError("/events", "required", "missing")]);
+        WebhookHandlers.CheckEvents(events);
+        var url = WebhookRules.CheckUrl(op.Url, options.AllowsPrivate(host?.Environment ?? "production"), "The webhook URL");
+        if (await ctx.Platform.GetWebhookByNameAsync(op.Name, ct).ConfigureAwait(false) is not null)
+        {
+            throw Fail.Conflict(ConflictReason.ConcurrentChange, $"A webhook named '{op.Name}' exists.", "Pick another name, or update that webhook.");
+        }
+        var secret = WebhookHandlers.Secret(op.Secret);
+        var row = new WebhookRow(ctx.NewId(), op.Name, kind, "api", url, events, op.Sites ?? [], op.Types ?? [], op.Locales ?? [], WebhookHandlers.Headers(op.Headers),
+            secret, true, 0, null, ctx.Now, ctx.Actor.ToRef(), ctx.Now);
+        await ctx.Platform.InsertWebhookAsync(row, ct).ConfigureAwait(false);
+        return new WebhookCreated(WebhookView.From(row), secret);
+    }
+}
+
+internal sealed class ListWebhooksHandler : IOperationHandler<ListWebhooks, WebhookList>
+{
+    public async ValueTask<WebhookList> Handle(ListWebhooks op, OperationContext ctx, CancellationToken ct) =>
+        new([.. (await ctx.Platform.ListWebhooksAsync(ct).ConfigureAwait(false)).Select(WebhookView.From)]);
+}
+
+internal sealed class GetWebhookHandler : IOperationHandler<GetWebhook, WebhookView>
+{
+    public async ValueTask<WebhookView> Handle(GetWebhook op, OperationContext ctx, CancellationToken ct) =>
+        WebhookView.From(await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false));
+}
+
+internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? host = null) : IOperationHandler<UpdateWebhook, WebhookView>
+{
+    public async ValueTask<WebhookView> Handle(UpdateWebhook op, OperationContext ctx, CancellationToken ct)
+    {
+        var row = await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
+        var enabling = op.Enabled == true && !row.Enabled;
+        // Enabling again is allowed for configured webhooks too (it is how a disabled one comes back); nothing else is.
+        if (op.Url is not null || op.Events is not null || op.Sites is not null || op.Types is not null || op.Locales is not null || op.Headers is not null || op.Secret is not null
+            || op.Enabled == false)
+        {
+            WebhookHandlers.Configurable(row);
+        }
+        if (op.Events is { } events)
+        {
+            if (row.Kind == WebhookKinds.Revalidate)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "A revalidate webhook gets every publish's cache tags; it has no event list.");
+            }
+            WebhookHandlers.CheckEvents(events);
+        }
+        var updated = row with
+        {
+            Url = op.Url is { } url ? WebhookRules.CheckUrl(url, options.AllowsPrivate(host?.Environment ?? "production"), "The webhook URL") : row.Url,
+            Events = op.Events ?? row.Events,
+            Sites = op.Sites ?? row.Sites,
+            Types = op.Types ?? row.Types,
+            Locales = op.Locales ?? row.Locales,
+            Headers = op.Headers is null ? row.Headers : WebhookHandlers.Headers(op.Headers),
+            Secret = op.Secret is null ? row.Secret : WebhookHandlers.Secret(op.Secret),
+            Enabled = op.Enabled ?? row.Enabled,
+            Failures = enabling ? 0 : row.Failures,
+            DisabledReason = enabling ? null : op.Enabled == false ? "Disabled through the API." : row.DisabledReason,
+            UpdatedAt = ctx.Now,
+        };
+        await ctx.Platform.UpdateWebhookAsync(updated, ct).ConfigureAwait(false);
+        return WebhookView.From(updated);
+    }
+}
+
+internal sealed class DeleteWebhookHandler : IOperationHandler<DeleteWebhook, WebhookDeleted>
+{
+    public async ValueTask<WebhookDeleted> Handle(DeleteWebhook op, OperationContext ctx, CancellationToken ct)
+    {
+        if (await ctx.Platform.GetWebhookAsync(op.Webhook, ct).ConfigureAwait(false) is not { } row)
+        {
+            return new WebhookDeleted(op.Webhook, false);
+        }
+        WebhookHandlers.Configurable(row);
+        return new WebhookDeleted(op.Webhook, await ctx.Platform.DeleteWebhookAsync(op.Webhook, ct).ConfigureAwait(false));
+    }
+}
+
+internal sealed class TestWebhookHandler(WebhookSender sender) : IOperationHandler<TestWebhook, DeliveryView>
+{
+    public async ValueTask<DeliveryView> Handle(TestWebhook op, OperationContext ctx, CancellationToken ct)
+    {
+        var webhook = await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
+        var payload = new JsonObject
+        {
+            ["type"] = WebhookKinds.TestType,
+            ["timestamp"] = Serialization.FieldJson.FormatInstant(ctx.Now),
+            ["data"] = new JsonObject { ["webhook"] = webhook.Id.ToString(), ["name"] = webhook.Name },
+        };
+        var delivery = WebhookDispatcher.NewDelivery(webhook, $"msg_{ctx.NewId():N}", null, WebhookKinds.TestType, payload, ctx.Now);
+        if (ctx.DryRun)
+        {
+            return DeliveryView.From(delivery, payload: true);
+        }
+        var attempt = await sender.SendAsync(webhook, delivery, ct).ConfigureAwait(false);
+        var recorded = delivery with
+        {
+            State = attempt.Success ? DeliveryStates.Succeeded : DeliveryStates.Dead,
+            Attempts = 1,
+            LastStatus = attempt.Status,
+            LastResponse = attempt.Response,
+            LastError = attempt.Error,
+            DeliveredAt = attempt.Success ? ctx.Now : null,
+        };
+        await ctx.Platform.InsertDeliveriesAsync([recorded], ct).ConfigureAwait(false);
+        return DeliveryView.From(recorded, payload: true);
+    }
+}
+
+internal sealed class ListDeliveriesHandler : IOperationHandler<ListDeliveries, DeliveryList>
+{
+    public async ValueTask<DeliveryList> Handle(ListDeliveries op, OperationContext ctx, CancellationToken ct)
+    {
+        await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
+        var rows = await ctx.Platform.ListDeliveriesAsync(op.Webhook, Math.Clamp(op.Limit ?? 50, 1, 200), ct).ConfigureAwait(false);
+        return new DeliveryList([.. rows.Select(d => DeliveryView.From(d, op.Payloads))]);
+    }
+}
+
+internal sealed class RedeliverWebhookHandler : IOperationHandler<RedeliverWebhook, DeliveryView>
+{
+    public async ValueTask<DeliveryView> Handle(RedeliverWebhook op, OperationContext ctx, CancellationToken ct)
+    {
+        var delivery = await ctx.Platform.GetDeliveryAsync(op.Delivery, ct).ConfigureAwait(false)
+            ?? throw Fail.NotFound(NotFoundReason.Delivery, $"There is no delivery {op.Delivery}.", "List a webhook's deliveries with webhooks.deliveries.");
+        await ctx.Platform.RequeueDeliveryAsync(op.Delivery, ctx.Now, ct).ConfigureAwait(false);
+        return DeliveryView.From(await ctx.Platform.GetDeliveryAsync(op.Delivery, ct).ConfigureAwait(false) ?? delivery, payload: false);
+    }
+}

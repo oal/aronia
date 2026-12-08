@@ -1,0 +1,163 @@
+{
+  "description": "Directives are components: a key, attributes (unquoted strings, numbers and booleans, quoted strings with escapes, a quoted number stays a string), a Markdown body, more colons around a body that holds a line of colons, an empty body, and text that starts with colons escaped.",
+  "markdown": "Before.\n\n:::callout{#tip1 tone=tip title=\"Read \\\"this\\\"\" count=3 ratio=1.5 open=true version=\"2\"}\nThe **body** with a [link](https://example.com).\n\n- one\n- two\n:::\n\n::::codeSample{language=csharp}\n```cs\n:::\n```\n::::\n\n:::divider\n:::\n\n\\:::not a directive",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Before."
+          }
+        ]
+      },
+      {
+        "type": "component",
+        "attrs": {
+          "key": "tip1",
+          "componentType": "callout",
+          "fields": {
+            "tone": "tip",
+            "title": "Read \"this\"",
+            "count": 3,
+            "ratio": 1.5,
+            "open": true,
+            "version": "2"
+          },
+          "body": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "The "
+                  },
+                  {
+                    "type": "text",
+                    "text": "body",
+                    "marks": [
+                      {
+                        "type": "bold"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "text": " with a "
+                  },
+                  {
+                    "type": "text",
+                    "text": "link",
+                    "marks": [
+                      {
+                        "type": "link",
+                        "attrs": {
+                          "kind": "external",
+                          "href": "https://example.com"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "text": "."
+                  }
+                ]
+              },
+              {
+                "type": "bulletList",
+                "content": [
+                  {
+                    "type": "listItem",
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "one"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "listItem",
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "two"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "component",
+        "attrs": {
+          "componentType": "codeSample",
+          "fields": {
+            "language": "csharp"
+          },
+          "body": {
+            "type": "doc",
+            "attrs": {
+              "schemaVersion": 1
+            },
+            "content": [
+              {
+                "type": "codeBlock",
+                "attrs": {
+                  "language": "cs"
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": ":::"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "type": "component",
+        "attrs": {
+          "componentType": "divider",
+          "fields": {}
+        }
+      },
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": ":::not a directive"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [],
+  "roundTrip": true
+}

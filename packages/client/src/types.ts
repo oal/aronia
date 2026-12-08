@@ -1,0 +1,401 @@
+// The wire shapes of the Query API, typed by the module `aronia codegen` writes (aronia.gen.ts).
+// See docs/spec/06-api.md and docs/spec/07-frontend.md.
+
+import type { JsonValue } from "./errors.js";
+
+/** A date, `YYYY-MM-DD`. A plain string at runtime; the brand only keeps dates, times and instants apart. */
+export type IsoDate = string & { readonly __aronia?: "IsoDate" };
+
+/** A time of day, `HH:mm:ss` (fractions only when present). */
+export type IsoTime = string & { readonly __aronia?: "IsoTime" };
+
+/** An instant in UTC, `2027-03-01T09:30:00Z`. */
+export type IsoInstant = string & { readonly __aronia?: "IsoInstant" };
+
+/** A point on the earth, in degrees: a `GeoPoint` field's value. */
+export interface GeoPoint {
+  lat: number;
+  lng: number;
+}
+
+/** Where an image's subject is, as fractions of its width and height from the top left (0 to 1). */
+export interface FocalPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * An asset's `blob` field: the uploaded bytes by their SHA-256, the file name its URL uses, the focal point, and what
+ * the server read from the bytes. `url` is the file's URL when the asset is read from the Query API.
+ */
+export interface AssetBlob {
+  sha256: string;
+  name: string | null;
+  focalPoint: FocalPoint | null;
+  mediaType: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  url?: string | null;
+}
+
+/** System fields of a published document. */
+export interface PublishedSys {
+  site: string | null;
+  version: string;
+  status: "published";
+  title: string | null;
+  url: string | null;
+  alternates: Record<string, string>;
+  createdAt: IsoInstant;
+  updatedAt: IsoInstant;
+  publishedAt: IsoInstant;
+  firstPublishedAt: IsoInstant;
+  parent: string | null;
+  requestedLocale: string;
+}
+
+/**
+ * A published entry: content in `fields`, system data in `sys`. `type` is the discriminant, so a union of entry
+ * types narrows on it.
+ */
+export interface Entry<TType extends string, TFields extends object> {
+  id: string;
+  type: TType;
+  locale: string;
+  sys: PublishedSys;
+  fields: TFields;
+}
+
+/** An entry type in general, for constraints. */
+export type AnyEntry = Entry<string, object>;
+
+/** A reference that isn't selected: enough to render a link. */
+export interface EntryStub<TType extends string = string> {
+  id: string;
+  type: TType;
+  sys: { title: string | null; url: string | null };
+}
+
+/**
+ * A reference field's value when it isn't selected: a stub of an entry of one of the types it may point to. Selecting
+ * the field (with `select`, later) returns the entry itself, typed as `Schema["types"][TType]`.
+ */
+export type RefStub<TType extends string = string> = EntryStub<TType>;
+
+/**
+ * An asset reference's value: a stub with what rendering a file needs. The URL, media type, dimensions and focal point
+ * come from the asset's published blob, so they are `null` until it has one; `placeholder` (a ThumbHash) is v1.
+ * Presets requested in `select` (`hero:card`) add `presets: { card: url }`.
+ */
+export interface AssetStub<TType extends string = string> extends EntryStub<TType> {
+  url: string | null;
+  mediaType: string | null;
+  width: number | null;
+  height: number | null;
+  alt: string | null;
+  focalPoint: FocalPoint | null;
+  placeholder: string | null;
+}
+
+/** An internal link: a reference to an entry, resolved to its current URL (`null` when the target has none here). */
+export interface InternalLink {
+  kind: "internal";
+  ref: EntryStub;
+  anchor: string | null;
+  query: string | null;
+  url: string | null;
+}
+
+/** An external link: a URL with a safe scheme, or a relative path. */
+export interface ExternalLink {
+  kind: "external";
+  href: string;
+  url: string;
+}
+
+/** A `Link` field's value. Narrow on `kind`; both carry the `url` to render. */
+export type Link = InternalLink | ExternalLink;
+
+/** An item of a list of plain objects: its fields, and a key that stays the same across reorders. */
+export interface Keyed<T> {
+  key: string;
+  fields: T;
+}
+
+/**
+ * A component: embedded in an entry's fields, with a key that stays the same across reorders and versions. A shared
+ * component (a standalone component's own entry) carries that entry's id in `sys.ref` and comes back resolved.
+ * Component lists are discriminated unions on `type`.
+ */
+export interface Component<TType extends string, TFields extends object> {
+  key: string;
+  type: TType;
+  sys: { ref: string | null };
+  fields: TFields;
+}
+
+/** Where a resolved path lives. */
+export interface ResolvedRoute {
+  site: string;
+  locale: string;
+  path: string;
+  /** With canonical fallback routing: the URL of the locale whose content is served at this path. */
+  canonical?: string;
+}
+
+/** `resolve` found a page. */
+export interface ResolvedEntry<E extends AnyEntry> {
+  kind: "entry";
+  entry: E;
+  route: ResolvedRoute;
+  /** The ancestors, root first. */
+  breadcrumbs: EntryStub[];
+}
+
+/** `resolve` found a redirect. Redirects are returned, not followed: the front end owns the response. */
+export interface ResolvedRedirect {
+  kind: "redirect";
+  location: string;
+  status: 301 | 302 | 303 | 307 | 308;
+}
+
+/**
+ * The shape of the generated `Schema` interface: the entry types by key, the keys of the page types, and the sites
+ * with their locales.
+ */
+export interface SchemaShape {
+  types: Record<string, AnyEntry>;
+  pageTypes: string;
+  sites: Record<string, { locales: string }>;
+}
+
+/** The union of a schema's page types. */
+export type PageEntry<S extends SchemaShape> = S["types"][S["pageTypes"] & keyof S["types"]];
+
+/** The entry type for a type key. */
+export type EntryOf<S extends SchemaShape, K extends keyof S["types"]> = S["types"][K];
+
+/** The schema's site ids. */
+export type SiteOf<S extends SchemaShape> = keyof S["sites"] & string;
+
+/** The result of `resolve`: a page of one of the schema's page types, or a redirect. A missing route throws. */
+export type ResolveResult<S extends SchemaShape> = ResolvedEntry<PageEntry<S>> | ResolvedRedirect;
+
+/** A field in the runtime `schema`: its kind and what it points to (what compiling a typed `select` needs). */
+export interface SchemaFieldInfo {
+  readonly kind: string;
+  readonly targets?: readonly string[];
+  readonly components?: readonly string[];
+  readonly object?: string;
+}
+
+/** The runtime part of the generated module (`schema`), as the client reads it. */
+export interface SchemaInfo {
+  readonly hash: string;
+  readonly sites: {
+    readonly [id: string]: { readonly locales: readonly string[]; readonly defaultLocale: string; readonly urlStrategy?: string };
+  };
+  readonly types?: { readonly [key: string]: { readonly kind: string; readonly fields: { readonly [field: string]: SchemaFieldInfo } } };
+  readonly objects?: { readonly [name: string]: { readonly fields: { readonly [field: string]: SchemaFieldInfo } } };
+  readonly presets?: {
+    readonly [name: string]: { readonly width: number | null; readonly height: number | null; readonly fit?: string; readonly formats?: readonly string[] };
+  };
+}
+
+/**
+ * A page of a tree walk, as the Query API returns it: the entry with `depth` (levels below the walk's root, which is 0)
+ * and `hasChildren` (whether it has a child live in the locale that the reader sees, at the depth limit too). Its parent
+ * is `sys.parent`.
+ */
+export type TreeItem<E> = E & { depth: number; hasChildren: boolean };
+
+/**
+ * `q.tree`: one page of a tree walk (docs/spec/06-api.md#trees), its pages in depth-first pre-order (each after its
+ * parent, siblings in sort order). A page can hold fewer items than `limit`, none even (the host's work budget ran out
+ * over pages hidden from the reader): only `next: null` ends the walk. `meta.treeVersion` changes when the locale's tree
+ * may have changed; a walk whose version changes between pages may have skipped or repeated pages.
+ */
+export interface TreePage<E> {
+  items: TreeItem<E>[];
+  next: string | null;
+  meta: { treeVersion: string };
+}
+
+/** A tree page with its children in sort order (`nestTree`, `cms.tree`). Below the depth asked for, `children` is empty and `hasChildren` still says whether there are any. */
+export type TreeNode<E> = TreeItem<E> & { children: TreeNode<E>[] };
+
+/**
+ * `cms.tree`: the walk paged through and nested. `truncated` is true when it stopped at `maxNodes` before the end (the
+ * last pages' `children` are then incomplete).
+ */
+export interface Tree<E> {
+  root: TreeNode<E>;
+  truncated: boolean;
+}
+
+/** A canonical route, for sitemaps and static builds. */
+export interface RouteItem {
+  path: string;
+  locale: string;
+  id: string;
+  type: string;
+  lastModified: IsoInstant;
+  /** The page's paths in its other locales. */
+  alternates: Record<string, string>;
+}
+
+/** `routes`: every canonical route, by locale and then entry id (a stable order for paging, not a display order). */
+export interface RouteList {
+  items: RouteItem[];
+  next: string | null;
+}
+
+/** A change in the feed: an entry live in a locale (`upsert`) or not any more (`remove`). */
+export interface FeedItem {
+  kind: "upsert" | "remove";
+  id: string;
+  type: string;
+  locale: string;
+  at: IsoInstant;
+}
+
+/**
+ * `feed`: the changes since a cursor, naming at most `limit` entries (one change naming more, such as a moved parent's
+ * descendants, continues in the next response). Poll again with `next`; `more` says there is more already.
+ */
+export interface Feed {
+  items: FeedItem[];
+  next: string;
+  more: boolean;
+}
+
+// Authoring shapes. Drafts may be incomplete, so their fields are nullable.
+
+/** System fields of an authoring read. */
+export interface AuthoringSys {
+  site: string | null;
+  version: string | null;
+  revision: number;
+  status: "unpublished" | "published" | "changed";
+  title: string | null;
+  url: string | null;
+  alternates: Record<string, string>;
+  /** The locales the entry has variants in. */
+  locales: string[];
+  createdAt: IsoInstant;
+  updatedAt: IsoInstant;
+  publishedAt: IsoInstant | null;
+  firstPublishedAt: IsoInstant | null;
+  parent: string | null;
+  /** Who is editing the entry now: its live edit leases (M11-D; on `entries.get`, not on write results). */
+  leases?: EditLease[];
+  /** The conflict markers a publish left on the drafts this read shows (M12-B; on `entries.get`, empty when there are none). */
+  conflicts?: ConflictMarker[];
+}
+
+/** A live edit lease: the variant (null for an entry without variants), the layer (null for the shared draft, else a changeset's id), the holder, since when and until when unless renewed. */
+export interface EditLease {
+  locale: string | null;
+  layer: string | null;
+  actor: { kind: "user" | "service" | "system"; id: string; client: string | null };
+  name: string | null;
+  since: IsoInstant;
+  expiresAt: IsoInstant;
+}
+
+/**
+ * A conflict marker (docs/spec/03-content-model.md#changesets): the field changed on both sides, the published version
+ * the draft's value was based on (`base`) and the one that changed it (`published`), the published value now (`theirs`)
+ * and the draft's (`mine`). Resolved per field with `drafts.resolveConflicts`.
+ */
+export interface ConflictMarker {
+  field: string;
+  base: string | null;
+  published: string | null;
+  theirs: JsonValue;
+  mine: JsonValue;
+  at: IsoInstant | null;
+  locale: string | null;
+}
+
+/**
+ * A value as a draft may hold it: drafts can be incomplete at any depth. A required field inside a plain object or an
+ * embedded component may still be `null`, and a shared component whose entry isn't published comes back with
+ * `fields: null`. Lists stay lists (never `null`), with their items drafted. Values the server always returns whole
+ * stay as they are: strings, numbers and booleans, rich-text documents, reference stubs, links, geo points and JSON.
+ */
+export type DraftValue<T> = T extends readonly (infer U)[]
+  ? DraftValue<U>[]
+  : T extends string | number | boolean | null
+    ? T
+    : T extends { readonly type: "doc" }
+      ? T
+      : T extends EntryStub
+        ? T
+        : T extends Link | GeoPoint
+          ? T
+          : T extends Component<infer K extends string, infer F extends object>
+            ? { key: string; type: K; sys: { ref: string | null }; fields: DraftFields<F> | null }
+            : T extends object
+              ? DraftFields<T>
+              : T;
+
+/** A field of a draft: lists are never `null`; any other value may still be empty. */
+export type DraftField<T> = T extends readonly (infer U)[] ? DraftValue<U>[] : DraftValue<T> | null;
+
+/** Fields as a draft holds them: any of them may still be empty, at any depth. */
+export type DraftFields<F extends object> = { [K in keyof F]: DraftField<F[K]> };
+
+/** An entry as the Authoring API returns it (the shared draft over the published version). */
+export interface Draft<E extends AnyEntry> {
+  id: string;
+  type: E["type"];
+  locale: string | null;
+  sys: AuthoringSys;
+  fields: DraftFields<E["fields"]>;
+}
+
+/**
+ * The body of `PATCH /api/authoring/v1/entries/{id}`. `set` takes top-level fields here; nested paths
+ * (`seo.title`, `sections[k:7Hq2].headline`) are accepted by the API too. `locale` picks the variant localized fields
+ * go to.
+ */
+export interface FieldPatch<E extends AnyEntry> {
+  locale?: string;
+  set?: Partial<DraftFields<E["fields"]>>;
+  unset?: (keyof E["fields"] & string)[];
+  baseRevision?: number;
+}
+
+/** A page of a listing (docs/spec/06-api.md#shape): `next` is the cursor of the next page, null on the last one. */
+export interface EntryList<E> {
+  items: E[];
+  next: string | null;
+  /** Only with `count=exact`. */
+  total?: number;
+}
+
+/** A search result page: entries, best match first, each with `meta.snippet` when the search asked for snippets. */
+export interface SearchList<E> {
+  items: SearchHit<E>[];
+  next: string | null;
+}
+
+/** A search result: the entry, and with `snippet: true` what matched in it. */
+export type SearchHit<E> = E & { meta?: { snippet: SearchSnippet | null } };
+
+/** An excerpt of an entry's searchable text; `matches` are UTF-16 offsets into `text` (`text.slice(start, end)`). */
+export interface SearchSnippet {
+  text: string;
+  matches: { start: number; end: number }[];
+}
+
+/** A scalar a `where` compares with. */
+export type WhereScalar = string | number | boolean;
+
+/** The wire form of `where`: a field to a value (equality) or to operators; `or`/`and` take lists. */
+export interface WhereInput {
+  [field: string]: WhereScalar | readonly WhereScalar[] | WhereInput | readonly WhereInput[] | undefined;
+}

@@ -1,0 +1,67 @@
+namespace Aronia.Schema;
+
+/// <summary>
+/// The schema the code declares (from the generated content model), and whether storage has applied it.
+/// Writes are refused with <c>unavailable</c>/<c>schemaPending</c> until it has.
+/// </summary>
+public sealed class SchemaRegistry
+{
+    private volatile bool _applied;
+
+    public SchemaRegistry(ContentModel model, IReadOnlyList<SiteDefinition> servedSites)
+    {
+        Model = model;
+        Schema = ContentSchema.From(model);
+        AppliedHash = Schema.Hash;
+        var unknown = servedSites.Where(s => Schema.FindSite(s.Id) is null).Select(s => s.Id).ToList();
+        if (unknown.Count > 0)
+        {
+            throw new InvalidOperationException($"The site(s) {string.Join(", ", unknown)} aren't declared in the content model.");
+        }
+        ServedSites = servedSites;
+    }
+
+    public ContentModel Model { get; }
+
+    public ContentSchema Schema { get; }
+
+    /// <summary>The sites this host serves (<c>AddSite&lt;T&gt;()</c>).</summary>
+    public IReadOnlyList<SiteDefinition> ServedSites { get; }
+
+    public bool IsApplied => _applied;
+
+    /// <summary>
+    /// The hash of the newest manifest the database has applied: the code's own, or a newer one when this host runs
+    /// an older (ancestor) model during a rolling deploy.
+    /// </summary>
+    public string AppliedHash { get; private set; } = "";
+
+    public SiteDefinition? FindServedSite(string id) => ServedSites.FirstOrDefault(s => s.Id == id);
+
+    private volatile ContentSchema? _pendingView;
+
+    /// <summary>
+    /// The schema the Query API reads with: the code's once it is applied; while a plan is pending (it waits for a
+    /// confirmed destructive step), the newest applied manifest, so documents are served in the shape they were stored
+    /// in rather than the shape of a plan that hasn't run (docs/spec/04-schema.md#applying-plans).
+    /// </summary>
+    public ContentSchema ReadSchema => _applied ? Schema : _pendingView ?? Schema;
+
+    /// <summary>Whether the code's schema waits to be applied (writes are <c>unavailable</c>/<c>schemaPending</c>).</summary>
+    public bool IsPending => !_applied;
+
+    internal void SetPendingView(ContentSchema applied)
+    {
+        if (!_applied)
+        {
+            _pendingView = applied;
+        }
+    }
+
+    internal void MarkApplied(string appliedHash)
+    {
+        AppliedHash = appliedHash;
+        _applied = true;
+        _pendingView = null;
+    }
+}

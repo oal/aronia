@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Aronia.Testing/Aronia.Testing.csproj" />
+    <ProjectReference Include="../../src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
+    <ProjectReference Include="../../src/Aronia.Mcp/Aronia.Mcp.csproj" />
+    <ProjectReference Include="../../src/Aronia.Admin/Aronia.Admin.csproj" />
+    <ProjectReference Include="../../src/Aronia.GraphQL/Aronia.GraphQL.csproj" />
+    <ProjectReference Include="../../src/Aronia.Blobs.S3/Aronia.Blobs.S3.csproj" />
+    <ProjectReference Include="../../src/Aronia.Blobs.Azure/Aronia.Blobs.Azure.csproj" />
+    <ProjectReference Include="../../src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
+    <ProjectReference Include="../Aronia.TestModel/Aronia.TestModel.csproj" />
+    <!-- The test module's operation catalog (TestModule.cs) is generated like a real module's. -->
+    <ProjectReference Include="../../src/Aronia.Generators/Aronia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../samples/Example.Model/Example.Model.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

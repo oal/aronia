@@ -1,0 +1,184 @@
+name: Release
+
+# The aronia CLI's native distribution (docs/spec/08-agents.md#install-and-connect): native AOT single-file binaries
+# for every RID the CLI ships for (src/Aronia.Cli/packages.aot.lock.json), each built on a runner of its own OS
+# (cross-compiling native AOT needs the target's toolchain), with SHA-256 checksums, the npm packages (`npx aronia-cms`:
+# the wrapper and one platform package per binary), the Homebrew formula and winget manifests filled from the
+# checksums, all attached to a draft GitHub release. Nothing is published to a registry: a person reviews the draft,
+# publishes it, and pushes the npm tarballs, the tap formula and the winget submission by hand.
+#
+# Manual only (Actions minutes are limited): Actions tab → Release → Run workflow, or
+#   gh workflow run release.yml -f version=1.0.0
+# then watch it with `gh run watch` and find the draft under Releases.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (SemVer, no leading v): stamps the binaries, npm packages and manifests"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Inputs reach scripts only through environment variables, always quoted, never expanded into a script's text
+# (`${{ inputs.* }}` inside `run:` would let a crafted version run commands with this workflow's token). Actions are
+# pinned by commit SHA (their version in a comment).
+env:
+  VERSION: ${{ inputs.version }}
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  # Locked restores (the AOT publish restores against packages.aot.lock.json) and deterministic builds.
+  ContinuousIntegrationBuild: "true"
+  MSBUILDDISABLENODEREUSE: "1"
+  DOTNET_CLI_USE_MSBUILD_SERVER: "0"
+
+jobs:
+  binaries:
+    name: aronia for ${{ matrix.rid }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-24.04
+          - rid: linux-arm64
+            # GitHub's arm64 Linux runners (free for public repositories; a private one needs larger runners).
+            os: ubuntu-24.04-arm
+          - rid: osx-arm64
+            os: macos-15
+          - rid: win-x64
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check the version
+        shell: bash
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { printf "'%s' isn't a SemVer version\n" "$VERSION"; exit 1; }
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+
+      - name: Native AOT prerequisites (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+
+      - name: Publish (native AOT, single file, warnings are errors)
+        shell: bash
+        run: >
+          dotnet publish src/Aronia.Cli -c Release -r "$RID" -p:PublishAot=true -warnaserror
+          "-p:Version=$VERSION" -p:StripSymbols=true -o "out/$RID"
+
+      # Signing hooks (documented TODOs; no secrets live in this repository):
+      # - macOS: codesign with a Developer ID Application certificate imported into a temporary keychain from
+      #   secrets (MACOS_CERTIFICATE_P12, MACOS_CERTIFICATE_PASSWORD), `codesign --sign "$IDENTITY" --options runtime
+      #   --timestamp out/osx-arm64/aronia`, then notarize the zip with `xcrun notarytool submit --wait` (an App Store
+      #   Connect API key in secrets). A notarized bare binary can't be stapled; Gatekeeper checks online.
+      # - Windows: Azure Trusted Signing (azure/trusted-signing-action) or signtool with a certificate from secrets,
+      #   signing out/win-x64/aronia.exe with an RFC 3161 timestamp.
+      # - Linux: the checksums file can be signed (cosign sign-blob, or a GPG key from secrets) in the release job.
+      - name: Sign (TODO, skipped until signing secrets exist)
+        if: false
+        shell: bash
+        run: echo "See the comments above this step."
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          exe="out/$RID/aronia"; [[ "$RID" == win-* ]] && exe="$exe.exe"
+          [[ "$("$exe" --version)" == "$VERSION"* ]] || { "$exe" --version; exit 1; }
+
+      - name: Archive (tar.gz, zip on Windows; the binary and LICENSE, no debug symbols)
+        shell: bash
+        run: |
+          mkdir -p dist
+          name="aronia-$VERSION-$RID"
+          if [[ "$RID" == win-* ]]; then
+            cp LICENSE "out/$RID/LICENSE"
+            (cd "out/$RID" && 7z a -tzip "$GITHUB_WORKSPACE/dist/$name.zip" aronia.exe LICENSE >/dev/null)
+          else
+            cp LICENSE "out/$RID/LICENSE"
+            tar -C "out/$RID" -czf "dist/$name.tar.gz" aronia LICENSE
+          fi
+          # The executable alone for the npm platform package (no .dbg, .pdb or .dSYM beside it).
+          exe=aronia; [[ "$RID" == win-* ]] && exe=aronia.exe
+          mkdir -p "bin/$RID"
+          cp "out/$RID/$exe" "bin/$RID/"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: aronia-${{ matrix.rid }}
+          path: |
+            dist/
+            bin/
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: aronia-*
+          merge-multiple: true
+
+      - name: Checksums (SHA-256)
+        run: |
+          cd dist
+          sha256sum aronia-* > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0; the pnpm version comes from packageManager in package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: npm packages (npx aronia-cms and its platform packages, at the release's version)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter aronia-cms build
+          chmod +x bin/*/aronia 2>/dev/null || true
+          node scripts/pack-cli-npm.mjs "$VERSION" bin npm
+          # The wrapper only (the other packages ship with the NuGet packages' release): pack-npm.mjs packs them all.
+          node scripts/pack-npm.mjs "$VERSION" npm-all
+          cp "npm-all/aronia-cms-$VERSION.tgz" npm/
+          ls -l npm
+
+      - name: Homebrew formula and winget manifests (from the checksums)
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/packaging.mjs "$VERSION" dist/SHA256SUMS packaging-out --repo "$REPOSITORY"
+
+      - name: Draft the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          tar -C packaging-out -czf "dist/aronia-$VERSION-packaging.tar.gz" .
+          # A quoted heredoc: nothing in it is expanded by the shell; the version goes in through sed.
+          cat > notes.md <<'EOF'
+          The aronia CLI @VERSION@ as native single-file binaries (native AOT).
+
+          - Linux x64 and arm64, macOS arm64: `tar -xzf aronia-@VERSION@-<rid>.tar.gz`, then put `aronia` on your PATH.
+          - Windows x64: unzip `aronia-@VERSION@-win-x64.zip`.
+          - Check a download with `sha256sum -c SHA256SUMS --ignore-missing`.
+          - `npx aronia-cms` (npm tarballs attached), `dotnet tool install -g Aronia.Cli`, or the Homebrew formula and winget
+            manifests in aronia-@VERSION@-packaging.tar.gz (for a tap and a winget-pkgs submission).
+          EOF
+          sed -i "s/@VERSION@/$VERSION/g" notes.md
+          gh release create "v$VERSION" --draft --target "$SHA" --title "aronia $VERSION" --notes-file notes.md \
+            dist/aronia-* dist/SHA256SUMS npm/*.tgz

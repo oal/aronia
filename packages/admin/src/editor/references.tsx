@@ -1,0 +1,576 @@
+// The editors that point at other entries and files (docs/spec/13-admin.md#field-editors): references and reference
+// lists through the entry picker, links (internal through the picker, external checked for a safe scheme), assets
+// (the picker over the asset types, or an upload in place that makes the asset entry in the form's layer) and an asset
+// type's own blob. Thumbnails of unpublished files come through the Authoring API (uploads.file) as data URLs, which
+// the page's CSP allows.
+import { useQuery } from "@tanstack/react-query";
+import { useId, useRef, useState } from "react";
+import { describeProblem } from "../api.js";
+import { AssetThumb, createAssetEntry, useThumbnail } from "../components/assets.js";
+import { kindOf, sizeText, type FocalPoint } from "../model/assets.js";
+import { FocalPointPicker } from "./FocalPoint.js";
+import type { JsonValue } from "@aronia-cms/client";
+import { isSafeHref } from "@aronia-cms/richtext";
+import { useApp } from "../app.js";
+import { Icon } from "../components/icons.js";
+import { Button } from "../components/ui.js";
+import { useI18n } from "../i18n/i18n.js";
+import { isObject, isReference, type JsonObject } from "../model/diff.js";
+import { typeLabel } from "../model/form.js";
+import { useForm, type EntryTitle } from "./context.js";
+import { EntryPicker, type Picked } from "./Picker.js";
+import type { FieldEditorProps } from "./registry.js";
+
+/** A reference as the form writes it: the entry's id and type (the core stores `{ id }` and answers with the stub). */
+function stub(entry: Picked): JsonObject {
+  return { id: entry.id, type: entry.type };
+}
+
+/**
+ * What the form knows of a referenced entry: the stub's own title, else what the picker said, else the entry's draft
+ * title in the form's layer. Stubs show published titles only, so an entry that isn't published (an author made
+ * yesterday, an image just uploaded) is read once for its title.
+ */
+function useTitle(value: JsonValue | undefined): EntryTitle | null {
+  const ctx = useForm();
+  const { api } = useApp();
+  const ref = isReference(value) ? value : null;
+  const sys = ref?.["sys"];
+  const fromStub = isObject(sys) && typeof sys["title"] === "string" ? sys["title"] : null;
+  const type = ref ? (typeof ref["type"] === "string" ? ref["type"] : (ctx.titles.get(ref.id)?.type ?? "")) : "";
+  const remembered = ref ? ctx.titles.get(ref.id)?.title : undefined;
+  const localized = ctx.model.types.get(type)?.localized ?? false;
+  const draft = useQuery({
+    queryKey: ["entry-title", ref?.id ?? null, localized ? ctx.locale : null, ctx.changeset],
+    enabled: ref !== null && fromStub === null && remembered === undefined,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const entry = await api.call("entries.get", { entry: ref!.id, ...(localized ? { locale: ctx.locale } : {}), changeset: ctx.changeset });
+      ctx.titles.remember(ref!.id, { title: entry.sys.title, type: entry.type });
+      return entry.sys.title;
+    },
+  });
+  if (!ref) return null;
+  return { title: fromStub ?? remembered ?? draft.data ?? null, type };
+}
+
+function ReferenceChip({ value }: { value: JsonValue | undefined }) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const known = useTitle(value);
+  if (!known || !isReference(value)) return null;
+  return (
+    <span className="ref-chip" title={value.id}>
+      <span className="ref-title">{known.title ?? t("entry.untitled")}</span>
+      {known.type ? <span className="chip">{typeLabel(ctx.model, known.type)}</span> : null}
+    </span>
+  );
+}
+
+/** One reference: the chosen entry, Choose or Change through the picker, and Remove. */
+export function RefEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const [open, setOpen] = useState(false);
+  const chosen = isReference(p.value);
+  return (
+    <div className="ref-editor" id={p.id} aria-describedby={p.describedBy}>
+      {chosen ? <ReferenceChip value={p.value} /> : <span className="muted">{t("editor.ref.none")}</span>}
+      {p.readOnly ? null : (
+        <div className="buttons">
+          <Button size="sm" onPress={() => setOpen(true)}>
+            {chosen ? t("editor.ref.change") : t("editor.ref.choose")}
+          </Button>
+          {chosen ? (
+            <Button
+              size="sm"
+              variant="quiet"
+              onPress={() => {
+                p.onChange(null);
+                p.onBlur();
+              }}
+            >
+              {t("editor.remove")}
+            </Button>
+          ) : null}
+        </div>
+      )}
+      <EntryPicker
+        isOpen={open}
+        onOpenChange={setOpen}
+        targets={p.field.targets}
+        model={ctx.model}
+        changeset={ctx.changeset}
+        title={t("editor.ref.pickTitle", { label: p.label })}
+        onPick={(entry) => {
+          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
+          p.onChange(stub(entry));
+          p.onBlur();
+        }}
+      />
+    </div>
+  );
+}
+
+/** Moves an item of a plain array (a new array). */
+function moved<T>(items: readonly T[], from: number, to: number): T[] {
+  const out = [...items];
+  const [item] = out.splice(from, 1);
+  out.splice(to, 0, item!);
+  return out;
+}
+
+/** A reference list: the chosen entries in order, each movable and removable, and Add through the picker. */
+export function RefsEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const [open, setOpen] = useState(false);
+  const items = (Array.isArray(p.value) ? p.value : []).filter(isReference);
+  const listRef = useRef<HTMLOListElement>(null);
+  const ids = items.map((i) => i.id);
+  const titleOf = (v: JsonValue) => {
+    if (!isReference(v)) return "";
+    const sys = v["sys"];
+    return (isObject(sys) && typeof sys["title"] === "string" ? sys["title"] : null) ?? ctx.titles.get(v.id)?.title ?? t("entry.untitled");
+  };
+  const move = (from: number, to: number, button: "up" | "down") => {
+    const name = titleOf(items[from]!);
+    p.onChange(moved(items, from, to));
+    p.onBlur();
+    ctx.announce(t("editor.list.moved", { name, position: to + 1, count: items.length }));
+    const id = items[from]!.id;
+    requestAnimationFrame(() => {
+      const el = listRef.current?.querySelector<HTMLButtonElement>(`[data-ref="${id}"][data-move="${button}"]`);
+      const fallback = listRef.current?.querySelector<HTMLButtonElement>(`[data-ref="${id}"][data-move]:not([disabled])`);
+      (el && !el.disabled ? el : fallback)?.focus();
+    });
+  };
+  return (
+    <div className="refs-editor" id={p.id}>
+      {items.length === 0 ? <p className="muted">{t("editor.ref.none")}</p> : null}
+      {items.length > 0 ? (
+        <ol className="refs-list" ref={listRef} aria-label={p.label}>
+          {items.map((item, i) => {
+            const name = titleOf(item);
+            return (
+              <li key={item.id} className="refs-item">
+                <ReferenceChip value={item} />
+                {p.readOnly ? null : (
+                  <span className="item-controls">
+                    <Button size="sm" variant="quiet" isDisabled={i === 0} aria-label={t("editor.list.moveUp", { name })} onPress={() => move(i, i - 1, "up")} {...{ "data-ref": item.id, "data-move": "up" }}>
+                      <Icon name="arrowUp" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      isDisabled={i === items.length - 1}
+                      aria-label={t("editor.list.moveDown", { name })}
+                      onPress={() => move(i, i + 1, "down")}
+                      {...{ "data-ref": item.id, "data-move": "down" }}
+                    >
+                      <Icon name="arrowDown" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      aria-label={t("editor.list.remove", { name })}
+                      onPress={() => {
+                        p.onChange(items.filter((_, j) => j !== i));
+                        p.onBlur();
+                        ctx.announce(t("editor.list.removed", { name }));
+                      }}
+                    >
+                      <Icon name="trash" />
+                    </Button>
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+      {p.readOnly ? null : (
+        <Button size="sm" onPress={() => setOpen(true)}>
+          {t("editor.refs.add")}
+        </Button>
+      )}
+      <EntryPicker
+        isOpen={open}
+        onOpenChange={setOpen}
+        targets={p.field.targets}
+        model={ctx.model}
+        changeset={ctx.changeset}
+        exclude={ids}
+        title={t("editor.ref.pickTitle", { label: p.label })}
+        onPick={(entry) => {
+          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
+          p.onChange([...items, stub(entry)]);
+          p.onBlur();
+        }}
+      />
+    </div>
+  );
+}
+
+type LinkKind = "none" | "internal" | "external";
+
+/** A link: none, internal (an entry through the picker, with an optional anchor) or external (an address, checked). */
+export function LinkEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const link = isObject(p.value) ? p.value : null;
+  const savedKind: LinkKind = link?.["kind"] === "external" ? "external" : link?.["kind"] === "internal" ? "internal" : "none";
+  const [chosenKind, setChosenKind] = useState<LinkKind | null>(null);
+  const kind = chosenKind ?? savedKind;
+  const savedHref = link?.["kind"] === "external" && typeof link["href"] === "string" ? link["href"] : "";
+  const [href, setHref] = useState<string | null>(null);
+  const text = href ?? savedHref;
+  const [open, setOpen] = useState(false);
+  const name = useId();
+  const hrefId = `${p.id}-href`;
+  const anchorId = `${p.id}-anchor`;
+  const errorId = `${p.id}-unsafe`;
+  const unsafe = kind === "external" && text.trim().length > 0 && !isSafeHref(text.trim());
+  const ref = link?.["kind"] === "internal" ? link["ref"] : undefined;
+  const anchor = link?.["kind"] === "internal" && typeof link["anchor"] === "string" ? link["anchor"] : "";
+  const choose = (next: LinkKind) => {
+    setChosenKind(next);
+    if (next === "none") {
+      p.onChange(null);
+      p.onBlur();
+    }
+  };
+  const kinds: { id: LinkKind; label: string }[] = [
+    ...(p.field.nullable || !p.field.required ? [{ id: "none" as const, label: t("editor.link.none") }] : []),
+    { id: "internal", label: t("editor.link.internal") },
+    { id: "external", label: t("editor.link.external") },
+  ];
+  return (
+    <div className="link-editor">
+      <div className="radios radios-inline" role="radiogroup" aria-label={t("editor.link.kind", { label: p.label })} id={p.id} aria-describedby={p.describedBy}>
+        {kinds.map((k) => (
+          <label key={k.id} className="radio">
+            <input type="radio" name={name} checked={kind === k.id} disabled={p.readOnly} onChange={() => choose(k.id)} />
+            <span>{k.label}</span>
+          </label>
+        ))}
+      </div>
+      {kind === "internal" ? (
+        <div className="link-internal">
+          <div className="ref-editor">
+            {isReference(ref) ? <ReferenceChip value={ref} /> : <span className="muted">{t("editor.ref.none")}</span>}
+            {p.readOnly ? null : (
+              <Button size="sm" onPress={() => setOpen(true)}>
+                {isReference(ref) ? t("editor.ref.change") : t("editor.ref.choose")}
+              </Button>
+            )}
+          </div>
+          {isReference(ref) ? (
+            <div className="field field-inline">
+              <label className="field-sublabel" htmlFor={anchorId}>
+                {t("editor.link.anchor")}
+              </label>
+              <input
+                id={anchorId}
+                className="input"
+                readOnly={p.readOnly}
+                value={anchor}
+                onChange={(e) => p.onChange({ kind: "internal", ref: { id: ref.id }, anchor: e.target.value.length > 0 ? e.target.value : null, query: link?.["query"] ?? null })}
+                onBlur={p.onBlur}
+              />
+            </div>
+          ) : null}
+          <EntryPicker
+            isOpen={open}
+            onOpenChange={setOpen}
+            targets={p.field.targets}
+            model={ctx.model}
+            changeset={ctx.changeset}
+            title={t("editor.link.pickTitle")}
+            onPick={(entry) => {
+              ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
+              p.onChange({ kind: "internal", ref: stub(entry), anchor: null, query: null });
+              p.onBlur();
+            }}
+          />
+        </div>
+      ) : null}
+      {kind === "external" ? (
+        <div className="field">
+          <label className="field-sublabel" htmlFor={hrefId}>
+            {t("editor.link.href")}
+          </label>
+          <input
+            id={hrefId}
+            className="input"
+            type="url"
+            spellCheck={false}
+            readOnly={p.readOnly}
+            aria-invalid={unsafe || p.invalid || undefined}
+            aria-describedby={unsafe ? errorId : undefined}
+            placeholder="https://"
+            value={text}
+            onChange={(e) => {
+              const next = e.target.value;
+              setHref(next);
+              const trimmed = next.trim();
+              if (trimmed.length > 0 && isSafeHref(trimmed)) p.onChange({ kind: "external", href: trimmed });
+            }}
+            onBlur={p.onBlur}
+          />
+          {unsafe ? (
+            <p className="field-local-error" id={errorId} role="alert">
+              {t("editor.link.unsafe")}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface BlobView {
+  sha256: string;
+  name: string | null;
+  mediaType: string | null;
+  width: number | null;
+  height: number | null;
+  size: number | null;
+  focalPoint: FocalPoint | null;
+}
+
+function blobOf(value: JsonValue | undefined): BlobView | null {
+  if (!isObject(value) || typeof value["sha256"] !== "string") return null;
+  const focal = value["focalPoint"];
+  return {
+    sha256: value["sha256"],
+    name: typeof value["name"] === "string" ? value["name"] : null,
+    mediaType: typeof value["mediaType"] === "string" ? value["mediaType"] : null,
+    width: typeof value["width"] === "number" ? value["width"] : null,
+    height: typeof value["height"] === "number" ? value["height"] : null,
+    size: typeof value["size"] === "number" ? value["size"] : null,
+    focalPoint: isObject(focal) && typeof focal["x"] === "number" && typeof focal["y"] === "number" ? { x: focal["x"], y: focal["y"] } : null,
+  };
+}
+
+function Thumbnail({ blob, alt }: { blob: BlobView | null; alt: string }) {
+  return <AssetThumb file={blob} alt={alt} width={256} className="thumb" />;
+}
+
+/** Reads a file's input change, then clears the input so the same file can be chosen again. */
+function FileButton({ label, onFile, disabled, accept }: { label: string; onFile: (file: File) => void; disabled?: boolean; accept?: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <Button size="sm" isDisabled={disabled ?? false} onPress={() => input.current?.click()}>
+        {label}
+      </Button>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        tabIndex={-1}
+        aria-hidden="true"
+        {...(accept ? { accept } : {})}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) onFile(file);
+        }}
+      />
+    </>
+  );
+}
+
+/** The asset entry a reference points at, read for its file (to show a thumbnail). */
+function useAssetFile(id: string | null) {
+  const { api } = useApp();
+  const ctx = useForm();
+  return useQuery({
+    queryKey: ["asset-file", id, ctx.locale, ctx.changeset],
+    enabled: id !== null,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const entry = await api.call("entries.get", { entry: id!, locale: ctx.locale, changeset: ctx.changeset });
+      const blobField = Object.values(entry.fields).find((v) => blobOf(v) !== null);
+      return { blob: blobOf(blobField), title: entry.sys.title };
+    },
+  });
+}
+
+/** An asset: the chosen asset's thumbnail, Choose from the library (the picker over its types), or Upload in place. */
+export function AssetEditor(p: FieldEditorProps) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const ctx = useForm();
+  const { api, upload: uploadFile } = useApp();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const id = isReference(p.value) ? p.value.id : null;
+  const file = useAssetFile(id);
+  const known = useTitle(p.value);
+  const assetTypes = (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
+    (key) => ctx.model.types.get(key)?.assetKind !== null,
+  );
+  const upload = async (picked: File) => {
+    setFailure(null);
+    setBusy(picked.name);
+    ctx.announce(t("editor.asset.uploading", { name: picked.name }));
+    try {
+      const { blob } = await uploadFile(picked);
+      const { entry, type } = await createAssetEntry(api, ctx.model, blob, { candidates: assetTypes, site: ctx.site, locale: ctx.locale, changeset: ctx.changeset, noType: t("editor.asset.noType") });
+      ctx.titles.remember(entry.entry.id, { title: entry.entry.sys.title ?? blob.name, type });
+      p.onChange({ id: entry.entry.id, type });
+      p.onBlur();
+      ctx.announce(t("editor.asset.uploaded", { name: picked.name }));
+    } catch (error) {
+      setFailure(describeProblem(error, i18n).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  // An asset without a title (an upload nobody described yet) goes by its file's name. The name follows the thumbnail,
+  // so the thumbnail itself is decorative (alt="") rather than read twice.
+  const name = known?.title ?? file.data?.title ?? file.data?.blob?.name ?? "";
+  return (
+    <div className="asset-editor" id={p.id} aria-describedby={p.describedBy} aria-busy={busy !== null}>
+      {id ? (
+        <div className="asset-chosen">
+          <Thumbnail blob={file.data?.blob ?? null} alt="" />
+          <div className="asset-meta">
+            <span className="ref-title">{name || t("entry.untitled")}</span>
+            {file.data?.blob ? (
+              <span className="muted">
+                {[file.data.blob.mediaType, file.data.blob.width && file.data.blob.height ? `${file.data.blob.width}×${file.data.blob.height}` : null].filter(Boolean).join(" · ")}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <p className="muted">{t("editor.ref.none")}</p>
+      )}
+      {busy ? (
+        <p className="muted" role="status">
+          {t("editor.asset.uploading", { name: busy })}
+        </p>
+      ) : null}
+      {failure ? (
+        <p className="field-local-error" role="alert">
+          {failure}
+        </p>
+      ) : null}
+      {p.readOnly ? null : (
+        <div className="buttons">
+          <Button size="sm" onPress={() => setOpen(true)} isDisabled={busy !== null}>
+            {t("editor.asset.library")}
+          </Button>
+          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...(assetTypes.every((k) => ctx.model.types.get(k)?.assetKind === "image") ? { accept: "image/*" } : {})} />
+          {id ? (
+            <Button
+              size="sm"
+              variant="quiet"
+              onPress={() => {
+                p.onChange(null);
+                p.onBlur();
+              }}
+            >
+              {t("editor.remove")}
+            </Button>
+          ) : null}
+        </div>
+      )}
+      <EntryPicker
+        isOpen={open}
+        onOpenChange={setOpen}
+        targets={assetTypes}
+        model={ctx.model}
+        changeset={ctx.changeset}
+        title={t("editor.asset.pickTitle", { label: p.label })}
+        assets={{ site: ctx.site, locale: ctx.locale }}
+        onPick={(entry) => {
+          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type });
+          p.onChange(stub(entry));
+          p.onBlur();
+        }}
+      />
+    </div>
+  );
+}
+
+/** An asset type's file: a large preview with the focal point picker for an image, its details, and Replace. */
+export function BlobEditor(p: FieldEditorProps) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const ctx = useForm();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  // The host fills in a file's facts (media type, size, dimensions) when it stores the value; the form writes only the
+  // file and its focal point, so until the host answers, the facts last read for the same file are shown.
+  const read = blobOf(p.value);
+  const facts = useRef<BlobView | null>(null);
+  if (read && read.mediaType !== null) facts.current = read;
+  const known = facts.current;
+  const blob = read && read.mediaType === null && known && known.sha256 === read.sha256 ? { ...known, name: read.name ?? known.name, focalPoint: read.focalPoint } : read;
+  const image = blob !== null && kindOf(blob.mediaType) === "image" && blob.mediaType !== "image/svg+xml";
+  const large = useThumbnail(image ? blob.sha256 : null, blob?.mediaType ?? null, 1080);
+  const titleField = ctx.model.types.get(ctx.entryType)?.titleField ?? null;
+  const titleValue = titleField ? ctx.valueAt(titleField) : undefined;
+  const alt = typeof titleValue === "string" ? titleValue : "";
+  const upload = async (picked: File) => {
+    setFailure(null);
+    setBusy(picked.name);
+    try {
+      const stored = await ctx.services.upload(picked);
+      p.onChange({ sha256: stored.sha256, name: stored.name });
+      p.onBlur();
+      ctx.announce(t("editor.asset.uploaded", { name: picked.name }));
+    } catch (error) {
+      setFailure(describeProblem(error, i18n).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const setFocal = (point: FocalPoint | null) => {
+    if (!blob) return;
+    p.onChange({ sha256: blob.sha256, ...(blob.name ? { name: blob.name } : {}), ...(point ? { focalPoint: { x: point.x, y: point.y } } : {}) });
+  };
+  return (
+    <div className="asset-editor blob-editor" id={p.id} aria-describedby={p.describedBy} aria-busy={busy !== null} data-testid="blob-editor">
+      {blob ? (
+        <>
+          {image && large.data ? (
+            <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
+          ) : (
+            <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />
+          )}
+          <div className="asset-meta blob-meta">
+            <span className="ref-title">{blob.name ?? blob.sha256.slice(0, 12)}</span>
+            <span className="muted" data-testid="blob-facts">
+              {[blob.mediaType, blob.width && blob.height ? `${i18n.number(blob.width)} × ${i18n.number(blob.height)}` : null, blob.size !== null ? sizeText(blob.size, i18n.number) : null]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </div>
+        </>
+      ) : (
+        <p className="muted">{t("editor.blob.none")}</p>
+      )}
+      {busy ? (
+        <p className="muted" role="status">
+          {t("editor.asset.uploading", { name: busy })}
+        </p>
+      ) : null}
+      {failure ? (
+        <p className="field-local-error" role="alert">
+          {failure}
+        </p>
+      ) : null}
+      {p.readOnly ? null : (
+        <div className="buttons">
+          <FileButton label={blob ? t("editor.blob.replace") : t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} />
+        </div>
+      )}
+    </div>
+  );
+}

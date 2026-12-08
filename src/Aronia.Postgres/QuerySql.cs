@@ -1,0 +1,376 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using Npgsql;
+using NpgsqlTypes;
+using Aronia.Query;
+using Aronia.Schema;
+using SortKey = Aronia.Query.SortKey;
+
+namespace Aronia.Postgres;
+
+/// <summary>
+/// Compiles a <see cref="DocumentQuery"/> to explicit SQL over the documents of its source. Content fields are read
+/// with the same expressions the schema plans index (<c>doc -> 'fields' -> 'key'</c>, partial on the type), and type
+/// and field keys are inlined (they are manifest identifiers, ARN0008), so the planner matches the partial expression
+/// indexes. Values are always parameters.
+/// </summary>
+internal sealed class QuerySql
+{
+    private readonly List<NpgsqlParameter> _parameters = [];
+
+    public IReadOnlyList<NpgsqlParameter> Parameters => _parameters;
+
+    private string Param(NpgsqlParameter parameter)
+    {
+        _parameters.Add(parameter);
+        return "$" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The relation documents are read from: the published documents, or for a preview stack the published documents and
+    /// the stack's layers, the highest layer's row per (site, entry, locale) (docs/spec/05-storage.md#read-model-query-api).
+    /// A stack reads as the published documents no layer has a row for (an anti-join, so the published branch keeps its
+    /// indexes and sort order), plus the layers' rows, the highest per key with tombstones winning and then dropped.
+    /// Conditions on the site, the locale and the type reach both branches. Layer ids are UUIDs, inlined as an array
+    /// literal so the relation can sit in any statement. <c>priority</c> is 0 for a published row.
+    /// </summary>
+    public static string Relation(ReadSource source) => source switch
+    {
+        PublishedSource => "(SELECT pd.*, 0::bigint AS priority FROM published_documents pd)",
+        StackSource stack => $"""
+            (SELECT pd.site_id, pd.entry_id, pd.locale, pd.type, pd.visibility, pd.doc, pd.published_at, 0::bigint AS priority
+             FROM published_documents pd
+             WHERE NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({Layers(stack)}) AND x.entry_id = pd.entry_id AND x.locale = pd.locale
+                               AND x.site_id IS NOT DISTINCT FROM pd.site_id)
+             UNION ALL
+             SELECT top.site_id, top.entry_id, top.locale, top.type, top.visibility, top.doc, top.published_at, top.priority FROM (
+                 SELECT DISTINCT ON (dd.site_id, dd.entry_id, dd.locale, dd.type) dd.site_id, dd.entry_id, dd.locale, dd.type, dd.visibility, dd.doc, dd.published_at,
+                        dd.tombstone, layer.n AS priority
+                 FROM draft_documents dd JOIN unnest({Layers(stack)}) WITH ORDINALITY AS layer(id, n) ON dd.layer_id = layer.id
+                 ORDER BY dd.site_id, dd.entry_id, dd.locale, dd.type, layer.n DESC
+             ) top WHERE NOT top.tombstone{OverlaidDocuments(stack)})
+            """,
+        _ => throw new NotSupportedException($"The read source {source.GetType().Name} isn't supported."),
+    };
+
+    /// <summary>
+    /// A stack's overlay documents (ADR 0013): they replace the layers' rows of their keys (keys every layer branch
+    /// already excludes from the published branch, since the overlay only merges drafted keys).
+    /// </summary>
+    private static string OverlaidDocuments(StackSource stack)
+    {
+        if (stack.Overlay is not { Documents.Count: > 0 } overlay)
+        {
+            return "";
+        }
+        var relation = OverlayDocuments(overlay);
+        return $"""
+
+                 AND NOT EXISTS (SELECT 1 FROM {relation} WHERE o.entry_id = top.entry_id AND o.locale = top.locale AND o.site_id IS NOT DISTINCT FROM top.site_id)
+             UNION ALL
+             SELECT o.site_id, o.entry_id, o.locale, o.type, o.visibility, o.doc, o.published_at, o.priority FROM {relation} WHERE NOT o.tombstone
+            """;
+    }
+
+    /// <summary>
+    /// The overlay's documents as a relation <c>o</c>. They travel inside the statement as base64 JSON (no quotes, no
+    /// <c>$n</c>), so the relation can sit in any statement whatever its parameters, and content can't break out of it.
+    /// </summary>
+    public static string OverlayDocuments(StackOverlay overlay) =>
+        $"jsonb_to_recordset({Json(overlay.Documents, (w, d) =>
+        {
+            w.WriteString("site_id", d.SiteId);
+            w.WriteString("entry_id", d.EntryId);
+            w.WriteString("locale", d.Locale);
+            w.WriteString("type", d.Type);
+            w.WriteString("visibility", d.Visibility);
+            w.WriteBoolean("tombstone", d.Tombstone);
+            w.WritePropertyName("doc");
+            w.WriteRawValue(d.DocumentJson);
+            if (d.PublishedAt is { } at)
+            {
+                w.WriteString("published_at", at);
+            }
+            w.WriteNumber("priority", d.Priority);
+        })}) AS o(site_id text, entry_id uuid, locale text, type text, visibility text, tombstone boolean, doc jsonb, published_at timestamptz, priority bigint)";
+
+    /// <summary>The overlay's routes as a relation <c>o</c> (see <see cref="OverlayDocuments"/>).</summary>
+    public static string OverlayRoutes(StackOverlay overlay) =>
+        $"jsonb_to_recordset({Json(overlay.Routes, (w, r) =>
+        {
+            w.WriteString("site_id", r.SiteId);
+            w.WriteString("locale", r.Locale);
+            w.WriteString("entry_id", r.EntryId);
+            w.WriteString("path", r.Path);
+            w.WriteString("anchor_key", r.AnchorKey);
+            if (r.AnchorEntryId is { } anchor)
+            {
+                w.WriteString("anchor_entry_id", anchor);
+            }
+            w.WriteString("anchor_path", r.AnchorPath);
+        })}) AS o(site_id text, locale text, entry_id uuid, path text, anchor_key text, anchor_entry_id uuid, anchor_path text)";
+
+    private static string Json<T>(IEnumerable<T> rows, Action<System.Text.Json.Utf8JsonWriter, T> write)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var row in rows)
+            {
+                writer.WriteStartObject();
+                write(writer, row);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+        }
+        return $"convert_from(decode('{Convert.ToBase64String(buffer.WrittenSpan)}', 'base64'), 'UTF8')::jsonb";
+    }
+
+    /// <summary>A stack's layers as an array literal (bottom first).</summary>
+    public static string Layers(StackSource stack) =>
+        "'{" + string.Join(",", stack.Layers.Select(l => l.ToString("D", CultureInfo.InvariantCulture))) + "}'::uuid[]";
+
+    /// <summary>The page query (one more row than the limit, to know whether there is a next page) and, with count, the count query.</summary>
+    public static (string Page, string? Count, IReadOnlyList<NpgsqlParameter> Parameters) Compile(DocumentQuery query)
+    {
+        var sql = new QuerySql();
+        var from = sql.From(query);
+        var where = query.Where is null ? "true" : sql.Predicate(query.Where);
+        var filter = query.Visibility is { } seen ? $"{where} AND d.visibility = ANY({sql.Param(Sql.TextArray(seen))})" : where;
+        string? count = query.Count ? $"SELECT count(*) FROM {from} WHERE {filter}" : null;
+
+        var keys = query.Sort.Select(Sort).ToList();
+        var keyset = query.After is { } after ? sql.Keyset(keys, after) : "true";
+        var select = new StringBuilder("SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text");
+        foreach (var key in keys)
+        {
+            select.Append(", ").Append(key.Expression).Append("::text");
+        }
+        var order = string.Join(", ", keys.Select(k => k.Expression + (k.Descending ? " DESC" : " ASC")).Append("d.entry_id ASC"));
+        var limit = sql.Param(Sql.Int(query.Limit + 1));
+        var page = $"{select} FROM {from} WHERE {filter} AND {keyset} ORDER BY {order} LIMIT {limit}";
+        return (page, count, sql.Parameters);
+    }
+
+    /// <summary>
+    /// The documents of the site (site-scoped and shared) of the queried types. With one locale, a plain scan (so the
+    /// listing and expression indexes apply); with a fallback chain, the first locale of the chain that has a document,
+    /// per entry (entry fallback: a listing in nb shows an entry live only in en, in en).
+    /// </summary>
+    private string From(DocumentQuery query)
+    {
+        var relation = Relation(query.Source);
+        var site = Param(Sql.Text(query.SiteId));
+        // Built with the column's qualifier directly: type keys are inlined literals, so rewriting the clause afterwards
+        // would rewrite them too (a type named 'prototype').
+        string SiteCondition(string q) => query.SiteScopedOnly ? $"{q}site_id = {site}" : $"({q}site_id = {site} OR {q}site_id IS NULL)";
+        string Types(string q) => query.Types is { Count: > 0 } list ? $" AND {q}type IN (" + string.Join(", ", list.Select(Literal)) + ")" : "";
+        if (query.Chain.Count == 1)
+        {
+            var locale = Param(Sql.Text(query.Chain[0]));
+            return $"(SELECT * FROM {relation} r WHERE {SiteCondition("r.")} AND r.locale = {locale}{Types("r.")}) d";
+        }
+        var chain = Param(Sql.TextArray(query.Chain));
+        return $"""
+            (SELECT DISTINCT ON (pd.entry_id) pd.*
+             FROM {relation} pd JOIN unnest({chain}::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
+             WHERE {SiteCondition("pd.")}{Types("pd.")}
+             ORDER BY pd.entry_id, chain.n) d
+            """;
+    }
+
+    /// <summary>A manifest identifier as a SQL literal (identifiers never contain quotes; doubled anyway).</summary>
+    private static string Literal(string identifier) => "'" + identifier.Replace("'", "''", StringComparison.Ordinal) + "'";
+
+    /// <summary>A content field's value as stored (references, assets and lists: what their GIN indexes cover).</summary>
+    private static string FieldExpression(string key) => $"(d.doc -> 'fields' -> {Literal(key)})";
+
+    /// <summary>
+    /// A scalar content field's value with JSON null as SQL NULL, the expression schema plans index (btree): a field
+    /// that is null and one that is missing are the same, and both sort last ascending and first descending.
+    /// </summary>
+    public static string ScalarExpression(string key, string document = "d.doc") => $"NULLIF({document} -> 'fields' -> {Literal(key)}, 'null'::jsonb)";
+
+    private sealed record SortExpression(string Expression, string Cast, bool Descending);
+
+    private static SortExpression Sort(SortKey key) => key.Field.System switch
+    {
+        SystemField.PublishedAt => new("d.published_at", "timestamptz", key.Descending),
+        SystemField.UpdatedAt => new("((d.doc -> 'sys' ->> 'updatedAt')::timestamptz)", "timestamptz", key.Descending),
+        SystemField.CreatedAt => new("((d.doc -> 'sys' ->> 'createdAt')::timestamptz)", "timestamptz", key.Descending),
+        SystemField.FirstPublishedAt => new("((d.doc -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
+        SystemField.Title => new("(d.doc -> 'sys' ->> 'title')", "text", key.Descending),
+        null => new(ScalarExpression(key.Field.Content!.Key), "jsonb", key.Descending),
+        _ => throw new InvalidOperationException($"'{key.Field.Name}' isn't sortable."),
+    };
+
+    /// <summary>
+    /// Rows after the previous page's last row, in the sort order: <c>(k1 after v1) OR (k1 = v1 AND k2 after v2) … OR
+    /// (all equal AND id &gt; last id)</c>. NULLs sort last ascending and first descending (Postgres's defaults, which
+    /// btree scans give in both directions).
+    /// </summary>
+    private string Keyset(IReadOnlyList<SortExpression> keys, KeysetPosition after)
+    {
+        if (after.Values.Count != keys.Count)
+        {
+            throw new InvalidOperationException("The keyset position doesn't match the sort.");
+        }
+        var alternatives = new List<string>();
+        var equal = new List<string>();
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var key = keys[i];
+            var value = after.Values[i];
+            string greater;
+            string same;
+            if (value is null)
+            {
+                greater = key.Descending ? $"{key.Expression} IS NOT NULL" : "false";
+                same = $"{key.Expression} IS NULL";
+            }
+            else
+            {
+                var p = Param(new NpgsqlParameter { Value = value, NpgsqlDbType = NpgsqlDbType.Text }) + "::" + key.Cast;
+                greater = key.Descending ? $"{key.Expression} < {p}" : $"({key.Expression} > {p} OR {key.Expression} IS NULL)";
+                same = $"{key.Expression} = {p}";
+            }
+            alternatives.Add(equal.Count == 0 ? greater : "(" + string.Join(" AND ", equal) + " AND " + greater + ")");
+            equal.Add(same);
+        }
+        var id = Param(Sql.Uuid(after.EntryId));
+        alternatives.Add("(" + string.Join(" AND ", equal.Append($"d.entry_id > {id}")) + ")");
+        return "(" + string.Join(" OR ", alternatives) + ")";
+    }
+
+    private string Predicate(Predicate predicate) => predicate switch
+    {
+        AllOf all => all.Items.Count == 0 ? "true" : "(" + string.Join(" AND ", all.Items.Select(Predicate)) + ")",
+        AnyOf any => any.Items.Count == 0 ? "false" : "(" + string.Join(" OR ", any.Items.Select(Predicate)) + ")",
+        NotPredicate not => "NOT coalesce(" + Predicate(not.Item) + ", false)",
+        Comparison comparison => comparison.Field.System is { } system ? SystemComparison(system, comparison) : ContentComparison(comparison),
+        _ => throw new InvalidOperationException("Unknown predicate."),
+    };
+
+    private string ContentComparison(Comparison c)
+    {
+        var field = c.Field.Content!;
+        var e = FieldExpression(field.Key);
+        var values = c.Values;
+        switch (field.Kind)
+        {
+            case FieldKind.Ref or FieldKind.Asset:
+            {
+                // Containment on {"id": …} uses the field's GIN index.
+                string Has(JsonNode? v) => $"{e} @> {Param(Sql.Jsonb(new JsonObject { ["id"] = v?.DeepClone() }))}";
+                return c.Operator switch
+                {
+                    "eq" => Has(values[0]),
+                    "ne" => $"NOT coalesce({Has(values[0])}, false)",
+                    "in" => "(" + string.Join(" OR ", values.Select(Has)) + ")",
+                    "nin" => "NOT coalesce(" + string.Join(" OR ", values.Select(Has)) + ", false)",
+                    "exists" => Exists(e, (bool)values[0]!, list: false),
+                    _ => throw new InvalidOperationException(c.Operator),
+                };
+            }
+            case FieldKind.Refs or FieldKind.List:
+            {
+                if (c.Operator == "exists")
+                {
+                    return Exists(e, (bool)values[0]!, list: true);
+                }
+                var items = new JsonArray([.. values.Select(v => field.Kind == FieldKind.Refs ? new JsonObject { ["id"] = v?.DeepClone() } : v?.DeepClone())]);
+                return $"{e} @> {Param(Sql.Jsonb(items))}";
+            }
+            default:
+            {
+                e = ScalarExpression(field.Key);
+                string Value(JsonNode? v) => Param(Sql.Jsonb(v?.ToJsonString() ?? "null"));
+                return c.Operator switch
+                {
+                    "eq" => $"{e} = {Value(values[0])}",
+                    "ne" => $"{e} IS DISTINCT FROM {Value(values[0])}",
+                    "in" => $"{e} = ANY({Param(JsonbArray(values))})",
+                    "nin" => $"({e} IS NULL OR NOT ({e} = ANY({Param(JsonbArray(values))})))",
+                    "gt" => $"{e} > {Value(values[0])}",
+                    "gte" => $"{e} >= {Value(values[0])}",
+                    "lt" => $"{e} < {Value(values[0])}",
+                    "lte" => $"{e} <= {Value(values[0])}",
+                    "startsWith" => $"starts_with({e} #>> '{{}}', {Param(Sql.Text((string?)values[0]))})",
+                    "match" => Match($"coalesce({e} #>> '{{}}', '')", (string?)values[0] ?? ""),
+                    "exists" => (bool)values[0]! ? $"{e} IS NOT NULL" : $"{e} IS NULL",
+                    _ => throw new InvalidOperationException(c.Operator),
+                };
+            }
+        }
+    }
+
+    /// <summary>The text-search configuration of a document's locale (<c>locales.fts_config</c>; <c>simple</c> for a locale without one).</summary>
+    public const string LocaleConfig = "coalesce((SELECT l.fts_config FROM locales l WHERE l.code = d.locale), 'simple'::regconfig)";
+
+    /// <summary>Full-text <c>match</c>: the text against a web-search query (quoted phrases, or, -word) in the document locale's configuration.</summary>
+    private string Match(string text, string query) =>
+        $"to_tsvector({LocaleConfig}, {text}) @@ websearch_to_tsquery({LocaleConfig}, {Param(Sql.Text(query))})";
+
+    private static NpgsqlParameter JsonbArray(IReadOnlyList<JsonNode?> values) =>
+        new() { Value = values.Select(v => v?.ToJsonString() ?? "null").ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Jsonb };
+
+    private static string Exists(string e, bool exists, bool list)
+    {
+        var present = list ? $"({e} IS NOT NULL AND {e} NOT IN ('null'::jsonb, '[]'::jsonb))" : $"({e} IS NOT NULL AND {e} <> 'null'::jsonb)";
+        return exists ? present : $"NOT {present}";
+    }
+
+    private string SystemComparison(SystemField system, Comparison c)
+    {
+        if (c.Operator == "exists")
+        {
+            var flag = (bool)c.Values[0]!;
+            var present = system switch
+            {
+                SystemField.Parent => "(d.doc -> 'sys' ->> 'parent') IS NOT NULL",
+                _ => throw new InvalidOperationException($"'{c.Field.Name}' doesn't take exists."),
+            };
+            return flag ? present : $"NOT ({present})";
+        }
+        var texts = c.Values.Select(v => (string?)v).ToList();
+        switch (system)
+        {
+            case SystemField.Type or SystemField.Locale or SystemField.Parent:
+            {
+                var e = system switch { SystemField.Type => "d.type", SystemField.Locale => "d.locale", _ => "(d.doc -> 'sys' ->> 'parent')" };
+                return c.Operator switch
+                {
+                    "eq" => $"{e} = {Param(Sql.Text(texts[0]))}",
+                    "ne" => $"{e} IS DISTINCT FROM {Param(Sql.Text(texts[0]))}",
+                    "in" => $"{e} = ANY({Param(Sql.TextArray(texts!))})",
+                    "nin" => $"({e} IS NULL OR NOT ({e} = ANY({Param(Sql.TextArray(texts!))})))",
+                    _ => throw new InvalidOperationException(c.Operator),
+                };
+            }
+            case SystemField.Ancestor:
+                // The page's ancestors: the placements' materialised tree paths (published placement; a stack reads the
+                // published tree too, see docs/spec/06-api.md).
+                return $"""
+                    EXISTS (SELECT 1 FROM placements p JOIN placements a ON a.entry_id = {Param(Sql.Uuid(Guid.Parse(texts[0]!)))}
+                            WHERE p.entry_id = d.entry_id AND p.tree_path LIKE a.tree_path || '/%')
+                    """;
+            default:
+            {
+                var e = Sort(new SortKey(c.Field, false)).Expression;
+                var p = Param(Sql.Time(DateTimeOffset.Parse(texts[0]!, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal)));
+                return c.Operator switch
+                {
+                    "eq" => $"{e} = {p}",
+                    "ne" => $"{e} IS DISTINCT FROM {p}",
+                    "gt" => $"{e} > {p}",
+                    "gte" => $"{e} >= {p}",
+                    "lt" => $"{e} < {p}",
+                    "lte" => $"{e} <= {p}",
+                    _ => throw new InvalidOperationException(c.Operator),
+                };
+            }
+        }
+    }
+}

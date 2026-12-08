@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Aronia.Cli/Aronia.Cli.csproj" />
+    <!-- For the end-to-end model test: C# content type → source generator → manifest → TypeScript. -->
+    <ProjectReference Include="../../src/Aronia.Generators/Aronia.Generators.csproj" />
+    <ProjectReference Include="../../src/Aronia.Abstractions/Aronia.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <None Remove="Snapshots/**" />
+  </ItemGroup>
+</Project>

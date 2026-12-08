@@ -1,0 +1,1230 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Events;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Query;
+
+/// <summary>What a Query API reader may see: the visibilities it unlocks (<c>public</c>; a read token adds <c>signedIn</c> and its groups).</summary>
+public sealed record Reader(IReadOnlySet<string> Visibility)
+{
+    public const string PublicVisibility = "public";
+    public const string SignedInVisibility = "signedIn";
+
+    /// <summary>A preview token's reader: it sees every visibility (a preview shows what the stack would publish).</summary>
+    public bool SeesEverything { get; init; }
+
+    /// <summary>The visibilities to filter on in SQL, or null for every one.</summary>
+    public IReadOnlyCollection<string>? Filter => SeesEverything ? null : Visibility;
+
+    /// <summary>The preview reader.</summary>
+    public static Reader Preview { get; } = new(new HashSet<string>(StringComparer.Ordinal) { PublicVisibility, SignedInVisibility }) { SeesEverything = true };
+
+    /// <summary>A request without a token: public entries only.</summary>
+    public static Reader Anonymous { get; } = new(new HashSet<string>(StringComparer.Ordinal) { PublicVisibility });
+
+    /// <summary>A read token's reader: public, signed-in and the token's groups.</summary>
+    public static Reader WithGroups(IEnumerable<string> groups) =>
+        new(new HashSet<string>([PublicVisibility, SignedInVisibility, .. groups], StringComparer.Ordinal));
+
+    public bool Sees(string visibility) => SeesEverything || Visibility.Contains(visibility);
+}
+
+/// <summary>
+/// One request's reading context: where documents come from (published, or a preview token's stack), the site, and
+/// who reads. <see cref="Cache"/> is shared by the sub-queries of a batch.
+/// </summary>
+public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Reader)
+{
+    /// <summary>Whether the request reads a preview stack (responses are <c>private, no-store</c>).</summary>
+    public bool Preview => Source is StackSource;
+
+    /// <summary>Whether the response depends on who asks (a token, or a site that needs one): never stored by shared caches.</summary>
+    public bool Personal { get; init; }
+
+    /// <summary>The request's reference cache: stubs and expansions loaded once per request, across a batch's sub-queries.</summary>
+    public QueryCache Cache { get; init; } = new();
+
+    /// <summary>
+    /// What the request was counted against by the rate limits (its read or preview token, or its network), when it was:
+    /// a vector search that needs a new query embedding also counts against the <c>search</c> policy with them.
+    /// </summary>
+    public IReadOnlyList<RateLimits.RateLimitKey>? RateKeys { get; init; }
+
+    /// <summary>
+    /// The asset URLs this read makes, when not the engine's: a read through a preview token binds them to the token
+    /// (<see cref="Media.PreviewAssetUrls"/>), so the preview shows assets that aren't published.
+    /// </summary>
+    public Media.IAssetUrls? AssetUrls { get; init; }
+}
+
+/// <summary>Referenced documents loaded during one request (keyed by source, site, locale chain and id), so a batch's sub-queries load each once.</summary>
+public sealed class QueryCache
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Chain, Guid Id), ReferencedRow> _referenced = new();
+
+    internal bool TryGet(string chain, Guid id, out ReferencedRow row) => _referenced.TryGetValue((chain, id), out row!);
+
+    internal void Add(string chain, ReferencedRow row) => _referenced[(chain, row.Id)] = row;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Site, StackSource Stack), Lazy<Task<StackOverlay>>> _overlays = new();
+
+    /// <summary>How many overlapping entries the request's overlays left out (more than <see cref="QueryOptions.OverlayLimit"/>), 0 when none.</summary>
+    public int OverlayLeftOut => _overlays.Values.Sum(o => o.IsValueCreated && o.Value.IsCompletedSuccessfully ? o.Value.Result.LeftOut : 0);
+
+    /// <summary>A stack's overlay for a site, built by the first caller and shared by the request's other reads.</summary>
+    internal Task<StackOverlay> OverlayAsync(string site, StackSource stack, Func<ValueTask<StackOverlay>> build) =>
+        _overlays.GetOrAdd((site, stack), _ => new Lazy<Task<StackOverlay>>(() => build().AsTask())).Value;
+}
+
+public sealed record EntriesRequest
+{
+    /// <summary>One type key, or several separated by commas; null lists every type.</summary>
+    public string? Type { get; init; }
+
+    public string? Locale { get; init; }
+
+    /// <summary>The JSON form of <c>where</c> (REST brackets are converted with <see cref="QueryParser.BracketsToJson"/>).</summary>
+    public JsonObject? Where { get; init; }
+
+    public string? Sort { get; init; }
+
+    public int? Limit { get; init; }
+
+    public string? Cursor { get; init; }
+
+    public string? Select { get; init; }
+
+    /// <summary>The selection already parsed (GraphQL compiles to it; M9-A): used instead of <see cref="Select"/> when set.</summary>
+    public Selection? Selection { get; init; }
+
+    /// <summary><c>count=exact</c>: add <c>total</c>.</summary>
+    public bool Count { get; init; }
+}
+
+/// <summary><c>GET /sites/{site}/tree</c>'s parameters (docs/spec/06-api.md#trees).</summary>
+public sealed record TreeRequest
+{
+    /// <summary>The page to start from; null for the site's root page.</summary>
+    public Guid? Root { get; init; }
+
+    /// <summary>Levels below the root, 0 to <see cref="QueryEngine.MaxTreeDepth"/>; null for every level (up to that).</summary>
+    public int? Depth { get; init; }
+
+    public string? Locale { get; init; }
+
+    public string? Select { get; init; }
+
+    /// <summary>The selection already parsed (GraphQL compiles to it): used instead of <see cref="Select"/> when set.</summary>
+    public Selection? Selection { get; init; }
+
+    public int? Limit { get; init; }
+
+    public string? Cursor { get; init; }
+}
+
+/// <summary>
+/// The result of a query: the body (or the problem) and what caching needs. Cache tags are complete here; the budget is
+/// applied where the response is written (a batch merges its sub-queries' tags first).
+/// </summary>
+public sealed record QueryResult(JsonObject? Body, IReadOnlyList<string> CacheTags, bool Restricted)
+{
+    public Problem? Problem { get; init; }
+
+    /// <summary>Whether the response may be stored by shared caches (the feed may not: it moves on by itself).</summary>
+    public bool Cacheable { get; init; } = true;
+
+    /// <summary>A vector search that ranked by full text instead: no query embedding within the search policy or the replica's budget (never cacheable).</summary>
+    public bool SearchFallback { get; init; }
+
+    /// <summary>
+    /// Entries the endpoint adds to the response's <c>meta</c> (REST's and a batch's sub-query's): a tree page's
+    /// <c>treeVersion</c>.
+    /// </summary>
+    public JsonObject? Meta { get; init; }
+
+    public static QueryResult Failed(Problem problem, IReadOnlyList<string> tags) => new(null, tags, false) { Problem = problem };
+}
+
+/// <summary>The warning a response carries when a vector search ranked by full text instead (REST's and batch's <c>meta.warnings</c>, GraphQL's <c>extensions.warnings</c>).</summary>
+public static class SearchFallbackWarning
+{
+    public const string Code = "searchFallback";
+
+    public const string Message = "This search ranked by full text: no query embedding was available within the search rate limit or this replica's embedding budget. Try again later for ranking by meaning.";
+}
+
+/// <summary>
+/// The query engine (ADR 0017): every Query API read goes through it. Requests are checked against the manifest, turned
+/// into a plan (<see cref="DocumentQuery"/>) that storage compiles to SQL over the scope's source, and the documents are
+/// shaped: upgraded to the current manifest, field fallback applied, projected by <c>select</c>, references expanded
+/// (one batched lookup per depth), with the cache tags and visibility of everything returned. REST is one transport;
+/// batch and GraphQL (v1) compose the same calls.
+/// </summary>
+public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, QueryOptions options, IStackOverlayBuilder? overlays = null, Media.IAssetUrls? assets = null,
+    IQueryEmbedder? embedder = null, RateLimits.RateLimiter? limiter = null)
+{
+    /// <summary>Builds asset URLs for stubs and asset entries.</summary>
+    public Media.IAssetUrls? AssetUrls => assets;
+
+    private IQueryStore Store => storage.Query;
+
+    /// <summary>
+    /// A stack's overlay for the scope's site, built once per request (a batch's sub-queries share it through the
+    /// request's cache): reads then see the overlap merged as publishing the layers in order would (ADR 0013).
+    /// </summary>
+    private async ValueTask<ReadScope> PrepareAsync(ReadScope scope, CancellationToken ct)
+    {
+        if (overlays is null || scope.Source is not StackSource { Overlay: null, Layers.Count: > 1 } stack)
+        {
+            return scope;
+        }
+        var overlay = await scope.Cache.OverlayAsync(scope.Site.Id, stack, () => overlays.BuildAsync(stack, scope.Site, ct)).ConfigureAwait(false);
+        return scope with { Source = stack with { Overlay = overlay } };
+    }
+
+    /// <summary>The schema reads use: the code's, or while a plan is pending the applied one (docs/spec/04-schema.md#applying-plans).</summary>
+    public ContentSchema Schema => registry.ReadSchema;
+
+    public QueryOptions Options => options;
+
+    /// <summary>
+    /// The key cursors are signed with: <c>Aronia:Query:CursorKey</c> when configured, else a random key made once and kept
+    /// in the system schema (<c>system_keys</c>), so every replica signs alike and cursors can't be forged.
+    /// </summary>
+    private async ValueTask<byte[]> CursorKeyAsync(CancellationToken ct) =>
+        _cursorKey ??= options.CursorKey is { Length: > 0 } configured
+            ? System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(configured))
+            : await Store.GetSystemKeyAsync("query.cursor", ct).ConfigureAwait(false);
+
+    private byte[]? _cursorKey;
+
+    private string Locale(SiteDefinition site, string? locale)
+    {
+        if (locale is null)
+        {
+            return site.DefaultLocale;
+        }
+        return site.Locales.Contains(locale)
+            ? locale
+            : throw Fail.Usage(UsageReason.BadInput, $"'{locale}' isn't a locale of the site '{site.Id}'.", $"Its locales: {string.Join(", ", site.Locales)}.",
+                [new ProblemError("/locale", "badInput", locale)]);
+    }
+
+    private int Limit(int? limit) =>
+        limit is null ? options.DefaultLimit
+        : limit is >= 1 && limit <= options.MaxLimit ? limit.Value
+        : throw Fail.Usage(UsageReason.BadInput, $"limit must be 1 to {options.MaxLimit}.", null, [new ProblemError("/limit", "badInput", "out of range")]);
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Listings and single entries
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary><c>GET /entries</c>: a listing of a site's entries in a locale (entry fallback through the chain), filtered, sorted and paged.</summary>
+    public async ValueTask<QueryResult> EntriesAsync(ReadScope scope, EntriesRequest request, CancellationToken ct)
+    {
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var schema = Schema;
+        var site = scope.Site;
+        var locale = Locale(site, request.Locale);
+        var types = ResolveTypes(schema, request.Type, site);
+        var where = QueryParser.ParseWhere(request.Where, types, Options.MaxWhereTerms);
+        var sort = QueryParser.ParseSort(request.Sort, types);
+        var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
+        var limit = Limit(request.Limit);
+        var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
+        var fingerprint = QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), QueryCursor.CanonicalWhere(request.Where), string.Join(",", sort));
+        var key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        var query = new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), typeKeys, where, sort, scope.Reader.Filter, limit)
+        {
+            After = request.Cursor is { Length: > 0 } cursor ? QueryCursor.Decode(cursor, fingerprint, key, sort.Count, (i, value) => QueryParser.IsSortValue(sort[i], value)) : null,
+            Count = request.Count,
+            SiteScopedOnly = types.Count > 0 && types.All(t => t.SiteScoped),
+        };
+        var page = await Store.QueryDocumentsAsync(query, ct).ConfigureAwait(false);
+        var hits = page.Items.Take(limit).ToList();
+        string? next = page.Items.Count > limit
+            ? QueryCursor.Encode(new KeysetPosition(hits[^1].SortValues, hits[^1].EntryId), fingerprint, key)
+            : null;
+
+        var shaper = new DocumentShaper(this, scope, ct);
+        var items = await shaper.ShapeAsync([.. hits.Select(h => new ShapeRequest(h, selection, locale))]).ConfigureAwait(false);
+        var tags = new List<string>(shaper.Tags);
+        foreach (var type in typeKeys ?? [.. schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key)])
+        {
+            tags.Add($"l:{site.Id}:{type}:{locale}");
+        }
+        var body = new JsonObject
+        {
+            ["items"] = new JsonArray([.. items]),
+            ["next"] = next,
+        };
+        if (page.Total is { } total)
+        {
+            body["total"] = total;
+        }
+        return new QueryResult(body, tags, shaper.Restricted);
+    }
+
+    /// <summary><c>GET /entries/{id}</c>: one entry in a locale of the site (or the first locale of its chain where it is live).</summary>
+    public ValueTask<QueryResult> EntryAsync(ReadScope scope, Guid id, string? locale, string? select, CancellationToken ct) =>
+        EntryAsync(scope, id, locale, SelectParser.Parse(select), ct);
+
+    /// <summary><c>GET /entries/{id}</c> with the selection already parsed (GraphQL compiles to it).</summary>
+    public async ValueTask<QueryResult> EntryAsync(ReadScope scope, Guid id, string? locale, Selection select, CancellationToken ct)
+    {
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var site = scope.Site;
+        var requested = Locale(site, locale);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], ct).ConfigureAwait(false);
+        var row = rows.FirstOrDefault();
+        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
+        {
+            // Content the reader can't see is not found, like content that doesn't exist.
+            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Entry, $"No entry '{id}' is published in '{site.Id}' ({requested}).").Problem, [$"e:{id}"]);
+        }
+        var selection = CheckSelection(select, Schema, [type], EntryTypes);
+        var shaper = new DocumentShaper(this, scope, ct);
+        var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
+        var shaped = await shaper.ShapeAsync([new ShapeRequest(hit, selection, requested)]).ConfigureAwait(false);
+        return new QueryResult(shaped[0], shaper.Tags, shaper.Restricted);
+    }
+
+    /// <summary><c>GET /sites/{site}/singletons/{type}</c>: the site's singleton of a type (and key), in the locale's chain.</summary>
+    public ValueTask<QueryResult> SingletonAsync(ReadScope scope, string typeKey, string? key, string? locale, string? select, CancellationToken ct) =>
+        SingletonAsync(scope, typeKey, key, locale, SelectParser.Parse(select), ct);
+
+    /// <summary><c>GET /sites/{site}/singletons/{type}</c> with the selection already parsed (GraphQL compiles to it).</summary>
+    public async ValueTask<QueryResult> SingletonAsync(ReadScope scope, string typeKey, string? key, string? locale, Selection select, CancellationToken ct)
+    {
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var site = scope.Site;
+        var requested = Locale(site, locale);
+        var type = Schema.FindType(typeKey);
+        if (type is not { IsSingleton: true })
+        {
+            throw Fail.Usage(UsageReason.UnknownType, $"'{typeKey}' isn't a singleton type.",
+                $"Singleton types: {string.Join(", ", Schema.Types.Where(t => t.IsSingleton).Select(t => t.Key))}.", [new ProblemError("/type", "unknownType", typeKey)]);
+        }
+        NoNul(key, "key", UsageReason.BadInput);
+        if (type.SingletonKey is not null && key is null)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"'{typeKey}' is a keyed singleton; name it with key.", null, [new ProblemError("/key", "badInput", "missing")]);
+        }
+        var selection = CheckSelection(select, Schema, [type]);
+        var hit = await Store.GetSingletonAsync(scope.Source, site.Id, type.Key, key ?? "", site.FallbackChain(requested), ct).ConfigureAwait(false);
+        var tags = new List<string> { $"s:{site.Id}" };
+        if (hit is null || !scope.Reader.Sees(hit.Visibility))
+        {
+            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Singleton, $"No '{typeKey}'{(key is null ? "" : $" '{key}'")} is published in '{site.Id}' ({requested}).").Problem, tags);
+        }
+        var shaper = new DocumentShaper(this, scope, ct);
+        var shaped = await shaper.ShapeAsync([new ShapeRequest(hit, selection, requested)]).ConfigureAwait(false);
+        tags.AddRange(shaper.Tags);
+        return new QueryResult(shaped[0], tags, shaper.Restricted);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Trees, routes and the feed
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The deepest tree a request may ask for, and how deep it reads without <c>depth</c>.</summary>
+    public const int MaxTreeDepth = 64;
+
+    /// <summary>
+    /// <c>GET /sites/{site}/tree</c>: a page of a tree walk (docs/spec/06-api.md#trees). The root page (the site's first
+    /// top-level page live in the locale, or <c>root</c>) and its descendants down to <c>depth</c> levels come as a flat
+    /// list in depth-first pre-order, siblings by sort key and then id, each item an entry with its <c>depth</c> below
+    /// the root and whether it has children (<c>hasChildren</c>: a child live in the locale that the reader sees), its
+    /// parent in <c>sys.parent</c>. Pages not live in the locale, or hidden from the reader, drop out with their
+    /// descendants. A page holds at most <c>limit</c> items, fewer when the work budget (<see cref="QueryOptions.TreeBudget"/>
+    /// pages hidden from the reader stepped over) runs out first; only <c>next: null</c> ends the walk. <c>next</c> is a
+    /// signed position (<see cref="TreeCursor"/>), not a snapshot: <c>meta.treeVersion</c> changes when the locale's tree
+    /// may have changed, so a client paging through can tell.
+    /// </summary>
+    public async ValueTask<QueryResult> TreeAsync(ReadScope scope, TreeRequest request, CancellationToken ct)
+    {
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var site = scope.Site;
+        var locale = Locale(site, request.Locale);
+        var depth = request.Depth ?? MaxTreeDepth;
+        if (depth is < 0 or > MaxTreeDepth)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"depth must be 0 to {MaxTreeDepth}.", null, [new ProblemError("/depth", "badInput", "out of range")]);
+        }
+        var limit = Limit(request.Limit);
+        var treeTypes = Schema.Types.Where(t => t.IsTreePage).ToList();
+        var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), Schema, treeTypes);
+        var key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        var fingerprint = TreeCursor.Fingerprint(site.Id, locale, request.Root, depth);
+        var after = request.Cursor is { Length: > 0 } cursor ? TreeCursor.Decode(cursor, fingerprint, key, depth) : null;
+        var page = await Store.GetTreePageAsync(new TreeQuery(scope.Source, site.Id, locale, request.Root, depth, limit, Math.Max(1, options.TreeBudget), scope.Reader.Filter,
+            [.. treeTypes.Select(t => t.Key)]) { After = after }, ct).ConfigureAwait(false);
+        var tags = new List<string> { $"r:{site.Id}:{locale}" };
+        if (after is null && page.Items.Count == 0 && page.Next is null)
+        {
+            return QueryResult.Failed(Fail.NotFound(request.Root is null ? NotFoundReason.Route : NotFoundReason.Entry,
+                request.Root is null ? $"'{site.Id}' has no root page live in {locale}." : $"No page '{request.Root}' is live in '{site.Id}' ({locale}).").Problem, tags);
+        }
+        // One snapshot reads the walk and its documents, so every item has one.
+        var items = page.Items.Where(i => i.Document is not null).ToList();
+        var shaper = new DocumentShaper(this, scope, ct);
+        var shaped = await shaper.ShapeAsync([.. items.Select(i => new ShapeRequest(i.Document!, selection, locale))]).ConfigureAwait(false);
+        for (var i = 0; i < items.Count; i++)
+        {
+            shaped[i]["depth"] = items[i].Depth;
+            shaped[i]["hasChildren"] = items[i].HasChildren;
+        }
+        tags.AddRange(shaper.Tags);
+        var body = new JsonObject
+        {
+            ["items"] = new JsonArray([.. shaped]),
+            ["next"] = page.Next is { } next ? TreeCursor.Encode(next, fingerprint, key) : null,
+        };
+        return new QueryResult(body, tags, shaper.Restricted) { Meta = new JsonObject { ["treeVersion"] = page.Version } };
+    }
+
+    /// <summary>
+    /// <c>GET /sites/{site}/routes</c>: every canonical route of the site (a locale, or all) with <c>lastModified</c> and
+    /// the page's <c>alternates</c>, for sitemaps and static builds, by locale and then entry id (one index range, so a
+    /// page costs the same at any site size). Fallback routes are left out.
+    /// </summary>
+    public async ValueTask<QueryResult> RoutesAsync(ReadScope scope, string? locale, int? limit, string? cursor, CancellationToken ct)
+    {
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var site = scope.Site;
+        var only = locale is null ? null : Locale(site, locale);
+        var size = Limit(limit);
+        var fingerprint = QueryCursor.Fingerprint(site.Id, only, "routes", "entry");
+        var key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        (string, Guid)? after = null;
+        if (cursor is { Length: > 0 })
+        {
+            var position = QueryCursor.Decode(cursor, fingerprint, key, 1, (_, value) => value is not null && (only is null ? site.Locales.Contains(value) : value == only));
+            after = (position.Values[0]!, position.EntryId);
+        }
+        var rows = await Store.ListRoutesAsync(scope.Source, site.Id, only, after, size + 1, scope.Reader.Filter, ct).ConfigureAwait(false);
+        var page = rows.Take(size).ToList();
+        var routes = await Store.GetCanonicalRoutesAsync(scope.Source, site.Id, [.. page.Select(r => r.EntryId).Distinct()], ct).ConfigureAwait(false);
+        var byEntry = routes.ToLookup(r => r.EntryId);
+        var restricted = false;
+        var items = new JsonArray();
+        foreach (var row in page)
+        {
+            var alternates = new JsonObject();
+            foreach (var other in byEntry[row.EntryId].Where(r => r.Locale != row.Locale && scope.Reader.Sees(r.Visibility ?? Reader.PublicVisibility)))
+            {
+                alternates[other.Locale] = other.Path;
+                restricted |= other.Visibility is { } v && v != Reader.PublicVisibility;
+            }
+            restricted |= byEntry[row.EntryId].Any(r => r.Locale == row.Locale && r.Visibility is { } v && v != Reader.PublicVisibility);
+            items.Add((JsonNode)new JsonObject
+            {
+                ["path"] = row.Path,
+                ["locale"] = row.Locale,
+                ["id"] = row.EntryId.ToString(),
+                ["type"] = row.Type,
+                ["lastModified"] = Serialization.FieldJson.FormatInstant(row.LastModified),
+                ["alternates"] = alternates,
+            });
+        }
+        string? next = rows.Count > size ? QueryCursor.Encode(new KeysetPosition([page[^1].Locale], page[^1].EntryId), fingerprint, key) : null;
+        var tags = (only is null ? site.Locales : [only]).Select(l => $"r:{site.Id}:{l}").ToList();
+        return new QueryResult(new JsonObject { ["items"] = items, ["next"] = next }, tags, restricted);
+    }
+
+    private static readonly HashSet<string> FeedEvents = new(StringComparer.Ordinal)
+    {
+        EventTypes.EntryPublished.Name, EventTypes.EntryUnpublished.Name, EventTypes.EntryDeleted.Name, EventTypes.EntryMoved.Name, EventTypes.ChangesetPublished.Name,
+        // A schema plan that moves reference prefixes (a pattern's literals changed) moves the pages below them.
+        EventTypes.SchemaApplied.Name,
+    };
+
+    /// <summary>
+    /// <c>GET /feed</c>: the change feed. It reads the event log after the cursor (never skipping a transaction that
+    /// commits late) and reports, for each entry of the site (or shared and allowed in it) whose published state changed,
+    /// its state now in the site: an <c>upsert</c> per locale where it is live (and the reader may see it), a
+    /// <c>remove</c> per site locale where it isn't. An event names its entry, the descendants whose URLs moved with it,
+    /// a changeset's entries, and every page below an anchor it moved. A response names at most <c>limit</c> entries: an
+    /// event naming more is reported over several responses (the cursor resumes inside it, after the last entry named,
+    /// in id order). <c>next</c> is where to continue; <c>more</c> says whether there is more already. A preview stack has
+    /// no feed (it lists published changes).
+    /// </summary>
+    public async ValueTask<QueryResult> FeedAsync(ReadScope scope, string? since, int? limit, CancellationToken ct)
+    {
+        if (scope.Preview)
+        {
+            throw Fail.Usage(UsageReason.NotSupported, "The feed lists published changes; a preview token has none.", "Read the feed without the preview token.");
+        }
+        var site = scope.Site;
+        var size = Limit(limit);
+        var fingerprint = QueryCursor.Fingerprint(site.Id, "feed");
+        var key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        var cursor = EventCursor.Start;
+        // Inside an event: its entries up to this id (in id order) were named already.
+        Guid? resume = null;
+        if (since is { Length: > 0 })
+        {
+            var position = QueryCursor.Decode(since, fingerprint, key, 2, (i, value) => i == 0
+                ? ulong.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _)
+                : long.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _));
+            cursor = new EventCursor(ulong.Parse(position.Values[0]!, System.Globalization.CultureInfo.InvariantCulture),
+                long.Parse(position.Values[1]!, System.Globalization.CultureInfo.InvariantCulture));
+            resume = position.EntryId == Guid.Empty ? null : position.EntryId;
+        }
+        var events = await storage.EventLog.ReadAsync(cursor, size, ct).ConfigureAwait(false);
+        var changed = new Dictionary<Guid, DateTimeOffset>();
+        var last = cursor;
+        Guid? stoppedAfter = null;
+        var stopped = false;
+        for (var e = 0; e < events.Count && !stopped; e++)
+        {
+            var logged = events[e];
+            var after = e == 0 ? resume : null;
+            if (FeedEvents.Contains(logged.Event.Type))
+            {
+                var (ids, through) = await FeedEntriesAsync(site, logged.Event, after, size - changed.Count, ct).ConfigureAwait(false);
+                Guid? walked = after;
+                foreach (var id in ids)
+                {
+                    if (!changed.ContainsKey(id) && changed.Count >= size)
+                    {
+                        stopped = true;
+                        break;
+                    }
+                    changed[id] = changed.TryGetValue(id, out var at) && at > logged.Event.At ? at : logged.Event.At;
+                    walked = id;
+                }
+                // The anchors' pages were read only so far: the rest come next time.
+                if (!stopped && through is { } bound)
+                {
+                    stopped = true;
+                    walked = bound;
+                }
+                if (stopped)
+                {
+                    stoppedAfter = walked;
+                    break;
+                }
+            }
+            last = logged.Cursor;
+        }
+        var items = new JsonArray();
+        if (changed.Count > 0)
+        {
+            var states = await Store.GetFeedStatesAsync(scope.Source, site.Id, changed.Keys, site.Locales, ct).ConfigureAwait(false);
+            foreach (var (id, at) in changed.OrderBy(c => c.Value).ThenBy(c => c.Key))
+            {
+                // Another site's entries (and shared ones its types don't allow here) were never in this site's feed.
+                if (!states.TryGetValue(id, out var state) || (state.EntrySiteId is { } owner && owner != site.Id)
+                    || (state.EntrySiteId is null && Schema.FindType(state.Type) is { AllowedSites: { } allowed } && !allowed.Contains(site.Id)))
+                {
+                    continue;
+                }
+                foreach (var siteLocale in site.Locales)
+                {
+                    var live = state.Visibility.TryGetValue(siteLocale, out var visibility) && scope.Reader.Sees(visibility);
+                    items.Add((JsonNode)new JsonObject
+                    {
+                        ["kind"] = live ? "upsert" : "remove",
+                        ["id"] = id.ToString(),
+                        ["type"] = state.Type,
+                        ["locale"] = siteLocale,
+                        ["at"] = Serialization.FieldJson.FormatInstant(at),
+                    });
+                }
+            }
+        }
+        var next = QueryCursor.Encode(new KeysetPosition([last.TxId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            last.Position.ToString(System.Globalization.CultureInfo.InvariantCulture)], stoppedAfter ?? Guid.Empty), fingerprint, key);
+        return new QueryResult(new JsonObject { ["items"] = items, ["next"] = next, ["more"] = stopped || events.Count >= size }, [], false) { Cacheable = false };
+    }
+
+    /// <summary>
+    /// The entries a feed event names after <paramref name="after"/>, in id order: its entry, the descendants whose URLs
+    /// moved with it, a changeset's entries, and the pages below the anchors it moved. Those are read at most
+    /// <paramref name="room"/> + 1 at a time; when more remain, <c>Through</c> is the last one read (the entries past it
+    /// are left out, for the next response).
+    /// </summary>
+    private async ValueTask<(List<Guid> Ids, Guid? Through)> FeedEntriesAsync(SiteDefinition site, EventRecord logged, Guid? after, int room, CancellationToken ct)
+    {
+        var named = new SortedSet<Guid>();
+        if (logged.Type == EventTypes.ChangesetPublished.Name)
+        {
+            foreach (var entry in logged.Payload["entries"]?.AsArray().OfType<JsonObject>() ?? [])
+            {
+                if (Guid.TryParse((string?)entry["entry"], out var id))
+                {
+                    named.Add(id);
+                }
+            }
+        }
+        else if (logged.EntryId is { } entryId)
+        {
+            named.Add(entryId);
+            // A tree page's descendants whose URLs moved with it (a parent's slug changed, or it moved).
+            foreach (var descendant in logged.Payload["moved"] as JsonArray ?? [])
+            {
+                if (Guid.TryParse((string?)descendant, out var id))
+                {
+                    named.Add(id);
+                }
+            }
+        }
+        // An anchor that moved (a mount page or a reference prefix): every page below it has a new URL.
+        var anchors = logged.CacheTags
+            .Where(t => t.StartsWith("a:", StringComparison.Ordinal))
+            .Select(t => Guid.TryParse(t.AsSpan(2), out var anchor) ? anchor : Guid.Empty)
+            .Where(a => a != Guid.Empty)
+            .Distinct()
+            .ToList();
+        Guid? through = null;
+        if (anchors.Count > 0)
+        {
+            var take = Math.Max(room, 0) + 1;
+            var below = await Store.GetEntriesBelowAnchorsAsync(site.Id, anchors, after, take, ct).ConfigureAwait(false);
+            named.UnionWith(below);
+            if (below.Count == take)
+            {
+                through = below[^1];
+            }
+        }
+        var ids = named.Where(id => (after is not { } a || id.CompareTo(a) > 0) && (through is not { } t || id.CompareTo(t) <= 0)).ToList();
+        return (ids, through);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Resolve
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The catch-all route: <c>{ kind: "entry", entry, route, breadcrumbs }</c> for a page (its canonical route, or a
+    /// fallback route in the site's <c>canonical</c> mode, with <c>route.canonical</c>), <c>{ kind: "redirect", location,
+    /// status }</c> for a redirect, or a 404 problem (<c>gone</c> when the path redirects to a page that isn't live any
+    /// more). Resolve is one route lookup plus one document lookup (references add one per depth). In a preview stack,
+    /// draft routes come first, and a published path whose page has another path (or none) in the stack redirects (or is
+    /// gone), as it would once the stack is published.
+    /// </summary>
+    public ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, string? select, DateTimeOffset now, CancellationToken ct) =>
+        ResolveAsync(scope, requested, SelectParser.Parse(select), now, ct);
+
+    /// <summary>Resolve with the selection already parsed (GraphQL compiles to it).</summary>
+    public async ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, Selection select, DateTimeOffset now, CancellationToken ct)
+    {
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var site = scope.Site;
+        if (requested.Length == 0)
+        {
+            throw Fail.Usage(UsageReason.BadPath, "Resolve needs a path.", "Send ?path=/your/page.");
+        }
+        NoNul(requested, "path", UsageReason.BadPath);
+        var selection = select;
+        var path = RoutePaths.Normalize(requested);
+        var locale = path is null ? site.DefaultLocale : site.LocaleOfPath(path);
+        var miss = new List<string> { $"r:{site.Id}:{locale}" };
+        if (path is null)
+        {
+            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{requested}'.").Problem, miss);
+        }
+        var match = await FindAsync(scope, locale, path, now, ct).ConfigureAwait(false);
+        if (match is null)
+        {
+            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
+        }
+        var route = match.Route;
+        var tags = new List<string>();
+        switch (route.Kind)
+        {
+            case RouteRow.Canonical:
+            {
+                if (route.AnchorRouteId is { } anchor)
+                {
+                    // The URL hangs off an anchor: a publish that moves the anchor purges this response without touching the entry.
+                    tags.Add($"a:{anchor}");
+                }
+                return await ResolvedEntryAsync(scope, route, locale, path, null, selection, tags, miss, ct).ConfigureAwait(false);
+            }
+            case RouteRow.Fallback:
+            {
+                // The page isn't live in this locale; its route serves (or redirects to) the first live locale of the chain.
+                var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
+                var target = site.Fallbacks(locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
+                if (target is null)
+                {
+                    return QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' falls back to a page that isn't live in '{site.Id}'.").Problem, miss);
+                }
+                tags.Add($"e:{route.EntryId}");
+                if (route.Status is { } status)
+                {
+                    return Redirect(target.Path, status, tags);
+                }
+                return await ResolvedEntryAsync(scope, target, locale, path, target.Path, selection, tags, miss, ct).ConfigureAwait(false);
+            }
+            default:
+            {
+                string? location;
+                if (route.Kind == RouteRow.PrefixRedirect && match.TargetPrefix is { } anchor)
+                {
+                    location = RouteRow.Join(anchor, match.Rest ?? "");
+                }
+                else
+                {
+                    var target = route.Location;
+                    if (target is null && route.EntryId != route.SourceEntryId)
+                    {
+                        var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
+                        // Route history redirects within the locale; a page that isn't live there any more is gone. A manual
+                        // redirect goes to the target's URL in the first locale of the chain where it is live, as planned.
+                        target = route.SourceEntryId is null
+                            ? routes.FirstOrDefault(r => r.Locale == route.Locale)?.Path
+                            : site.FallbackChain(route.Locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null)?.Path;
+                        tags.Add($"e:{route.EntryId}");
+                    }
+                    if (target is null)
+                    {
+                        return QueryResult.Failed(Fail.NotFound(NotFoundReason.Gone, $"'{path}' in '{site.Id}' was published once; what was there isn't live any more.").Problem,
+                            [.. miss, .. tags]);
+                    }
+                    location = route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 } rest ? target.TrimEnd('/') + "/" + rest : target;
+                }
+                tags.Add($"r:{site.Id}:{locale}");
+                return Redirect(location, route.Status ?? 301, tags);
+            }
+        }
+    }
+
+    /// <summary>An entry's canonical routes in the scope that the reader may see.</summary>
+    private async ValueTask<List<RouteRow>> LiveRoutesAsync(ReadScope scope, Guid entryId, CancellationToken ct) =>
+        [.. (await Store.GetCanonicalRoutesAsync(scope.Source, scope.Site.Id, [entryId], ct).ConfigureAwait(false))
+            .Where(r => scope.Reader.Sees(r.Visibility ?? Reader.PublicVisibility))];
+
+    /// <summary>
+    /// What a path matches in the scope. Published reads match the routes table. A stack first looks for draft routes
+    /// at the path (the highest layer whose route is still the entry's route in the stack wins); a published canonical
+    /// route then counts only while it is still its page's route in the stack: a page the stack moves gets a redirect to
+    /// its new path, and one the stack takes down (a tombstone, no path in its layer) is gone.
+    /// </summary>
+    private async ValueTask<RouteMatch?> FindAsync(ReadScope scope, string locale, string path, DateTimeOffset now, CancellationToken ct)
+    {
+        var site = scope.Site;
+        if (scope.Source is StackSource stack)
+        {
+            // The overlay's routes first: a merged page's path may be one no layer has on its own.
+            var holders = (stack.Overlay?.Routes ?? []).Where(r => r.Locale == locale && r.Path == path && r.SiteId == site.Id).Select(r => r.EntryId)
+                .Concat(await Store.FindDraftRouteHoldersAsync(stack, site.Id, locale, path, ct).ConfigureAwait(false)).ToList();
+            if (holders.Count > 0)
+            {
+                var routes = await Store.GetCanonicalRoutesAsync(scope.Source, site.Id, [.. holders.Distinct()], ct).ConfigureAwait(false);
+                foreach (var id in holders)
+                {
+                    if (routes.FirstOrDefault(r => r.EntryId == id && r.Locale == locale && r.Path == path) is { } route)
+                    {
+                        return new RouteMatch(route, null, null);
+                    }
+                }
+            }
+        }
+        var match = await Store.FindRouteAsync(site.Id, locale, path, now, ct).ConfigureAwait(false);
+        if (scope.Source is StackSource && match?.Route is { Kind: RouteRow.Canonical } published)
+        {
+            var routes = await Store.GetCanonicalRoutesAsync(scope.Source, site.Id, [published.EntryId], ct).ConfigureAwait(false);
+            if (routes.FirstOrDefault(r => r.Locale == locale) is not { } current || current.Path != path)
+            {
+                // As route history would after publishing the stack: a redirect to the page's path in the stack, or gone.
+                return new RouteMatch(new RouteRow(site.Id, locale, path, published.EntryId, RouteRow.Redirect, now) { Status = 301 }, null, null);
+            }
+        }
+        return match;
+    }
+
+    private static QueryResult Redirect(string location, int status, List<string> tags) =>
+        new(new JsonObject { ["kind"] = "redirect", ["location"] = location, ["status"] = status }, tags, false);
+
+    /// <summary>A resolved page: its document shaped like any other entry, the route and the breadcrumbs.</summary>
+    private async ValueTask<QueryResult> ResolvedEntryAsync(ReadScope scope, RouteRow route, string requestedLocale, string path, string? canonical, Selection selection,
+        List<string> tags, List<string> miss, CancellationToken ct)
+    {
+        var site = scope.Site;
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], ct).ConfigureAwait(false);
+        var row = rows.FirstOrDefault();
+        if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
+        {
+            return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);
+        }
+        selection = CheckSelection(selection, Schema, [type], EntryTypes);
+        var shaper = new DocumentShaper(this, scope, ct);
+        var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
+        var entry = (await shaper.ShapeAsync([new ShapeRequest(hit, selection, requestedLocale)]).ConfigureAwait(false))[0];
+
+        // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors.
+        IReadOnlyList<BreadcrumbRow> breadcrumbs = [];
+        if (type.IsTreePage)
+        {
+            breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, route.Locale, route.EntryId, includeSelf: false, ct).ConfigureAwait(false);
+        }
+        else if (route.AnchorKey is { } key && key.StartsWith("mount:", StringComparison.Ordinal) && route.AnchorPath is { } anchorPath)
+        {
+            var mount = await FindAsync(scope, route.Locale, anchorPath, DateTimeOffset.MinValue, ct).ConfigureAwait(false);
+            if (mount?.Route is { Kind: RouteRow.Canonical } page)
+            {
+                breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, route.Locale, page.EntryId, includeSelf: true, ct).ConfigureAwait(false);
+            }
+        }
+        // Ancestors the reader can't see are left out, like references it can't see.
+        var crumbs = breadcrumbs.Where(c => scope.Reader.Sees(c.Visibility)).ToList();
+        var restricted = shaper.Restricted || crumbs.Any(c => c.Visibility != Reader.PublicVisibility);
+        var routeJson = new JsonObject { ["site"] = site.Id, ["locale"] = requestedLocale, ["path"] = path };
+        if (canonical is not null)
+        {
+            routeJson["canonical"] = canonical;
+        }
+        var body = new JsonObject
+        {
+            ["kind"] = "entry",
+            ["entry"] = entry,
+            ["route"] = routeJson,
+            ["breadcrumbs"] = new JsonArray([.. crumbs.Select(c => (JsonNode)new JsonObject
+            {
+                ["id"] = c.EntryId.ToString(),
+                ["type"] = c.Type,
+                ["sys"] = new JsonObject { ["title"] = c.Title, ["url"] = c.Url },
+            })]),
+        };
+        tags.AddRange(shaper.Tags);
+        return new QueryResult(body, tags, restricted);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Search
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The longest search query accepted.</summary>
+    public const int MaxSearchLength = 256;
+
+    /// <summary>
+    /// <c>GET /search</c>: full-text search in a locale of the site, best match first (<c>ts_rank_cd</c> over the title at
+    /// weight A and the <c>[Searchable]</c> fields at theirs), with the same <c>select</c>, visibility and paging as a
+    /// listing. <c>q</c> takes web-search syntax: words, <c>"phrases"</c>, <c>or</c>, <c>-word</c>. Published documents are
+    /// matched through <c>search_documents</c>, which an event consumer keeps current (so a publish shows up after the
+    /// indexer's next pass); a preview stack also matches its drafted documents, read as they are now. <c>mode=semantic</c>
+    /// ranks by the nearest embeddings of the published documents' chunks, <c>mode=hybrid</c> fuses both lists by
+    /// reciprocal rank (M10-A, <c>Aronia.Search.Vector</c>); in a preview stack, drafted documents rank by full text only
+    /// (their embeddings aren't computed per request), so semantic search shows the stack's published documents it doesn't
+    /// replace.
+    /// </summary>
+    /// <summary>
+    /// Text that reaches storage as a value can't hold U+0000 (Postgres text can't), so it is a usage problem, as it is for
+    /// writes (FieldValues), whatever surface sent it: REST, batch or GraphQL.
+    /// </summary>
+    private static void NoNul(string? value, string name, UsageReason reason)
+    {
+        if (value is not null && value.Contains('\0', StringComparison.Ordinal))
+        {
+            throw Fail.Usage(reason, $"{name} can't contain the NUL character (U+0000).", null, [new ProblemError($"/{name}", ReasonRef.From(reason).Reason, "contains U+0000")]);
+        }
+    }
+
+    public async ValueTask<QueryResult> SearchAsync(ReadScope scope, SearchRequest request, CancellationToken ct)
+    {
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var mode = request.Mode switch
+        {
+            null or "fts" => SearchMode.Fts,
+            "semantic" => SearchMode.Semantic,
+            "hybrid" => SearchMode.Hybrid,
+            _ => throw Fail.Usage(UsageReason.BadInput, "mode takes fts, semantic or hybrid.", null, [new ProblemError("/mode", "badInput", request.Mode)]),
+        };
+        if (mode != SearchMode.Fts && embedder is not { Ready: true })
+        {
+            throw Fail.Usage(UsageReason.NotSupported,
+                embedder is null ? $"mode={request.Mode} needs vector search, which this host doesn't have (Aronia.Search.Vector, AddVectorSearch())." : $"mode={request.Mode}: the vector index isn't ready yet.",
+                "Use mode=fts (the default).", [new ProblemError("/mode", "notSupported", request.Mode ?? "")]);
+        }
+        if (request.Q is not { Length: > 0 } text || string.IsNullOrWhiteSpace(text) || text.Length > MaxSearchLength)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"q takes the words to search for (1 to {MaxSearchLength} characters).", "Send ?q=hello.", [new ProblemError("/q", "badInput", "missing or too long")]);
+        }
+        NoNul(text, "q", UsageReason.BadInput);
+        var schema = Schema;
+        var site = scope.Site;
+        var locale = Locale(site, request.Locale);
+        var types = ResolveTypes(schema, request.Type, site);
+        var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
+        var limit = Limit(request.Limit);
+        var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
+        // The query text's embedding (vector modes): from this replica's cache, else from the provider within the budgets
+        // (the request's own search policy, then the replica's query-embedding rate and concurrency). Without room the
+        // search ranks by full text, uncached, with a warning: anonymous searches can't spend the provider without bound.
+        float[]? embedding = null;
+        var fallback = false;
+        var key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        string FingerprintOf(SearchMode m) => m == SearchMode.Fts
+            ? QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, "search")
+            : QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, "search", m.ToString());
+        KeysetPosition DecodeCursor(string cursor, string fingerprint) =>
+            QueryCursor.Decode(cursor, fingerprint, key, 1, (_, value) => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float _));
+        if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts)))
+        {
+            // The next page of a search that fell back to full text goes on in full text (its cursor is full text's).
+            fallback = true;
+            mode = SearchMode.Fts;
+        }
+        if (mode != SearchMode.Fts && !embedder!.TryGetCached(text, out embedding))
+        {
+            var allowed = limiter is null || scope.RateKeys is not { Count: > 0 } rateKeys || limiter.TryAcquire(RateLimits.RateLimitPolicies.Search, rateKeys).Allowed;
+            embedding = allowed ? await embedder.EmbedQueryAsync(text, ct).ConfigureAwait(false) : null;
+            if (embedding is null)
+            {
+                fallback = true;
+                mode = SearchMode.Fts;
+            }
+        }
+        var fingerprint = FingerprintOf(mode);
+        var vector = mode == SearchMode.Fts ? null : new VectorQuery(embedding!, embedder!.ExtensionSchema, embedder.Candidates);
+        var query = new SearchQuery(scope.Source, site.Id, locale, typeKeys, text, scope.Reader.Filter, limit, SearchFields(schema))
+        {
+            Mode = mode,
+            Vector = vector,
+            After = request.Cursor is { Length: > 0 } cursor ? DecodeCursor(cursor, fingerprint) : null,
+            Snippet = request.Snippet == true,
+        };
+        var page = await Store.SearchAsync(query, ct).ConfigureAwait(false);
+        var hits = page.Items.Take(limit).ToList();
+        string? next = page.Items.Count > limit ? QueryCursor.Encode(new KeysetPosition(hits[^1].SortValues, hits[^1].EntryId), fingerprint, key) : null;
+        var shaper = new DocumentShaper(this, scope, ct);
+        var items = await shaper.ShapeAsync([.. hits.Select(h => new ShapeRequest(h, selection, locale))]).ConfigureAwait(false);
+        if (query.Snippet)
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                items[i]["meta"] = new JsonObject { ["snippet"] = hits[i].Snippet is { } marked ? SearchSnippets.ToJson(marked) : null };
+            }
+        }
+        var tags = new List<string>(shaper.Tags);
+        foreach (var type in typeKeys ?? [.. schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key)])
+        {
+            tags.Add($"l:{site.Id}:{type}:{locale}");
+        }
+        return new QueryResult(new JsonObject { ["items"] = new JsonArray([.. items]), ["next"] = next }, tags, shaper.Restricted) { Cacheable = !fallback, SearchFallback = fallback };
+    }
+
+    /// <summary>Each entry type's search document fields: its <c>[Searchable]</c> fields with their weights.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<SearchField>> SearchFields(ContentSchema schema) =>
+        schema.Types.Where(t => t.CanBeEntry).ToDictionary(t => t.Key,
+            t => (IReadOnlyList<SearchField>)[.. t.Fields.Where(f => f.Manifest.Searchable is not null).Select(f => new SearchField(f.Key, f.Manifest.Searchable!, f.Kind == FieldKind.RichText))],
+            StringComparer.Ordinal);
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Batch
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The most sub-queries a batch may hold (ADR 0018).</summary>
+    public const int MaxBatch = 10;
+
+    private static readonly System.Text.RegularExpressions.Regex BatchKey = new("^[A-Za-z][A-Za-z0-9_-]{0,63}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// <c>batch</c> (ADR 0018): up to <see cref="MaxBatch"/> named sub-queries, each <c>{ kind: { arguments } }</c> with a
+    /// kind of <c>resolve</c>, <c>entries</c>, <c>entry</c>, <c>tree</c>, <c>singleton</c>, <c>routes</c> or <c>search</c> and
+    /// the single endpoint's parameters (<c>where</c> as JSON, <c>sort</c> as a string or a list). Each runs as its own
+    /// engine call, concurrently, with one reference cache for the request, and yields exactly what the single endpoint
+    /// would (its body or its problem, with its cache tags). One failing doesn't fail the others. <paramref name="scopeFor"/>
+    /// gives the scope for a sub-query's site (the transport checks the token there).
+    /// </summary>
+    public async ValueTask<IReadOnlyList<BatchItem>> BatchAsync(JsonObject batch, Func<string?, ValueTask<ReadScope>> scopeFor, DateTimeOffset now, CancellationToken ct)
+    {
+        if (batch.Count is 0 or > MaxBatch)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"A batch holds 1 to {MaxBatch} sub-queries.", null, [new ProblemError("/", "badInput", $"{batch.Count} sub-queries")]);
+        }
+        foreach (var (name, _) in batch)
+        {
+            if (!BatchKey.IsMatch(name) || name == "meta")
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{name}' can't name a sub-query: names are letters, digits, - and _ (starting with a letter), and not 'meta'.", null,
+                    [new ProblemError("/" + name, "badInput", "bad name")]);
+            }
+        }
+        var cache = new QueryCache();
+        // At most BatchConcurrency sub-queries at once, so one batch can't take most of the connection pool.
+        using var gate = new SemaphoreSlim(Math.Max(1, options.BatchConcurrency));
+        var tasks = batch.Select(async pair =>
+        {
+            ReadScope? scope = null;
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var (kind, args) = BatchArguments(pair.Key, pair.Value);
+                scope = (await scopeFor(Text(args, "site")).ConfigureAwait(false)) with { Cache = cache };
+                var result = await RunAsync(scope, kind, args, now, ct).ConfigureAwait(false);
+                return new BatchItem(pair.Key, result, scope);
+            }
+            catch (ProblemException ex)
+            {
+                return new BatchItem(pair.Key, QueryResult.Failed(ex.Problem, []), scope);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToList();
+        return await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+
+    private static readonly Dictionary<string, string[]> BatchParameters = new(StringComparer.Ordinal)
+    {
+        ["resolve"] = ["site", "path", "select"],
+        ["entries"] = ["site", "type", "locale", "where", "sort", "limit", "cursor", "select", "count"],
+        ["entry"] = ["site", "id", "locale", "select"],
+        ["tree"] = ["site", "root", "depth", "locale", "select", "limit", "cursor"],
+        ["singleton"] = ["site", "type", "key", "locale", "select"],
+        ["routes"] = ["site", "locale", "limit", "cursor"],
+        ["search"] = ["site", "q", "type", "locale", "mode", "select", "limit", "cursor", "snippet"],
+    };
+
+    private static (string Kind, JsonObject Args) BatchArguments(string name, JsonNode? value)
+    {
+        if (value is not JsonObject { Count: 1 } query || query.First().Value is not JsonObject args || !BatchParameters.TryGetValue(query.First().Key, out var known))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The sub-query '{name}' must be {{ kind: {{ parameters }} }} with one kind of {string.Join(", ", BatchParameters.Keys)}.", null,
+                [new ProblemError("/" + name, "badInput", "not a sub-query")]);
+        }
+        var kind = query.First().Key;
+        foreach (var (parameter, _) in args)
+        {
+            if (!known.Contains(parameter))
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"'{parameter}' isn't a parameter of {kind}.", $"Its parameters: {string.Join(", ", known)}.",
+                    [new ProblemError($"/{name}/{kind}/{parameter}", "badInput", "unknown parameter")]);
+            }
+        }
+        return (kind, args);
+    }
+
+    /// <summary>Runs one batch sub-query: the same engine call its endpoint makes.</summary>
+    private async ValueTask<QueryResult> RunAsync(ReadScope scope, string kind, JsonObject args, DateTimeOffset now, CancellationToken ct)
+    {
+        switch (kind)
+        {
+            case "resolve":
+                return await ResolveAsync(scope, Text(args, "path") ?? "", Text(args, "select"), now, ct).ConfigureAwait(false);
+            case "entries":
+                var sort = args["sort"] is JsonArray keys ? string.Join(",", keys.Select(k => (string?)k)) : Text(args, "sort");
+                var count = args["count"] switch
+                {
+                    null => false,
+                    JsonValue v when v.TryGetValue<bool>(out var b) => b,
+                    JsonValue v when v.TryGetValue<string>(out var t) && t == "exact" => true,
+                    _ => throw Fail.Usage(UsageReason.BadInput, "count takes exact (or true).", null, [new ProblemError("/count", "badInput", args["count"]!.ToJsonString())]),
+                };
+                return await EntriesAsync(scope, new EntriesRequest
+                {
+                    Type = Text(args, "type"),
+                    Locale = Text(args, "locale"),
+                    Where = args["where"] switch
+                    {
+                        null => null,
+                        JsonObject where => (JsonObject)where.DeepClone(),
+                        _ => throw Fail.Usage(UsageReason.NotFilterable, "where takes an object in a batch: { \"publishedOn\": { \"gte\": \"2027-01-01\" } }.", null,
+                            [new ProblemError("/where", "notFilterable", "not an object")]),
+                    },
+                    Sort = sort,
+                    Limit = Int(args, "limit"),
+                    Cursor = Text(args, "cursor"),
+                    Select = Text(args, "select"),
+                    Count = count,
+                }, ct).ConfigureAwait(false);
+            case "entry":
+                return await EntryAsync(scope, Id(args, "id") ?? throw Fail.Usage(UsageReason.BadRef, "entry needs an id."), Text(args, "locale"), Text(args, "select"), ct)
+                    .ConfigureAwait(false);
+            case "tree":
+                return await TreeAsync(scope, new TreeRequest
+                {
+                    Root = Id(args, "root"), Depth = Int(args, "depth"), Locale = Text(args, "locale"), Select = Text(args, "select"), Limit = Int(args, "limit"),
+                    Cursor = Text(args, "cursor"),
+                }, ct).ConfigureAwait(false);
+            case "singleton":
+                return await SingletonAsync(scope, Text(args, "type") ?? throw Fail.Usage(UsageReason.UnknownType, "singleton needs a type."), Text(args, "key"),
+                    Text(args, "locale"), Text(args, "select"), ct).ConfigureAwait(false);
+            case "routes":
+                return await RoutesAsync(scope, Text(args, "locale"), Int(args, "limit"), Text(args, "cursor"), ct).ConfigureAwait(false);
+            default:
+                return await SearchAsync(scope, new SearchRequest
+                {
+                    Q = Text(args, "q"), Type = Text(args, "type"), Locale = Text(args, "locale"), Mode = Text(args, "mode"), Select = Text(args, "select"),
+                    Limit = Int(args, "limit"), Cursor = Text(args, "cursor"), Snippet = Bool(args, "snippet"),
+                }, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string? Text(JsonObject args, string name) => args[name] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var text) => text.Length == 0 ? null : text,
+        var other => throw Fail.Usage(UsageReason.BadInput, $"{name} takes a string.", null, [new ProblemError("/" + name, "badInput", other.ToJsonString())]),
+    };
+
+    private static int? Int(JsonObject args, string name) => args[name] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<int>(out var number) => number,
+        JsonValue v when v.TryGetValue<string>(out var text) && int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) => parsed,
+        var other => throw Fail.Usage(UsageReason.BadInput, $"{name} must be a whole number.", null, [new ProblemError("/" + name, "badInput", other.ToJsonString())]),
+    };
+
+    private static bool? Bool(JsonObject args, string name) => args[name] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<bool>(out var flag) => flag,
+        JsonValue v when v.TryGetValue<string>(out var text) && text is "true" or "false" => text == "true",
+        var other => throw Fail.Usage(UsageReason.BadInput, $"{name} takes true or false.", null, [new ProblemError("/" + name, "badInput", other.ToJsonString())]),
+    };
+
+    private static Guid? Id(JsonObject args, string name) => Text(args, name) is not { } text ? null
+        : Guid.TryParse(text, out var id) ? id : throw Fail.Usage(UsageReason.BadRef, $"'{text}' isn't an entry id.", null, [new ProblemError("/" + name, "badRef", text)]);
+
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private static List<ContentTypeSchema> ResolveTypes(ContentSchema schema, string? types, SiteDefinition site)
+    {
+        if (types is null)
+        {
+            return [];
+        }
+        var result = new List<ContentTypeSchema>();
+        foreach (var key in types.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var type = schema.FindTypeOrAlias(key);
+            if (type is null || !type.CanBeEntry)
+            {
+                throw Fail.Usage(UsageReason.UnknownType, $"There is no content type '{key}'.",
+                    $"Types: {string.Join(", ", schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key))}.", [new ProblemError("/type", "unknownType", key)]);
+            }
+            if (type.AllowedSites is { } allowed && !allowed.Contains(site.Id))
+            {
+                throw Fail.Usage(UsageReason.UnknownType, $"'{key}' isn't allowed in the site '{site.Id}'.", null, [new ProblemError("/type", "unknownType", key)]);
+            }
+            result.Add(type);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Checks a selection against the queried types: a field must exist in at least one of them. Per-type selections
+    /// (<c>...article{heading}</c> at an entry's level; GraphQL's <c>... on Article</c>) must name a type the query can
+    /// return (<paramref name="possible"/>: the queried types, or any entry type for <c>resolve</c> and an entry by id,
+    /// which learn their type when read): another is <c>badSelect</c>. Over one type, its fragment is merged in; over
+    /// several (a listing of several types, the tree, search), each type gets its own checked selection (the shared fields
+    /// it has and its fragment), which the shaper picks by each entry's type (<see cref="Selection.ForEntryType"/>).
+    /// </summary>
+    private Selection CheckSelection(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<ContentTypeSchema>? possible = null)
+    {
+        if (selection == Selection.All)
+        {
+            return selection;
+        }
+        if (selection.Fragments.Count > 0)
+        {
+            var returnable = possible ?? (types.Count > 0 ? types : [.. schema.Types.Where(t => t.CanBeEntry && !t.IsComponent)]);
+            if (selection.Fragments.Keys.FirstOrDefault(k => schema.FindType(k) is not { CanBeEntry: true }) is { } unknown)
+            {
+                throw Fail.Usage(UsageReason.BadSelect, $"The select can't be applied: '...{unknown}' doesn't name an entry type.",
+                    "Per-type selections name entry types: ...article{heading}.", [new ProblemError("/select", "badSelect", unknown)]);
+            }
+            if (selection.Fragments.Keys.FirstOrDefault(k => returnable.All(t => t.Key != k)) is { } never)
+            {
+                throw Fail.Usage(UsageReason.BadSelect, $"The select can't be applied: '...{never}' selects fields of a type this query never returns.",
+                    $"This query returns {string.Join(", ", returnable.Select(t => t.Key).Order(StringComparer.Ordinal))}: drop '...{never}{{…}}' or query its type.",
+                    [new ProblemError("/select", "badSelect", never)]);
+            }
+            if (types.Count == 1)
+            {
+                selection = selection.ForEntryType(types[0].Key);
+            }
+            else
+            {
+                var each = types.Count > 0 ? types : returnable;
+                var perType = new Dictionary<string, Selection>(StringComparer.Ordinal);
+                foreach (var type in each)
+                {
+                    // The shared fields this type has (or no queried type has, so the check names them), then its fragment.
+                    var shared = new Selection(selection.IncludesAll, selection.Sys,
+                        selection.Fields.Where(f => type.FindByAlias(f.Key) is not null || each.All(t => t.FindByAlias(f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
+                        selection.Fragments.Where(f => f.Key == type.Key).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal));
+                    perType[type.Key] = CheckSelection(shared.ForEntryType(type.Key), schema, [type]);
+                }
+                // Nothing shared is left: every type's selection is complete (ForEntryType merges in only sys).
+                return new Selection(false, selection.Sys, new Dictionary<string, FieldSelection>(StringComparer.Ordinal), perType);
+            }
+        }
+        if (types.Count == 0)
+        {
+            return selection;
+        }
+        var presets = Presets;
+        ProblemException? first = null;
+        foreach (var type in types)
+        {
+            try
+            {
+                // Fields another queried type has are fine; check each type against the fields it has.
+                var own = new Selection(selection.IncludesAll, selection.Sys,
+                    selection.Fields.Where(f => type.FindByAlias(f.Key) is not null || types.All(t => t.FindByAlias(f.Key) is null)).ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal),
+                    selection.Fragments);
+                var checkedSelection = SelectParser.Check(own, schema, type, presets);
+                if (types.Count == 1)
+                {
+                    return checkedSelection;
+                }
+            }
+            catch (ProblemException ex)
+            {
+                first ??= ex;
+            }
+        }
+        if (first is not null)
+        {
+            throw first;
+        }
+        return selection;
+    }
+
+    /// <summary>Every entry type: what <c>resolve</c> and an entry by id may return.</summary>
+    private List<ContentTypeSchema> EntryTypes => [.. Schema.Types.Where(t => t.CanBeEntry && !t.IsComponent)];
+
+    /// <summary>The image presets the manifest declares.</summary>
+    public IReadOnlyCollection<string> Presets => [.. Schema.Manifest.Presets?.Select(p => p.Name) ?? []];
+
+    internal IQueryStore QueryStore => Store;
+}
+
+/// <summary><c>GET /search</c>'s parameters.</summary>
+public sealed record SearchRequest
+{
+    public string? Q { get; init; }
+
+    public string? Type { get; init; }
+
+    public string? Locale { get; init; }
+
+    /// <summary><c>fts</c> (the default), <c>semantic</c> or <c>hybrid</c> (these need vector search, <c>Aronia.Search.Vector</c>).</summary>
+    public string? Mode { get; init; }
+
+    public string? Select { get; init; }
+
+    /// <summary>The selection already parsed (GraphQL compiles to it); <see cref="Select"/> is ignored when it is set.</summary>
+    public Selection? Selection { get; init; }
+
+    public int? Limit { get; init; }
+
+    public string? Cursor { get; init; }
+
+    /// <summary>Whether each item carries <c>meta.snippet</c>: an excerpt of its searchable text with the matches marked.</summary>
+    public bool? Snippet { get; init; }
+}
+
+/// <summary>One sub-query's outcome in a batch: its name, its result (body or problem, with cache tags), and the scope it ran in (null when it failed before).</summary>
+public sealed record BatchItem(string Name, QueryResult Result, ReadScope? Scope);

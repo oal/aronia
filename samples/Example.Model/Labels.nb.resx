@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Norwegian Bokmål labels for the admin (docs/spec/13-admin.md#languages). Keys: {type}, {type}:description,
+  {type}.{field}, {type}.{field}:description, {object}.{field}, group:{name} and {enum}.{member}. The build writes them
+  into aronia.schema.json; a key the model doesn't have fails it, and a [Display] text missing here is a warning.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="article" xml:space="preserve">
+    <value>Artikkel</value>
+  </data>
+  <data name="article:description" xml:space="preserve">
+    <value>En nyhetssak, listet under nyhetssiden etter år.</value>
+  </data>
+  <data name="article.slug" xml:space="preserve">
+    <value>Adresse</value>
+  </data>
+  <data name="article.heading" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="article.heading:description" xml:space="preserve">
+    <value>Vises øverst i artikkelen og i lister.</value>
+  </data>
+  <data name="article.summary" xml:space="preserve">
+    <value>Sammendrag</value>
+  </data>
+  <data name="article.summary:description" xml:space="preserve">
+    <value>En setning eller to til lister og lenkeforhåndsvisninger.</value>
+  </data>
+  <data name="article.body" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="article.publishedOn" xml:space="preserve">
+    <value>Publisert</value>
+  </data>
+  <data name="article.kind" xml:space="preserve">
+    <value>Type</value>
+  </data>
+  <data name="article.author" xml:space="preserve">
+    <value>Forfatter</value>
+  </data>
+  <data name="article.hero" xml:space="preserve">
+    <value>Toppbilde</value>
+  </data>
+  <data name="article.tags" xml:space="preserve">
+    <value>Emneord</value>
+  </data>
+  <data name="article.sections" xml:space="preserve">
+    <value>Seksjoner</value>
+  </data>
+  <data name="article.sections:description" xml:space="preserve">
+    <value>Bannere og sitater etter teksten.</value>
+  </data>
+  <data name="article.seo" xml:space="preserve">
+    <value>Søkemotorer</value>
+  </data>
+  <data name="landingPage" xml:space="preserve">
+    <value>Landingsside</value>
+  </data>
+  <data name="landingPage:description" xml:space="preserve">
+    <value>En side i nettstedets tre, for eksempel forsiden.</value>
+  </data>
+  <data name="landingPage.slug" xml:space="preserve">
+    <value>Adresse</value>
+  </data>
+  <data name="landingPage.heading" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="landingPage.body" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="newsPage" xml:space="preserve">
+    <value>Nyhetsside</value>
+  </data>
+  <data name="newsPage:description" xml:space="preserve">
+    <value>Der artiklene listes, etter år.</value>
+  </data>
+  <data name="newsPage.slug" xml:space="preserve">
+    <value>Adresse</value>
+  </data>
+  <data name="newsPage.heading" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="newsPage.intro" xml:space="preserve">
+    <value>Innledning</value>
+  </data>
+  <data name="siteSettings" xml:space="preserve">
+    <value>Innstillinger for nettstedet</value>
+  </data>
+  <data name="siteSettings.newsPage" xml:space="preserve">
+    <value>Nyhetsside</value>
+  </data>
+  <data name="siteSettings.newsPage:description" xml:space="preserve">
+    <value>Artiklene listes under denne siden.</value>
+  </data>
+  <data name="siteSettings.menu" xml:space="preserve">
+    <value>Meny</value>
+  </data>
+  <data name="MenuLink.label" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="MenuLink.target" xml:space="preserve">
+    <value>Lenker til</value>
+  </data>
+  <data name="author" xml:space="preserve">
+    <value>Forfatter</value>
+  </data>
+  <data name="author.name" xml:space="preserve">
+    <value>Navn</value>
+  </data>
+  <data name="author.email" xml:space="preserve">
+    <value>E-post</value>
+  </data>
+  <data name="author.email:description" xml:space="preserve">
+    <value>Vises ikke på nettstedet.</value>
+  </data>
+  <data name="tag" xml:space="preserve">
+    <value>Emneord</value>
+  </data>
+  <data name="tag.label" xml:space="preserve">
+    <value>Navn</value>
+  </data>
+  <data name="hero" xml:space="preserve">
+    <value>Banner</value>
+  </data>
+  <data name="hero.headline" xml:space="preserve">
+    <value>Overskrift</value>
+  </data>
+  <data name="hero.text" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="hero.callToAction" xml:space="preserve">
+    <value>Handlingsknapp</value>
+  </data>
+  <data name="quote" xml:space="preserve">
+    <value>Sitat</value>
+  </data>
+  <data name="quote.text" xml:space="preserve">
+    <value>Sitat</value>
+  </data>
+  <data name="quote.attribution" xml:space="preserve">
+    <value>Kilde</value>
+  </data>
+  <data name="quote.attribution:description" xml:space="preserve">
+    <value>Hvem som sa det.</value>
+  </data>
+  <data name="article.factBox" xml:space="preserve">
+    <value>Faktaboks</value>
+  </data>
+  <data name="article.factBox:description" xml:space="preserve">
+    <value>Nøkkelfakta, vist ved siden av teksten.</value>
+  </data>
+  <data name="factBox" xml:space="preserve">
+    <value>Faktaboks</value>
+  </data>
+  <data name="factBox.title" xml:space="preserve">
+    <value>Tittel</value>
+  </data>
+  <data name="factBox.facts" xml:space="preserve">
+    <value>Fakta</value>
+  </data>
+  <data name="factBox.source" xml:space="preserve">
+    <value>Kilde</value>
+  </data>
+  <data name="factBox.note" xml:space="preserve">
+    <value>Merknad</value>
+  </data>
+  <data name="factBox.note:description" xml:space="preserve">
+    <value>En linje under faktaene.</value>
+  </data>
+  <data name="Fact.text" xml:space="preserve">
+    <value>Faktum</value>
+  </data>
+  <data name="FactSource.name" xml:space="preserve">
+    <value>Navn</value>
+  </data>
+  <data name="FactSource.link" xml:space="preserve">
+    <value>Lenke</value>
+  </data>
+  <data name="SeoMeta.title" xml:space="preserve">
+    <value>Tittel</value>
+  </data>
+  <data name="SeoMeta.title:description" xml:space="preserve">
+    <value>I stedet for overskriften, i søkeresultater.</value>
+  </data>
+  <data name="SeoMeta.description" xml:space="preserve">
+    <value>Beskrivelse</value>
+  </data>
+  <data name="SeoMeta.noIndex" xml:space="preserve">
+    <value>Skjul for søkemotorer</value>
+  </data>
+  <data name="group:Details" xml:space="preserve">
+    <value>Detaljer</value>
+  </data>
+  <data name="group:SEO" xml:space="preserve">
+    <value>Søk</value>
+  </data>
+  <data name="ArticleKind.story" xml:space="preserve">
+    <value>Sak</value>
+  </data>
+  <data name="ArticleKind.guide" xml:space="preserve">
+    <value>Veiledning</value>
+  </data>
+  <data name="ArticleKind.opinion" xml:space="preserve">
+    <value>Mening</value>
+  </data>
+  <data name="landingPage.summary" xml:space="preserve">
+    <value>Sammendrag</value>
+  </data>
+  <data name="author.bio" xml:space="preserve">
+    <value>Om forfatteren</value>
+  </data>
+  <data name="image" xml:space="preserve">
+    <value>Bilde</value>
+  </data>
+  <data name="image.blob" xml:space="preserve">
+    <value>Fil</value>
+  </data>
+  <data name="image.alt" xml:space="preserve">
+    <value>Alternativ tekst</value>
+  </data>
+  <data name="image.caption" xml:space="preserve">
+    <value>Bildetekst</value>
+  </data>
+  <data name="menu" xml:space="preserve">
+    <value>Meny</value>
+  </data>
+  <data name="menu.key" xml:space="preserve">
+    <value>Nøkkel</value>
+  </data>
+  <data name="menu.items" xml:space="preserve">
+    <value>Lenker</value>
+  </data>
+  <data name="menuItem" xml:space="preserve">
+    <value>Menypunkt</value>
+  </data>
+  <data name="menuItem.label" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="menuItem.link" xml:space="preserve">
+    <value>Lenker til</value>
+  </data>
+  <data name="menuItem.items" xml:space="preserve">
+    <value>Undermeny</value>
+  </data>
+  <data name="redirect" xml:space="preserve">
+    <value>Omdirigering</value>
+  </data>
+  <data name="redirect.from" xml:space="preserve">
+    <value>Fra adresse</value>
+  </data>
+  <data name="redirect.to" xml:space="preserve">
+    <value>Til</value>
+  </data>
+  <data name="redirect.status" xml:space="preserve">
+    <value>Statuskode</value>
+  </data>
+</root>

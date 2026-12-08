@@ -1,0 +1,89 @@
+using System.CommandLine;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Commands;
+using Aronia.Cli.Host;
+using Aronia.Cli.Output;
+
+namespace Aronia.Cli.Skill;
+
+/// <summary><c>aronia skill install|print</c> (docs/spec/08-agents.md#skills-and-agent-documentation).</summary>
+internal static class SkillCommands
+{
+    public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
+    {
+        var repo = new Option<bool>("--repo") { Description = "Install into this repository's .claude/skills/aronia (beside aronia.json) instead of your user skills (~/.claude/skills/aronia)." };
+        var force = new Option<bool>("--force") { Description = "Overwrite an installed copy that has local edits." };
+        var install = new Command("install", "Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema). An installed copy with local edits is kept unless --force.")
+        {
+            repo, force,
+        };
+        Verb.Connected(install, context, output, async (parse, connection, ct) =>
+        {
+            var skill = await GenerateAsync(connection, root(), ct).ConfigureAwait(false);
+            var folder = Folder(context, connection, parse.GetValue(repo));
+            var skillPath = Path.Combine(folder, "SKILL.md");
+            var state = State(folder, skill);
+            if (state == "edited" && !parse.GetValue(force))
+            {
+                throw new CliProblemException(new CliProblem("conflict", "skillEdited", $"{context.Display(skillPath)} has local edits, so it wasn't overwritten.",
+                    Hint: "Keep your edits elsewhere and reinstall, or overwrite them.", Fix: CliProblem.Command($"aronia skill install{(parse.GetValue(repo) ? " --repo" : "")} --force")));
+            }
+            Directory.CreateDirectory(folder);
+            await File.WriteAllTextAsync(skillPath, skill.SkillMd, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, ct).ConfigureAwait(false);
+            return Exec.Print(output(), new JsonObject { ["path"] = context.Display(folder), ["hash"] = skill.Hash, ["previous"] = state },
+                text: $"Installed the aronia skill in {context.Display(folder)} ({(state == "current" ? "it was current" : state == "missing" ? "new" : "updated")}).");
+        });
+
+        var print = new Command("print", "Print the agent skill (SKILL.md, then reference.md), for agents without skill support.");
+        Verb.Connected(print, context, output, async (parse, connection, ct) =>
+        {
+            var skill = await GenerateAsync(connection, root(), ct).ConfigureAwait(false);
+            return Exec.Print(output(), new JsonObject { ["skill"] = skill.SkillMd, ["reference"] = skill.ReferenceMd, ["hash"] = skill.Hash }, full: true,
+                text: skill.SkillMd + "\n" + skill.ReferenceMd);
+        });
+        return new Command("skill", "The agent skill for coding agents: install or print it.") { install, print };
+    }
+
+    public static async Task<GeneratedSkill> GenerateAsync(Connection connection, Command root, CancellationToken ct)
+    {
+        await connection.SignInAsync(ct).ConfigureAwait(false);
+        var catalog = await connection.CatalogAsync(ct).ConfigureAwait(false);
+        var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
+        return SkillGenerator.Generate(root, catalog.Operations, schema);
+    }
+
+    public static string Folder(CliContext context, Connection connection, bool repo)
+    {
+        if (repo)
+        {
+            var config = connection.Config ?? throw new CliProblemException(new CliProblem("usage", "noConfig", "--repo installs beside aronia.json, and there is none here or above."));
+            return Path.Combine(config.Directory, ".claude", "skills", "aronia");
+        }
+        var home = context.GetEnvironmentVariable("HOME") ?? context.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Path.Combine(home, ".claude", "skills", "aronia");
+    }
+
+    /// <summary>
+    /// An installed copy's state against <paramref name="skill"/>: <c>missing</c>, <c>current</c>, <c>stale</c> (generated
+    /// from another catalog, schema or CLI) or <c>edited</c> (its files aren't what its recorded hash was generated as).
+    /// </summary>
+    public static string State(string folder, GeneratedSkill? skill)
+    {
+        var skillPath = Path.Combine(folder, "SKILL.md");
+        if (!File.Exists(skillPath))
+        {
+            return "missing";
+        }
+        var installed = File.ReadAllText(skillPath);
+        var reference = File.Exists(Path.Combine(folder, "reference.md")) ? File.ReadAllText(Path.Combine(folder, "reference.md")) : "";
+        if (skill is not null && installed == skill.SkillMd && reference == skill.ReferenceMd)
+        {
+            return "current";
+        }
+        var recorded = SkillGenerator.RecordedHash(installed);
+        var body = installed.Split("\n---\n", 2) is { Length: 2 } parts ? parts[1].TrimStart('\n') : installed;
+        var actual = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(body + "\n\u0000\n" + reference)))[..32];
+        return recorded != actual ? "edited" : "stale";
+    }
+}

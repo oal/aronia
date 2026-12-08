@@ -1,0 +1,51 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+import { ColourTokens, Elevation, FocusRing, Radii, SpaceScale, TypeScale } from "./TokenDocs.tsx";
+
+<Meta title="Foundations/Tokens" />
+
+# Tokens
+
+The admin's look is a small set of CSS custom properties on `:root` in `src/styles.css`, redefined for dark mode;
+every component is built only from them. These tables are read from the stylesheet itself. The host's own pages
+(`src/Aronia.Identity/Assets/pages.css`) carry the same values, and `test/tokens.test.ts` keeps the two in step.
+
+The theme follows `prefers-color-scheme`, unless `<html data-theme="light">` or `"dark"` forces one (the toolbar does).
+
+## Colour
+
+Text is at least 4.5:1 on every ground it sits on, and control edges and the focus ring at least 3:1, in both themes.
+The names from before M16 (`--bg`, `--surface`, `--text`, `--accent`, …) keep their meaning; `--warning*` are the
+attention amber (`--attn*`).
+
+<ColourTokens />
+
+## Type
+
+Figtree (variable, 300–900, Latin and Latin Extended, `src/fonts/`, SIL OFL 1.1 in `src/fonts/OFL.txt`) for
+everything but code, which stays monospace. Headings: `h1` at `--text-2xl` bold, dialog titles at `--text-xl`.
+Inputs take `--text-md` (16 px), the interface `--text-base` (15 px).
+
+<TypeScale />
+
+## Space
+
+A 4 px grid.
+
+<SpaceScale />
+
+## Radius
+
+<Radii />
+
+## Elevation
+
+A hairline lift for controls, a soft one for panels, a deep one for what floats over the page (menus, popovers, dialogs).
+
+<Elevation />
+
+## Focus
+
+Every focusable thing shows a 2 px violet outline (`--focus`) when focused from the keyboard, 2 px outside it. Fields
+draw it on their edge with a soft halo (`--accent-soft`); in the sidebar it is white (`--rail-focus`).
+
+<FocusRing />

@@ -1,0 +1,126 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Operations.Access;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Runs;
+
+/// <summary>How far a run is: steps done of the total.</summary>
+public sealed record RunProgress(int Done, int Total);
+
+/// <summary>A long-running operation (docs/spec/06-api.md#long-running-operations): its state, progress, and result or problem.</summary>
+public sealed record RunView(
+    Guid Id,
+    string Operation,
+    string State,
+    RunProgress Progress,
+    JsonNode? Result,
+    JsonObject? Problem,
+    bool CancelRequested,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    DateTimeOffset? FinishedAt)
+{
+    internal static RunView From(RunRow r) => new(r.Id, r.Operation, r.State,
+        new RunProgress((int?)r.Progress["done"] ?? 0, (int?)r.Progress["total"] ?? 0), r.Result, r.Problem, r.CancelRequested, r.CreatedAt, r.UpdatedAt, r.FinishedAt);
+}
+
+public sealed record RunList(IReadOnlyList<RunView> Items, string? Next);
+
+/// <summary>A result that may be a run instead (202 Accepted, with the run's location).</summary>
+public interface IAcceptedAsRun
+{
+    RunView? Run { get; }
+}
+
+[Operation("runs.get", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "Read a run: its state (queued, running, succeeded, failed, cancelled), progress, and result or problem. Poll it until it finishes.")]
+[HttpEndpoint("GET", "runs/{run}")]
+[OperationExample("Poll a run", """{ "run": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Run)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GetRun : IOperation<RunView>
+{
+    public required Guid Run { get; init; }
+}
+
+[Operation("runs.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "List your runs, newest first (everyone's with audit.read and all=true).")]
+[HttpEndpoint("GET", "runs")]
+[OperationExample("Your runs", "{}")]
+[OperationReasons(RefusedReason.MissingPermission)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ListRuns : IOperation<RunList>
+{
+    public bool All { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Range(1, 500)]
+    public int? Limit { get; init; }
+}
+
+[Operation("runs.cancel", Effect = Effect.Write, Scope = Scopes.ContentRead, Idempotent = true,
+    Summary = "Ask a run to stop: it stops after the chunk it is applying, keeping what it wrote (a plan's changeset stays unpublished). Applying the plan again resumes it.")]
+[HttpEndpoint("POST", "runs/{run}/cancel")]
+[OperationExample("Cancel a run", """{ "run": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Run, ConflictReason.RunFinished)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CancelRun : IOperation<RunView>
+{
+    public required Guid Run { get; init; }
+}
+
+internal static class Runs
+{
+    public static async ValueTask<RunRow> OwnAsync(OperationContext ctx, Guid id, bool forUpdate, CancellationToken ct)
+    {
+        var row = forUpdate
+            ? await ctx.Session.Operations.LockRunAsync(id, ct).ConfigureAwait(false)
+            : await ctx.Session.Operations.GetRunAsync(id, ct).ConfigureAwait(false);
+        if (row is null || (row.Actor.Id != ctx.Actor.Id && !ctx.Actor.HasPermission(Permissions.AuditRead)))
+        {
+            throw Fail.NotFound(NotFoundReason.Run, $"There is no run '{id}' of yours.", "Use the run id the long-running operation returned (runs.list).");
+        }
+        return row;
+    }
+}
+
+internal sealed class GetRunHandler : IOperationHandler<GetRun, RunView>
+{
+    public async ValueTask<RunView> Handle(GetRun op, OperationContext ctx, CancellationToken ct) =>
+        RunView.From(await Runs.OwnAsync(ctx, op.Run, false, ct).ConfigureAwait(false));
+}
+
+internal sealed class ListRunsHandler : IOperationHandler<ListRuns, RunList>
+{
+    public async ValueTask<RunList> Handle(ListRuns op, OperationContext ctx, CancellationToken ct)
+    {
+        if (op.All && !ctx.Actor.HasPermission(Permissions.AuditRead))
+        {
+            throw Fail.Refused(RefusedReason.MissingPermission, "Listing everyone's runs needs the permission 'audit.read'.", "List your own (leave out all).");
+        }
+        var rows = await ctx.Session.Operations.ListRunsAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), ct).ConfigureAwait(false);
+        return new RunList([.. rows.Select(RunView.From)], null);
+    }
+}
+
+internal sealed class CancelRunHandler : IOperationHandler<CancelRun, RunView>
+{
+    public async ValueTask<RunView> Handle(CancelRun op, OperationContext ctx, CancellationToken ct)
+    {
+        var row = await Runs.OwnAsync(ctx, op.Run, true, ct).ConfigureAwait(false);
+        if (RunStates.IsFinished(row.State))
+        {
+            if (row.State == RunStates.Cancelled)
+            {
+                return RunView.From(row);
+            }
+            throw Fail.Conflict(ConflictReason.RunFinished, $"The run has {row.State}, so it can't be cancelled.", "Read its result with runs.get.");
+        }
+        row = row.State == RunStates.Queued
+            ? row with { State = RunStates.Cancelled, CancelRequested = true, UpdatedAt = ctx.Now, FinishedAt = ctx.Now }
+            : row with { CancelRequested = true, UpdatedAt = ctx.Now };
+        await ctx.Session.Operations.UpdateRunAsync(row, ct).ConfigureAwait(false);
+        return RunView.From(row);
+    }
+}

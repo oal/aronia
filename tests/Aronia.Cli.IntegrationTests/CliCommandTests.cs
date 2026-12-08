@@ -1,0 +1,322 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Identity;
+using System.Text.Json.Nodes;
+
+namespace Aronia.Cli.IntegrationTests;
+
+/// <summary>The CLI's verbs against a host (docs/spec/08-agents.md#cli): sign-in, reads and writes, confirmations, op and ops.</summary>
+public sealed class CliCommandTests
+{
+    [Fact]
+    public async Task Commands_name_a_page_by_its_path()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var home = (string)(await cli.RunAsync("create", "landingPage", "slug=home", "heading=Home", "--shared")).Ok().Data!["entry"]!["id"]!;
+        var dry = await cli.RunAsync("publish", home);
+        (await cli.RunAsync("publish", home, "--confirm", (string)dry.Problem["details"]!["confirmToken"]!)).Ok();
+        var about = (string)(await cli.RunAsync("create", "landingPage", "slug=about", "heading=About", "--parent", "/", "--shared")).Ok().Data!["entry"]!["id"]!;
+        Assert.NotNull(about);
+        Assert.Equal(home, (string?)(await cli.RunAsync("get", "/")).Ok().Data!["id"]);
+        var missing = await cli.RunAsync("get", "/nowhere");
+        Assert.Equal("route", (string?)missing.Problem["reason"]);
+    }
+
+    [Fact]
+    public async Task Login_stores_a_token_readable_by_the_user_only_and_logout_revokes_it()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        (await cli.RunAsync("whoami")).Problem.Let(p => Assert.Equal("unauthenticated", (string?)p["code"]));
+        var login = (await cli.RunAsync("login")).Ok();
+        Assert.Equal("local", (string?)login.Envelope["meta"]!["environment"]!["name"]);
+        Assert.Equal("development", (string?)login.Envelope["meta"]!["environment"]!["kind"]);
+        var credentials = Path.Combine(cli.ConfigDirectory, "credentials.json");
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(credentials));
+        }
+        var whoami = (await cli.RunAsync("whoami")).Ok();
+        Assert.Equal("aronia-cli", (string?)whoami.Data!["actor"]!["client"]);
+        Assert.False((bool)whoami.Data["actor"]!["agent"]!);
+        Assert.Contains("(aronia-cli)", (string?)whoami.Envelope["meta"]!["actor"]);
+        var token = (string)JsonNode.Parse(File.ReadAllText(credentials))!["hosts"]!.AsObject().First().Value!["user"]!["token"]!;
+
+        var logout = (await cli.RunAsync("logout")).Ok();
+        Assert.True((bool)logout.Data!["removed"]![0]!["revoked"]!);
+        var refused = await cli.RunAsync("whoami");
+        Assert.Equal(8, refused.Exit);
+        Assert.Equal("aronia login --env local", (string?)refused.Problem["fix"]!["command"]);
+        // The revoked token no longer signs in.
+        using var client = host.CreateAuthoringClient(token);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("meta", TestContext.Current.CancellationToken)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Verbs_read_and_write_through_operations_and_an_agents_publish_needs_a_confirmation()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+
+        var found = (await cli.RunAsync("find", "article", "--q", "hello")).Ok();
+        var article = (string)found.Data!["items"]![0]!["id"]!;
+        Assert.Equal("Hello world", (string?)found.Data["items"]![0]!["title"]);
+        var read = (await cli.RunAsync("get", article)).Ok();
+        Assert.Equal("guide", (string?)read.Data!["fields"]!["kind"]);
+        Assert.Equal("Why Aronia", (string?)(await cli.RunAsync("get", article, "--path", "body")).Data!["content"]![0]!["content"]![0]!["text"]);
+        var selected = (await cli.RunAsync("get", article, "--select", "heading,summary")).Ok().Data!["fields"]!.AsObject();
+        Assert.Equal(["heading", "summary"], selected.Select(p => p.Key));
+        (await cli.RunAsync("types")).Ok().Data!["types"]!.AsArray().Let(types => Assert.Contains(types, t => (string?)t!["key"] == "article"));
+
+        // A person's write goes to the shared draft; Markdown goes into rich text; field names are checked.
+        var set = (await cli.RunAsync("set", article, "summary=Changed from the CLI", "body=# Hello\n\nFrom *Markdown*.")).Ok();
+        Assert.Equal("shared", (string?)set.Data!["target"]!["kind"]);
+        Assert.Equal("heading", (string?)set.Data["entry"]!["fields"]!["body"]!["content"]![0]!["type"]);
+        var typo = await cli.RunAsync("set", article, "sumary=x");
+        Assert.Equal("unknownField", (string?)typo.Problem["reason"]);
+        Assert.Equal("summary", (string?)typo.Problem["details"]!["suggestions"]![0]);
+        (await cli.RunAsync("publish", article, "--confirm", await ConfirmTokenAsync(cli, "publish", article))).Ok();
+
+        // An agent's write goes to its per-client changeset; publishing it needs a confirmation it can't skip.
+        cli.Agent = true;
+        var agentSet = (await cli.RunAsync("set", article, "heading=Hello from an agent")).Ok();
+        Assert.Equal("changeset", (string?)agentSet.Data!["target"]!["kind"]);
+        var changeset = (string)agentSet.Envelope["meta"]!["changeset"]!;
+        // Without a changeset named, the changeset commands act on the agent's own (cs list is cs ls).
+        Assert.Equal(changeset, (string?)(await cli.RunAsync("cs", "show")).Ok().Data!["id"]);
+        Assert.Contains((await cli.RunAsync("cs", "list")).Ok().Data!["items"]!.AsArray(), c => (string?)c!["id"] == changeset);
+        var unconfirmed = await cli.RunAsync("cs", "publish", changeset);
+        Assert.Equal(6, unconfirmed.Exit);
+        Assert.Equal("confirmTokenRequired", (string?)unconfirmed.Problem["reason"]);
+        Assert.NotNull(unconfirmed.Problem["details"]!["dryRun"]);
+        var fix = (string)unconfirmed.Problem["fix"]!["command"]!;
+        Assert.StartsWith($"aronia cs publish {changeset} --confirm ", fix);
+        var resolved = await host.Query.GetAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken);
+        Assert.Contains("Hello world", await resolved.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        (await cli.RunAsync([.. fix.Split(' ').Skip(1)])).Ok();
+        var published = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Hello from an agent", (string?)published["entry"]!["fields"]!["heading"]);
+        Assert.Equal("Changed from the CLI", (string?)published["entry"]!["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task History_checkpoint_and_restore_version_work_through_the_catalog()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var created = (await cli.RunAsync("create", "author", "name=Kari", "--shared")).Ok();
+        var author = (string)created.Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", author, "--confirm", await ConfirmTokenAsync(cli, "publish", author))).Ok();
+        (await cli.RunAsync("set", author, "name=Kari Nordmann", "--shared")).Ok();
+
+        var saved = (await cli.RunAsync("checkpoint", author, "--note", "Full name", "--shared")).Ok();
+        var checkpoint = (string)saved.Data!["versions"]![0]!["id"]!;
+        Assert.Equal("Full name", (string?)saved.Data["versions"]![0]!["note"]);
+
+        // The name is invariant, so its versions are the invariant part's.
+        var history = (await cli.RunAsync("history", author, "--locale", "invariant")).Ok();
+        Assert.Equal(["checkpoint", "published"], history.Data!["items"]!.AsArray().Select(v => (string?)v!["kind"]));
+        var published = (string)history.Data["items"]![1]!["id"]!;
+        Assert.Equal("Kari Nordmann", (string?)(await cli.RunAsync("history", author, checkpoint)).Ok().Data!["fields"]!["name"]);
+        Assert.Contains("save", (await cli.RunAsync("history", author, "--text")).Out, StringComparison.Ordinal);
+
+        var restored = (await cli.RunAsync("restore-version", author, published, "--shared")).Ok();
+        Assert.Equal("Kari", (string?)restored.Data!["entry"]!["fields"]!["name"]);
+        Assert.Equal("shared", (string?)restored.Data["target"]!["kind"]);
+        var missing = await cli.RunAsync("restore-version", author, Guid.NewGuid().ToString(), "--shared");
+        Assert.Equal("version", (string?)missing.Problem["reason"]);
+    }
+
+    [Fact]
+    public async Task Search_tree_duplicate_and_discard_work_through_the_catalog_and_agent_changesets_are_named_in_english()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RunAsync(TestContext.Current.CancellationToken);
+
+        var hits = (await cli.RunAsync("search", "hello")).Ok();
+        var article = (string)hits.Data!["items"]![0]!["entry"]!["id"]!;
+        Assert.Contains("Hello", (await cli.RunAsync("search", "hello", "--text")).Out, StringComparison.Ordinal);
+
+        // The tree: the seeded pages; a duplicate is a draft, so only --drafts shows it.
+        var tree = (await cli.RunAsync("tree")).Ok().Data!["items"]!.AsArray();
+        Assert.NotEmpty(tree);
+        var page = (string)tree[^1]!["id"]!;
+        var copy = (string)(await cli.RunAsync("duplicate", page, "--shared")).Ok().Data!["entry"]!["id"]!;
+        Assert.DoesNotContain((await cli.RunAsync("tree")).Ok().Data!["items"]!.AsArray(), n => (string?)n!["id"] == copy);
+        Assert.Contains((await cli.RunAsync("tree", "--drafts")).Ok().Data!["items"]!.AsArray(), n => (string?)n!["id"] == copy);
+
+        // Discard: kept as a checkpoint, so a person needs no token (an agent confirms it: it is destructive).
+        (await cli.RunAsync("set", article, "summary=Not wanted", "--shared")).Ok();
+        var discarded = (await cli.RunAsync("discard", article, "--shared")).Ok();
+        Assert.Equal("discard", (string?)discarded.Data!["parts"]![0]!["checkpoint"]!["reason"]);
+        Assert.NotEqual("Not wanted", (string?)(await cli.RunAsync("get", article)).Ok().Data!["fields"]!["summary"]);
+
+        // An agent's changeset has no title: the CLI names it from its client and owner.
+        cli.Agent = true;
+        var agentSet = await cli.RunAsync("set", article, "heading=From an agent", "--text");
+        Assert.Contains("'s changes", agentSet.Out, StringComparison.Ordinal);
+        Assert.Contains("'s changes", (await cli.RunAsync("cs", "list", "--text")).Out, StringComparison.Ordinal);
+    }
+
+    /// <summary>A confirmable command's token, from the needs_confirmation problem the CLI returns when it isn't asked on a terminal.</summary>
+    private static async Task<string> ConfirmTokenAsync(CliSession cli, params string[] command)
+    {
+        var run = await cli.RunAsync(command);
+        Assert.Equal(6, run.Exit);
+        return (string)run.Problem["details"]!["confirmToken"]!;
+    }
+
+    [Fact]
+    public async Task Op_runs_any_operation_and_ops_describes_them()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var ops = (await cli.RunAsync("ops")).Ok();
+        Assert.Contains(ops.Data!["items"]!.AsArray(), o => (string?)o!["name"] == "entries.find");
+        Assert.Contains(ops.Data["items"]!.AsArray(), o => (string?)o!["name"] == "sample.wordCount");
+        Assert.Equal("read", (string?)(await cli.RunAsync("ops", "entries.get")).Ok().Data!["effect"]);
+
+        Assert.Equal(2, (int)(await cli.RunAsync("op", "sample.wordCount", "text=Hello world")).Ok().Data!["words"]!);
+        cli.Input = """{ "type": "author", "fields": { "name": "Kari" } }""";
+        var created = (await cli.RunAsync("op", "entries.create", "--input", "-")).Ok();
+        var author = (string)created.Data!["entry"]!["id"]!;
+        Assert.Equal("Kari", (string?)(await cli.RunAsync("op", "entries.get", $"entry={author}")).Ok().Data!["fields"]!["name"]);
+        var dry = (await cli.RunAsync("op", "entries.publish", $"entry={author}", "--dry-run")).Ok();
+        Assert.True((bool)dry.Envelope["meta"]!["dryRun"]!);
+        Assert.NotNull((string?)dry.Envelope["meta"]!["confirmToken"]);
+
+        var unknown = await cli.RunAsync("op", "entries.gett", $"entry={author}");
+        Assert.Equal(2, unknown.Exit);
+        Assert.Equal("entries.get", (string?)unknown.Problem["details"]!["suggestions"]![0]);
+        var badProperty = await cli.RunAsync("op", "entries.get", "entri=x");
+        Assert.Equal("unknownProperty", (string?)badProperty.Problem["reason"]);
+        // A server problem keeps its code, reason, hint and fix.
+        var notFound = await cli.RunAsync("get", Guid.NewGuid().ToString());
+        Assert.Equal(2, notFound.Exit);
+        Assert.Equal("entry", (string?)notFound.Problem["reason"]);
+    }
+
+    [Fact]
+    public async Task Changesets_take_writes_as_the_current_target_and_preview_them()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var author = (string)(await cli.RunAsync("create", "author", "name=Ola")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", author, "--confirm", await ConfirmTokenAsync(cli, "publish", author))).Ok();
+        var cs = (string)(await cli.RunAsync("cs", "new", "Spring", "--use")).Ok().Data!["id"]!;
+        var write = (await cli.RunAsync("set", author, "name=Ola Nordmann")).Ok();
+        Assert.Equal(cs, (string?)write.Data!["target"]!["changeset"]!["id"]);
+        Assert.Equal(cs, (string?)write.Envelope["meta"]!["changeset"]);
+        var list = (await cli.RunAsync("cs", "ls")).Ok();
+        Assert.Contains(list.Data!["items"]!.AsArray(), c => (string?)c!["id"] == cs);
+        Assert.NotEmpty((await cli.RunAsync("cs", "diff")).Ok().Data!.ToJsonString());
+        // The diff comes a page at a time; --all follows the cursors into one result.
+        (await cli.RunAsync("create", "author", "name=Kari")).Ok();
+        var first = (await cli.RunAsync("cs", "diff", "--limit", "1")).Ok();
+        Assert.Single(first.Data!["entries"]!.AsArray());
+        Assert.Equal(2, (int)first.Data["total"]!);
+        Assert.NotNull((string?)first.Envelope["meta"]!["next"]);
+        var all = (await cli.RunAsync("cs", "diff", "--limit", "1", "--all")).Ok();
+        Assert.Equal(2, all.Data!["entries"]!.AsArray().Select(e => (string?)e!["entry"]).Distinct().Count());
+        Assert.Null(all.Data["next"]);
+        Assert.Null(all.Envelope["meta"]!["next"]);
+        var preview = (await cli.RunAsync("cs", "preview")).Ok();
+        Assert.StartsWith("arp_", (string?)preview.Data!["token"]);
+        Assert.Equal(cs, (string?)preview.Data["changesets"]![0]);
+        (await cli.RunAsync("cs", "use", "shared")).Ok();
+        Assert.Equal("shared", (string?)(await cli.RunAsync("set", author, "name=Ola N.")).Ok().Data!["target"]!["kind"]);
+    }
+
+    [Fact]
+    public async Task Refs_reads_the_current_targets_layer()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var cs = (string)(await cli.RunAsync("cs", "new", "Authors", "--use")).Ok().Data!["id"]!;
+        var author = (string)(await cli.RunAsync("create", "author", "name=Ny")).Ok().Data!["entry"]!["id"]!;
+        // Created in the changeset, it exists only there: refs finds it through the target, and --changeset names it.
+        Assert.Empty((await cli.RunAsync("refs", author)).Ok().Data!["items"]!.AsArray());
+        (await cli.RunAsync("cs", "use", "shared")).Ok();
+        Assert.Equal(2, (await cli.RunAsync("refs", author)).Exit);
+        Assert.Empty((await cli.RunAsync("refs", author, "--changeset", cs)).Ok().Data!["items"]!.AsArray());
+        (await cli.RunAsync("cs", "use", cs)).Ok();
+        Assert.Equal(2, (await cli.RunAsync("refs", author, "--shared")).Exit);
+    }
+
+    [Fact]
+    public async Task Upload_jobs_and_webhooks_verbs_wrap_their_operations()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var uploaded = (await cli.RunAsync("upload", Repo.PathOf("samples", "seed", "files", "hero.jpg"))).Ok();
+        Assert.Equal("image/jpeg", (string?)uploaded.Data!["mediaType"]);
+        Assert.Equal(1600, (int)uploaded.Data["width"]!);
+        // The same file again: already there, nothing is sent.
+        Assert.Equal((string?)uploaded.Data["sha256"], (string?)(await cli.RunAsync("upload", Repo.PathOf("samples", "seed", "files", "hero.jpg"))).Ok().Data!["sha256"]);
+
+        var jobs = (await cli.RunAsync("jobs", "ls")).Ok();
+        Assert.Contains(jobs.Data!["items"]!.AsArray(), j => (string?)j!["name"] == "blobs.collect" && (bool)j["destructive"]!);
+        Assert.Equal(3, (await cli.RunAsync("jobs", "run", "blobs.collect", "--no-wait")).Exit);
+        Assert.Equal("queued", (string?)(await cli.RunAsync("jobs", "run", "retention.expired", "--no-wait")).Ok().Data!["state"]);
+
+        (await cli.RunAsync("op", "webhooks.create", "--input", """{ "name": "front-end", "url": "https://www.example.com/__aronia/revalidate", "kind": "revalidate" }""")).Ok();
+        var hooks = (await cli.RunAsync("webhooks", "ls")).Ok();
+        Assert.Equal("revalidate", (string?)hooks.Data!["items"]![0]!["kind"]);
+    }
+
+    [Fact]
+    public async Task Users_and_roles_verbs_wrap_their_operations()
+    {
+        await using var host = await Aronia.Testing.AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms => cms.AddSite<Example.Model.MainSite>().AddIdentity(), null,
+            new Dictionary<string, string?> { ["Aronia:Access:Grants:ed@example.com:Roles:0"] = "editor" });
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+
+        var roles = (await cli.RunAsync("roles")).Ok();
+        Assert.Contains(roles.Data!["items"]!.AsArray(), r => (string?)r!["name"] == "editor");
+
+        var invited = (await cli.RunAsync("users", "invite", "ola@example.com", "--name", "Ola", "--role", "author")).Ok();
+        Assert.Equal("ola@example.com", (string?)invited.Data!["user"]!["id"]);
+        Assert.NotNull(invited.Data["expiresAt"]);
+        var listed = (await cli.RunAsync("users", "ls")).Ok();
+        Assert.Contains(listed.Data!["items"]!.AsArray(), u => (string?)u!["id"] == "ola@example.com");
+        Assert.Equal("invited", (string?)(await cli.RunAsync("users", "show", "ola@example.com")).Ok().Data!["state"]);
+        var set = (await cli.RunAsync("users", "set-roles", "ola@example.com", "editor", "viewer")).Ok();
+        Assert.Equal(2, set.Data!["roles"]!.AsArray().Count);
+        Assert.Equal("disabled", (string?)(await cli.RunAsync("users", "disable", "ola@example.com")).Ok().Data!["user"]!["state"]);
+        Assert.Equal("invited", (string?)(await cli.RunAsync("users", "enable", "ola@example.com")).Ok().Data!["state"]);
+        // Deleting is confirmed first: without a terminal, the CLI stops with the dry run's token, then runs with it.
+        var unconfirmed = await cli.RunAsync("users", "delete", "ola@example.com");
+        Assert.Equal(6, unconfirmed.Exit);
+        var token = (string)unconfirmed.Problem["details"]!["confirmToken"]!;
+        (await cli.RunAsync("users", "delete", "ola@example.com", "--confirm", token)).Ok();
+        Assert.Equal(2, (await cli.RunAsync("users", "show", "ola@example.com")).Exit);
+
+        // An editor manages no users: refused by the executor's policy.
+        var access = host.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
+        var editor = await host.Executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken { Name = "ed" },
+            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser("ed@example.com", access, ["*"])), TestContext.Current.CancellationToken);
+        cli.Variables["ARONIA_TOKEN"] = editor.Secret;
+        var refused = await cli.RunAsync("users", "ls");
+        Assert.Equal(3, refused.Exit);
+        Assert.Equal("missingPermission", (string?)refused.Problem["reason"]);
+    }
+}
+
+internal static class Extensions
+{
+    public static void Let<T>(this T value, Action<T> action) => action(value);
+
+}

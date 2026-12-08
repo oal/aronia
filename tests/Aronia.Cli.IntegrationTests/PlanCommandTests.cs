@@ -1,0 +1,445 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Aronia.Cli.IntegrationTests;
+
+/// <summary>Plans from the CLI (docs/spec/08-agents.md#plans): the sample seed, export and apply, file references, reset.</summary>
+public sealed class PlanCommandTests
+{
+    [Fact]
+    public async Task The_sample_seed_plan_seeds_the_site_and_applying_it_again_changes_nothing()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var first = (await cli.RunAsync("seed")).Ok();
+        Assert.True((bool)first.Data!["published"]!);
+        Assert.Contains(first.Data["steps"]!.AsArray(), s => (string?)s!["outcome"] == "created");
+
+        async Task<JsonNode> Resolve(string path) => JsonNode.Parse(await host.Query.GetStringAsync($"sites/main/resolve?path={Uri.EscapeDataString(path)}", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Hello world", (string?)(await Resolve("/news/2027/hello-world"))["entry"]!["fields"]!["heading"]);
+        Assert.Equal("Hei verden", (string?)(await Resolve("/nb/nyheter/2027/hei-verden"))["entry"]!["fields"]!["heading"]);
+        var about = (await Resolve("/about"))["entry"]!["fields"]!["body"]!;
+        Assert.Equal("About this site", (string?)about["content"]![0]!["content"]![0]!["text"]);
+        var guide = (await Resolve("/news/2027/a-guide-to-plans"))["entry"]!;
+        Assert.Equal("Ola Nordmann", (string?)guide["fields"]!["author"]!["sys"]!["title"]);
+        var settings = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/singletons/siteSettings", TestContext.Current.CancellationToken))!;
+        Assert.Equal(["Home", "News", "About", "Docs"], (settings["entry"] ?? settings)["fields"]!["menu"]!.AsArray().Select(m => (string?)m!["fields"]!["label"]));
+
+        // Idempotent: every step finds its entry by id and changes nothing, and an empty changeset isn't published.
+        var second = (await cli.RunAsync("seed")).Ok();
+        Assert.All(second.Data!["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
+        Assert.False((bool)second.Data["published"]!);
+    }
+
+    [Fact]
+    public async Task No_publish_keeps_the_seed_plans_changeset_open_where_publishing_needs_an_approval()
+    {
+        // #4 of the v1 stress tests' open findings: a plan with publish: true can't run where publishing needs a person's
+        // approval, and the CLI had no way to apply it without editing the plan.
+        await using var host = await SampleHost.StartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var refused = await cli.RunAsync("seed");
+        Assert.NotEqual(0, refused.Exit);
+        Assert.Equal("approvalRequired", (string?)refused.Problem["reason"]);
+        Assert.Contains("--no-publish", (string?)refused.Problem["hint"], StringComparison.Ordinal);
+
+        var seeded = (await cli.RunAsync("seed", "--no-publish")).Ok();
+        Assert.False((bool)seeded.Data!["published"]!);
+        var changeset = (string)seeded.Data["changeset"]!;
+        Assert.Equal("open", (string?)(await cli.RunAsync("op", "changesets.get", $"changeset={changeset}")).Ok().Data!["state"]);
+
+        // apply takes it too, for any plan file.
+        var plan = Path.Combine(cli.Home, "plan.yaml");
+        File.WriteAllText(plan, "version: 1\nnamespace: 6f1d2c3b-4a5e-4f70-8a9b-0c1d2e3f4a5b\nchangeset:\n  title: Authors\npublish: true\nsteps:\n  - create: author\n    key: kari\n    fields:\n      name: Kari Nordmann\n");
+        var applied = (await cli.RunAsync("apply", plan, "--no-publish")).Ok();
+        Assert.False((bool)applied.Data!["published"]!);
+        Assert.NotEqual(changeset, (string?)applied.Data["changeset"]);
+    }
+
+    [Fact]
+    public async Task Export_writes_a_plan_that_recreates_the_content_in_another_environment()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        using var from = new CliSession(source, Repo.PathOf("samples"));
+        await from.LoginAsync();
+        (await from.RunAsync("seed")).Ok();
+        var article = (string)(await from.RunAsync("find", "article", "--q", "Hello world")).Ok().Data!["items"]![0]!["id"]!;
+        var folder = Path.Combine(from.Home, "export");
+        // The article with what it references (its author and tags, its hero image, the page its hero section links to)...
+        var closure = (await from.RunAsync("export", article, "--with-refs", "-o", Path.Combine(from.Home, "closure"))).Ok();
+        Assert.Equal(9, (int)closure.Data!["steps"]!);
+        // ...the image's file beside the plan, named with $blob...
+        Assert.Single(Directory.GetFiles(Path.Combine(from.Home, "closure", "files"), "*-hero.jpg"));
+        Assert.Contains("$blob: \"@files/", File.ReadAllText(Path.Combine(from.Home, "closure", "plan.yaml")), StringComparison.Ordinal);
+        // ...and the whole site, which a fresh environment can publish (articles need their mount page and the settings).
+        var exported = (await from.RunAsync("export", "-o", folder)).Ok();
+        Assert.True((int)exported.Data!["steps"]! > (int)closure.Data["steps"]!);
+        var yaml = File.ReadAllText(Path.Combine(folder, "plan.yaml"));
+        Assert.Contains("create: article", yaml, StringComparison.Ordinal);
+
+        using var to = new CliSession(target);
+        await to.LoginAsync();
+        var applied = (await to.RunAsync("apply", Path.Combine(folder, "plan.yaml"))).Ok();
+        var changeset = (string)applied.Data!["changeset"]!;
+        var unconfirmed = await to.RunAsync("cs", "publish", changeset);
+        Assert.True(unconfirmed.Exit == 6, unconfirmed.Out);
+        (await to.RunAsync("cs", "publish", changeset, "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+
+        var original = (await from.RunAsync("get", article, "--full")).Ok().Data!["fields"]!;
+        var copy = (await to.RunAsync("get", article, "--full")).Ok().Data!["fields"]!;
+        Assert.Equal(original.ToJsonString(), copy.ToJsonString());
+        var nb = (await to.RunAsync("get", article, "--locale", "nb")).Ok().Data!["fields"]!;
+        Assert.Equal("Hei verden", (string?)nb["heading"]);
+        var page = JsonNode.Parse(await target.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken))!;
+        Assert.Equal(article, (string?)page["entry"]!["id"]);
+    }
+
+    [Fact]
+    public async Task Export_puts_parents_first_and_siblings_in_tree_order_and_a_cycle_needs_no_extra_step()
+    {
+        await using var source = await SampleHost.StartAsync();
+        await using var target = await SampleHost.StartAsync();
+        using var from = new CliSession(source);
+        await from.LoginAsync();
+        // A front page whose body links to a page under it (the link and the parent make a cycle), written as a plan
+        // refers forward: the plan creates its entries before its first step.
+        var folder = Directory.CreateDirectory(Path.Combine(from.Home, "cycle")).FullName;
+        File.WriteAllText(Path.Combine(folder, "plan.yaml"), """
+            version: 1
+            namespace: 5d1b3c2a-7e4f-4a6b-9c8d-0e1f2a3b4c5d
+            changeset: { title: Cycle }
+            steps:
+              - create: landingPage
+                key: front
+                site: main
+                fields:
+                  slug: front
+                  heading: Front
+                  body:
+                    type: doc
+                    attrs: { schemaVersion: 1 }
+                    content:
+                      - type: paragraph
+                        content:
+                          - type: text
+                            text: The child
+                            marks: [ { type: link, attrs: { kind: internal, ref: { $key: child } } } ]
+              - create: landingPage
+                key: child
+                site: main
+                parent: { $key: front }
+                fields: { slug: child, heading: Child }
+              - create: landingPage
+                key: zed
+                site: main
+                parent: { $key: front }
+                fields: { slug: zed, heading: Zed }
+              - create: landingPage
+                key: alpha
+                site: main
+                parent: { $key: front }
+                fields: { slug: alpha, heading: Alpha }
+            publish: true
+            """);
+        var applied = (await from.RunAsync("apply", Path.Combine(folder, "plan.yaml"))).Ok();
+        var front = (string)applied.Data!["steps"]![0]!["entry"]!;
+        var child = (string)applied.Data["steps"]![1]!["entry"]!;
+        var alpha = (string)applied.Data["steps"]![3]!["entry"]!;
+        Assert.Equal(["child", "zed", "alpha"], await ChildSlugsAsync(source, front));
+        // The tree's order isn't the order the pages were made in: the export reads it from the tree's walk.
+        // A published page's move is confirmed with its dry run's token (M14-A2).
+        string? confirm;
+        using (var dry = await source.Authoring.PostAsync($"entries/{child}/move?dryRun=true",
+            new StringContent(new JsonObject { ["after"] = alpha }.ToJsonString(), System.Text.Encoding.UTF8, "application/json"), TestContext.Current.CancellationToken))
+        {
+            Assert.True(dry.IsSuccessStatusCode, await dry.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            confirm = dry.Headers.GetValues("Aronia-Confirm-Token").Single();
+        }
+        using (var request = new HttpRequestMessage(HttpMethod.Post, $"entries/{child}/move")
+        {
+            Content = new StringContent(new JsonObject { ["after"] = alpha }.ToJsonString(), System.Text.Encoding.UTF8, "application/json"),
+        })
+        {
+            request.Headers.Add("Aronia-Confirm-Token", confirm);
+            using var moved = await source.Authoring.SendAsync(request, TestContext.Current.CancellationToken);
+            Assert.True(moved.IsSuccessStatusCode, await moved.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        }
+        var order = new[] { "zed", "alpha", "child" };
+        Assert.Equal(order, await ChildSlugsAsync(source, front));
+
+        var exported = (await from.RunAsync("export", "--type", "landingPage", "-o", Path.Combine(from.Home, "export"))).Ok();
+        Assert.Equal(4, (int)exported.Data!["steps"]!);
+        var plan = File.ReadAllText(Path.Combine(from.Home, "export", "plan.yaml"));
+        Assert.True(plan.IndexOf($"id: {front}", StringComparison.Ordinal) < plan.IndexOf($"id: {child}", StringComparison.Ordinal), plan);
+        Assert.DoesNotContain("- set:", plan, StringComparison.Ordinal);
+
+        using var to = new CliSession(target);
+        await to.LoginAsync();
+        var imported = (await to.RunAsync("apply", Path.Combine(from.Home, "export", "plan.yaml"))).Ok();
+        var changeset = (string)imported.Data!["changeset"]!;
+        var unconfirmed = await to.RunAsync("cs", "publish", changeset);
+        (await to.RunAsync("cs", "publish", changeset, "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        var original = (await from.RunAsync("get", front, "--full")).Ok().Data!["fields"]!;
+        var copy = (await to.RunAsync("get", front, "--full")).Ok().Data!["fields"]!;
+        Assert.Equal(original.ToJsonString(), copy.ToJsonString());
+        Assert.Equal(front, (string?)(await to.RunAsync("get", child)).Ok().Data!["sys"]!["parent"]);
+        Assert.Equal(order, await ChildSlugsAsync(target, front));
+    }
+
+    [Fact]
+    public async Task Export_into_a_seed_keeps_its_keys_and_texts_and_brings_back_what_changed()
+    {
+        await using var source = await SampleHost.StartAsync();
+        using var cli = new CliSession(source);
+        await cli.LoginAsync();
+        var ns = Guid.Parse("3e8c1f2a-6b4d-4f7e-9a1c-2d3e4f5a6b7c");
+        string Id(string key) => Aronia.Plans.DeterministicId.Create(ns, key).ToString();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "seed")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        File.WriteAllText(Path.Combine(folder, "texts", "front.md"), $"Hello, see [page a](aronia:{Id("a")}).\n");
+        // Says what the export would, in other words (* for -): left as it is.
+        File.WriteAllText(Path.Combine(folder, "texts", "b.md"), "* one\n* two\n");
+        var byId = "0195f0c4-7d2e-7a10-8b3c-4d5e6f708192";
+        var plan = Path.Combine(folder, "plan.yaml");
+        File.WriteAllText(plan, $$"""
+            # The seed: written with keys.
+            version: 1
+            namespace: {{ns}}
+            changeset: { title: Seed }
+            steps:
+              # Shared entries.
+              - create: author
+                key: kari
+                fields: { name: Kari Nordmann, bio: Writes. }
+              - create: landingPage
+                key: front
+                site: main
+                fields:
+                  slug: front
+                  heading: Front
+                  body: { $markdown: "@texts/front.md" }
+              - create: landingPage
+                key: a
+                # A comment inside a step that changes.
+                site: main
+                parent: { $key: front }
+                fields: { slug: a, heading: A }
+              - create: landingPage
+                key: b
+                site: main
+                parent: { $key: front }
+                fields: { slug: b, heading: B, body: { $markdown: "@texts/b.md" } }
+              - create: landingPage
+                key: gone
+                site: main
+                parent: { $key: front }
+                fields: { slug: gone, heading: Gone }
+
+              # A page by id, without a key.
+              - create: landingPage
+                id: {{byId}}
+                site: main
+                parent: { $key: front }
+                fields: { slug: d, heading: D }
+              - create: newsPage
+                key: news
+                site: main
+                parent: { $key: a }
+                fields: { slug: news, heading: News }
+              - create: siteSettings
+                key: settings
+                site: main
+                fields:
+                  newsPage: { $key: news }
+                  menu:
+                    - key: out
+                      fields: { label: Elsewhere, target: { kind: external, href: "https://example.com" } }
+                    - key: in
+                      fields: { label: A, target: { kind: internal, ref: { $key: a } } }
+              - create: hero
+                key: shared-hero
+                fields: { headline: Shared }
+              - create: article
+                key: art
+                site: main
+                fields:
+                  slug: art
+                  heading: Art
+                  publishedOn: 2026-01-02
+                  sections:
+                    - type: hero
+                      key: shared
+                      sys: { ref: { $key: shared-hero } }
+            publish: true
+            """);
+        (await cli.RunAsync("apply", plan)).Ok();
+
+        // Edits made elsewhere: a heading, the front page's text, Norwegian variants, a page added (by id) and one
+        // deleted, and b moved before a.
+        var added = Guid.CreateVersion7().ToString();
+        var edits = Path.Combine(cli.Home, "edits.yaml");
+        File.WriteAllText(edits, $$"""
+            version: 1
+            changeset: { title: Edits }
+            steps:
+              - set: {{Id("a")}}
+                fields: { heading: A changed }
+              - set: {{Id("front")}}
+                locale: nb
+                fields: { slug: forside, heading: Forside }
+              - set: {{Id("a")}}
+                locale: nb
+                fields: { slug: a-nb, heading: A på norsk }
+              - set: {{Id("front")}}
+                fields: { body: { $markdown: "New **body** with [a](aronia:{{Id("a")}})." } }
+              - create: landingPage
+                id: {{added}}
+                site: main
+                parent: {{Id("front")}}
+                fields: { slug: c, heading: Page C }
+              - delete: {{Id("gone")}}
+              - move: {{Id("b")}}
+                parent: {{Id("front")}}
+                before: {{Id("a")}}
+            publish: true
+            """);
+        (await cli.RunAsync("apply", edits)).Ok();
+        Assert.Equal(["b", "a", "d", "c"], await ChildSlugsAsync(source, Id("front")));
+        var original = File.ReadAllText(plan);
+
+        var merged = (await cli.RunAsync("export", "--into", plan)).Ok();
+        Assert.Equal(["landingPage-c"], merged.Data!["added"]!.AsArray().Select(k => (string?)k));
+        Assert.Equal(["gone"], merged.Data["removed"]!.AsArray().Select(k => (string?)k));
+        Assert.Equal(["texts/front.md"], merged.Data["texts"]!.AsArray().Select(k => (string?)k));
+        Assert.Contains(merged.Envelope["meta"]!["warnings"]!.AsArray(), w => ((string?)w)!.Contains("Comments inside the steps that changed", StringComparison.Ordinal));
+        var yaml = File.ReadAllText(plan);
+        // Steps that didn't change are written as they were, with the comments before them: the author and the page by id
+        // (no key added).
+        foreach (var kept in new[] { "  # Shared entries.\n  - create: author\n    key: kari\n    fields: { name: Kari Nordmann, bio: Writes. }\n",
+            $"\n  # A page by id, without a key.\n  - create: landingPage\n    id: {byId}\n", "fields: { label: Elsewhere, target: { kind: external, href: \"https://example.com\" } }\n" })
+        {
+            Assert.Contains(kept, yaml, StringComparison.Ordinal);
+        }
+        // The settings with their links (no computed url) and the article with its shared component (by $key, without
+        // the fields read with it).
+        var settings = original.IndexOf("  - create: siteSettings", StringComparison.Ordinal);
+        Assert.Contains(original[settings..original.IndexOf("publish: true", settings, StringComparison.Ordinal)], yaml, StringComparison.Ordinal);
+        Assert.EndsWith("publish: true\n", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("A comment inside a step that changes", yaml, StringComparison.Ordinal);
+        Assert.Equal("* one\n* two\n", File.ReadAllText(Path.Combine(folder, "texts", "b.md")));
+        Assert.StartsWith("# The seed: written with keys.\n", yaml, StringComparison.Ordinal);
+        Assert.Equal($"New **body** with [a](aronia:{Id("a")}).\n", File.ReadAllText(Path.Combine(folder, "texts", "front.md")));
+        Assert.Contains("$markdown: \"@texts/front.md\"", yaml, StringComparison.Ordinal);
+        Assert.Contains("heading: A changed", yaml, StringComparison.Ordinal);
+        Assert.Contains("heading: A på norsk", yaml, StringComparison.Ordinal);
+        Assert.Contains($"key: landingPage-c\n    id: {added}", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("gone", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain(Id("front"), yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("email", yaml, StringComparison.Ordinal);
+        // b's steps come before a's now, so a fresh database gets the tree's order.
+        Assert.True(yaml.IndexOf("key: b", StringComparison.Ordinal) < yaml.IndexOf("key: a\n", StringComparison.Ordinal), yaml);
+
+        // Applied again where it came from, the plan changes nothing; applied to an empty database, it makes the same pages.
+        var again = (await cli.RunAsync("apply", plan)).Ok();
+        Assert.All(again.Data!["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
+        await using var target = await SampleHost.StartAsync();
+        using var to = new CliSession(target);
+        await to.LoginAsync();
+        (await to.RunAsync("apply", plan)).Ok();
+        Assert.Equal(["b", "a", "d", "c"], await ChildSlugsAsync(target, Id("front")));
+        Assert.Equal((await cli.RunAsync("get", Id("front"), "--full")).Ok().Data!["fields"]!.ToJsonString(), (await to.RunAsync("get", Id("front"), "--full")).Ok().Data!["fields"]!.ToJsonString());
+        Assert.Equal("A på norsk", (string?)(await to.RunAsync("get", Id("a"), "--locale", "nb")).Ok().Data!["fields"]!["heading"]);
+    }
+
+    private static async Task<List<string>> ChildSlugsAsync(Aronia.Testing.AroniaTestHost host, string parent)
+    {
+        var tree = JsonNode.Parse(await host.Query.GetStringAsync($"sites/main/tree?root={parent}&depth=1&limit=500&select=slug", TestContext.Current.CancellationToken))!;
+        return [.. tree["items"]!.AsArray().Skip(1).Select(c => (string)c!["fields"]!["slug"]!)];
+    }
+
+    [Fact]
+    public async Task Plan_file_references_are_read_relative_to_the_plan_and_never_leave_its_folder()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "plans")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "texts"));
+        File.WriteAllText(Path.Combine(folder, "texts", "bio.md"), "Writes **plans**.");
+        File.WriteAllText(Path.Combine(cli.Home, "secret.md"), "Outside the plan's folder.");
+        string Plan(string reference) => $$"""
+            version: 1
+            namespace: 0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d
+            changeset: { title: Files }
+            steps:
+              - create: landingPage
+                key: page
+                site: main
+                fields:
+                  slug: home
+                  heading: Home
+                  body: { $markdown: "{{reference}}" }
+            """;
+        File.WriteAllText(Path.Combine(folder, "good.yaml"), Plan("@texts/bio.md"));
+        var good = (await cli.RunAsync("apply", Path.Combine(folder, "good.yaml"))).Ok();
+        var page = (string)good.Data!["steps"]![0]!["entry"]!;
+        var body = (await cli.RunAsync("get", page, "--path", "body", "--changeset", (string)good.Data["changeset"]!)).Ok().Data!;
+        Assert.Equal("plans", (string?)body["content"]![0]!["content"]![1]!["text"]);
+
+        foreach (var escaping in new[] { "@../secret.md", "@texts/../../secret.md", "@/etc/secret.md" })
+        {
+            File.WriteAllText(Path.Combine(folder, "bad.yaml"), Plan(escaping));
+            var refused = await cli.RunAsync("apply", Path.Combine(folder, "bad.yaml"));
+            Assert.Equal(1, refused.Exit);
+            Assert.Equal("badInput", (string?)refused.Problem["reason"]);
+        }
+        // The CLI's marker for a local file can't be written in a plan: it would upload any file the CLI can read.
+        File.WriteAllText(Path.Combine(folder, "forged.json"), """
+            { "version": 1, "namespace": "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c6d", "changeset": { "title": "Forged" },
+              "steps": [ { "create": "author", "key": "a", "fields": { "name": "A", "portrait": { "$asset": { "$localFile": "/etc/hostname", "name": "x.jpg" } } } } ] }
+            """);
+        var forged = await cli.RunAsync("apply", Path.Combine(folder, "forged.json"));
+        Assert.Equal(1, forged.Exit);
+        Assert.Equal("badPlan", (string?)forged.Problem["reason"]);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.CreateSymbolicLink(Path.Combine(folder, "texts", "linked.md"), Path.Combine(cli.Home, "secret.md"));
+            File.WriteAllText(Path.Combine(folder, "linked.yaml"), Plan("@texts/linked.md"));
+            var linked = await cli.RunAsync("apply", Path.Combine(folder, "linked.yaml"));
+            Assert.Equal("badInput", (string?)linked.Problem["reason"]);
+        }
+    }
+
+    [Fact]
+    public async Task Reset_deletes_the_content_and_reseeds_in_development_and_is_refused_elsewhere()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        var extra = (string)(await cli.RunAsync("create", "author", "name=Temporary")).Ok().Data!["entry"]!["id"]!;
+        var unconfirmed = await cli.RunAsync("reset");
+        Assert.Equal(6, unconfirmed.Exit);
+        var reset = (await cli.RunAsync("reset", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        Assert.True((long)reset.Data!["reset"]!["entries"]! > 10);
+        Assert.Equal(2, (await cli.RunAsync("get", extra)).Exit);
+        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Hello world", (string?)page["entry"]!["fields"]!["heading"]);
+
+        await using var staging = await SampleHost.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "staging", ["Aronia:Authoring:DevelopmentToken"] = null, ["Aronia:Access:Grants:ops@example.com:Roles:0"] = "admin",
+        });
+        using var other = new CliSession(staging);
+        // A user of staging (the local developer's tokens sign in only in development).
+        var access = staging.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
+        other.Variables["ARONIA_TOKEN"] = (await staging.Executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken { Name = "Staging admin" },
+            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser("ops@example.com", access, ["*"])), TestContext.Current.CancellationToken)).Secret;
+        var refused = await other.RunAsync("op", "system.reset", "--dry-run");
+        Assert.Equal(3, refused.Exit);
+        Assert.Equal("environmentPolicy", (string?)refused.Problem["reason"]);
+    }
+}

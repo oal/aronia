@@ -1,0 +1,657 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Aronia.Jobs;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Media;
+
+/// <summary>What an asset request gets: the bytes, their type and length, and the response headers that matter.</summary>
+public sealed record AssetResponse(Stream Content, string MediaType, long? Length, string ETag, string CacheControl, string Disposition, IReadOnlyList<string> CacheTags,
+    bool Transformed)
+{
+    /// <summary>The format served instead of the one asked for (WebP for an AVIF the budget had no room for), else null.</summary>
+    public string? FormatFallback { get; init; }
+}
+
+/// <summary>
+/// Serves published assets and their transforms (docs/spec/10-platform.md#media): the published <c>blob</c> of the
+/// asset (an unpublished asset isn't served), the original bytes, or a transform the policy allows (presets always,
+/// the configured widths, formats and qualities) or a signature covers. Transforms are rendered once and kept in the
+/// transform cache; concurrent renders are capped. With <c>v</c> matching the blob, responses are immutable for a year.
+/// </summary>
+public sealed partial class AssetServer(IStorage storage, SchemaRegistry registry, MediaOptions options, TimeProvider clock, IBlobStore? store = null, IImageProcessor? images = null,
+    ImageGate? gate = null, AvifBudget? avif = null, JobScheduler? jobs = null, IBlobFallthrough? fallthrough = null, ILogger<AssetServer>? logger = null)
+{
+    /// <summary>
+    /// A blob a sync recorded without its bytes is fetched from its source the first time it is needed (blob fall-through,
+    /// docs/spec/11-dx-testing.md#environment-sync); a blob whose bytes are here is left alone.
+    /// </summary>
+    private async Task EnsureBytesAsync(BlobRow row, CancellationToken cancellationToken)
+    {
+        if (fallthrough is not null && row.Metadata.ContainsKey("fallthrough") && !await store!.ExistsAsync(row.StorageKey, cancellationToken).ConfigureAwait(false))
+        {
+            await fallthrough.FetchAsync(row, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private readonly ImageGate _gate = gate ?? new ImageGate(options);
+    private readonly AvifBudget _avif = avif ?? new AvifBudget(options);
+
+    /// <summary>How often a queued background render is tried before it is dropped.</summary>
+    public const int MaxRenderAttempts = 3;
+    private byte[]? _key;
+
+    public const string Immutable = "public, max-age=31536000, immutable";
+
+    /// <summary>The key transform signatures use: configured, or made once and shared by every replica.</summary>
+    public async ValueTask<byte[]> SigningKeyAsync(CancellationToken cancellationToken)
+    {
+        if (_key is not null)
+        {
+            return _key;
+        }
+        return _key = options.SigningKey is { Length: > 0 } configured
+            ? Convert.FromBase64String(configured)
+            : await storage.Query.GetSystemKeyAsync("media.signing", cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<AssetResponse> ServeAsync(Guid assetId, IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken)
+    {
+        if (store is null)
+        {
+            throw BlobUploads.NoStore();
+        }
+        JsonObject blob;
+        BlobRow row;
+        await using (var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var published = await session.Platform.GetPublishedFileAsync(assetId, cancellationToken).ConfigureAwait(false);
+            blob = published?.File is { } value && (string?)value["sha256"] is { Length: 64 } ? value
+                : throw Fail.NotFound(NotFoundReason.Asset, $"The asset {assetId} isn't published or has no file.", "Publish the asset (with its blob) to serve it.");
+            row = await session.Platform.GetBlobAsync((string)blob["sha256"]!, cancellationToken).ConfigureAwait(false)
+                ?? throw Fail.NotFound(NotFoundReason.Asset, $"The asset {assetId}'s blob is gone.", "Upload the file again and publish the asset.");
+        }
+        var versioned = query.TryGetValue("v", out var v);
+        if (versioned && !row.Sha256.StartsWith(v!, StringComparison.Ordinal) || v is { Length: < 8 })
+        {
+            throw Fail.NotFound(NotFoundReason.Asset, $"The asset {assetId}'s file changed since this URL was made.", "Read the asset again for its current URL.");
+        }
+        var name = MediaTypes.SafeName((string?)blob["name"], row.MediaType);
+        var cache = versioned ? Immutable : "public, max-age=60, s-maxage=300";
+        var signed = query.ContainsKey("sig") && ImageTransform.Verify(await SigningKeyAsync(cancellationToken).ConfigureAwait(false), assetId, query);
+        return await ServeBlobAsync(row, FocalOf(blob), name, cache, [$"e:{assetId}"], query, signed, $"The asset {assetId}'s", cancellationToken).ConfigureAwait(false);
+    }
+
+    private byte[]? _previewKey;
+
+    /// <summary>The key preview asset URLs are signed with (<see cref="PreviewAssets.DeriveKey"/>).</summary>
+    public async ValueTask<byte[]> PreviewKeyAsync(CancellationToken cancellationToken) =>
+        _previewKey ??= PreviewAssets.DeriveKey(await SigningKeyAsync(cancellationToken).ConfigureAwait(false));
+
+    /// <summary>
+    /// The blob a preview asset URL names (docs/spec/07-frontend.md#images-in-a-preview), the file or a transform within
+    /// the same policy as a published URL, <c>private, no-store</c>: the caller has checked the URL's grant and that its
+    /// preview token is live. <c>v</c>, when given, must name the same blob.
+    /// </summary>
+    public async Task<AssetResponse> ServePreviewAsync(Guid assetId, PreviewAssetGrant grant, IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        if (store is null)
+        {
+            throw BlobUploads.NoStore();
+        }
+        if (query.TryGetValue("v", out var v) && (v.Length < 8 || !grant.Sha256.StartsWith(v, StringComparison.Ordinal)))
+        {
+            throw Fail.NotFound(NotFoundReason.Asset, $"The preview URL of the asset {assetId} names another file.", "Read the page again for its current URLs.");
+        }
+        BlobRow row;
+        await using (var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            row = await session.Platform.GetBlobAsync(grant.Sha256, cancellationToken).ConfigureAwait(false)
+                ?? throw Fail.NotFound(NotFoundReason.Asset, $"The asset {assetId}'s blob is gone.", "Upload the file again.");
+        }
+        var name = MediaTypes.SafeName((string?)row.Metadata["name"], row.MediaType);
+        var signed = query.ContainsKey("sig") && ImageTransform.Verify(await SigningKeyAsync(cancellationToken).ConfigureAwait(false), assetId, query);
+        var response = await ServeBlobAsync(row, grant.Focal, name, "private, no-store", [], query, signed, $"The asset {assetId}'s", cancellationToken).ConfigureAwait(false);
+        return response with { CacheControl = "private, no-store" };
+    }
+
+    /// <summary>
+    /// An uploaded blob's file, or a transform within the unsigned policy (a preset or a width bucket), for the Authoring
+    /// API's <c>uploads.file</c>: what the admin shows for an asset that isn't published. Private to the caller, and
+    /// immutable (the bytes are content-addressed); never signed, so nothing outside the policy renders through it.
+    /// </summary>
+    public async Task<AssetResponse> ServeUploadAsync(BlobRow row, IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (store is null)
+        {
+            throw BlobUploads.NoStore();
+        }
+        var name = MediaTypes.SafeName((string?)row.Metadata["name"], row.MediaType);
+        return await ServeBlobAsync(row, null, name, "private, max-age=31536000, immutable", [], query, signed: false, $"The blob {row.Sha256}'s", cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<AssetResponse> ServeBlobAsync(BlobRow row, FocalPoint? focal, string name, string cache, string[] tags, IReadOnlyDictionary<string, string> query, bool signed,
+        string what, CancellationToken cancellationToken)
+    {
+        await EnsureBytesAsync(row, cancellationToken).ConfigureAwait(false);
+
+        if (!ImageTransform.Requested(query))
+        {
+            var content = await store!.OpenReadAsync(row.StorageKey, cancellationToken).ConfigureAwait(false)
+                ?? throw Fail.NotFound(NotFoundReason.Asset, $"{what} file is missing from the blob store.", "Upload the file again.");
+            var disposition = MediaTypes.ContentDisposition(MediaTypes.IsActive(row.MediaType) ? "attachment" : "inline", name);
+            return new AssetResponse(content, row.MediaType, row.Size, $"\"{row.Sha256}\"", cache, disposition, tags, false);
+        }
+
+        var transform = ImageTransform.Parse(query);
+        var preset = transform.Preset is { } presetName ? registry.Schema.Manifest.Presets?.FirstOrDefault(p => p.Name == presetName) : null;
+        if (transform.Preset is not null && preset is null)
+        {
+            throw Fail.Usage(UsageReason.BadTransform, $"There is no preset '{transform.Preset}'.", "The presets are in the schema manifest (GET /schema).");
+        }
+        if (!signed && !transform.WithinPolicy(options, preset))
+        {
+            throw Fail.Refused(RefusedReason.SignatureRequired, "This transform is outside the transform policy and has no valid signature.",
+                "Use a preset or a width bucket (GET /media/policy); other transforms (h, fit, q, fp, png, dpr 3, enlarging) are signed on the server.");
+        }
+        if (!MediaTypes.IsTransformable(row.MediaType) || images is null)
+        {
+            throw Fail.Usage(UsageReason.BadTransform, images is null ? "This host renders no transforms (no image processor; UseNetVips())." : $"A {row.MediaType} file has no transforms.",
+                "Serve the file itself (without transform parameters).");
+        }
+        var render = transform.Resolve(options, preset, focal, row.MediaType, signed);
+        if (render.Format != "avif")
+        {
+            return await ServeRenderAsync(row, render, name, cache, tags, cancellationToken).ConfigureAwait(false);
+        }
+        // AVIF within its budget: a cached one is served; otherwise it is rendered if a slot is free now, and if not the
+        // request gets WebP (no-store, so no cache keeps it for this URL) while the AVIF is queued for the background.
+        var (avifParams, avifHash) = ImageTransform.Canonical(render);
+        if (await CachedAsync(row, avifHash, name, cache, tags, cancellationToken).ConfigureAwait(false) is { } avifHit)
+        {
+            return avifHit;
+        }
+        if (_avif.TryEnter())
+        {
+            try
+            {
+                return await ServeRenderAsync(row, render, name, cache, tags, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _avif.Exit();
+            }
+        }
+        await QueueAsync(row.Sha256, render, avifParams, avifHash, cancellationToken).ConfigureAwait(false);
+        WorkerTelemetry.Transforms.Add(1, new KeyValuePair<string, object?>("outcome", "avifFallback"));
+        var webp = await ServeRenderAsync(row, render with { Format = "webp" }, name, cache, tags, cancellationToken).ConfigureAwait(false);
+        return webp with { CacheControl = "no-store", FormatFallback = "webp" };
+    }
+
+    private static FocalPoint? FocalOf(JsonObject blob) =>
+        blob["focalPoint"] is JsonObject fp ? new FocalPoint((double?)fp["x"] ?? 0.5, (double?)fp["y"] ?? 0.5) : null;
+
+    private static string ETagOf(string sha256, string hash) => $"\"{sha256[..16]}-{hash[..16]}\"";
+
+    private static string DispositionOf(string name, RenderRequest render) =>
+        MediaTypes.ContentDisposition("inline", Path.ChangeExtension(name, render.Format == "jpeg" ? "jpg" : render.Format));
+
+    /// <summary>A render from the transform cache (marked used), or null when it isn't there.</summary>
+    private async Task<AssetResponse?> CachedAsync(BlobRow row, string hash, string name, string cache, string[] tags, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        TransformRow? cached;
+        await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        {
+            cached = await session.Platform.GetTransformAsync(row.Sha256, hash, cancellationToken).ConfigureAwait(false);
+            if (cached is not null)
+            {
+                await session.Platform.TouchTransformAsync(row.Sha256, hash, now, now - TimeSpan.FromHours(1), cancellationToken).ConfigureAwait(false);
+            }
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (cached is not null && await store!.OpenReadAsync(cached.StorageKey, cancellationToken).ConfigureAwait(false) is { } hit)
+        {
+            WorkerTelemetry.Transforms.Add(1, new KeyValuePair<string, object?>("outcome", "hit"));
+            var format = cached.MediaType switch { "image/jpeg" => "jpeg", "image/png" => "png", "image/avif" => "avif", _ => "webp" };
+            return new AssetResponse(hit, cached.MediaType, cached.Size, ETagOf(row.Sha256, hash), cache,
+                MediaTypes.ContentDisposition("inline", Path.ChangeExtension(name, format == "jpeg" ? "jpg" : format)), tags, true);
+        }
+        return null;
+    }
+
+    /// <summary>A render from the cache, or rendered now (within the transform cap) and kept.</summary>
+    private async Task<AssetResponse> ServeRenderAsync(BlobRow row, RenderRequest render, string name, string cache, string[] tags, CancellationToken cancellationToken)
+    {
+        var (canonical, hash) = ImageTransform.Canonical(render);
+        if (await CachedAsync(row, hash, name, cache, tags, cancellationToken).ConfigureAwait(false) is { } hit)
+        {
+            return hit;
+        }
+        var bytes = await RenderAndKeepAsync(row, render, canonical, hash, cancellationToken).ConfigureAwait(false);
+        return new AssetResponse(new MemoryStream(bytes, writable: false), ImageTransform.MediaTypeOf(render.Format), bytes.Length, ETagOf(row.Sha256, hash), cache,
+            DispositionOf(name, render), tags, true);
+    }
+
+    private async Task<byte[]> RenderAndKeepAsync(BlobRow row, RenderRequest render, string canonical, string hash, CancellationToken cancellationToken, bool pregenerated = false)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var bytes = await _gate.RunAsync(() => RenderAsync(row, render, cancellationToken), cancellationToken).ConfigureAwait(false);
+        WorkerTelemetry.TransformDuration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        WorkerTelemetry.Transforms.Add(1, new KeyValuePair<string, object?>("outcome", "rendered"));
+        var key = BlobKeys.Transform(row.Sha256, hash, render.Format);
+        try
+        {
+            await using var stream = new MemoryStream(bytes, writable: false);
+            await store!.PutAsync(key, stream, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!pregenerated && ex is not OperationCanceledException)
+        {
+            // The render is good; only keeping it failed (the store isn't writable or is out of reach). The request gets
+            // it anyway, and the next one renders it again. (The background job lets the failure stand, so it retries.)
+            if (logger is not null)
+            {
+                LogKeepFailed(logger, ex, key);
+            }
+            return bytes;
+        }
+        var now = clock.GetUtcNow();
+        await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await session.Platform.InsertTransformAsync(new TransformRow(row.Sha256, hash, canonical, key, ImageTransform.MediaTypeOf(render.Format), bytes.Length, now, now)
+            {
+                Pregenerated = pregenerated,
+            }, cancellationToken).ConfigureAwait(false);
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return bytes;
+    }
+
+    /// <summary>Queues a render for the background job (<c>transforms.avif</c>), and wakes it.</summary>
+    private async Task QueueAsync(string sha256, RenderRequest render, string canonical, string hash, CancellationToken cancellationToken)
+    {
+        bool queued;
+        await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        {
+            queued = await session.Platform.EnqueueTransformAsync(new QueuedTransformRow(sha256, hash, canonical, ToJson(render), clock.GetUtcNow(), 0),
+                options.MaxQueuedTransforms, cancellationToken).ConfigureAwait(false);
+            if (queued && jobs is not null)
+            {
+                await jobs.QueueForRequestAsync(session, AvifPregenerateJob.Name, cancellationToken).ConfigureAwait(false);
+            }
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (queued)
+        {
+            jobs?.Wake();
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A rendered transform couldn't be kept in the blob store ({Key}); it was served without caching")]
+    private static partial void LogKeepFailed(ILogger logger, Exception exception, string key);
+
+    internal static JsonObject ToJson(RenderRequest r) => new()
+    {
+        ["w"] = r.Width, ["h"] = r.Height, ["fit"] = r.Fit, ["fmt"] = r.Format, ["q"] = r.Quality,
+        ["fp"] = r.Focal is { } f ? new JsonArray(f.X, f.Y) : null, ["up"] = r.Enlarge,
+    };
+
+    internal static RenderRequest FromJson(JsonObject j) =>
+        new((int?)j["w"], (int?)j["h"], (string)j["fit"]!, (string)j["fmt"]!, (int)j["q"]!, j["fp"] is JsonArray fp ? new FocalPoint((double)fp[0]!, (double)fp[1]!) : null)
+        {
+            Enlarge = (bool?)j["up"] ?? false,
+        };
+
+    /// <summary>
+    /// Renders queued background work (AVIF the budget had no room for), waiting for AVIF slots, at most
+    /// <paramref name="limit"/>; returns how many it rendered and how many failed.
+    /// </summary>
+    public async Task<(int Rendered, int Failed)> RenderQueuedAsync(int limit, Func<CancellationToken, Task>? heartbeat, CancellationToken cancellationToken)
+    {
+        var (rendered, failed) = (0, 0);
+        if (store is null || images is null)
+        {
+            return (0, 0);
+        }
+        while (rendered + failed < limit && !cancellationToken.IsCancellationRequested)
+        {
+            IReadOnlyList<QueuedTransformRow> batch;
+            await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            {
+                batch = await session.Platform.ClaimQueuedTransformsAsync(Math.Min(10, limit - rendered - failed), cancellationToken).ConfigureAwait(false);
+                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            if (batch.Count == 0)
+            {
+                break;
+            }
+            foreach (var queued in batch)
+            {
+                var done = false;
+                try
+                {
+                    BlobRow? row;
+                    TransformRow? cached;
+                    await using (var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        row = await read.Platform.GetBlobAsync(queued.BlobSha256, cancellationToken).ConfigureAwait(false);
+                        cached = await read.Platform.GetTransformAsync(queued.BlobSha256, queued.ParamsHash, cancellationToken).ConfigureAwait(false);
+                    }
+                    if (row is not null && cached is null)
+                    {
+                        var render = FromJson(queued.Request);
+                        var slot = render.Format == "avif";
+                        if (slot)
+                        {
+                            await _avif.EnterAsync(cancellationToken).ConfigureAwait(false);
+                        }
+                        try
+                        {
+                            await RenderAndKeepAsync(row, render, queued.Params, queued.ParamsHash, cancellationToken, pregenerated: queued.Preset).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            if (slot)
+                            {
+                                _avif.Exit();
+                            }
+                        }
+                    }
+                    done = true;
+                    rendered++;
+                }
+                catch (Exception ex) when (ex is ProblemException or InvalidImageException or IOException)
+                {
+                    failed++;
+                }
+                await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    await session.Platform.FinishQueuedTransformAsync(queued.BlobSha256, queued.ParamsHash, done, MaxRenderAttempts, cancellationToken).ConfigureAwait(false);
+                    await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                if (heartbeat is not null)
+                {
+                    await heartbeat(cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        return (rendered, failed);
+    }
+
+    private const int PresetSweepPage = 500;
+
+    /// <summary>
+    /// Queues the AVIF renders of every preset that lists <c>avif</c> for published images that lack them: the preset itself
+    /// and each width bucket up to the preset's (and the image's) width, as <c>&lt;Image&gt;</c> asks for them. One call looks
+    /// at <see cref="MediaOptions.PresetSweepImages"/> images from a cursor the job keeps (<c>jobs.state</c>), starting over after the
+    /// last, so a run's cost doesn't grow with the library; renders already cached are marked pregenerated (kept by the
+    /// cleanup); the sweep fills at most half the queue, the rest stays for renders requests queue. Returns how many it queued.
+    /// </summary>
+    public async Task<int> QueuePresetsAsync(CancellationToken cancellationToken)
+    {
+        var presets = (registry.Schema.Manifest.Presets ?? []).Where(p => ImageTransform.Formats(p).Contains("avif")).ToList();
+        if (presets.Count == 0 || store is null || images is null)
+        {
+            return 0;
+        }
+        var queued = 0;
+        Guid? after;
+        await using (var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            after = Guid.TryParse((string?)(await read.Platform.GetJobStateAsync(AvifPregenerateJob.Name, cancellationToken).ConfigureAwait(false))?["after"], out var cursor)
+                ? cursor : null;
+        }
+        var looked = 0;
+        var wrapped = false;
+        while (looked < Math.Max(1, options.PresetSweepImages) && !cancellationToken.IsCancellationRequested)
+        {
+            IReadOnlyList<PublishedImageRow> page;
+            await using (var read = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                page = await read.Platform.ListPublishedImagesAsync(after, Math.Min(PresetSweepPage, Math.Max(1, options.PresetSweepImages) - looked), cancellationToken).ConfigureAwait(false);
+            }
+            if (page.Count == 0)
+            {
+                // The end of the library: the next run starts over (this one too, once, when it began part way through).
+                if (after is null || wrapped)
+                {
+                    after = null;
+                    break;
+                }
+                after = null;
+                wrapped = true;
+                continue;
+            }
+            looked += page.Count;
+            after = page[^1].EntryId;
+            var renders = new Dictionary<(string Sha256, string ParamsHash), (string Params, RenderRequest Render)>();
+            foreach (var image in page)
+            {
+                if ((string?)image.File["sha256"] is not { Length: 64 } sha || (string?)image.File["mediaType"] is not { } mediaType || !MediaTypes.IsTransformable(mediaType))
+                {
+                    continue;
+                }
+                var width = (int?)image.File["width"];
+                foreach (var preset in presets)
+                {
+                    IEnumerable<int?> buckets = [null, .. options.Widths.Where(w => w <= (preset.Width ?? int.MaxValue) && w <= (width ?? int.MaxValue)).Select(w => (int?)w)];
+                    foreach (var bucket in buckets)
+                    {
+                        try
+                        {
+                            var render = new ImageTransform(bucket, null, null, "avif", null, 1, null, preset.Name).Resolve(options, preset, FocalOf(image.File), mediaType);
+                            var (canonical, hash) = ImageTransform.Canonical(render);
+                            renders[(sha, hash)] = (canonical, render);
+                        }
+                        catch (ProblemException)
+                        {
+                            // Outside what a transform may render (MaxDimension): nothing to generate.
+                        }
+                    }
+                }
+            }
+            if (renders.Count == 0)
+            {
+                continue;
+            }
+            // One look-up for the page's renders; the cached ones are marked pregenerated, only the missing ones are queued.
+            await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            var cached = await session.Platform.GetCachedTransformsAsync(renders.Keys, cancellationToken).ConfigureAwait(false);
+            var present = renders.Keys.Where(r => cached.Contains($"{r.Sha256}/{r.ParamsHash}")).ToList();
+            if (present.Count > 0)
+            {
+                await session.Platform.MarkTransformsPregeneratedAsync(present, cancellationToken).ConfigureAwait(false);
+            }
+            foreach (var ((sha, hash), (canonical, render)) in renders.Where(r => !cached.Contains($"{r.Key.Sha256}/{r.Key.ParamsHash}")))
+            {
+                if (await session.Platform.EnqueueTransformAsync(new QueuedTransformRow(sha, hash, canonical, ToJson(render), clock.GetUtcNow(), 0) { Preset = true },
+                    Math.Max(1, options.MaxQueuedTransforms / 2), cancellationToken).ConfigureAwait(false))
+                {
+                    queued++;
+                }
+            }
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await session.Platform.SetJobStateAsync(AvifPregenerateJob.Name, after is { } next ? new JsonObject { ["after"] = next.ToString() } : null, clock.GetUtcNow(),
+                cancellationToken).ConfigureAwait(false);
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return queued;
+    }
+
+    private async Task<byte[]> RenderAsync(BlobRow row, RenderRequest render, CancellationToken cancellationToken)
+    {
+        await EnsureBytesAsync(row, cancellationToken).ConfigureAwait(false);
+        string path;
+        string? temp = null;
+        if (store is ILocalBlobStore local)
+        {
+            path = local.LocalPath(row.StorageKey);
+        }
+        else
+        {
+            Directory.CreateDirectory(options.Staging);
+            temp = path = Path.Combine(options.Staging, Guid.NewGuid().ToString("N") + ".source");
+            await using var source = await store!.OpenReadAsync(row.StorageKey, cancellationToken).ConfigureAwait(false)
+                ?? throw Fail.NotFound(NotFoundReason.Asset, "The asset's file is missing from the blob store.", "Upload the file again.");
+            await using var file = File.Create(temp);
+            await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+        }
+        try
+        {
+            // The decompression-bomb checks hold for every decode, not only at upload (a blob may predate a lower limit):
+            // its header is read again and checked before anything is decoded.
+            return await Task.Run(() =>
+            {
+                ImageLimits.Check(images!.Probe(path), options);
+                return images.Render(path, render);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidImageException ex)
+        {
+            throw Fail.Usage(UsageReason.BadTransform, $"The image can't be rendered: {ex.Message}", "Upload the image again.");
+        }
+        finally
+        {
+            if (temp is not null)
+            {
+                File.Delete(temp);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// <c>blobs.collect</c> (destructive): removes blobs that no version, draft or conflict marker references, once they are
+/// older than the grace period (an upload waits for the entry that will reference it), with their cached transforms.
+/// </summary>
+public sealed class BlobCollectJob(MediaOptions options, IBlobStore? store = null) : IJob
+{
+    public static JobDefinition Definition => new("blobs.collect", "0 4 * * *")
+    {
+        Destructive = true,
+        Description = "Remove uploaded blobs nothing references any more (after a day's grace), with their cached transforms.",
+        Timeout = TimeSpan.FromMinutes(30),
+    };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        var removed = 0;
+        var before = context.Clock.GetUtcNow() - options.BlobGracePeriod;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            IReadOnlyList<BlobRow> candidates;
+            await using (var read = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            {
+                candidates = await read.Platform.ListUnreferencedBlobsAsync(before, 100, cancellationToken).ConfigureAwait(false);
+                await read.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            if (candidates.Count == 0)
+            {
+                break;
+            }
+            var progress = 0;
+            foreach (var blob in candidates)
+            {
+                IReadOnlyList<TransformRow> transforms;
+                bool deleted;
+                await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    transforms = await session.Platform.ListTransformsOfAsync(blob.Sha256, cancellationToken).ConfigureAwait(false);
+                    deleted = await session.Platform.DeleteUnreferencedBlobAsync(blob.Sha256, cancellationToken).ConfigureAwait(false);
+                    await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                if (!deleted)
+                {
+                    continue;
+                }
+                progress++;
+                if (store is not null)
+                {
+                    await store.DeleteAsync(blob.StorageKey, cancellationToken).ConfigureAwait(false);
+                    foreach (var transform in transforms)
+                    {
+                        await store.DeleteAsync(transform.StorageKey, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
+            removed += progress;
+            await context.HeartbeatAsync(cancellationToken).ConfigureAwait(false);
+            if (progress == 0)
+            {
+                break;
+            }
+        }
+        return new JsonObject { ["blobs"] = removed };
+    }
+}
+
+/// <summary><c>transforms.cleanup</c>: removes cached transforms nobody asked for in the retention period (they are rendered again on request).</summary>
+public sealed class TransformCleanupJob(MediaOptions options, IBlobStore? store = null) : IJob
+{
+    public static JobDefinition Definition => new("transforms.cleanup", "15 4 * * *")
+    {
+        Description = "Remove cached image transforms unused for 30 days; they render again when asked for.",
+        Timeout = TimeSpan.FromMinutes(30),
+    };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        var removed = 0;
+        var before = context.Clock.GetUtcNow() - options.TransformCacheRetention;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            await using var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            var stale = await session.Platform.ListTransformsUnusedSinceAsync(before, 500, cancellationToken).ConfigureAwait(false);
+            foreach (var transform in stale)
+            {
+                await session.Platform.DeleteTransformAsync(transform.BlobSha256, transform.ParamsHash, cancellationToken).ConfigureAwait(false);
+            }
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            if (store is not null)
+            {
+                foreach (var transform in stale)
+                {
+                    await store.DeleteAsync(transform.StorageKey, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            removed += stale.Count;
+            if (stale.Count < 500)
+            {
+                break;
+            }
+        }
+        return new JsonObject { ["transforms"] = removed };
+    }
+}
+
+/// <summary>
+/// <c>transforms.avif</c>: generates AVIF in the background (docs/spec/10-platform.md#media): the renders a request queued
+/// when the AVIF budget had no room (it got WebP), and each AVIF preset of every published image that lacks it. It waits
+/// for AVIF slots, so it never runs more encodes than the budget allows, and renders at most 200 a run.
+/// </summary>
+public sealed class AvifPregenerateJob(AssetServer server) : IJob
+{
+    public const string Name = "transforms.avif";
+
+    public static JobDefinition Definition => new(Name, "*/15 * * * *")
+    {
+        Description = "Generate AVIF renders in the background: those a request got WebP for while the AVIF budget was full, and the AVIF presets of published images.",
+        Timeout = TimeSpan.FromMinutes(30),
+    };
+
+    public async Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        var queued = await server.QueuePresetsAsync(cancellationToken).ConfigureAwait(false);
+        var (rendered, failed) = await server.RenderQueuedAsync(200, context.HeartbeatAsync, cancellationToken).ConfigureAwait(false);
+        return new JsonObject { ["queued"] = queued, ["rendered"] = rendered, ["failed"] = failed };
+    }
+}

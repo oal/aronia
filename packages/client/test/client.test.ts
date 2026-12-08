@@ -1,0 +1,252 @@
+import { describe, expect, expectTypeOf, it } from "vitest";
+import {
+  buildUrl,
+  createClient,
+  createTagCollector,
+  isAroniaError,
+  AroniaError,
+  type Entry,
+  type IsoDate,
+  type RefStub,
+  type ResolveResult,
+  type SearchSnippet,
+  snippetParts,
+  toBatchEntry,
+} from "../src/index.js";
+
+// A schema in the shape aronia codegen writes.
+type Article = Entry<
+  "article",
+  { slug: string; heading: string; summary: string | null; publishedOn: IsoDate; author: RefStub<"author"> | null; tags: RefStub<"tag">[] }
+>;
+type Author = Entry<"author", { name: string }>;
+type Tag = Entry<"tag", { label: string }>;
+interface Schema {
+  types: { article: Article; author: Author; tag: Tag };
+  pageTypes: "article";
+  sites: { main: { locales: "en" } };
+  filters: { article: { publishedOn: "date"; tags: "refs"; author: "ref" }; author: {}; tag: {} };
+  sorts: { article: "publishedOn"; author: never; tag: never };
+  singletons: {};
+  presets: never;
+}
+const schema = { hash: "sha256:abc", sites: { main: { locales: ["en"], defaultLocale: "en" } } } as const;
+
+const resolved = {
+  kind: "entry",
+  entry: {
+    id: "0195",
+    type: "article",
+    locale: "en",
+    sys: { site: "main", version: "0196", status: "published", title: "Hello", url: "/hello" },
+    fields: { slug: "hello", heading: "Hello", summary: null, publishedOn: "2027-03-01" },
+  },
+  route: { site: "main", locale: "en", path: "/hello" },
+  breadcrumbs: [{ id: "0194", type: "article", sys: { title: "Home", url: "/" } }],
+};
+
+interface Call {
+  url: string;
+  headers: Record<string, string>;
+}
+
+function fakeFetch(responses: (() => Response | Promise<Response>)[]) {
+  const calls: Call[] = [];
+  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), headers: (init?.headers ?? {}) as Record<string, string> });
+    const next = responses[Math.min(calls.length - 1, responses.length - 1)];
+    if (!next) throw new Error("no response");
+    return next();
+  }) as typeof fetch;
+  return { impl, calls };
+}
+
+const json = (body: object, init: ResponseInit = {}) =>
+  new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" }, ...init });
+
+describe("entries", () => {
+  it("sends a listing with where in bracket syntax and returns typed items", async () => {
+    const list = { items: [resolved.entry], next: "c1", meta: { cacheTags: ["l:main:article:en"] } };
+    const { impl, calls } = fakeFetch([() => json(list, { headers: { "content-type": "application/json", "cache-tag": "l:main:article:en" } })]);
+    const tags = createTagCollector();
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl }).withTags(tags);
+
+    const result = await cms.entries("article", {
+      locale: "en",
+      where: { publishedOn: { gte: "2027-01-01" }, or: [{ tags: { contains: "t1" } }, { author: "a1" }] },
+      sort: ["-publishedOn"],
+      limit: 3,
+    });
+
+    const url = new URL(calls[0]!.url);
+    expect(url.pathname).toBe("/api/query/v1/entries");
+    expect(url.searchParams.get("where[publishedOn][gte]")).toBe("2027-01-01");
+    expect(url.searchParams.get("where[or][0][tags][contains]")).toBe("t1");
+    expect(url.searchParams.get("where[or][1][author]")).toBe("a1");
+    expect(url.searchParams.get("sort")).toBe("-publishedOn");
+    expect(url.searchParams.get("limit")).toBe("3");
+    expect(url.searchParams.get("type")).toBe("article");
+    expect(url.searchParams.get("site")).toBe("main");
+    expectTypeOf(result.items[0]!).toEqualTypeOf<Article>();
+    expect(result.next).toBe("c1");
+    expect(tags.tags).toContain("l:main:article:en");
+  });
+});
+
+describe("search", () => {
+  it("asks for snippets and returns them typed on each item", async () => {
+    const snippet: SearchSnippet = { text: "Hello there, hello", matches: [{ start: 0, end: 5 }, { start: 13, end: 18 }] };
+    const list = { items: [{ ...resolved.entry, meta: { snippet } }], next: null, meta: { cacheTags: [] } };
+    const { impl, calls } = fakeFetch([() => json(list)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+
+    const result = await cms.search("hello", { type: "article", snippet: true });
+
+    const url = new URL(calls[0]!.url);
+    expect(url.pathname).toBe("/api/query/v1/search");
+    expect(url.searchParams.get("snippet")).toBe("true");
+    expectTypeOf(result.items[0]!.meta).toEqualTypeOf<{ snippet: SearchSnippet | null } | undefined>();
+    expect(snippetParts(result.items[0]!.meta!.snippet!)).toEqual([
+      { text: "Hello", match: true },
+      { text: " there, ", match: false },
+      { text: "hello", match: true },
+    ]);
+    expect(snippetParts({ text: "abc", matches: [{ start: 2, end: 9 }] })).toEqual([{ text: "abc", match: false }]);
+  });
+});
+
+describe("resolve", () => {
+  it("sends the path to the site's resolve endpoint and returns the typed result", async () => {
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com/", schema, fetch: impl, token: "arr_x" });
+
+    const result = await cms.resolve("/hello");
+
+    expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/sites/main/resolve?path=%2Fhello");
+    expect(calls[0]!.headers["authorization"]).toBe("Bearer arr_x");
+    expect(result.kind).toBe("entry");
+    expectTypeOf(result).toEqualTypeOf<ResolveResult<Schema>>();
+    if (result.kind === "entry") {
+      // Only page types come back from resolve, and they narrow on `type`.
+      expectTypeOf(result.entry).toEqualTypeOf<Article>();
+      expectTypeOf(result.entry.fields.summary).toEqualTypeOf<string | null>();
+      expect(result.entry.fields.heading).toBe("Hello");
+    }
+  });
+
+  it("resolves a full URL by its host, typed like resolve, and never batches it", async () => {
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+
+    const result = await cms.resolveUrl("https://www.example.com/hello?utm=x");
+
+    expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/resolve?url=https%3A%2F%2Fwww.example.com%2Fhello%3Futm%3Dx");
+    expectTypeOf(result).toEqualTypeOf<ResolveResult<Schema>>();
+    expect(result.kind).toBe("entry");
+    expect(cms.q.resolveUrl("https://example.com/")).toEqual({ kind: "resolveUrl", args: { url: "https://example.com/" } });
+    expect(() => toBatchEntry(cms.q.resolveUrl("https://example.com/"))).toThrow(/batch/);
+  });
+
+  it("throws a typed not_found error with the problem's details", async () => {
+    const problem = { title: "Not found", status: 404, code: "not_found", reason: "route", detail: "Nothing is published at '/nope'.", hint: null, fix: null, errors: [], traceId: "00-1" };
+    const { impl } = fakeFetch([() => json(problem, { status: 404, headers: { "content-type": "application/problem+json" } })]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+
+    const error = await cms.resolve("/nope").catch((e: unknown) => e);
+
+    expect(isAroniaError(error, "not_found")).toBe(true);
+    const e = error as AroniaError;
+    expect(e.status).toBe(404);
+    expect(e.reason).toBe("route");
+    expect(e.message).toBe("Nothing is published at '/nope'.");
+    expect(e.traceId).toBe("00-1");
+  });
+
+  it("builds a problem from the status when the body isn't JSON", async () => {
+    const { impl } = fakeFetch([() => new Response("oops", { status: 500 })]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    const error = await cms.resolve("/").catch((e: unknown) => e);
+    expect(isAroniaError(error, "internal")).toBe(true);
+  });
+
+  it("retries a GET once after a 503", async () => {
+    const { impl, calls } = fakeFetch([() => new Response("", { status: 503 }), () => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+    await cms.resolve("/hello");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("reports an unreachable host as unavailable/unreachable", async () => {
+    const impl = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    const error = (await cms.resolve("/").catch((e: unknown) => e)) as AroniaError;
+    expect(error.code).toBe("unavailable");
+    expect(error.reason).toBe("unreachable");
+    expect(error.status).toBe(0);
+  });
+
+  it("shares one request between identical calls in flight", async () => {
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+    const [a, b] = await Promise.all([cms.resolve("/hello"), cms.resolve("/hello")]);
+    expect(calls).toHaveLength(1);
+    expect(a).toEqual(b);
+  });
+
+  it("needs a site when the schema doesn't settle it", async () => {
+    const { impl } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", fetch: impl });
+    expect(() => cms.q.resolve("/")).toThrow(/No site/);
+    expect(cms.q.resolve("/", { site: "main" })).toEqual({ kind: "resolve", args: { site: "main", path: "/" } });
+  });
+
+  it("tags resolve misses too, and reads tags from the body's meta", async () => {
+    const problem = { title: "Not found", status: 404, code: "not_found", reason: "route", detail: null, hint: null, fix: null, errors: [], meta: { cacheTags: ["s:main"] } };
+    const { impl } = fakeFetch([() => json(problem, { status: 404, headers: { "surrogate-key": "r:main:en" } })]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, cacheTagHeader: "Surrogate-Key" });
+    const tags = createTagCollector();
+
+    const error = (await cms.withTags(tags).resolve("/nope").catch((e: unknown) => e)) as AroniaError;
+
+    expect(error.code).toBe("not_found");
+    expect(error.cacheTags).toEqual(["r:main:en", "s:main"]);
+    expect(tags.tags).toEqual(["r:main:en", "s:main"]);
+  });
+
+  it("turns a 200 that isn't JSON into an AroniaError", async () => {
+    const { impl } = fakeFetch([() => new Response("<html>proxy</html>", { status: 200 })]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+    const error = (await cms.resolve("/").catch((e: unknown) => e)) as AroniaError;
+    expect(isAroniaError(error, "internal")).toBe(true);
+    expect(error.reason).toBe("badResponse");
+  });
+
+  it("sends a per-request or scoped token instead of the configured one", async () => {
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, token: "arr_read" });
+
+    await cms.withToken("arp_preview").resolve("/a");
+    await cms.resolve("/b", { token: "arp_other" });
+    await cms.resolve("/c");
+
+    expect(calls.map((c) => c.headers["authorization"])).toEqual(["Bearer arp_preview", "Bearer arp_other", "Bearer arr_read"]);
+  });
+
+  it("describes queries logically, so batches encode them without URLs", () => {
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema });
+    const query = cms.q.resolve("/en/news/hello");
+    // The batch encoding of docs/spec/06-api.md#batch.
+    expect({ page: toBatchEntry(query) }).toEqual({ page: { resolve: { site: "main", path: "/en/news/hello" } } });
+    expect(buildUrl("http://cms.example.com/", query)).toBe("http://cms.example.com/api/query/v1/sites/main/resolve?path=%2Fen%2Fnews%2Fhello");
+  });
+
+  it("collects cache tags", async () => {
+    const { impl } = fakeFetch([() => json(resolved, { headers: { "cache-tag": "e:0195, e:0194" } })]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+    const tags = createTagCollector();
+    await cms.withTags(tags).resolve("/hello");
+    expect(tags.tags).toEqual(["e:0195", "e:0194"]);
+  });
+});

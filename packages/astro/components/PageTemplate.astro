@@ -1,0 +1,16 @@
+---
+// Renders the template for the page's entry type (docs/spec/07-frontend.md#routing-one-catch-all-route), with the
+// typed entry and the resolved page.
+import type { AnyEntry, ResolvedEntry } from "@aronia-cms/client";
+import { templateFor, type Templates } from "../dist/templates.js";
+
+interface Props {
+  // The registry and page of any schema: the page's own types are checked where the registry is declared.
+  templates: Templates<never>;
+  page: ResolvedEntry<AnyEntry>;
+}
+
+const { templates, page } = Astro.props;
+const Template = templateFor(templates, page.entry.type).component as (props: { entry: AnyEntry; page: ResolvedEntry<AnyEntry> }) => unknown;
+---
+<Template entry={page.entry} page={page} />

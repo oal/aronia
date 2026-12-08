@@ -1,0 +1,919 @@
+using Npgsql;
+using Aronia.Storage;
+
+namespace Aronia.Postgres;
+
+internal sealed partial class PostgresContentStore(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, PendingWrites writes)
+    : PostgresStoreBase(connection, transaction, writes), IContentStore
+{
+    private readonly long _publishLockKey = Migrator.LockKey("aronia:publish:" + schema);
+    private readonly string _lockPrefix = "aronia:" + schema + ":";
+
+    public async ValueTask AcquirePublishLockAsync(CancellationToken ct) =>
+        await ExecuteAsync($"SELECT pg_advisory_xact_lock({_publishLockKey})", ct).ConfigureAwait(false);
+
+    public void DeferWrites(bool defer = true) => Writes.Deferring = defer;
+
+    public async ValueTask FlushWritesAsync(CancellationToken ct)
+    {
+        Writes.Deferring = false;
+        await Writes.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Takes a transaction-scoped advisory lock. Unlike a row lock it assigns no transaction id, so a transaction that
+    /// waits for it gets its id only at its first write, after every transaction it waited for has finished. With
+    /// <paramref name="beforeWrites"/>, a lock taken after the transaction's first write is a bug: the transaction's id
+    /// would be older than that of a writer it waited for, and consumers would read their events out of order
+    /// (ADR 0022).
+    /// </summary>
+    private async ValueTask AdvisoryLockAsync(string name, bool exclusive, bool beforeWrites, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, 
+            $"SELECT pg_current_xact_id_if_assigned() IS NOT NULL, {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}($1)",
+            Sql.Long(Migrator.LockKey(_lockPrefix + name)));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await reader.ReadAsync(ct).ConfigureAwait(false);
+        if (beforeWrites && reader.GetBoolean(0))
+        {
+            throw new InvalidOperationException(
+                $"The lock on {name} was taken after the transaction's first write. Every entry lock must be taken before anything is written (ADR 0022).");
+        }
+    }
+
+    private const string EntryColumns = "id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key";
+
+    private static EntryRow MapEntry(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3), r.GetTime(4), r.GetActor(5), r.GetInt64(6)) { CreatedIn = r.GetUuid(7), SingletonKey = r.GetText(8) };
+
+    public ValueTask<EntryRow?> GetEntryAsync(Guid id, CancellationToken ct) =>
+        SingleAsync($"SELECT {EntryColumns} FROM entries WHERE id = $1", MapEntry, ct, Sql.Uuid(id));
+
+    public async ValueTask<IReadOnlyDictionary<Guid, EntryInputs>> GetEntryInputsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, EntryInputs>();
+        }
+        var entries = await ListAsync($"SELECT {EntryColumns} FROM entries WHERE id = ANY($1)", MapEntry, ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+        var parts = (await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id = ANY($1) ORDER BY entry_id, locale COLLATE \"C\"", MapPart, ct, Sql.UuidArray(ids)).ConfigureAwait(false))
+            .ToLookup(p => p.EntryId);
+        var drafts = (await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = ANY($1) ORDER BY entry_id, changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct,
+            Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(d => d.EntryId);
+        var versions = (await ListAsync(
+            $"SELECT {VersionColumns} FROM versions WHERE id IN (SELECT published_version_id FROM parts WHERE entry_id = ANY($1) AND published_version_id IS NOT NULL)",
+            MapVersion, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(v => v.EntryId);
+        var last = (await ListAsync(
+            $"SELECT DISTINCT ON (v.entry_id, v.locale) {string.Join(", ", VersionColumns.Split(", ").Select(c => "v." + c))} FROM versions v " +
+            "JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale " +
+            "WHERE p.entry_id = ANY($1) AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published' " +
+            "ORDER BY v.entry_id, v.locale, v.number DESC",
+            MapVersion, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(v => v.EntryId);
+        // Placements and drafted places in one read: a tree page has one or the other.
+        var places = await ListAsync(
+            $"SELECT {PlacementColumns}, false FROM placements WHERE entry_id = ANY($1) " +
+            "UNION ALL SELECT entry_id, parent_id, sort_key, NULL, NULL, true FROM draft_places WHERE entry_id = ANY($1)",
+            r => r.GetBoolean(5) ? (object)new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)) : MapPlacement(r),
+            ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+        var placements = places.OfType<PlacementRow>().ToDictionary(p => p.EntryId);
+        var drafted = places.OfType<DraftPlaceRow>().ToDictionary(p => p.EntryId);
+        var changes = (await ListAsync(
+            $"SELECT {string.Join(", ", ChangeColumns.Split(", ").Select(c => "c." + c))} FROM changes c JOIN changesets s ON s.id = c.changeset_id " +
+            "WHERE c.entry_id = ANY($1) AND s.state NOT IN ('published', 'abandoned') ORDER BY c.entry_id, c.changeset_id, c.kind, c.locale COLLATE \"C\" NULLS FIRST",
+            MapChange, ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToLookup(c => c.EntryId);
+        return entries.ToDictionary(e => e.Id, e => new EntryInputs(e, [.. parts[e.Id]], [.. drafts[e.Id]], [.. versions[e.Id]], [.. last[e.Id]],
+            placements.GetValueOrDefault(e.Id), [.. changes[e.Id]]) { Place = drafted.GetValueOrDefault(e.Id) });
+    }
+
+    /// <summary>Entry locks this transaction holds: taking one again is a no-op (it never waits), so it may come after writes.</summary>
+    private readonly HashSet<Guid> _heldEntries = [];
+
+    // entries.find's sort keys (entry_find_keys; as the shared drafts have an entry and as published) are
+    // derived from the entries, parts, versions, shared drafts and the shared layer's and published documents. Every writer of those goes through this store, which notes the entries a transaction
+    // wrote and refreshes their keys once, at commit (or before the transaction reads them), in one statement: no read
+    // per write, and nothing for a caller to forget.
+
+    /// <summary>The shared layer's id in draft_documents (ChangesetRules.SharedLayer).</summary>
+    private static readonly Guid SharedLayer = Guid.Empty;
+
+    /// <summary>Entries whose identity, parts or shared drafts this transaction wrote.</summary>
+    private readonly HashSet<Guid> _findKeysTouched = [];
+
+    /// <summary>
+    /// Entries whose published or shared draft documents this transaction wrote. Only an entry's own writers change its
+    /// title, and they hold its lock (ADR 0022); a projection that rewrites another entry's documents (its URL under a
+    /// moved parent, its expanded references) leaves the title as it was, so those entries are refreshed only when this
+    /// transaction holds their lock or created them: a writer without the lock never races the lock holder's refresh.
+    /// </summary>
+    private readonly HashSet<Guid> _findKeyTitlesTouched = [];
+
+    /// <summary>Content types whose every entry a schema action rewrote.</summary>
+    private readonly HashSet<string> _findKeyTypesTouched = new(StringComparer.Ordinal);
+
+    private readonly HashSet<Guid> _createdEntries = [];
+
+    /// <summary>
+    /// Sites whose default locale or place a schema apply changed ("" for sites no longer declared): their entries' keys,
+    /// and the shared entries', are written again at commit, under the find-keys lock held exclusively.
+    /// </summary>
+    private readonly HashSet<string> _findKeySitesTouched = new(StringComparer.Ordinal);
+
+    /// <summary>Content types that joined or left the site tree (tree_types): every entry's keys, exclusively, at commit.</summary>
+    private readonly HashSet<string> _findKeyTreeTypesTouched = new(StringComparer.Ordinal);
+
+    private void TouchFindKeys(Guid entryId) => _findKeysTouched.Add(entryId);
+
+    private void TouchFindKeyTitles(Guid entryId) => _findKeyTitlesTouched.Add(entryId);
+
+    private void TouchFindKeyType(string type) => _findKeyTypesTouched.Add(type);
+
+    /// <summary>A schema apply changed these sites' default locale or place (PostgresSchemaStore.UpsertSitesAsync).</summary>
+    internal void TouchFindKeySites(IEnumerable<string> sites) => _findKeySitesTouched.UnionWith(sites);
+
+    /// <summary>A schema apply changed which types sit in the site tree (PostgresSchemaStore.SyncTreeTypesAsync).</summary>
+    internal void TouchFindKeyTreeTypes(IEnumerable<string> types) => _findKeyTreeTypesTouched.UnionWith(types);
+
+    /// <summary>Writes the find keys of what this transaction touched (held back with its other writes when it defers them).</summary>
+    internal async ValueTask RefreshFindKeysAsync(CancellationToken ct)
+    {
+        var ids = _findKeysTouched.Concat(_findKeyTitlesTouched.Where(id => _heldEntries.Contains(id) || _createdEntries.Contains(id))).Distinct().ToArray();
+        var exclusive = _findKeySitesTouched.Count > 0 || _findKeyTreeTypesTouched.Count > 0;
+        if (ids.Length == 0 && _findKeyTypesTouched.Count == 0 && !exclusive)
+        {
+            return;
+        }
+        var types = _findKeyTypesTouched.Concat(_findKeyTreeTypesTouched).Distinct(StringComparer.Ordinal).ToArray();
+        var sites = _findKeySitesTouched.ToArray();
+        _findKeysTouched.Clear();
+        _findKeyTitlesTouched.Clear();
+        _findKeyTypesTouched.Clear();
+        _findKeySitesTouched.Clear();
+        _findKeyTreeTypesTouched.Clear();
+        // The last lock a transaction takes (ADR 0022's lock order): shared by every writer's refresh of its own entries,
+        // exclusive for a schema apply's refresh of a site's entries or a tree type's, which may cover entries it holds no
+        // lock on. Taken at commit, after every entry, changeset and row lock, so its holder never waits for another lock
+        // (it can't close a cycle): an exclusive refresh waits for writers' refreshes to commit, and makes later ones
+        // wait for its commit, so each reads what the other committed (finding 9 of M11-B, 05-storage.md).
+        await WriteAsync($"SELECT {(exclusive ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")}({FindKeysLockKey(_lockPrefix)})", ct).ConfigureAwait(false);
+        if (sites.Length > 0)
+        {
+            await WriteAsync("SELECT refresh_entry_find_keys(ARRAY(SELECT id FROM entries WHERE site_id = ANY ($1) OR site_id IS NULL), '{}')",
+                ct, Sql.TextArray(sites)).ConfigureAwait(false);
+        }
+        await WriteAsync("SELECT refresh_entry_find_keys($1, $2)", ct, Sql.UuidArray(ids), Sql.TextArray(types)).ConfigureAwait(false);
+    }
+
+    /// <summary>The advisory lock between entry writers' find-key refreshes (shared) and a refresh of a site's or tree type's entries (exclusive).</summary>
+    internal static long FindKeysLockKey(string lockPrefix) => Migrator.LockKey(lockPrefix + "find-keys");
+
+    public async ValueTask<EntryRow?> LockEntryAsync(Guid id, CancellationToken ct)
+    {
+        if (_heldEntries.Add(id))
+        {
+            await AdvisoryLockAsync("entry:" + id.ToString(), exclusive: true, beforeWrites: true, ct).ConfigureAwait(false);
+        }
+        return await GetEntryAsync(id, ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask LockEntriesAsync(IReadOnlyList<Guid> sortedIds, CancellationToken ct)
+    {
+        var wanted = sortedIds.Where(id => !_heldEntries.Contains(id)).ToList();
+        if (wanted.Count == 0)
+        {
+            return;
+        }
+        _heldEntries.UnionWith(wanted);
+        var keys = wanted.Select(id => Migrator.LockKey(_lockPrefix + "entry:" + id.ToString())).ToArray();
+        await using var command = await CommandAsync(ct, 
+            """
+            SELECT pg_current_xact_id_if_assigned() IS NOT NULL,
+                   (SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS t(k, n) ORDER BY n) s)
+            """,
+            new NpgsqlParameter { Value = keys, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Bigint });
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await reader.ReadAsync(ct).ConfigureAwait(false);
+        if (reader.GetBoolean(0))
+        {
+            throw new InvalidOperationException("Entry locks were taken after the transaction's first write; take them before any write (ADR 0022).");
+        }
+    }
+
+    private readonly HashSet<string> _heldPlacements = new(StringComparer.Ordinal);
+
+    public async ValueTask LockPlacementAsync(string siteId, Guid? layer, Guid? parentId, bool beforeWrites, CancellationToken ct)
+    {
+        var name = $"place:{siteId}:{layer?.ToString() ?? "shared"}:{parentId?.ToString() ?? "root"}";
+        if (_heldPlacements.Add(name))
+        {
+            await AdvisoryLockAsync(name, exclusive: true, beforeWrites, ct).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask<long> NextRevisionAsync(Guid id, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, "UPDATE entries SET revision = revision + 1 WHERE id = $1 RETURNING revision", Sql.Uuid(id));
+        return (long)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    public async ValueTask<IReadOnlyDictionary<Guid, EntryHead>> GetEntryHeadsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        (await ListAsync(
+            "SELECT id, type, site_id, lifecycle, created_in FROM entries WHERE id = ANY($1)",
+            r => new EntryHead(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3), r.GetUuid(4)),
+            ct, Sql.UuidArray(ids)).ConfigureAwait(false)).ToDictionary(h => h.Id);
+
+    public async ValueTask InsertEntryAsync(EntryRow entry, CancellationToken ct)
+    {
+        _createdEntries.Add(entry.Id);
+        TouchFindKeys(entry.Id);
+        await WriteAsync(
+            "INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            ct, Sql.Uuid(entry.Id), Sql.Text(entry.Type), Sql.Text(entry.SiteId), Sql.Text(entry.Lifecycle), Sql.Time(entry.CreatedAt), Sql.Actor(entry.CreatedBy),
+            Sql.Long(entry.Revision), Sql.Uuid(entry.CreatedIn), Sql.Text(entry.SingletonKey)).ConfigureAwait(false);
+    }
+
+    public async ValueTask SetSingletonKeyAsync(Guid id, string? key, CancellationToken ct) =>
+        await WriteAsync("UPDATE entries SET singleton_key = $2 WHERE id = $1", ct, Sql.Uuid(id), Sql.Text(key)).ConfigureAwait(false);
+
+    public async ValueTask SetLifecycleAsync(Guid id, string lifecycle, CancellationToken ct)
+    {
+        TouchFindKeys(id);
+        await WriteAsync("UPDATE entries SET lifecycle = $2 WHERE id = $1", ct, Sql.Uuid(id), Sql.Text(lifecycle)).ConfigureAwait(false);
+    }
+
+    private const string PartColumns =
+        "entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, published_revision, published_field_revisions";
+
+    private static PartRow MapPart(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt64(5), r.GetObject(6), r.GetTime(7), r.GetTime(8))
+        {
+            PublishedRevision = r.GetInt64(9),
+            PublishedFieldRevisions = r.GetObject(10),
+        };
+
+    public async ValueTask<IReadOnlyList<PartRow>> GetPartsAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync($"SELECT {PartColumns} FROM parts WHERE entry_id = $1 ORDER BY locale COLLATE \"C\"", MapPart, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    private const string DraftColumns = "entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions";
+
+    private static DraftRow MapDraft(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetInt64(3), r.GetObject(4), r.GetUuid(5),
+            r.GetFieldValue<string[]>(6), r.GetObject(7), r.GetArray(8), r.GetActor(9), r.GetTime(10))
+        {
+            FieldRevisions = r.IsDBNull(11) ? null : r.GetObject(11),
+        };
+
+    public async ValueTask<IReadOnlyList<DraftRow>> GetSharedDraftsAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 AND changeset_id IS NULL ORDER BY locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE entry_id = $1 ORDER BY changeset_id NULLS FIRST, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE changeset_id = $1 ORDER BY entry_id, locale COLLATE \"C\"", MapDraft, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
+        await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, locale COLLATE \"C\"", MapDraft, ct,
+            Sql.UuidArray(changesetIds)).ConfigureAwait(false);
+
+    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note";
+
+    private static VersionRow MapVersion(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetObject(5), r.GetUuid(6), r.GetString(7),
+            r.GetFieldValue<Guid[]>(8), r.GetUuid(9), r.GetActor(10), r.GetTime(11))
+        {
+            Reason = r.GetText(12),
+            Note = r.GetText(13),
+        };
+
+    public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
+        CancellationToken ct)
+    {
+        // The list carries no data: '{}' in its place keeps the row shape.
+        var columns = VersionColumns.Replace("data", "'{}'::jsonb", StringComparison.Ordinal);
+        var sql = new System.Text.StringBuilder($"SELECT {columns} FROM versions WHERE entry_id = $1");
+        var parameters = new List<NpgsqlParameter> { Sql.Uuid(entryId), Sql.Int(limit) };
+        if (locale is not null)
+        {
+            parameters.Add(Sql.Text(locale));
+            sql.Append($" AND locale = ${parameters.Count}");
+        }
+        if (kind is not null)
+        {
+            parameters.Add(Sql.Text(kind));
+            sql.Append($" AND kind = ${parameters.Count}");
+        }
+        if (layer is { } l)
+        {
+            parameters.Add(Sql.Uuid(l == Guid.Empty ? null : l));
+            sql.Append($" AND kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM ${parameters.Count}");
+        }
+        if (after is { } position)
+        {
+            parameters.Add(Sql.Time(position.CreatedAt));
+            parameters.Add(Sql.Int(position.Number));
+            parameters.Add(Sql.Uuid(position.Id));
+            sql.Append($" AND (created_at, number, id) < (${parameters.Count - 2}, ${parameters.Count - 1}, ${parameters.Count})");
+        }
+        sql.Append(" ORDER BY created_at DESC, number DESC, id DESC LIMIT $2");
+        return await ListAsync(sql.ToString(), MapVersion, ct, [.. parameters]).ConfigureAwait(false);
+    }
+
+    public ValueTask<VersionRow?> GetLatestCheckpointAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct) =>
+        SingleAsync(
+            // FOR KEY SHARE: versions.prune (FOR UPDATE SKIP LOCKED) can't remove the checkpoint this transaction is about to name
+            // as a parent; one it removed first is simply not found.
+            $"SELECT {VersionColumns} FROM versions WHERE entry_id = $1 AND locale = $2 AND kind = 'checkpoint' AND changeset_id IS NOT DISTINCT FROM $3 ORDER BY number DESC LIMIT 1 FOR KEY SHARE",
+            MapVersion, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId));
+
+    public async ValueTask<int> GetLastLayerPublishNumberAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, 
+            "SELECT coalesce(max(number), 0) FROM versions WHERE entry_id = $1 AND locale = $2 AND kind = 'published' AND changeset_id IS NOT DISTINCT FROM $3",
+            Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId));
+        return (int)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    // What versions.prune keeps (both halves check it; the delete again on its own, fresh snapshot): a checkpoint a published
+    // version names as a parent, a part's newest version (numbers never repeat), and a layer's newest checkpoint while the
+    // layer still has a draft of the part.
+    private const string PrunableCheckpoint = """
+        v.kind = 'checkpoint'
+        AND NOT EXISTS (SELECT 1 FROM versions p WHERE p.entry_id = v.entry_id AND p.kind = 'published' AND v.id = ANY (p.parent_version_ids))
+        AND EXISTS (SELECT 1 FROM versions n WHERE n.entry_id = v.entry_id AND n.locale = v.locale AND n.number > v.number)
+        AND NOT (
+            EXISTS (SELECT 1 FROM drafts d WHERE d.entry_id = v.entry_id AND d.locale = v.locale AND d.changeset_id IS NOT DISTINCT FROM v.changeset_id)
+            AND NOT EXISTS (SELECT 1 FROM versions c WHERE c.entry_id = v.entry_id AND c.locale = v.locale AND c.kind = 'checkpoint'
+                AND c.changeset_id IS NOT DISTINCT FROM v.changeset_id AND c.number > v.number))
+        """;
+
+    public async ValueTask<IReadOnlyList<Guid>> LockPrunableCheckpointsAsync(DateTimeOffset before, int limit, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT v.id FROM versions v WHERE v.created_at < $1 AND {PrunableCheckpoint} ORDER BY v.created_at LIMIT $2 FOR UPDATE OF v SKIP LOCKED",
+            r => r.GetGuid(0), ct, Sql.Time(before), Sql.Int(limit)).ConfigureAwait(false);
+
+    // A statement of its own: under read committed it reads on a snapshot taken after the candidates were locked, so a
+    // publish that committed in between (its FOR KEY SHARE released by then) and named one as a parent is seen.
+    public async ValueTask<int> DeleteCheckpointsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? 0 : await ExecuteAsync($"DELETE FROM versions v WHERE v.id = ANY($1) AND {PrunableCheckpoint}", ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<VersionRow>> GetVersionsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync($"SELECT {VersionColumns} FROM versions WHERE id = ANY($1)", MapVersion, ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+
+    public ValueTask<VersionRow?> GetVersionAsOfAsync(Guid entryId, string locale, DateTimeOffset at, CancellationToken ct) =>
+        SingleAsync(
+            $"SELECT {VersionColumns} FROM versions WHERE entry_id = $1 AND locale = $2 AND kind = 'published' AND created_at <= $3 ORDER BY number DESC LIMIT 1",
+            MapVersion, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Time(at));
+
+    public async ValueTask<IReadOnlyList<VersionRow>> GetLastVersionsAsync(Guid entryId, IReadOnlyCollection<string> locales, CancellationToken ct) =>
+        locales.Count == 0 ? [] : await ListAsync(
+            $"SELECT DISTINCT ON (locale) {VersionColumns} FROM versions WHERE entry_id = $1 AND locale = ANY($2) AND kind = 'published' ORDER BY locale, number DESC",
+            MapVersion, ct, Sql.Uuid(entryId), Sql.TextArray(locales)).ConfigureAwait(false);
+
+    public async ValueTask InsertPartAsync(PartRow part, CancellationToken ct)
+    {
+        TouchFindKeys(part.EntryId);
+        await WriteAsync(
+            "INSERT INTO parts (entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, " +
+            "published_revision, published_field_revisions) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            ct, Sql.Uuid(part.EntryId), Sql.Text(part.Locale), Sql.Uuid(part.PublishedVersionId), Sql.Time(part.PublishedAt),
+            Sql.Time(part.FirstPublishedAt), Sql.Long(part.Revision), Sql.Jsonb(part.FieldRevisions), Sql.Time(part.CreatedAt), Sql.Time(part.UpdatedAt),
+            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions)).ConfigureAwait(false);
+    }
+
+    public async ValueTask UpdatePartAsync(PartRow part, CancellationToken ct)
+    {
+        TouchFindKeys(part.EntryId);
+        await WriteAsync(
+            "UPDATE parts SET published_version_id = $3, published_at = $4, first_published_at = $5, revision = $6, field_revisions = $7, updated_at = $8, " +
+            "published_revision = $9, published_field_revisions = $10 WHERE entry_id = $1 AND locale = $2",
+            ct, Sql.Uuid(part.EntryId), Sql.Text(part.Locale), Sql.Uuid(part.PublishedVersionId), Sql.Time(part.PublishedAt),
+            Sql.Time(part.FirstPublishedAt), Sql.Long(part.Revision), Sql.Jsonb(part.FieldRevisions), Sql.Time(part.UpdatedAt),
+            Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions)).ConfigureAwait(false);
+    }
+
+    public async ValueTask SaveDraftAsync(DraftRow draft, CancellationToken ct)
+    {
+        if (draft.ChangesetId is null)
+        {
+            TouchFindKeys(draft.EntryId);
+        }
+        await WriteAsync(
+            """
+            INSERT INTO drafts (entry_id, locale, changeset_id, revision, data, parent_id, changed_fields, bases, conflicts, updated_by, updated_at, field_revisions)
+            VALUES ($1, $2, $11, $3, $4, $5, $6, $7, $8, $9, $10, $12)
+            ON CONFLICT ON CONSTRAINT drafts_part_changeset DO UPDATE SET
+                revision = EXCLUDED.revision, data = EXCLUDED.data, parent_id = EXCLUDED.parent_id,
+                changed_fields = EXCLUDED.changed_fields, bases = EXCLUDED.bases,
+                conflicts = EXCLUDED.conflicts, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at,
+                field_revisions = EXCLUDED.field_revisions
+            """,
+            ct, Sql.Uuid(draft.EntryId), Sql.Text(draft.Locale), Sql.Long(draft.Revision), Sql.Jsonb(draft.Data), Sql.Uuid(draft.ParentId),
+            Sql.TextArray(draft.ChangedFields), Sql.Jsonb(draft.Bases), Sql.Jsonb(draft.Conflicts),
+            Sql.Actor(draft.UpdatedBy), Sql.Time(draft.UpdatedAt), Sql.Uuid(draft.ChangesetId), Sql.NullableJsonb(draft.FieldRevisions)).ConfigureAwait(false);
+    }
+
+    public async ValueTask DeleteDraftAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct)
+    {
+        if (changesetId is null)
+        {
+            TouchFindKeys(entryId);
+        }
+        await WriteAsync(
+            "DELETE FROM reference_index WHERE draft AND from_entry_id = $1 AND from_locale = $2 AND from_changeset_id IS NOT DISTINCT FROM $3",
+            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM drafts WHERE entry_id = $1 AND locale = $2 AND changeset_id IS NOT DISTINCT FROM $3",
+            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId)).ConfigureAwait(false);
+    }
+
+    public async ValueTask InsertVersionAsync(VersionRow version, CancellationToken ct) =>
+        await WriteAsync(
+            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+            ct, Sql.Uuid(version.Id), Sql.Uuid(version.EntryId), Sql.Text(version.Locale), Sql.Int(version.Number), Sql.Text(version.Kind),
+            Sql.Jsonb(version.Data), Sql.Uuid(version.ParentId), Sql.Text(version.SchemaHash), Sql.UuidArray(version.ParentVersionIds),
+            Sql.Uuid(version.ChangesetId), Sql.Actor(version.Actor), Sql.Time(version.CreatedAt), Sql.Text(version.Reason), Sql.Text(version.Note)).ConfigureAwait(false);
+
+    public async ValueTask<int> GetLastVersionNumberAsync(Guid entryId, string locale, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, "SELECT coalesce(max(number), 0) FROM versions WHERE entry_id = $1 AND locale = $2", Sql.Uuid(entryId), Sql.Text(locale));
+        return (int)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    /// <summary>A strong ETag derived from a stored document's content, so it changes exactly when the document does.</summary>
+    internal static string EtagOf(string docExpression) =>
+        $"'\"' || left(encode(sha256(convert_to(({docExpression})::text, 'UTF8')), 'hex'), 32) || '\"'";
+
+    public async ValueTask UpsertPublishedDocumentAsync(PublishedDocumentRow document, CancellationToken ct)
+    {
+        TouchFindKeyTitles(document.EntryId);
+        await WriteAsync(
+            $"""
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key)
+            SELECT $1, $2, $3, $4, $5, $9, $6, $7, $8, {EtagOf("$5::jsonb")}, p.parent_id, p.sort_key
+            FROM (SELECT 1) one LEFT JOIN placements p ON p.entry_id = $2 AND p.site_id = $1
+            ON CONFLICT ON CONSTRAINT published_documents_key DO UPDATE SET
+                type = EXCLUDED.type, doc = EXCLUDED.doc, ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags,
+                schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag,
+                parent_id = EXCLUDED.parent_id, sort_key = EXCLUDED.sort_key
+            """,
+            ct, Sql.Text(document.SiteId), Sql.Uuid(document.EntryId), Sql.Text(document.Locale), Sql.Text(document.Type),
+            Sql.Jsonb(document.DocumentJson), Sql.TextArray(document.CacheTags), Sql.Text(document.SchemaHash),
+            Sql.Time(document.PublishedAt), Sql.UuidArray(document.RefIds)).ConfigureAwait(false);
+    }
+
+    public async ValueTask DeletePublishedDocumentsAsync(Guid entryId, IReadOnlyCollection<DocumentKey> keep, CancellationToken ct)
+    {
+        TouchFindKeyTitles(entryId);
+        await WriteAsync(
+            """
+            DELETE FROM published_documents d
+            WHERE d.entry_id = $1
+              AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::text[]) AS k(site_id, locale)
+                              WHERE k.site_id IS NOT DISTINCT FROM d.site_id AND k.locale = d.locale)
+            """,
+            ct, Sql.Uuid(entryId), Sql.NullableTextArray(keep.Select(k => k.SiteId)), Sql.TextArray(keep.Select(k => k.Locale))).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<DocumentStub>> GetDocumentStubsAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT site_id, locale, doc->'sys'->>'title', doc->'sys'->>'url' FROM published_documents WHERE entry_id = $1",
+            r => new DocumentStub(r.GetText(0), r.GetString(1), r.GetText(2), r.GetText(3)),
+            ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyDictionary<Guid, IReadOnlyList<DocumentKey>>> GetLiveDocumentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var rows = ids.Count == 0 ? [] : await ListAsync(
+            "SELECT entry_id, site_id, locale FROM published_documents WHERE entry_id = ANY($1)",
+            r => (Id: r.GetGuid(0), Key: new DocumentKey(r.GetText(1), r.GetString(2))),
+            ct, Sql.UuidArray(ids)).ConfigureAwait(false);
+        return rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => (IReadOnlyList<DocumentKey>)[.. g.Select(r => r.Key)]);
+    }
+
+    public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? [] : await ListAsync(Referenced.Sql, Referenced.Map, ct, Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales)).ConfigureAwait(false);
+
+    public async ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, 
+            "SELECT entry_id FROM published_documents WHERE type = $1 AND site_id IS NOT DISTINCT FROM $2 AND locale = $3 " +
+            "AND doc->'fields'->$4 = $5::jsonb AND NOT (entry_id = ANY($6)) ORDER BY entry_id LIMIT 1",
+            Sql.Text(type), Sql.Text(siteId), Sql.Text(locale), Sql.Text(field), Sql.Jsonb(valueJson), Sql.UuidArray(except));
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as Guid?;
+    }
+
+    private const string ReferenceColumns = "from_entry_id, from_locale, from_version_id, from_changeset_id, draft, published, field_path, to_entry_id, kind, required";
+
+    private static ReferenceRow MapReference(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetUuid(3), r.GetBoolean(4), r.GetBoolean(5), r.GetString(6), r.GetGuid(7), r.GetString(8), r.GetBoolean(9));
+
+    public async ValueTask ReplaceDraftReferencesAsync(Guid entryId, string locale, Guid? changesetId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
+    {
+        await WriteAsync(
+            "DELETE FROM reference_index WHERE draft AND from_entry_id = $1 AND from_locale = $2 AND from_changeset_id IS NOT DISTINCT FROM $3",
+            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await InsertReferencesAsync(rows, ct).ConfigureAwait(false);
+    }
+
+    public ValueTask InsertVersionReferencesAsync(IReadOnlyList<ReferenceRow> rows, CancellationToken ct) => InsertReferencesAsync(rows, ct);
+
+    public async ValueTask ReplaceVersionReferencesAsync(Guid versionId, IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
+    {
+        await WriteAsync("DELETE FROM reference_index WHERE NOT draft AND from_version_id = $1", ct, Sql.Uuid(versionId)).ConfigureAwait(false);
+        await InsertReferencesAsync(rows, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask InsertReferencesAsync(IReadOnlyList<ReferenceRow> rows, CancellationToken ct)
+    {
+        if (rows.Count == 0)
+        {
+            return;
+        }
+        await WriteAsync(
+            $"""
+            INSERT INTO reference_index ({ReferenceColumns})
+            SELECT * FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::uuid[], $5::boolean[], $6::boolean[], $7::text[], $8::uuid[], $9::text[], $10::boolean[])
+            """,
+            ct,
+            Sql.UuidArray(rows.Select(r => r.FromEntryId)), Sql.TextArray(rows.Select(r => r.FromLocale)),
+            Sql.NullableUuidArray(rows.Select(r => r.FromVersionId)), Sql.NullableUuidArray(rows.Select(r => r.FromChangesetId)),
+            Sql.BoolArray(rows.Select(r => r.Draft)), Sql.BoolArray(rows.Select(r => r.Published)),
+            Sql.TextArray(rows.Select(r => r.FieldPath)), Sql.UuidArray(rows.Select(r => r.ToEntryId)),
+            Sql.TextArray(rows.Select(r => r.Kind)), Sql.BoolArray(rows.Select(r => r.Required))).ConfigureAwait(false);
+    }
+
+    public async ValueTask SetPublishedReferencesAsync(Guid entryId, string locale, Guid? versionId, CancellationToken ct) =>
+        await WriteAsync(
+            "UPDATE reference_index SET published = (from_version_id IS NOT DISTINCT FROM $3) " +
+            "WHERE NOT draft AND from_entry_id = $1 AND from_locale = $2 AND (published OR from_version_id = $3)",
+            ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(versionId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
+            "ORDER BY from_entry_id, from_locale COLLATE \"C\", draft, field_path",
+            MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT {ReferenceColumns} FROM reference_index WHERE from_entry_id = $1 AND (published OR (draft AND NOT $2)) " +
+            "ORDER BY from_locale COLLATE \"C\", draft, field_path, to_entry_id",
+            MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ReferencePageRow>> GetReferencePageAsync(ReferencePageQuery query, CancellationToken ct)
+    {
+        // The incoming order is the `reference_index_to_page` index (to_entry_id, then this key); outgoing rows are one entry's, sorted
+        // here. The row's identity ends the key: rows can agree on everything else.
+        var (self, other) = query.Incoming ? ("to_entry_id", "from_entry_id") : ("from_entry_id", "to_entry_id");
+        const string Layer = "coalesce(ri.from_changeset_id, '00000000-0000-0000-0000-000000000000'::uuid)";
+        var key = $"ri.{other}, ri.from_locale COLLATE \"C\", ri.draft, {Layer}, ri.field_path COLLATE \"C\", ri.id";
+        var after = query.After;
+        return await ListAsync(
+            $"""
+            SELECT {string.Join(", ", ReferenceColumns.Split(", ").Select(c => "ri." + c))}, ri.id
+            FROM reference_index ri JOIN entries e ON e.id = ri.{other} AND e.lifecycle = 'active'
+            WHERE ri.{self} = $1 AND (ri.published OR ri.draft) AND (ri.published OR (NOT $2 AND (ri.from_changeset_id IS NULL OR ri.from_changeset_id = $3)))
+              AND ($4::uuid IS NULL OR ({key}) > ($4, $5 COLLATE "C", $6, $7, $8 COLLATE "C", $10))
+            ORDER BY {key}
+            LIMIT $9
+            """,
+            r => new ReferencePageRow(MapReference(r), r.GetInt64(10)), ct, Sql.Uuid(query.EntryId), Sql.Bool(query.PublishedOnly), Sql.Uuid(query.Changeset),
+            Sql.Uuid(after?.Other), Sql.Text(after?.Locale ?? ""), Sql.Bool(after?.Draft ?? false), Sql.Uuid(after?.Changeset ?? Guid.Empty),
+            Sql.Text(after?.Path ?? ""), Sql.Int(query.Limit), Sql.Long(after?.Id ?? 0)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<ReferenceRow>> GetChangesetReferencesToAsync(Guid changesetId, Guid entryId, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT {ReferenceColumns} FROM reference_index WHERE draft AND from_changeset_id = $1 AND to_entry_id = $2 AND from_entry_id <> $2 " +
+            "ORDER BY from_entry_id, from_locale COLLATE \"C\", field_path",
+            MapReference, ct, Sql.Uuid(changesetId), Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask SetCreatedInAsync(Guid entryId, Guid? changesetId, CancellationToken ct)
+    {
+        TouchFindKeys(entryId);
+        await WriteAsync("UPDATE entries SET created_in = $2 WHERE id = $1", ct, Sql.Uuid(entryId), Sql.Uuid(changesetId)).ConfigureAwait(false);
+    }
+
+    public async ValueTask PurgeUnpublishedEntryAsync(Guid entryId, CancellationToken ct)
+    {
+        TouchFindKeys(entryId);
+        var id = Sql.Uuid(entryId);
+        await WriteAsync("DELETE FROM reference_index WHERE draft AND (from_entry_id = $1 OR to_entry_id = $1)", ct, id).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_documents WHERE entry_id = $1", ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        // The search indexer's rows of its draft documents (the foreign key cascades too, for one the indexer writes meanwhile).
+        await WriteAsync("DELETE FROM draft_search_documents WHERE entry_id = $1", ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_routes WHERE entry_id = $1 OR derived_from = $1", ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM changes WHERE entry_id = $1", ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM drafts WHERE entry_id = $1", ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        // Never published, so its only versions are its drafts' checkpoints.
+        await WriteAsync("DELETE FROM versions WHERE entry_id = $1 AND kind = 'checkpoint'", ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM parts WHERE entry_id = $1", ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM entries WHERE id = $1", ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+    }
+
+    // Changesets
+
+    private const string ChangesetColumns =
+        "id, title, description, kind, owner, owner_key, state, publish_at, scheduled_by, content_hash, failure, version, created_at, updated_at, published_at, " +
+        "attempts, retry_at";
+
+    private static ChangesetRow MapChangeset(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3), r.GetActor(4), r.GetText(5), r.GetString(6), r.GetTimeOrNull(7),
+            r.IsDBNull(8) ? null : r.GetFullActor(8), r.GetText(9), r.IsDBNull(10) ? null : r.GetObject(10), r.GetInt64(11), r.GetTime(12), r.GetTime(13),
+            r.GetTimeOrNull(14))
+        {
+            Attempts = r.GetInt32(15),
+            RetryAt = r.GetTimeOrNull(16),
+        };
+
+    private static NpgsqlParameter[] ChangesetParameters(ChangesetRow c) =>
+    [
+        Sql.Uuid(c.Id), Sql.Text(c.Title), Sql.Text(c.Description), Sql.Text(c.Kind), Sql.Actor(c.Owner), Sql.Text(c.OwnerKey), Sql.Text(c.State),
+        Sql.Time(c.PublishAt), Sql.NullableFullActor(c.ScheduledBy), Sql.Text(c.ContentHash), Sql.NullableJsonb(c.Failure), Sql.Long(c.Version),
+        Sql.Time(c.CreatedAt), Sql.Time(c.UpdatedAt), Sql.Time(c.PublishedAt), Sql.Int(c.Attempts), Sql.Time(c.RetryAt),
+    ];
+
+    private const string ChangesetValues = "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17";
+
+    public async ValueTask InsertChangesetAsync(ChangesetRow changeset, CancellationToken ct) =>
+        await WriteAsync($"INSERT INTO changesets ({ChangesetColumns}) VALUES ({ChangesetValues})", ct, ChangesetParameters(changeset)).ConfigureAwait(false);
+
+    public ValueTask<ChangesetRow?> GetChangesetAsync(Guid id, CancellationToken ct) =>
+        SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1", MapChangeset, ct, Sql.Uuid(id));
+
+    public ValueTask<ChangesetRow?> GetChangesetForUpdateAsync(Guid id, CancellationToken ct) =>
+        SingleAsync($"SELECT {ChangesetColumns} FROM changesets WHERE id = $1 FOR UPDATE", MapChangeset, ct, Sql.Uuid(id));
+
+    public async ValueTask<ChangesetRow?> LockChangesetAsync(Guid id, bool exclusive, CancellationToken ct)
+    {
+        await AdvisoryLockAsync("changeset:" + id.ToString(), exclusive, beforeWrites: false, ct).ConfigureAwait(false);
+        return await GetChangesetAsync(id, ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask UpdateChangesetAsync(ChangesetRow changeset, CancellationToken ct) =>
+        await WriteAsync(
+            "UPDATE changesets SET title = $2, description = $3, kind = $4, owner = $5, owner_key = $6, state = $7, publish_at = $8, scheduled_by = $9, " +
+            "content_hash = $10, failure = $11, version = $12, created_at = $13, updated_at = $14, published_at = $15, attempts = $16, retry_at = $17 WHERE id = $1",
+            ct, ChangesetParameters(changeset)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ChangesetRow>> ListChangesetsAsync(IReadOnlyCollection<string>? states, string? kind, int limit, CancellationToken ct,
+        (DateTimeOffset UpdatedAt, Guid Id)? after = null, ChangesetListFilter? filter = null) =>
+        await ListAsync(
+            $"SELECT {ChangesetColumns} FROM changesets c WHERE ($1::text[] IS NULL OR state = ANY($1)) AND ($2::text IS NULL OR kind = $2) " +
+            (filter?.ByPublishAt == true
+                ? "AND publish_at IS NOT NULL AND ($4::timestamptz IS NULL OR (publish_at, id) > ($4, $5)) "
+                : "AND ($4::timestamptz IS NULL OR (updated_at, id) < ($4, $5)) ") +
+            "AND ($6::text IS NULL OR owner ->> 'id' = $6) " +
+            "AND ($7::text IS NULL OR EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_id = $7)) " +
+            "AND ($8::text IS NULL OR NOT EXISTS (SELECT 1 FROM changeset_authors a WHERE a.changeset_id = c.id AND a.actor_kind = $8 AND a.actor_id = $9)) " +
+            (filter?.ByPublishAt == true ? "ORDER BY publish_at, id LIMIT $3" : "ORDER BY updated_at DESC, id DESC LIMIT $3"),
+            MapChangeset, ct, states is null ? Sql.NullTextArray() : Sql.TextArray(states), Sql.Text(kind), Sql.Int(limit),
+            Sql.Time(after?.UpdatedAt), Sql.Uuid(after?.Id), Sql.Text(filter?.OwnerId), Sql.Text(filter?.AuthorId),
+            Sql.Text(filter?.NotAuthor?.Kind.ToString().ToLowerInvariant()), Sql.Text(filter?.NotAuthor?.Id)).ConfigureAwait(false);
+
+    public async ValueTask LockAgentKeyAsync(string ownerKey, CancellationToken ct) =>
+        await AdvisoryLockAsync("agent:" + ownerKey, exclusive: true, beforeWrites: true, ct).ConfigureAwait(false);
+
+    public ValueTask<ChangesetRow?> GetAgentChangesetAsync(string ownerKey, CancellationToken ct) =>
+        SingleAsync(
+            $"SELECT {ChangesetColumns} FROM changesets WHERE kind = 'agent' AND owner_key = $1 AND state IN ('open', 'in_review', 'approved')",
+            MapChangeset, ct, Sql.Text(ownerKey));
+
+    public async ValueTask<int> CountAgentChangesetsAsync(string ownerKey, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, "SELECT count(*)::int FROM changesets WHERE kind = 'agent' AND owner_key = $1", Sql.Text(ownerKey));
+        return (int)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    public async ValueTask<ChangesetRow> EnsureAgentChangesetAsync(ChangesetRow create, CancellationToken ct)
+    {
+        await WriteAsync(
+            $"INSERT INTO changesets ({ChangesetColumns}) VALUES ({ChangesetValues}) " +
+            "ON CONFLICT (owner_key) WHERE kind = 'agent' AND state IN ('open', 'in_review', 'approved') DO NOTHING",
+            ct, ChangesetParameters(create)).ConfigureAwait(false);
+        return await SingleAsync(
+            $"SELECT {ChangesetColumns} FROM changesets WHERE kind = 'agent' AND owner_key = $1 AND state IN ('open', 'in_review', 'approved')",
+            MapChangeset, ct, Sql.Text(create.OwnerKey)).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The agent's changeset disappeared while it was being created.");
+    }
+
+    public async ValueTask<IReadOnlyList<ChangesetRow>> GetScheduledChangesetsAsync(CancellationToken ct) =>
+        await ListAsync($"SELECT {ChangesetColumns} FROM changesets WHERE state = 'scheduled' ORDER BY publish_at, id", MapChangeset, ct).ConfigureAwait(false);
+
+    public async ValueTask<bool> HasDueChangesetAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, "SELECT EXISTS (SELECT 1 FROM changesets WHERE state = 'scheduled' AND publish_at <= $1 AND (retry_at IS NULL OR retry_at <= $1))", Sql.Time(now));
+        return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+    }
+
+    private const string ReviewColumns = "id, changeset_id, kind, content_hash, actor::text, method, comment, at";
+
+    private const string ReviewSelect = ReviewColumns + ", voided_at";
+
+    private static ChangesetReviewRow MapReview(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetFullActor(4), r.GetText(5), r.GetText(6), r.GetTime(7)) { VoidedAt = r.IsDBNull(8) ? null : r.GetTime(8) };
+
+    public async ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync($"SELECT {ReviewSelect} FROM changeset_reviews WHERE changeset_id = $1 ORDER BY seq", MapReview, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ChangesetReviewRow>> GetReviewsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
+        await ListAsync($"SELECT {ReviewSelect} FROM changeset_reviews WHERE changeset_id = ANY($1) ORDER BY changeset_id, seq", MapReview, ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<Guid>> GetApprovedWithVoidedApprovalsAsync(CancellationToken ct) =>
+        await ListAsync("""
+            SELECT c.id FROM changesets c
+            WHERE c.state = 'approved'
+              AND EXISTS (SELECT 1 FROM changeset_reviews r WHERE r.changeset_id = c.id AND r.kind = 'approved' AND r.voided_at IS NOT NULL)
+              AND NOT EXISTS (SELECT 1 FROM changeset_reviews r WHERE r.changeset_id = c.id AND r.kind = 'approved' AND r.voided_at IS NULL
+                  AND r.seq > coalesce((SELECT max(x.seq) FROM changeset_reviews x WHERE x.changeset_id = c.id AND x.kind IN ('rejected', 'dropped')), 0))
+            ORDER BY c.id
+            """, r => r.GetGuid(0), ct).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ChangesetReviewRow>> VoidRevokedApprovalsAsync(DateTimeOffset at, CancellationToken ct) =>
+        await ListAsync($"""
+            UPDATE changeset_reviews r SET voided_at = $1
+            FROM api_tokens t, changesets c
+            WHERE r.kind = 'approved' AND r.voided_at IS NULL AND r.actor ->> 'tokenId' = t.id::text AND t.revoked_at IS NOT NULL
+              AND c.id = r.changeset_id AND c.state NOT IN ('published', 'abandoned')
+            RETURNING {string.Join(", ", ReviewColumns.Split(", ").Select(c => "r." + c))}, r.voided_at
+            """, MapReview, ct, Sql.Time(at)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ChangesetReviewRow>> VoidLocalDeveloperApprovalsAsync(DateTimeOffset at, CancellationToken ct) =>
+        await ListAsync($"""
+            UPDATE changeset_reviews r SET voided_at = $1
+            FROM changesets c
+            WHERE r.kind = 'approved' AND r.voided_at IS NULL AND r.actor ->> 'id' = $2
+              AND c.id = r.changeset_id AND c.state NOT IN ('published', 'abandoned')
+            RETURNING {string.Join(", ", ReviewColumns.Split(", ").Select(c => "r." + c))}, r.voided_at
+            """, MapReview, ct, Sql.Time(at), Sql.Text(Operations.Actor.LocalDeveloperId)).ConfigureAwait(false);
+
+    public async ValueTask InsertReviewAsync(ChangesetReviewRow review, CancellationToken ct) =>
+        await WriteAsync($"INSERT INTO changeset_reviews ({ReviewColumns.Replace("::text", "", StringComparison.Ordinal)}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", ct,
+            Sql.Uuid(review.Id), Sql.Uuid(review.ChangesetId), Sql.Text(review.Kind), Sql.Text(review.ContentHash), Sql.NullableFullActor(review.Actor), Sql.Text(review.Method),
+            Sql.Text(review.Comment), Sql.Time(review.At)).ConfigureAwait(false);
+
+    public async ValueTask RecordAuthorsAsync(IReadOnlyCollection<ChangesetAuthorRow> authors, CancellationToken ct)
+    {
+        foreach (var author in authors)
+        {
+            // DO NOTHING takes no row lock on a known author (concurrent writes of one actor into one changeset don't wait
+            // on each other); the flag is set only the first time an agent's write comes.
+            var kind = author.Kind.ToString().ToLowerInvariant();
+            await WriteAsync("""
+                INSERT INTO changeset_authors (changeset_id, actor_kind, actor_id, agent, first_at) VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (changeset_id, actor_kind, actor_id) DO NOTHING
+                """, ct, Sql.Uuid(author.ChangesetId), Sql.Text(kind), Sql.Text(author.Id), Sql.Bool(author.Agent), Sql.Time(author.FirstAt)).ConfigureAwait(false);
+            if (author.Agent)
+            {
+                await WriteAsync("UPDATE changeset_authors SET agent = true WHERE changeset_id = $1 AND actor_kind = $2 AND actor_id = $3 AND NOT agent", ct,
+                    Sql.Uuid(author.ChangesetId), Sql.Text(kind), Sql.Text(author.Id)).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async ValueTask<IReadOnlyList<ChangesetAuthorRow>> GetAuthorsAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync("SELECT changeset_id, actor_kind, actor_id, agent, first_at FROM changeset_authors WHERE changeset_id = $1 ORDER BY first_at, actor_id",
+            r => new ChangesetAuthorRow(r.GetGuid(0), Enum.Parse<Aronia.Operations.ActorKind>(r.GetString(1), ignoreCase: true), r.GetString(2), r.GetBoolean(3), r.GetTime(4)), ct,
+            Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ChangesetAuthorRow>> GetAuthorsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
+        await ListAsync("SELECT changeset_id, actor_kind, actor_id, agent, first_at FROM changeset_authors WHERE changeset_id = ANY($1) ORDER BY changeset_id, first_at, actor_id",
+            r => new ChangesetAuthorRow(r.GetGuid(0), Enum.Parse<Aronia.Operations.ActorKind>(r.GetString(1), ignoreCase: true), r.GetString(2), r.GetBoolean(3), r.GetTime(4)), ct,
+            Sql.UuidArray(changesetIds)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyDictionary<Guid, DateTimeOffset>> GetLastReviewRequestsAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
+        (await ListAsync("""
+            SELECT DISTINCT ON (changeset_id) changeset_id, at FROM changeset_reviews
+            WHERE changeset_id = ANY($1) AND kind = 'requested' ORDER BY changeset_id, seq DESC
+            """, r => (r.GetGuid(0), r.GetTime(1)), ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false)).ToDictionary(x => x.Item1, x => x.Item2);
+
+    public async ValueTask<ChangesetRow?> ClaimDueChangesetAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var due = await ListAsync(
+            "SELECT id FROM changesets WHERE state = 'scheduled' AND publish_at <= $1 AND (retry_at IS NULL OR retry_at <= $1) ORDER BY publish_at, id",
+            r => r.GetGuid(0), ct, Sql.Time(now)).ConfigureAwait(false);
+        foreach (var id in due)
+        {
+            // The caller holds the publish lock, so no other publisher claims it meanwhile; the row is read again after
+            // the lock, since a transaction that held it may have changed it.
+            if (await LockChangesetAsync(id, exclusive: true, ct).ConfigureAwait(false) is { State: "scheduled" } changeset && changeset.PublishAt <= now && (changeset.RetryAt is null || changeset.RetryAt <= now))
+            {
+                return changeset;
+            }
+        }
+        return null;
+    }
+
+    private const string ChangeColumns = "changeset_id, entry_id, locale, kind, payload, created_at, created_by";
+
+    private static ChangeRow MapChange(NpgsqlDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetText(2), r.GetString(3), r.GetObject(4), r.GetTime(5), r.GetActor(6));
+
+    public async ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync($"SELECT {ChangeColumns} FROM changes WHERE changeset_id = $1 ORDER BY entry_id, kind, locale COLLATE \"C\" NULLS FIRST",
+            MapChange, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
+        await ListAsync($"SELECT {ChangeColumns} FROM changes WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, kind, locale COLLATE \"C\" NULLS FIRST",
+            MapChange, ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false);
+
+    public async ValueTask<(IReadOnlyList<Guid> Ids, int Total)> ListChangesetEntriesAsync(Guid changesetId, Guid? after, int limit, CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            "WITH ids AS (SELECT entry_id FROM drafts WHERE changeset_id = $1 UNION SELECT entry_id FROM changes WHERE changeset_id = $1) " +
+            "SELECT p.entry_id, t.total FROM (SELECT count(*)::int AS total FROM ids) t " +
+            "LEFT JOIN LATERAL (SELECT entry_id FROM ids WHERE $2::uuid IS NULL OR entry_id > $2 ORDER BY entry_id LIMIT $3) p ON true",
+            r => (Id: r.GetUuid(0), Total: r.GetInt32(1)), ct, Sql.Uuid(changesetId), Sql.Uuid(after), Sql.Int(limit)).ConfigureAwait(false);
+        return ([.. rows.Select(r => r.Id).OfType<Guid>()], rows.Count == 0 ? 0 : rows[0].Total);
+    }
+
+    public async ValueTask<IReadOnlyList<Guid>> GetChangesetPublishedEntriesAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync("SELECT DISTINCT entry_id FROM versions WHERE changeset_id = $1 AND kind = 'published' ORDER BY entry_id", r => r.GetGuid(0), ct, Sql.Uuid(changesetId))
+            .ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<VersionRow>> GetChangesetPublishedVersionsAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync($"SELECT {VersionColumns} FROM versions WHERE changeset_id = $1 AND kind = 'published' ORDER BY entry_id, locale, number",
+            MapVersion, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<ChangeRow>> GetEntryChangesAsync(Guid entryId, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT {string.Join(", ", ChangeColumns.Split(", ").Select(c => "c." + c))} FROM changes c JOIN changesets s ON s.id = c.changeset_id " +
+            "WHERE c.entry_id = $1 AND s.state NOT IN ('published', 'abandoned') ORDER BY c.changeset_id, c.kind, c.locale COLLATE \"C\" NULLS FIRST",
+            MapChange, ct, Sql.Uuid(entryId)).ConfigureAwait(false);
+
+    public async ValueTask InsertChangeAsync(ChangeRow change, CancellationToken ct) =>
+        await WriteAsync(
+            $"INSERT INTO changes ({ChangeColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT ON CONSTRAINT changes_key DO UPDATE SET payload = EXCLUDED.payload",
+            ct, Sql.Uuid(change.ChangesetId), Sql.Uuid(change.EntryId), Sql.Text(change.Locale), Sql.Text(change.Kind), Sql.Jsonb(change.Payload),
+            Sql.Time(change.CreatedAt), Sql.Actor(change.CreatedBy)).ConfigureAwait(false);
+
+    public async ValueTask DeleteChangesAsync(Guid changesetId, Guid entryId, string? kind, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM changes WHERE changeset_id = $1 AND entry_id = $2 AND ($3::text IS NULL OR kind = $3)",
+            ct, Sql.Uuid(changesetId), Sql.Uuid(entryId), Sql.Text(kind)).ConfigureAwait(false);
+
+    public async ValueTask DeleteChangesetContentAsync(Guid changesetId, CancellationToken ct)
+    {
+        await WriteAsync("DELETE FROM reference_index WHERE draft AND from_changeset_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_documents WHERE layer_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+        // Its draft search documents go with them (the indexer would prune them after the event; a search doesn't wait).
+        await WriteAsync("DELETE FROM draft_search_documents WHERE layer_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_routes WHERE layer_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM drafts WHERE changeset_id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+    }
+
+    public async ValueTask DeleteChangesetAsync(Guid changesetId, CancellationToken ct)
+    {
+        await DeleteChangesetContentAsync(changesetId, ct).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM changesets WHERE id = $1", ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+    }
+
+    // Draft documents
+
+    public async ValueTask ReplaceDraftDocumentsAsync(Guid layerId, Guid entryId, IReadOnlyList<DraftDocumentRow> documents, IReadOnlyList<DraftRouteRow> routes,
+        Guid? changesetId, long sourceRevision, CancellationToken ct)
+    {
+        if (layerId == SharedLayer)
+        {
+            TouchFindKeyTitles(entryId);
+        }
+        // Draft documents are derived. Another transaction may project the same entry's (a drafted page below a mount or
+        // a moved parent, projected again without its lock): its rows are invisible to this DELETE, so the insert upserts.
+        // Every statement checks, against what is committed (READ COMMITTED: each statement sees the newest commits),
+        // that the drafts projected are still the newest in the layer, so a stale projection never wins.
+        const string current = "$9 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $3 AND changeset_id IS NOT DISTINCT FROM $12), 0)";
+        await WriteAsync("DELETE FROM draft_documents WHERE layer_id = $1 AND entry_id = $2 AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)",
+            ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Long(sourceRevision), Sql.Uuid(changesetId)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_routes WHERE layer_id = $1 AND entry_id = $2 AND kind <> 'mount' AND $3 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $2 AND changeset_id IS NOT DISTINCT FROM $4), 0)",
+            ct, Sql.Uuid(layerId), Sql.Uuid(entryId), Sql.Long(sourceRevision), Sql.Uuid(changesetId)).ConfigureAwait(false);
+        foreach (var d in documents)
+        {
+            await WriteAsync(
+                $"""
+                INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11, $13, {EtagOf("$7::jsonb")} WHERE {current}
+                ON CONFLICT ON CONSTRAINT draft_documents_key DO UPDATE SET tombstone = EXCLUDED.tombstone, type = EXCLUDED.type, doc = EXCLUDED.doc,
+                    ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags, schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag
+                """,
+                ct, Sql.Uuid(d.LayerId), Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Bool(d.Tombstone), Sql.Text(d.Type),
+                Sql.Jsonb(d.DocumentJson), Sql.UuidArray(d.RefIds), Sql.Long(sourceRevision), Sql.TextArray(d.CacheTags), Sql.Text(d.SchemaHash), Sql.Uuid(changesetId),
+                Sql.Time(d.PublishedAt)).ConfigureAwait(false);
+        }
+        foreach (var r in routes)
+        {
+            await WriteAsync(
+                "INSERT INTO draft_routes (layer_id, site_id, locale, path, entry_id, kind, created_at, anchor_key, anchor_entry_id, derived_from) " +
+                "SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11 WHERE $9 = coalesce((SELECT max(revision) FROM drafts WHERE entry_id = $5 AND changeset_id IS NOT DISTINCT FROM $12), 0)",
+                ct, Sql.Uuid(r.LayerId), Sql.Text(r.SiteId), Sql.Text(r.Locale), Sql.Text(r.Path), Sql.Uuid(r.EntryId), Sql.Text(r.Kind), Sql.Time(r.CreatedAt),
+                Sql.Text(r.AnchorKey), Sql.Long(sourceRevision), Sql.Uuid(r.AnchorEntryId), Sql.Uuid(r.DerivedFrom), Sql.Uuid(changesetId)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask DeleteDraftDocumentsAsync(Guid entryId, IReadOnlyCollection<Guid> keep, CancellationToken ct)
+    {
+        if (!keep.Contains(SharedLayer))
+        {
+            TouchFindKeyTitles(entryId);
+        }
+        await WriteAsync("DELETE FROM draft_documents WHERE entry_id = $1 AND NOT (layer_id = ANY($2))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_routes WHERE (entry_id = $1 OR derived_from = $1) AND NOT (layer_id = ANY($2))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
+    }
+}

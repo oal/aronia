@@ -1,0 +1,1015 @@
+import { AroniaError, toProblem, type ProblemDetails } from "./errors.js";
+import { isProduction } from "./env.js";
+import { nestTree } from "./navigation.js";
+import {
+  documentId,
+  graphqlProblem,
+  resolveDocument,
+  type GraphQLDocument,
+  type GraphQLError,
+  type GraphQLResult,
+  type TrustedDocuments,
+  type VariablesArgument,
+} from "./graphql.js";
+import {
+  canonicalJson,
+  compileSelect,
+  type Select,
+  type Selected,
+  type SelectInput,
+  type SingletonsOf,
+  type SortKey,
+  type TypeKeyOf,
+  type Where,
+} from "./query.js";
+import type {
+  EntryList,
+  Feed,
+  ResolvedEntry,
+  ResolvedRedirect,
+  RouteList,
+  SchemaInfo,
+  SchemaShape,
+  SearchList,
+  SiteOf,
+  Tree,
+  TreePage,
+  WhereInput,
+} from "./types.js";
+
+/** The Query API's base path on an Aronia host. */
+export const QUERY_API_PATH = "/api/query/v1";
+
+/** The most sub-queries a batch holds (docs/spec/06-api.md#batch). */
+export const MAX_BATCH = 10;
+
+/** The most pages `cms.tree` collects unless told otherwise (`maxNodes`). */
+export const DEFAULT_TREE_NODES = 10_000;
+
+/** The largest page the Query API returns (`limit`, docs/spec/06-api.md). */
+const MAX_PAGE = 500;
+
+/**
+ * The arguments of each query kind, in the shape `batch` sends them (docs/spec/06-api.md#batch:
+ * `{ "page": { "resolve": { "site": "main", "path": "/hello" } } }`): `where` as JSON, `sort` as a list, `select` in
+ * the compact syntax. The typed builder (`client.q`) produces them; nothing parses URLs.
+ */
+export interface QueryArgs {
+  resolve: { site: string; path: string; select?: string };
+  /** A full URL, its site picked by the host (`GET /resolve?url=`; the host's configured host names). */
+  resolveUrl: { url: string; select?: string };
+  entries: {
+    site: string;
+    type?: string;
+    locale?: string;
+    where?: WhereInput;
+    sort?: readonly string[];
+    limit?: number;
+    cursor?: string;
+    select?: string;
+    count?: "exact";
+  };
+  entry: { site: string; id: string; locale?: string; select?: string };
+  tree: { site: string; root?: string; depth?: number; locale?: string; select?: string; limit?: number; cursor?: string };
+  singleton: { site: string; type: string; key?: string; locale?: string; select?: string };
+  routes: { site: string; locale?: string; limit?: number; cursor?: string };
+  search: { site: string; q: string; type?: string; locale?: string; mode?: "fts"; select?: string; limit?: number; cursor?: string; snippet?: boolean };
+  feed: { site: string; since?: string; limit?: number };
+  /** Sub-queries by name, each `{ kind: args }`. */
+  batch: { queries: { readonly [name: string]: BatchEntry } };
+}
+
+export type QueryKind = keyof QueryArgs;
+
+/** The kinds a batch can hold (the feed moves on by itself, so it isn't one; a batch resolves by site and path). */
+export type BatchableKind = Exclude<QueryKind, "feed" | "batch" | "resolveUrl">;
+
+/** One sub-query of a batch on the wire: `{ "resolve": { "site": …, "path": … } }`. */
+export type BatchEntry = { [K in BatchableKind]?: QueryArgs[K] };
+
+/**
+ * A query, described but not yet sent: what to read, not how to fetch it. `client.q` builds them and `client.run`
+ * sends them. A batch is a record of these. `buildRequest` is the one place that turns a query into a request.
+ */
+export type Query<TResult, K extends QueryKind = QueryKind> = {
+  [P in K]: {
+    readonly kind: P;
+    readonly args: Readonly<QueryArgs[P]>;
+    /** Carries the result type; never set at runtime. */
+    readonly __result?: TResult;
+  };
+}[K];
+
+/** A query as one entry of a batch: `{ "resolve": { "site": …, "path": … } }`. */
+export function toBatchEntry(query: Query<unknown>): BatchEntry {
+  if (query.kind === "feed" || query.kind === "batch" || query.kind === "resolveUrl") {
+    throw new TypeError(`A batch can't hold a ${query.kind} query.`);
+  }
+  return { [query.kind]: { ...query.args } } as BatchEntry;
+}
+
+function set(params: Record<string, string>, name: string, value: string | number | undefined): void {
+  if (value !== undefined) params[name] = String(value);
+}
+
+const enc = encodeURIComponent;
+
+/** The HTTP request for a query: the path below the Query API's base path and its query-string parameters. */
+export function buildRequest(query: Query<unknown>): { path: string; params: Record<string, string> } {
+  const params: Record<string, string> = {};
+  switch (query.kind) {
+    case "resolve": {
+      const { site, path, select } = query.args;
+      set(params, "path", path);
+      set(params, "select", select);
+      return { path: `/sites/${enc(site)}/resolve`, params };
+    }
+    case "resolveUrl": {
+      const { url, select } = query.args;
+      set(params, "url", url);
+      set(params, "select", select);
+      return { path: "/resolve", params };
+    }
+    case "entries": {
+      const { site, type, locale, where, sort, limit, cursor, select, count } = query.args;
+      set(params, "site", site);
+      set(params, "type", type);
+      set(params, "locale", locale);
+      if (sort !== undefined && sort.length > 0) params["sort"] = sort.join(",");
+      set(params, "limit", limit);
+      set(params, "cursor", cursor);
+      set(params, "select", select);
+      set(params, "count", count);
+      if (where !== undefined) flattenWhere(where, "where", params);
+      return { path: "/entries", params };
+    }
+    case "entry": {
+      const { site, id, locale, select } = query.args;
+      set(params, "site", site);
+      set(params, "locale", locale);
+      set(params, "select", select);
+      return { path: `/entries/${enc(id)}`, params };
+    }
+    case "tree": {
+      const { site, root, depth, locale, select, limit, cursor } = query.args;
+      set(params, "root", root);
+      set(params, "depth", depth);
+      set(params, "locale", locale);
+      set(params, "select", select);
+      set(params, "limit", limit);
+      set(params, "cursor", cursor);
+      return { path: `/sites/${enc(site)}/tree`, params };
+    }
+    case "singleton": {
+      const { site, type, key, locale, select } = query.args;
+      set(params, "key", key);
+      set(params, "locale", locale);
+      set(params, "select", select);
+      return { path: `/sites/${enc(site)}/singletons/${enc(type)}`, params };
+    }
+    case "routes": {
+      const { site, locale, limit, cursor } = query.args;
+      set(params, "locale", locale);
+      set(params, "limit", limit);
+      set(params, "cursor", cursor);
+      return { path: `/sites/${enc(site)}/routes`, params };
+    }
+    case "search": {
+      const { site, q, type, locale, mode, select, limit, cursor, snippet } = query.args;
+      set(params, "site", site);
+      set(params, "q", q);
+      set(params, "type", type);
+      set(params, "locale", locale);
+      set(params, "mode", mode);
+      set(params, "select", select);
+      set(params, "limit", limit);
+      set(params, "cursor", cursor);
+      set(params, "snippet", snippet === true ? "true" : undefined);
+      return { path: "/search", params };
+    }
+    case "feed": {
+      const { site, since, limit } = query.args;
+      set(params, "site", site);
+      set(params, "since", since);
+      set(params, "limit", limit);
+      return { path: "/feed", params };
+    }
+    case "batch":
+      return { path: "/batch", params: { q: canonicalJson(query.args.queries) } };
+  }
+}
+
+/**
+ * `where` in the Query API's bracket syntax (docs/spec/06-api.md#paging-selection-filtering):
+ * `{ publishedOn: { gte: "2027-01-01" } }` becomes `where[publishedOn][gte]=2027-01-01`, a list of values is sent
+ * comma-separated, and `or`/`and` lists get indices.
+ */
+function flattenWhere(value: unknown, prefix: string, params: Record<string, string>): void {
+  if (Array.isArray(value)) {
+    if (value.every((v) => v !== null && typeof v === "object")) {
+      value.forEach((v, i) => flattenWhere(v, `${prefix}[${i}]`, params));
+    } else {
+      params[prefix] = value.map(String).join(",");
+    }
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, inner] of Object.entries(value)) {
+      if (inner !== undefined) flattenWhere(inner, `${prefix}[${key}]`, params);
+    }
+  } else if (value !== undefined) {
+    params[prefix] = String(value);
+  }
+}
+
+/** The request URL for a query: base URL, Query API path, and the parameters sorted by name. */
+export function buildUrl(baseUrl: string, query: Query<unknown>): string {
+  const { path, params } = buildRequest(query);
+  const search = new URLSearchParams();
+  for (const key of Object.keys(params).sort()) {
+    search.append(key, params[key]!);
+  }
+  const qs = search.toString();
+  return `${baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}${path}${qs ? `?${qs}` : ""}`;
+}
+
+/** Receives the cache tags of every response, so a page can tag itself (`Cache-Tag`, `Surrogate-Key`). */
+export interface TagCollector {
+  add(tags: readonly string[]): void;
+}
+
+/** A tag collector that keeps the tags it receives, de-duplicated in arrival order. */
+export function createTagCollector(): TagCollector & { readonly tags: readonly string[] } {
+  const seen = new Set<string>();
+  return {
+    add(tags) {
+      for (const tag of tags) seen.add(tag);
+    },
+    get tags() {
+      return [...seen];
+    },
+  };
+}
+
+export interface ClientOptions<S extends SchemaShape> {
+  /** The host's base URL, such as `https://cms.example.com`. Server-side code usually reads it from `ARONIA_URL`. */
+  baseUrl: string;
+  /** The site queries use unless they name one. Defaults to the schema's only site, when it has exactly one. */
+  site?: SiteOf<S>;
+  /** A read token (`arr_…`). Optional for public sites. Server-only: never ship it to a browser. */
+  token?: string;
+  /** The generated `schema` constant. A typed `select` needs it (field kinds decide the wire syntax). */
+  schema?: SchemaInfo;
+  /** A fetch implementation. Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+  /** Per-attempt timeout in milliseconds. Default 10 000. */
+  timeoutMs?: number;
+  /** How often a GET is retried after a network failure or a 502, 503 or 504. Default 1. */
+  retries?: number;
+  /** Extra request headers. */
+  headers?: Record<string, string>;
+  /** The response header that carries cache tags, as the host is configured (`Cache-Tag` or `Surrogate-Key`). */
+  cacheTagHeader?: string;
+  /** The longest batch URL sent as a GET (cacheable); a longer batch is a POST (never stored by shared caches). Default 4000. */
+  batchGetLimit?: number;
+  /**
+   * The trusted documents `aronia codegen --graphql-documents` writes (`documents` from `aronia.documents.gen.ts`): how
+   * `graphql` finds an operation's id and text by its name.
+   */
+  documents?: TrustedDocuments;
+  /**
+   * Whether `graphql` sends trusted documents by id (`GET /graphql?id=`, CDN-cacheable; the host runs only registered
+   * documents outside development) or as text (ad hoc, which a development host runs). Default: by id when `NODE_ENV` is
+   * `production`.
+   */
+  trustedDocuments?: boolean;
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+  /** A token for this request only, such as a preview token (`arp_…`). Overrides the client's token. */
+  token?: string;
+}
+
+/** `graphql`'s options: a request's, and whether to send this document by id (default: the client's `trustedDocuments`). */
+export interface GraphQLRequestOptions extends RequestOptions {
+  trusted?: boolean;
+}
+
+/** The keys of a schema's page types. */
+export type PageKeyOf<S extends SchemaShape> = S["pageTypes"] & TypeKeyOf<S>;
+
+/** The singleton types (every type when the generated module doesn't list them). */
+export type SingletonKeyOf<S extends SchemaShape> = [keyof SingletonsOf<S>] extends [never] ? TypeKeyOf<S> : keyof SingletonsOf<S> & TypeKeyOf<S>;
+
+/** What `resolve` returns for a selection: the page as selected, or a redirect. A missing route throws. */
+export type ResolveResultOf<S extends SchemaShape, X> = ResolvedEntry<Selected<S, PageKeyOf<S>, X>> | ResolvedRedirect;
+
+/** Options every query takes. */
+interface SiteOption<S extends SchemaShape> {
+  site?: SiteOf<S>;
+}
+
+export interface ResolveQueryOptions<S extends SchemaShape, X> extends SiteOption<S> {
+  /** What to return of the page (any page type's fields); references expanded when selected. Default: every field. */
+  select?: X;
+}
+
+export interface ResolveUrlOptions<X> {
+  /** What to return of the page (any page type's fields); references expanded when selected. Default: every field. */
+  select?: X;
+}
+
+export interface EntriesOptions<S extends SchemaShape, K, X> extends SiteOption<S> {
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
+  /** Filters on `[Filterable]` and system fields: `{ publishedOn: { gte: "2027-01-01" } }`. */
+  where?: Where<S, K>;
+  /** Up to four sort keys, `-` for descending: `["-publishedOn", "title"]`. */
+  sort?: readonly SortKey<S, K>[];
+  /** Page size, 1 to 500 (default 50). */
+  limit?: number;
+  /** The `next` of the previous page. */
+  cursor?: string;
+  select?: X;
+  /** Adds `total` (one more query). */
+  count?: "exact";
+}
+
+export interface EntryOptions<S extends SchemaShape, K, X> extends SiteOption<S> {
+  /** The entry's type, when known: it types the result and the selection. */
+  type?: K;
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
+  select?: X;
+}
+
+export interface TreeOptions<S extends SchemaShape, X> extends SiteOption<S> {
+  /** The page to start from (default: the site's root page). */
+  root?: string;
+  /** Levels below the root, 0 to 64 (default: every level). `depth: 1` with a `root` is a page's children, for a menu that opens on click. */
+  depth?: number;
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
+  select?: X;
+  /** Page size, 1 to 500 (default 50); a page can hold fewer. */
+  limit?: number;
+  /** The `next` of the previous page. */
+  cursor?: string;
+}
+
+/** `cms.tree`'s options: the tree's, and how many pages to collect at most. */
+export interface TreeWalkOptions<S extends SchemaShape, X> extends Omit<TreeOptions<S, X>, "limit" | "cursor"> {
+  /** The most pages to collect (default 10 000): the walk stops there and the result says `truncated`. */
+  maxNodes?: number;
+}
+
+export interface SingletonOptions<S extends SchemaShape, X> extends SiteOption<S> {
+  /** A keyed singleton's key (a menu's). */
+  key?: string;
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
+  select?: X;
+}
+
+export interface RoutesOptions<S extends SchemaShape> extends SiteOption<S> {
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface SearchOptions<S extends SchemaShape, K, X> extends SiteOption<S> {
+  /** Only these types. */
+  type?: K | readonly K[];
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
+  select?: X;
+  limit?: number;
+  cursor?: string;
+  /** Each item carries `meta.snippet`: an excerpt of its searchable text with the matches marked (see `snippetParts`). */
+  snippet?: boolean;
+}
+
+export interface FeedOptions<S extends SchemaShape> extends SiteOption<S> {
+  /** The `next` of the previous call (left out: from the start). */
+  since?: string;
+  limit?: number;
+}
+
+/** A sub-query that failed in a batch: its problem (without a trace id), in place of its result. */
+export type BatchProblem = ProblemDetails;
+
+/** A batch's response: each name holds its query's result or its problem, and `meta` the merged cache tags. */
+export type BatchResult<Q> = { [N in keyof Q]: Q[N] extends Query<infer R> ? R | BatchProblem : never } & { meta: { cacheTags: string[] } };
+
+/** Whether a batch result is a problem (a failed sub-query) rather than the query's result. */
+export function isProblem(value: unknown): value is BatchProblem {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { code?: unknown }).code === "string" &&
+    typeof (value as { status?: unknown }).status === "number" &&
+    typeof (value as { title?: unknown }).title === "string"
+  );
+}
+
+/** A batch result's value, or the AroniaError its problem describes. */
+export function unwrap<T>(value: T | BatchProblem): T {
+  if (isProblem(value)) throw new AroniaError(value);
+  return value;
+}
+
+/** Builds query descriptors, typed by the schema. */
+export interface QueryBuilder<S extends SchemaShape> {
+  /** The catch-all route: what is published at `path`. */
+  resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(path: string, options?: ResolveQueryOptions<S, X>): Query<ResolveResultOf<S, X>, "resolve">;
+  /** What is published at a full URL, its site picked by the URL's host (not batchable). */
+  resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X>): Query<ResolveResultOf<S, X>, "resolveUrl">;
+  /** A listing of one type's entries. */
+  entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    type: K,
+    options?: EntriesOptions<S, K, X>,
+  ): Query<EntryList<Selected<S, K, X>>, "entries">;
+  /** One entry by id, in the locale (or the first of its fallback chain where it is live). */
+  entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    id: string,
+    options?: EntryOptions<S, K, X>,
+  ): Query<Selected<S, K, X>, "entry">;
+  /**
+   * One page of a tree walk: a page and its descendants in depth-first pre-order with `depth` and `hasChildren` (see
+   * `TreePage`). Follow `next` (or use `pages`), or let `cms.tree` page through and nest them.
+   */
+  tree<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(options?: TreeOptions<S, X>): Query<TreePage<Selected<S, PageKeyOf<S>, X>>, "tree">;
+  /** The site's singleton of a type (settings, a footer; a menu with `key`). */
+  singleton<K extends SingletonKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    type: K,
+    options?: SingletonOptions<S, X>,
+  ): Query<Selected<S, K, X>, "singleton">;
+  /** Every canonical route with its alternates and last change, for sitemaps and static builds, by locale and then entry id. */
+  routes(options?: RoutesOptions<S>): Query<RouteList, "routes">;
+  /** Full-text search in a locale, best match first. `q` takes web-search syntax. */
+  search<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    q: string,
+    options?: SearchOptions<S, K, X>,
+  ): Query<SearchList<Selected<S, K, X>>, "search">;
+  /** The change feed since a cursor (not batchable; never cached). */
+  feed(options?: FeedOptions<S>): Query<Feed, "feed">;
+  /** Several queries in one round trip (up to 10, named; not `meta`). */
+  batch<const Q extends Record<string, Query<unknown, BatchableKind>>>(queries: Q & { meta?: never }): Query<BatchResult<Q>, "batch">;
+}
+
+/** The query kinds that page with `next`. */
+export type PagedKind = "entries" | "search" | "routes" | "tree";
+
+export interface AroniaClient<S extends SchemaShape> {
+  readonly q: QueryBuilder<S>;
+  /** Sends a query. */
+  run<T>(query: Query<T>, options?: RequestOptions): Promise<T>;
+  /**
+   * What is published at `path`: `{ kind: "entry" }` with the typed entry, or `{ kind: "redirect" }`. Nothing at
+   * that path throws an AroniaError with code `not_found`.
+   */
+  resolve<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(
+    path: string,
+    options?: ResolveQueryOptions<S, X> & RequestOptions,
+  ): Promise<ResolveResultOf<S, X>>;
+  /**
+   * What is published at a full URL (`https://www.example.com/en/hello`), its site picked by the host from the host
+   * names it has configured: the same result as `resolve`. An unknown host throws an AroniaError with code `not_found`
+   * and reason `host`.
+   */
+  resolveUrl<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(url: string, options?: ResolveUrlOptions<X> & RequestOptions): Promise<ResolveResultOf<S, X>>;
+  /** A page of one type's entries: `{ items, next }`. Send `next` back as `cursor` for the next page, or use `pages`. */
+  entries<K extends TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    type: K,
+    options?: EntriesOptions<S, K, X> & RequestOptions,
+  ): Promise<EntryList<Selected<S, K, X>>>;
+  entry<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    id: string,
+    options?: EntryOptions<S, K, X> & RequestOptions,
+  ): Promise<Selected<S, K, X>>;
+  /**
+   * The navigation tree from a root page (default: the site's root), down to `depth` levels (default: every level),
+   * paged through and nested: `{ root, truncated }`, each node with `depth`, `hasChildren` and `children` in sort order.
+   * It stops at `maxNodes` pages (default 10 000; `truncated` then). If the tree changes while it pages (the page's
+   * `treeVersion` changes), it starts over once; if it changes again, it finishes the walk, keeping the first copy of a
+   * page seen twice and leaving out pages whose parent it hasn't seen.
+   */
+  tree<const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(options?: TreeWalkOptions<S, X> & RequestOptions): Promise<Tree<Selected<S, PageKeyOf<S>, X>>>;
+  singleton<K extends SingletonKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    type: K,
+    options?: SingletonOptions<S, X> & RequestOptions,
+  ): Promise<Selected<S, K, X>>;
+  routes(options?: RoutesOptions<S> & RequestOptions): Promise<RouteList>;
+  search<K extends TypeKeyOf<S> = TypeKeyOf<S>, const X extends Select<S, K> | undefined = undefined>(
+    q: string,
+    options?: SearchOptions<S, K, X> & RequestOptions,
+  ): Promise<SearchList<Selected<S, K, X>>>;
+  feed(options?: FeedOptions<S> & RequestOptions): Promise<Feed>;
+  /**
+   * Several queries in one round trip: `GET /batch` with the canonical encoding (CDN-cacheable), or a POST when the
+   * URL would be longer than `batchGetLimit`. Each name holds its query's result or its problem (`isProblem`,
+   * `unwrap`); the cache tags of all of them reach the tag collector.
+   */
+  batch<const Q extends Record<string, Query<unknown, BatchableKind>>>(queries: Q & { meta?: never }, options?: RequestOptions): Promise<BatchResult<Q>>;
+  /**
+   * Runs a GraphQL document (docs/spec/06-api.md#graphql) on the same engine as the REST queries, typed by the document
+   * (gql.tada's `graphql()`, GraphQL Codegen's typed documents): in production by its trusted-document id
+   * (`GET /graphql?id=`, found in `documents` by operation name, or carried by the document), in development as text.
+   * `data` comes back typed, a root field's problem in `errors` (its field null), and the cache tags reach the tag
+   * collector as a REST response's do. An id the host doesn't know is sent again as text, once (a development host runs
+   * it; a production host refuses ad-hoc documents). A request that runs nothing (an invalid document, a refused token,
+   * an ad-hoc document a production host refuses) throws an AroniaError.
+   */
+  graphql<TResult, TVariables>(
+    document: GraphQLDocument<TResult, TVariables>,
+    ...args: [...VariablesArgument<TVariables>, options?: GraphQLRequestOptions]
+  ): Promise<GraphQLResult<TResult>>;
+  /** Every page of a paged query (a listing, search, routes or a tree walk), following `next` until the last one. */
+  pages<T extends { next: string | null }>(query: Query<T, PagedKind>, options?: RequestOptions): AsyncIterable<T>;
+  /** A client that reports every response's cache tags to `collector`, failed responses included. */
+  withTags(collector: TagCollector): AroniaClient<S>;
+  /** A client that sends `token` instead of the configured one, such as the preview token of the current request. */
+  withToken(token: string | undefined): AroniaClient<S>;
+}
+
+/**
+ * Creates a Query API client. It has no dependencies and runs wherever `fetch` does: Node, Bun, Deno, workers and
+ * edge runtimes.
+ *
+ * ```ts
+ * import { createClient } from "@aronia-cms/client";
+ * import { schema, type Schema } from "./aronia.gen";
+ *
+ * export const cms = createClient<Schema>({ baseUrl: process.env.ARONIA_URL!, schema });
+ * const page = await cms.resolve("/hello-world");
+ * ```
+ */
+export function createClient<S extends SchemaShape>(options: ClientOptions<S>): AroniaClient<S> {
+  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null });
+}
+
+interface Config {
+  documents: TrustedDocuments | undefined;
+  trustedDocuments: boolean;
+  baseUrl: string;
+  site: string | null;
+  schema: SchemaInfo | undefined;
+  fetch: typeof fetch;
+  timeoutMs: number;
+  retries: number;
+  headers: Record<string, string>;
+  cacheTagHeader: string;
+  batchGetLimit: number;
+}
+
+interface Scope {
+  collector: TagCollector | null;
+  token: string | null;
+}
+
+/** A finished response, read once and shared by every caller of a de-duplicated request. */
+interface Fetched {
+  status: number;
+  ok: boolean;
+  tags: string[];
+  body: unknown;
+  /** Set when the body wasn't JSON. */
+  parseError: unknown;
+}
+
+function normalize<S extends SchemaShape>(options: ClientOptions<S>): Config {
+  if (!options.baseUrl) {
+    throw new TypeError("createClient needs a baseUrl (for example from ARONIA_URL).");
+  }
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  if (typeof fetchImpl !== "function") {
+    throw new TypeError("No fetch implementation: pass one as `fetch`.");
+  }
+  const sites = options.schema ? Object.keys(options.schema.sites) : [];
+  return {
+    documents: options.documents,
+    trustedDocuments: options.trustedDocuments ?? isProduction(),
+    baseUrl: options.baseUrl.replace(/\/+$/, ""),
+    site: options.site ?? (sites.length === 1 ? sites[0]! : null),
+    schema: options.schema,
+    fetch: fetchImpl,
+    timeoutMs: options.timeoutMs ?? 10_000,
+    retries: Math.max(0, options.retries ?? 1),
+    headers: options.headers ?? {},
+    cacheTagHeader: options.cacheTagHeader ?? "Cache-Tag",
+    batchGetLimit: options.batchGetLimit ?? 4000,
+  };
+}
+
+const BATCH_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+/**
+ * A query's arguments: the defined members of `base`, then those of an options object, leaving out request options,
+ * `site` and the members named in `omit` (which `base` already carries in their wire form).
+ */
+function args<T extends object>(base: Record<string, unknown>, options?: object, omit: readonly string[] = []): T {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value !== undefined) out[key] = value;
+  }
+  for (const [key, value] of Object.entries(options ?? {})) {
+    if (value !== undefined && key !== "signal" && key !== "token" && key !== "site" && !omit.includes(key)) out[key] = value;
+  }
+  return out as T;
+}
+
+/** The stale trusted-document entries already reported, per documents module (once per operation, not per call). */
+const staleReported = new WeakMap<TrustedDocuments, Set<string>>();
+
+function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string, Promise<Fetched>>, scope: Scope): AroniaClient<S> {
+  const siteFor = (site: string | undefined): string => {
+    const id = site ?? config.site;
+    if (!id) {
+      throw new TypeError("No site: pass `site` to createClient or to the query, or pass the generated schema.");
+    }
+    return id;
+  };
+  const allTypes = (): string[] => Object.keys(config.schema?.types ?? {});
+  const pageTypes = (): string[] => allTypes().filter((k) => config.schema?.types?.[k]?.kind === "page");
+  const select = (types: readonly string[], value: unknown): string | undefined =>
+    value === undefined ? undefined : compileSelect(config.schema, types, value as SelectInput);
+
+  const q: QueryBuilder<S> = {
+    resolve(path, options) {
+      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path, select: select(pageTypes(), options?.select) }) };
+    },
+    resolveUrl(url, options) {
+      return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url, select: select(pageTypes(), options?.select) }) };
+    },
+    entries(type, options) {
+      return {
+        kind: "entries",
+        args: args<QueryArgs["entries"]>({ site: siteFor(options?.site), type, select: select([type], options?.select) }, options, ["select"]),
+      };
+    },
+    entry(id, options) {
+      const types = options?.type !== undefined ? [options.type] : allTypes();
+      return { kind: "entry", args: args<QueryArgs["entry"]>({ site: siteFor(options?.site), id, select: select(types, options?.select) }, options, ["select", "type"]) };
+    },
+    tree(options) {
+      return { kind: "tree", args: args<QueryArgs["tree"]>({ site: siteFor(options?.site), select: select(pageTypes(), options?.select) }, options, ["select", "maxNodes"]) };
+    },
+    singleton(type, options) {
+      return {
+        kind: "singleton",
+        args: args<QueryArgs["singleton"]>({ site: siteFor(options?.site), type, select: select([type], options?.select) }, options, ["select"]),
+      };
+    },
+    routes(options) {
+      return { kind: "routes", args: args<QueryArgs["routes"]>({ site: siteFor(options?.site) }, options) };
+    },
+    search(text, options) {
+      const types: string[] = options?.type === undefined ? allTypes() : typeof options.type === "string" ? [options.type] : [...(options.type as readonly string[])];
+      return {
+        kind: "search",
+        args: args<QueryArgs["search"]>(
+          {
+            site: siteFor(options?.site),
+            q: text,
+            type: options?.type === undefined ? undefined : types.join(","),
+            select: select(types, options?.select),
+          },
+          options,
+          ["select", "type"],
+        ),
+      };
+    },
+    feed(options) {
+      return { kind: "feed", args: args<QueryArgs["feed"]>({ site: siteFor(options?.site) }, options) };
+    },
+    batch(queries) {
+      const names = Object.keys(queries);
+      if (names.length === 0 || names.length > MAX_BATCH) {
+        throw new TypeError(`A batch holds 1 to ${MAX_BATCH} queries; this one has ${names.length}.`);
+      }
+      const wire: Record<string, BatchEntry> = {};
+      for (const name of names) {
+        if (!BATCH_NAME.test(name) || name === "meta") {
+          throw new TypeError(`'${name}' can't name a batch query: use letters, digits, - and _ (starting with a letter), and not 'meta'.`);
+        }
+        wire[name] = toBatchEntry((queries as Record<string, Query<unknown>>)[name]!);
+      }
+      return { kind: "batch", args: { queries: wire } };
+    },
+  };
+
+  async function run<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
+    let url = buildUrl(config.baseUrl, query);
+    let body: string | undefined;
+    if (query.kind === "batch" && url.length > config.batchGetLimit) {
+      // Too long for a URL: the same JSON as a POST body (never stored by shared caches).
+      url = `${config.baseUrl}${QUERY_API_PATH}/batch`;
+      body = canonicalJson(query.args.queries);
+    }
+    const token = options?.token ?? scope.token;
+    const fetched = await send(config, inFlight, url, body, token, options?.signal);
+    if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
+
+    if (!fetched.ok) {
+      throw new AroniaError(toProblem(fetched.status, fetched.body), { cacheTags: fetched.tags });
+    }
+    if (fetched.parseError !== null) {
+      throw new AroniaError(
+        {
+          title: "The Aronia host sent a response that isn't JSON",
+          status: fetched.status,
+          code: "internal",
+          reason: "badResponse",
+          detail: `${body === undefined ? "GET" : "POST"} ${url} returned HTTP ${fetched.status} with a body that isn't valid JSON.`,
+          hint: "Check that ARONIA_URL points at an Aronia host, not at a proxy or another site.",
+          fix: null,
+          errors: [],
+        },
+        { cause: fetched.parseError, cacheTags: fetched.tags },
+      );
+    }
+    return fetched.body as T;
+  }
+
+  async function tree<X>(options?: TreeWalkOptions<S, X> & RequestOptions): Promise<Tree<unknown>> {
+    const max = options?.maxNodes ?? DEFAULT_TREE_NODES;
+    if (!Number.isInteger(max) || max < 1) throw new TypeError(`maxNodes must be a whole number of at least 1; it is ${String(max)}.`);
+    const base = q.tree(options as TreeOptions<S, Select<S, PageKeyOf<S>> | undefined>);
+    type Page = { id: string; sys: { parent: string | null } };
+    for (let attempt = 0; ; attempt++) {
+      const items: TreePage<Page>["items"] = [];
+      let version: string | undefined;
+      let cursor: string | undefined;
+      let truncated = false;
+      let restart = false;
+      for (;;) {
+        const page = await run<TreePage<Page>>(
+          { ...base, args: { ...base.args, limit: Math.min(MAX_PAGE, max - items.length), ...(cursor === undefined ? {} : { cursor }) } } as unknown as Query<TreePage<Page>, "tree">,
+          options,
+        );
+        if (version !== undefined && page.meta.treeVersion !== version && attempt === 0) {
+          // The tree changed under the walk: pages may have been skipped or repeated. Start over, once.
+          restart = true;
+          break;
+        }
+        version = page.meta.treeVersion;
+        items.push(...page.items);
+        if (page.next === null) break;
+        if (items.length >= max) {
+          truncated = true;
+          break;
+        }
+        cursor = page.next;
+      }
+      if (restart) continue;
+      const root = nestTree(items);
+      if (root === null) {
+        // A walk resumed after its root went away ends without it.
+        throw new AroniaError({
+          title: "The tree's root isn't there",
+          status: 404,
+          code: "not_found",
+          reason: "entry",
+          detail: "The tree's root page stopped being live while the tree was read.",
+          hint: "Read the tree again.",
+          fix: null,
+          errors: [],
+        });
+      }
+      return { root, truncated };
+    }
+  }
+
+  async function graphql<TResult, TVariables>(
+    document: GraphQLDocument<TResult, TVariables>,
+    ...args: [...VariablesArgument<TVariables>, options?: GraphQLRequestOptions]
+  ): Promise<GraphQLResult<TResult>> {
+    const [variables, options] = args as unknown as [TVariables | undefined, GraphQLRequestOptions | undefined];
+    const resolved = resolveDocument(document as GraphQLDocument<unknown, unknown>, config.documents);
+    const trusted = options?.trusted ?? config.trustedDocuments;
+    if (resolved.stale) {
+      const message = `The trusted documents are stale for the GraphQL operation ${resolved.operationName}: its text there differs from the document's. Rerun aronia codegen (and aronia graphql register where documents are registered).`;
+      // By id, the stale entry would run another document than the one the result is typed by: refuse. As text (in
+      // development), the document's own text runs, and the stale module is reported once per operation.
+      if (trusted) throw new TypeError(message);
+      const reported = staleReported.get(config.documents!) ?? new Set<string>();
+      staleReported.set(config.documents!, reported);
+      if (!reported.has(resolved.operationName!)) {
+        reported.add(resolved.operationName!);
+        (globalThis as { console?: { warn(message: string): void } }).console?.warn(message);
+      }
+    }
+    let id = resolved.id;
+    if (trusted && id === null && resolved.query !== null) id = await documentId(resolved.query);
+    const byId = trusted ? id : resolved.query === null ? id : null;
+    if (byId === null && resolved.query === null) {
+      throw new TypeError(
+        `The GraphQL operation ${resolved.operationName ?? "(unnamed)"} isn't among the trusted documents: run aronia codegen with --graphql-documents (or codegen.graphql) and pass its documents to createClient.`,
+      );
+    }
+    const endpoint = `${config.baseUrl}${QUERY_API_PATH}/graphql`;
+    const params: Record<string, string> = {};
+    if (byId !== null) params["id"] = byId;
+    else params["query"] = resolved.query!;
+    if (resolved.operationName !== null) params["operationName"] = resolved.operationName;
+    if (variables !== undefined && Object.keys(variables as object).length > 0) params["variables"] = canonicalJson(variables);
+    const search = new URLSearchParams();
+    for (const key of Object.keys(params).sort()) search.append(key, params[key]!);
+    let url = `${endpoint}?${search.toString()}`;
+    let body: string | undefined;
+    if (url.length > config.batchGetLimit) {
+      // Too long for a URL: the same request as a POST (never stored by shared caches).
+      url = endpoint;
+      body = JSON.stringify({
+        ...(byId !== null ? { documentId: `sha256:${byId}` } : { query: resolved.query }),
+        ...(resolved.operationName !== null ? { operationName: resolved.operationName } : {}),
+        ...(variables !== undefined ? { variables } : {}),
+      });
+    }
+    const token = options?.token ?? scope.token;
+    let fetched = await send(config, inFlight, url, body, token, options?.signal, GRAPHQL_ACCEPT);
+    if (fetched.status === 404 && byId !== null && resolved.query !== null && isUnknownDocument(fetched.body)) {
+      // The host doesn't know the id (the documents weren't registered with it): send the text once instead, as automatic
+      // persisted queries do. A development host runs it; elsewhere the host refuses ad-hoc documents, and that is the error.
+      const retry = new URLSearchParams();
+      for (const key of Object.keys(params).sort()) if (key !== "id") retry.append(key, params[key]!);
+      retry.append("query", resolved.query);
+      const retryUrl = `${endpoint}?${retry.toString()}`;
+      fetched =
+        retryUrl.length > config.batchGetLimit
+          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, GRAPHQL_ACCEPT)
+          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, GRAPHQL_ACCEPT);
+    }
+    if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
+    if (!fetched.ok || fetched.parseError !== null || typeof fetched.body !== "object" || fetched.body === null) {
+      throw graphqlProblem(fetched.ok ? 200 : fetched.status, fetched.parseError !== null ? null : fetched.body, fetched.tags);
+    }
+    const response = fetched.body as { data?: TResult | null; errors?: readonly GraphQLError[] };
+    if (response.data === undefined || response.data === null) {
+      // Nothing ran (application/json answers that with 200 too).
+      throw graphqlProblem(fetched.status === 200 ? 400 : fetched.status, response, fetched.tags);
+    }
+    return { data: response.data, errors: response.errors ?? [], cacheTags: fetched.tags };
+  }
+
+  async function* pages<T extends { next: string | null }>(query: Query<T, PagedKind>, options?: RequestOptions): AsyncIterable<T> {
+    let current: Query<T, PagedKind> = query;
+    for (;;) {
+      const page = await run<T>(current, options);
+      yield page;
+      if (page.next === null) return;
+      current = { ...current, args: { ...current.args, cursor: page.next } } as Query<T, PagedKind>;
+    }
+  }
+
+  return {
+    q,
+    run,
+    resolve(path, options) {
+      return run(q.resolve(path, options), options);
+    },
+    resolveUrl(url, options) {
+      return run(q.resolveUrl(url, options), options);
+    },
+    entries(type, options) {
+      return run(q.entries(type, options), options);
+    },
+    entry(id, options) {
+      return run(q.entry(id, options), options);
+    },
+    tree(options) {
+      return tree(options) as never;
+    },
+    singleton(type, options) {
+      return run(q.singleton(type, options), options);
+    },
+    routes(options) {
+      return run(q.routes(options), options);
+    },
+    search(text, options) {
+      return run(q.search(text, options), options);
+    },
+    feed(options) {
+      return run(q.feed(options), options);
+    },
+    batch(queries, options) {
+      return run(q.batch(queries), options);
+    },
+    graphql,
+    pages,
+    withTags(collector) {
+      return makeClient<S>(config, inFlight, { ...scope, collector });
+    },
+    withToken(token) {
+      return makeClient<S>(config, inFlight, { ...scope, token: token ?? null });
+    },
+  };
+}
+
+/** Whether a GraphQL error response says the trusted document's id isn't registered. */
+function isUnknownDocument(body: unknown): boolean {
+  const errors = typeof body === "object" && body !== null ? (body as { errors?: unknown }).errors : undefined;
+  return Array.isArray(errors) && (errors[0] as GraphQLError | undefined)?.extensions?.reason === "trustedDocument";
+}
+
+/** What `graphql` accepts: GraphQL over HTTP's media type, then plain JSON. */
+const GRAPHQL_ACCEPT = "application/graphql-response+json, application/json;q=0.9";
+
+async function send(
+  config: Config,
+  inFlight: Map<string, Promise<Fetched>>,
+  url: string,
+  body: string | undefined,
+  token: string | null,
+  signal: AbortSignal | undefined,
+  accept = "application/json",
+): Promise<Fetched> {
+  // Identical GETs in flight at the same time share one request. A caller's own signal opts out, so aborting one
+  // caller never fails another; a POST is never shared.
+  if (signal || body !== undefined) {
+    return read(config, await fetchWithRetries(config, url, body, token, signal, accept));
+  }
+  const key = `${token ?? ""} ${url}`;
+  let shared = inFlight.get(key);
+  if (!shared) {
+    shared = fetchWithRetries(config, url, undefined, token, undefined, accept)
+      .then((response) => read(config, response))
+      .finally(() => inFlight.delete(key));
+    inFlight.set(key, shared);
+  }
+  return shared;
+}
+
+/** Reads a response's cache tags (header and `meta.cacheTags` in the body) and its JSON body. */
+async function read(config: Config, response: Response): Promise<Fetched> {
+  const tags = new Set<string>();
+  for (const tag of (response.headers.get(config.cacheTagHeader) ?? "").split(/[,\s]+/)) {
+    if (tag.length > 0) tags.add(tag);
+  }
+  let body: unknown = null;
+  let parseError: unknown = null;
+  try {
+    body = await response.json();
+  } catch (error) {
+    parseError = error;
+  }
+  // REST carries them in meta.cacheTags, GraphQL in extensions.cacheTags.
+  for (const holder of ["meta", "extensions"] as const) {
+    const inner = typeof body === "object" && body !== null ? (body as { [key: string]: { cacheTags?: unknown } | undefined })[holder] : undefined;
+    if (Array.isArray(inner?.cacheTags)) {
+      for (const tag of inner.cacheTags) if (typeof tag === "string") tags.add(tag);
+    }
+  }
+  return { status: response.status, ok: response.ok, tags: [...tags], body, parseError };
+}
+
+async function fetchWithRetries(
+  config: Config,
+  url: string,
+  body: string | undefined,
+  token: string | null,
+  signal: AbortSignal | undefined,
+  accept = "application/json",
+): Promise<Response> {
+  const headers: Record<string, string> = { accept, ...config.headers };
+  if (token) headers["authorization"] = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const method = body === undefined ? "GET" : "POST";
+  // Only GETs are retried.
+  const retries = body === undefined ? config.retries : 0;
+
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt >= retries;
+    const timeout = AbortSignal.timeout(config.timeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    let response: Response;
+    try {
+      response = await config.fetch(url, body === undefined ? { method, headers, signal: combined } : { method, headers, body, signal: combined });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const timedOut = timeout.aborted;
+      if (!last) {
+        await delay(attempt);
+        continue;
+      }
+      throw new AroniaError(
+        {
+          title: timedOut ? "The Aronia host didn't answer in time" : "Can't reach the Aronia host",
+          status: 0,
+          code: "unavailable",
+          reason: timedOut ? "timeout" : "unreachable",
+          detail: `${timedOut ? `No response within ${config.timeoutMs} ms` : "The request failed"}: ${method} ${url}`,
+          hint: "Check that the host is running and that ARONIA_URL points at it.",
+          fix: null,
+          errors: [],
+        },
+        { cause: error },
+      );
+    }
+
+    if (!last && (response.status === 502 || response.status === 503 || response.status === 504)) {
+      await response.body?.cancel();
+      await delay(attempt);
+      continue;
+    }
+    return response;
+  }
+}
+
+function delay(attempt: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
+}

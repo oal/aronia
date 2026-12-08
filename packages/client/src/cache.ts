@@ -1,0 +1,221 @@
+// A page cache keyed by URL and indexed by cache tag: what a self-hosted front end (Node, srvx, Nitro) uses when no
+// CDN sits in front of it, and what proves a publish purged a page rather than letting it expire. A purge by tag drops
+// every page that showed anything tagged with it (`s:{site}` drops the site). A CDN purge plugs in beside it through
+// `handleRevalidate`'s `purge` (docs/spec/07-frontend.md#caching-and-revalidation).
+//
+// Only GET responses are stored; a HEAD is answered from a stored GET (headers, no body) or passed through. The cache
+// is bounded by entries and by bytes, keeps a few query-string variants per path (tracking parameters dropped, the rest
+// sorted), and honours `Vary` (`Vary: *` is never stored; other named headers become part of the key).
+
+export interface TagCacheOptions {
+  /** How long a page is kept without a purge, in milliseconds. Default one hour: a publish purges, not expiry. */
+  ttlMs?: number;
+  /** The most pages kept (the oldest go first). Default 1000. */
+  maxEntries?: number;
+  /** The most bytes of bodies kept (the oldest go first). Default 64 MiB. A body larger than a quarter of it isn't kept. */
+  maxBytes?: number;
+  /** The most query-string variants kept per path; further variants are rendered but not kept. Default 8. */
+  maxVariantsPerPath?: number;
+  /**
+   * The cache key of a URL. Default: the path and the query string sorted, without tracking parameters (`utm_*`,
+   * `gclid`, `fbclid`, `msclkid`). Return the same key for URLs the app renders the same, e.g. `url.pathname` to
+   * ignore the query string entirely.
+   */
+  key?: (url: URL) => string;
+  /** The response header that carries the page's cache tags. Default `Cache-Tag`. */
+  tagHeader?: string;
+  /** Requests that must never be served from (or stored in) the cache, such as preview requests. */
+  bypass?: (request: Request) => boolean;
+  /** The current time in milliseconds (for tests). */
+  now?: () => number;
+}
+
+interface CachedPage {
+  body: ArrayBuffer;
+  status: number;
+  headers: [string, string][];
+  tags: string[];
+  site: string | null;
+  storedAt: number;
+  path: string;
+}
+
+export interface TagCache {
+  /**
+   * Serves a GET from the cache, or renders it with `render` and keeps it when it is cacheable (200, tagged, public,
+   * no `Vary: *`). A HEAD is answered from a kept GET without a body, or rendered and never kept.
+   */
+  handle(request: Request, render: (request: Request) => Response | Promise<Response>): Promise<Response>;
+  /** Drops every page tagged with one of the tags (`s:{site}`: every page of the site). Returns how many went. */
+  purge(tags: readonly string[]): number;
+  /** How many pages are kept. */
+  readonly size: number;
+  /** How many bytes of bodies are kept. */
+  readonly bytes: number;
+  /** Drops everything. */
+  clear(): void;
+}
+
+/** The site a page belongs to, from its tags (`r:{site}:{locale}` or `l:{site}:…`). */
+function siteOf(tags: readonly string[]): string | null {
+  for (const tag of tags) {
+    const parts = tag.split(":");
+    if ((parts[0] === "r" || parts[0] === "l") && parts[1]) return parts[1];
+  }
+  return null;
+}
+
+const TRACKING = /^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid)$/i;
+
+/** The default key: the path and its query string sorted, tracking parameters dropped. */
+export function defaultCacheKey(url: URL): string {
+  const params = [...url.searchParams].filter(([name]) => !TRACKING.test(name));
+  params.sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0));
+  const query = new URLSearchParams(params).toString();
+  return query.length > 0 ? `${url.pathname}?${query}` : url.pathname;
+}
+
+/** The header names a response varies on (lower case), or null for `Vary: *`. */
+function varyOf(response: Response): string[] | null {
+  const names = (response.headers.get("Vary") ?? "").split(",").map((n) => n.trim().toLowerCase()).filter((n) => n.length > 0);
+  if (names.includes("*")) return null;
+  return [...new Set(names)].sort();
+}
+
+/** Creates an in-memory page cache indexed by cache tag. */
+export function createTagCache(options: TagCacheOptions = {}): TagCache {
+  const ttl = options.ttlMs ?? 60 * 60 * 1000;
+  const maxEntries = options.maxEntries ?? 1000;
+  const maxBytes = options.maxBytes ?? 64 * 1024 * 1024;
+  const maxVariants = options.maxVariantsPerPath ?? 8;
+  const keyOf = options.key ?? defaultCacheKey;
+  const tagHeader = options.tagHeader ?? "Cache-Tag";
+  const now = options.now ?? Date.now;
+  const pages = new Map<string, CachedPage>();
+  const byTag = new Map<string, Set<string>>();
+  const byPath = new Map<string, Set<string>>();
+  /** The headers each base key's responses vary on, learnt from the last response kept for it. */
+  const varyByKey = new Map<string, string[]>();
+  let bytes = 0;
+
+  function drop(key: string): void {
+    const page = pages.get(key);
+    if (!page) return;
+    pages.delete(key);
+    bytes -= page.body.byteLength;
+    for (const tag of page.tags) {
+      const keys = byTag.get(tag);
+      keys?.delete(key);
+      if (keys?.size === 0) byTag.delete(tag);
+    }
+    const variants = byPath.get(page.path);
+    variants?.delete(key);
+    if (variants?.size === 0) byPath.delete(page.path);
+  }
+
+  function keep(key: string, page: CachedPage): void {
+    drop(key);
+    while (pages.size > 0 && (pages.size >= maxEntries || bytes + page.body.byteLength > maxBytes)) {
+      const oldest = pages.keys().next().value;
+      if (oldest === undefined) break;
+      drop(oldest);
+    }
+    pages.set(key, page);
+    bytes += page.body.byteLength;
+    for (const tag of page.tags) {
+      let keys = byTag.get(tag);
+      if (!keys) byTag.set(tag, (keys = new Set()));
+      keys.add(key);
+    }
+    let variants = byPath.get(page.path);
+    if (!variants) byPath.set(page.path, (variants = new Set()));
+    variants.add(key);
+  }
+
+  function fullKey(base: string, names: readonly string[], request: Request): string {
+    if (names.length === 0) return base;
+    return `${base}\n${names.map((name) => `${name}=${request.headers.get(name) ?? ""}`).join("\n")}`;
+  }
+
+  return {
+    async handle(request, render) {
+      const head = request.method === "HEAD";
+      if ((request.method !== "GET" && !head) || options.bypass?.(request)) {
+        return await render(request);
+      }
+      const url = new URL(request.url);
+      const base = keyOf(url);
+      const key = fullKey(base, varyByKey.get(base) ?? [], request);
+      const hit = pages.get(key);
+      if (hit && now() - hit.storedAt < ttl) {
+        // Refresh its place in the eviction order (the Map keeps insertion order).
+        pages.delete(key);
+        pages.set(key, hit);
+        const headers = new Headers(hit.headers);
+        headers.set("X-Aronia-Cache", "hit");
+        return new Response(head ? null : hit.body.slice(0), { status: hit.status, headers });
+      }
+      if (hit) drop(key);
+      const response = await render(request);
+      // A HEAD's empty body must never stand in for the page.
+      if (head) return response;
+      const tags = (response.headers.get(tagHeader) ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
+      const cacheControl = response.headers.get("Cache-Control") ?? "";
+      const vary = varyOf(response);
+      if (
+        response.status !== 200 ||
+        tags.length === 0 ||
+        vary === null ||
+        response.headers.has("Set-Cookie") ||
+        /\b(private|no-store)\b/i.test(cacheControl)
+      ) {
+        return response;
+      }
+      const storeKey = fullKey(base, vary, request);
+      const variants = byPath.get(url.pathname);
+      const known = pages.has(storeKey);
+      const length = Number(response.headers.get("Content-Length") ?? "0");
+      if ((!known && variants !== undefined && variants.size >= maxVariants) || length > maxBytes / 4) {
+        return response;
+      }
+      const body = await response.arrayBuffer();
+      const fresh = new Headers(response.headers);
+      fresh.set("X-Aronia-Cache", "miss");
+      if (body.byteLength <= maxBytes / 4) {
+        const headers: [string, string][] = [];
+        response.headers.forEach((value, name) => headers.push([name, value]));
+        // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
+        if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
+        varyByKey.set(base, vary);
+        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.pathname });
+      }
+      return new Response(body.slice(0), { status: response.status, headers: fresh });
+    },
+    purge(tags) {
+      const keys = new Set<string>();
+      for (const tag of tags) {
+        if (tag.startsWith("s:")) {
+          const site = tag.slice(2);
+          for (const [key, page] of pages) if (page.site === site || page.site === null) keys.add(key);
+          continue;
+        }
+        for (const key of byTag.get(tag) ?? []) keys.add(key);
+      }
+      for (const key of keys) drop(key);
+      return keys.size;
+    },
+    get size() {
+      return pages.size;
+    },
+    get bytes() {
+      return bytes;
+    },
+    clear() {
+      pages.clear();
+      byTag.clear();
+      byPath.clear();
+      varyByKey.clear();
+      bytes = 0;
+    },
+  };
+}

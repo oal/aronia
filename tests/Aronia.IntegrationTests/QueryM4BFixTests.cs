@@ -1,0 +1,152 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Aronia.Query;
+using Aronia.Search;
+using Aronia.Storage;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>Fixes from the M4-B verification: batch caching with tokens, statement timeouts, the search candidate cap, token cascade, fts_config rebuilds, type literals.</summary>
+public sealed class QueryM4BFixTests
+{
+    private static void Bearer(HttpRequestMessage r, string token) => r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+    private static string Batch(JsonObject batch) => "batch?q=" + Uri.EscapeDataString(batch.ToJsonString());
+
+    [Fact]
+    public async Task A_batch_read_with_a_failing_token_or_refused_for_one_is_never_publicly_cacheable()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:PrivateSites:0"] = "main" });
+        await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var batch = new JsonObject { ["authors"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "docs", ["type"] = "author" } } };
+
+        var invalid = (await host.Query.GetJson(Batch(batch), r => Bearer(r, "arr_this_token_does_not_exist_at_all"))).Expect(HttpStatusCode.OK);
+        Assert.Equal("invalidToken", (string?)invalid.Json["authors"]!["reason"]);
+        Assert.False(invalid.Response.Headers.CacheControl!.Public);
+        Assert.True(invalid.Response.Headers.CacheControl.Private);
+
+        // A private site without a token: the sub-query is refused, and the response depends on who asks.
+        var refused = new JsonObject { ["main"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "author" } } };
+        var anonymous = (await host.Query.GetJson(Batch(refused))).Expect(HttpStatusCode.OK);
+        Assert.Equal("missingToken", (string?)anonymous.Json["main"]!["reason"]);
+        Assert.False(anonymous.Response.Headers.CacheControl!.Public);
+
+        // Without a token and with nothing refused, a batch stays publicly cacheable.
+        Assert.True((await host.Query.GetJson(Batch(batch))).Expect(HttpStatusCode.OK).Response.Headers.CacheControl!.Public);
+    }
+
+    [Fact]
+    public async Task A_query_api_read_longer_than_the_statement_timeout_is_a_typed_problem()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:StatementTimeout"] = "00:00:00.300" });
+        await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        // Another session holds the documents table, so the read waits until its statement timeout cancels it.
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await using (var command = new NpgsqlCommand("LOCK TABLE aronia.published_documents IN ACCESS EXCLUSIVE MODE", connection, transaction))
+        {
+            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+        (await host.Query.GetJson("entries?site=docs&type=author")).Problem(HttpStatusCode.ServiceUnavailable, "unavailable", "queryTimeout");
+        var batch = new JsonObject
+        {
+            ["a"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "docs", ["type"] = "author" } },
+            ["b"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "docs", ["type"] = "article" } },
+        };
+        var reply = (await host.Query.GetJson(Batch(batch))).Expect(HttpStatusCode.OK);
+        Assert.Equal("queryTimeout", (string?)reply.Json["a"]!["reason"]);
+        Assert.Equal("queryTimeout", (string?)reply.Json["b"]!["reason"]);
+        Assert.NotNull(reply.Header("Aronia-Schema"));
+        await transaction.RollbackAsync(TestContext.Current.CancellationToken);
+        (await host.Query.GetJson("entries?site=docs&type=author")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_search_matching_most_of_the_site_ranks_only_the_newest_candidates()
+    {
+        await using var host = await Hosts.StartAsync();
+        await Database.ExecuteAsync(host, """
+            WITH e AS (
+                INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+                SELECT uuidv7(), 'article', 'docs', 'active', now(), '{"kind":"system","id":"seed"}' FROM generate_series(1, 1100) RETURNING id)
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'docs', id, 'en', 'article', jsonb_build_object('sys', jsonb_build_object('title', 'Common words everywhere'), 'fields', jsonb_build_object('heading', 'Common words everywhere')),
+                   'seed', now(), 'seed'
+            FROM e
+            """);
+        // Bulk seeds write the find keys of what they made, as the store does at commit (they have no parts, so none here).
+        await Database.ExecuteAsync(host, "SELECT aronia.refresh_entry_find_keys(ARRAY(SELECT id FROM aronia.entries WHERE created_by ->> 'id' = 'seed'), '{}')");
+        await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(TestContext.Current.CancellationToken);
+        var found = 0;
+        string? cursor = null;
+        do
+        {
+            var page = (await host.Query.GetJson("search?site=docs&q=common&limit=500" + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor)))).Expect(HttpStatusCode.OK).Json;
+            found += page["items"]!.AsArray().Count;
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null);
+        Assert.Equal(1000, found);
+    }
+
+    [Fact]
+    public async Task Revoking_a_token_revokes_the_preview_tokens_it_created()
+    {
+        await using var host = await Hosts.StartAsync();
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var created = (await host.Authoring.PostJson("tokens", new JsonObject { ["name"] = "Mine" })).Expect(HttpStatusCode.Created).Json;
+        using var mine = host.CreateAuthoringClient((string)created["secret"]!);
+        var preview = (string)(await mine.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        // Created by the development token (no token id): unaffected.
+        var other = (string)(await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        (await host.Query.GetJson("sites/main/resolve?path=/", r => Bearer(r, preview))).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"tokens/{(string)created["token"]!["id"]!}/revoke")).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson("sites/main/resolve?path=/", r => Bearer(r, preview))).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "tokenRevoked");
+        (await host.Query.GetJson("sites/main/resolve?path=/", r => Bearer(r, other))).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Changing_a_locales_text_search_configuration_rebuilds_the_search_documents()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("riding", "Riding bikes", author));
+        var indexer = host.Services.GetRequiredService<SearchIndexer>();
+        await indexer.RunAsync(TestContext.Current.CancellationToken);
+        // english stems "riding" to "ride"; simple doesn't.
+        Assert.Single(Ids((await host.Query.GetJson("search?site=docs&q=ride")).Expect(HttpStatusCode.OK).Json));
+
+        await Database.ExecuteAsync(host, "UPDATE aronia.locales SET fts_config = 'simple' WHERE code = 'en'");
+        await indexer.RunAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=ride")).Expect(HttpStatusCode.OK).Json));
+        Assert.Single(Ids((await host.Query.GetJson("search?site=docs&q=riding")).Expect(HttpStatusCode.OK).Json));
+        Assert.False(await host.Services.GetRequiredService<IStorage>().Query.RebuildSearchIfConfigurationChangedAsync(
+            QueryEngine.SearchFields(host.Services.GetRequiredService<QueryEngine>().Schema), DateTimeOffset.UtcNow, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_listing_over_a_fallback_chain_finds_a_type_whose_key_contains_type()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = Guid.CreateVersion7();
+        await Database.ExecuteAsync(host, $$"""
+            INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by) VALUES ('{{id}}', 'prototype', 'docs', 'active', now(), '{"kind":"system","id":"seed"}'::jsonb);
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            VALUES ('docs', '{{id}}', 'en', 'prototype', '{"fields": {} }', 'seed', now(), 'seed');
+            """);
+        var store = host.Services.GetRequiredService<IStorage>().Query;
+        foreach (var chain in new[] { new[] { "en" }, ["nb", "en"] })
+        {
+            var page = await store.QueryDocumentsAsync(new DocumentQuery(ReadSource.Published, "docs", chain, ["prototype"], null, [], null, 10), TestContext.Current.CancellationToken);
+            Assert.True(page.Items.Count == 1 && page.Items[0].EntryId == id, string.Join(",", chain));
+        }
+    }
+
+    private static List<string> Ids(JsonObject list) => [.. list["items"]!.AsArray().Select(i => (string)i!["id"]!)];
+}

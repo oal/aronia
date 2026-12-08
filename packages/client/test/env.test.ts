@@ -1,0 +1,38 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { isProduction } from "../src/env.js";
+
+describe("isProduction", () => {
+  it("reads NODE_ENV where process exists", () => {
+    const env = process.env["NODE_ENV"];
+    try {
+      process.env["NODE_ENV"] = "production";
+      expect(isProduction()).toBe(true);
+      process.env["NODE_ENV"] = "development";
+      expect(isProduction()).toBe(false);
+    } finally {
+      process.env["NODE_ENV"] = env;
+    }
+  });
+
+  it("is false, without throwing, in a bundle that has no process and replaced nothing", () => {
+    const saved = globalThis.process;
+    try {
+      (globalThis as { process?: unknown }).process = undefined;
+      expect(isProduction()).toBe(false);
+    } finally {
+      globalThis.process = saved;
+    }
+  });
+
+  it("reads the literal bundlers replace, not behind a typeof check that a bundle without process answers first", () => {
+    // Vite, webpack and esbuild define process.env.NODE_ENV exactly: a bracketed key or a check of `typeof process`
+    // before it would leave a production browser bundle deciding it isn't one.
+    const source = readFileSync(new URL("../src/env.ts", import.meta.url), "utf8").replace(/\/\/.*$/gm, "");
+    expect(source).toContain("return process.env.NODE_ENV === \"production\";");
+    expect(source).not.toMatch(/typeof process|env\[/);
+    const replaced = source.match(/try \{([\s\S]*?)\} catch/)![1]!.replace("process.env.NODE_ENV", JSON.stringify("production"));
+    const run = new Function(`const process = undefined; ${replaced}`) as () => boolean;
+    expect(run()).toBe(true);
+  });
+});

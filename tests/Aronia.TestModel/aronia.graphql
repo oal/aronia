@@ -1,0 +1,1051 @@
+# The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
+# manifest (sha256:4f016cbe24f8589d37be306bd5d043dd74db1caa8d2221e8b2cc20687acb390a). The model build writes it; don't edit it by hand.
+
+schema {
+  query: Query
+}
+
+"Skips this field or fragment when the argument is true."
+directive @skip(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+
+"Includes this field or fragment only when the argument is true."
+directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+
+"Marks a field the schema still serves but that will go: a renamed field's earlier key, or a retired field."
+directive @deprecated(reason: String = "No longer supported") on FIELD_DEFINITION | ENUM_VALUE
+
+"Any JSON value: rich text documents, geo points, JSON fields."
+scalar JSON
+
+"A calendar date, yyyy-MM-dd."
+scalar Date
+
+"An instant, ISO 8601 in UTC."
+scalar DateTime
+
+"An entry of any type."
+interface Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+}
+
+"What every entry carries besides its fields."
+type Sys {
+  title: String
+  url: String
+  site: String
+  status: String
+  version: ID
+  parent: ID
+  createdAt: DateTime
+  updatedAt: DateTime
+  publishedAt: DateTime
+  firstPublishedAt: DateTime
+  requestedLocale: String
+  alternates: [Alternate!]!
+}
+
+"The same entry's URL in another locale."
+type Alternate {
+  locale: String!
+  url: String
+}
+
+"A rich-text document (the portable AST, docs/spec/03-content-model.md#rich-text)."
+type RichText {
+  json: JSON
+}
+
+"A link: to an entry (ref, its URL in url), or to an external URL."
+type Link {
+  kind: String
+  url: String
+  href: String
+  anchor: String
+  query: String
+  ref: Entry
+}
+
+"An ancestor of a resolved page."
+type Breadcrumb {
+  id: ID!
+  title: String
+  url: String
+}
+
+"The route a path resolved to."
+type Route {
+  site: String!
+  locale: String!
+  path: String!
+  canonical: String
+}
+
+"A path that resolved to a published entry."
+type EntryRoute {
+  entry: Entry!
+  route: Route!
+  breadcrumbs: [Breadcrumb!]!
+}
+
+"A path that redirects: the front end answers with the status and location."
+type Redirect {
+  location: String!
+  status: Int!
+}
+
+"What resolve returns: an entry, or a redirect."
+union ResolveResult = EntryRoute | Redirect
+
+"Where the next page starts (endCursor, given to after) and whether there is one."
+type PageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+}
+
+"A page of a navigation tree: pages in depth-first pre-order (siblings by sort order), each after its parent. Page with after until hasNextPage is false; a page can hold fewer nodes than asked for."
+type TreeConnection {
+  nodes: [TreeItem!]!
+  pageInfo: PageInfo!
+  "Changes whenever the locale's tree may have changed: a change between pages means pages may have been skipped or repeated, so start again."
+  treeVersion: String!
+}
+
+"A page in a tree: its entry (its parent in sys.parent), how many levels below the root it is, and whether it has children live in the locale."
+type TreeItem {
+  entry: Entry!
+  depth: Int!
+  hasChildren: Boolean!
+}
+
+input StringFilter {
+  eq: String
+  ne: String
+  in: [String!]
+  nin: [String!]
+  gt: String
+  gte: String
+  lt: String
+  lte: String
+  exists: Boolean
+  startsWith: String
+  match: String
+}
+
+input IntFilter {
+  eq: Int
+  ne: Int
+  in: [Int!]
+  nin: [Int!]
+  gt: Int
+  gte: Int
+  lt: Int
+  lte: Int
+  exists: Boolean
+}
+
+input FloatFilter {
+  eq: Float
+  ne: Float
+  in: [Float!]
+  nin: [Float!]
+  gt: Float
+  gte: Float
+  lt: Float
+  lte: Float
+  exists: Boolean
+}
+
+input BooleanFilter {
+  eq: Boolean
+  ne: Boolean
+  exists: Boolean
+}
+
+input DateFilter {
+  eq: Date
+  ne: Date
+  in: [Date!]
+  nin: [Date!]
+  gt: Date
+  gte: Date
+  lt: Date
+  lte: Date
+  exists: Boolean
+}
+
+input DateTimeFilter {
+  eq: DateTime
+  ne: DateTime
+  in: [DateTime!]
+  nin: [DateTime!]
+  gt: DateTime
+  gte: DateTime
+  lt: DateTime
+  lte: DateTime
+  exists: Boolean
+}
+
+input IdFilter {
+  eq: ID
+  ne: ID
+  in: [ID!]
+  nin: [ID!]
+  exists: Boolean
+}
+
+input IdsFilter {
+  contains: [ID!]
+  exists: Boolean
+}
+
+input StringsFilter {
+  contains: [String!]
+  exists: Boolean
+}
+
+"An image's URL in each image preset asked for."
+type ImagePresets {
+  card: String
+  wide: String
+}
+
+"Entries of the interface IImage: Image."
+interface IImage implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  "The file's URL."
+  url: String
+  mediaType: String
+  width: Int
+  height: Int
+  focalPoint: JSON
+  "The image presets' URLs, by preset (each one asked for is returned)."
+  presets: ImagePresets
+  blob: JSON
+  alt: String
+  caption: String
+}
+
+"Entries of the interface IPage: Article, FolderPage, LandingPage, LegalPage, Product, Story."
+interface Page implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+}
+
+"Components of the interface ISection."
+union Section = Faq | Hero
+
+enum PageStatus {
+  draft
+  inReview
+  published
+}
+
+input PageStatusFilter {
+  eq: PageStatus
+  ne: PageStatus
+  in: [PageStatus!]
+  nin: [PageStatus!]
+  exists: Boolean
+}
+
+"The components 'landingPage.promos' allows."
+union LandingPagePromos = BigPromo | Promo
+
+"The plain object LinkItem."
+type LinkItem {
+  "In a list of objects: the item's key."
+  key: String
+  label: String
+  target: Link
+}
+
+"The plain object SeoMeta."
+type SeoMeta {
+  "In a list of objects: the item's key."
+  key: String
+  title: String
+  metaTitle: String @deprecated(reason: "Renamed to 'title'.")
+  noIndex: Boolean
+}
+
+"Article: the page type 'article'."
+type Article implements Entry & Page {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+  heading: String
+  summary: String
+  body: RichText
+  publishedOn: Date
+  author: Author
+  tags: [Tag!]!
+  related: Page
+  hero: Image
+  sections: [Section!]!
+  seo: SeoMeta
+  social: SeoMeta
+  feature: Hero
+  callToAction: Link
+}
+
+input ArticleWhere {
+  and: [ArticleWhere!]
+  or: [ArticleWhere!]
+  not: ArticleWhere
+  publishedOn: DateFilter
+  author: IdFilter
+  tags: IdsFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum ArticleSort {
+  publishedOn_ASC
+  publishedOn_DESC
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'article' entries."
+type ArticleConnection {
+  nodes: [Article!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"Author: the entry type 'author'."
+type Author implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  name: String
+  bio: String
+  portrait: IImage
+  email: String
+  nickname: String @deprecated(reason: "Retired: it will be pruned.")
+}
+
+input AuthorWhere {
+  and: [AuthorWhere!]
+  or: [AuthorWhere!]
+  not: AuthorWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum AuthorSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'author' entries."
+type AuthorConnection {
+  nodes: [Author!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"BigPromo: the component type 'bigPromo'."
+type BigPromo {
+  key: String
+  text: String
+  wide: Boolean
+}
+
+"Category: the entry type 'category'."
+type Category implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  name: String
+  slug: String
+}
+
+input CategoryWhere {
+  and: [CategoryWhere!]
+  or: [CategoryWhere!]
+  not: CategoryWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum CategorySort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'category' entries."
+type CategoryConnection {
+  nodes: [Category!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"Faq: the component type 'faq'."
+type Faq {
+  key: String
+  items: [FaqItem!]!
+}
+
+"FaqItem: the component type 'faqItem'."
+type FaqItem {
+  key: String
+  question: String
+  answer: RichText
+}
+
+"FolderPage: the page type 'folderPage'."
+type FolderPage implements Entry & Page {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+  heading: String
+}
+
+input FolderPageWhere {
+  and: [FolderPageWhere!]
+  or: [FolderPageWhere!]
+  not: FolderPageWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum FolderPageSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'folderPage' entries."
+type FolderPageConnection {
+  nodes: [FolderPage!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"Hero: the component type 'hero'."
+type Hero {
+  key: String
+  headline: String
+  callToAction: Link
+  background: Image
+}
+
+"Image: the asset type 'image'."
+type Image implements Entry & IImage {
+  id: ID!
+  locale: String
+  sys: Sys!
+  "The file's URL."
+  url: String
+  mediaType: String
+  width: Int
+  height: Int
+  focalPoint: JSON
+  "The image presets' URLs, by preset (each one asked for is returned)."
+  presets: ImagePresets
+  alt: String
+  caption: String
+}
+
+input ImageWhere {
+  and: [ImageWhere!]
+  or: [ImageWhere!]
+  not: ImageWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum ImageSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'image' entries."
+type ImageConnection {
+  nodes: [Image!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"LandingPage: the page type 'landingPage'."
+type LandingPage implements Entry & Page {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+  heading: String
+  title: String @deprecated(reason: "Renamed to 'heading'.")
+  summary: String
+  tagline: String
+  body: RichText
+  readingMinutes: Int
+  views: Float
+  rating: Float
+  featured: Boolean
+  publishedOn: Date
+  opensAt: String
+  eventStart: DateTime
+  price: String
+  status: PageStatus
+  keywords: [String]
+  scores: [Int]
+  history: [PageStatus]
+  alias: String
+  location: JSON
+  extra: JSON
+  content: RichText
+  promos: [LandingPagePromos!]!
+  teaser: RichText
+  links: [LinkItem!]!
+}
+
+input LandingPageWhere {
+  and: [LandingPageWhere!]
+  or: [LandingPageWhere!]
+  not: LandingPageWhere
+  summary: StringFilter
+  readingMinutes: IntFilter
+  featured: BooleanFilter
+  eventStart: DateTimeFilter
+  status: PageStatusFilter
+  keywords: StringsFilter
+  alias: StringFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum LandingPageSort {
+  summary_ASC
+  summary_DESC
+  readingMinutes_ASC
+  readingMinutes_DESC
+  eventStart_ASC
+  eventStart_DESC
+  status_ASC
+  status_DESC
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'landingPage' entries."
+type LandingPageConnection {
+  nodes: [LandingPage!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"LegalPage: the page type 'legalPage'."
+type LegalPage implements Entry & Page {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+  heading: String
+}
+
+input LegalPageWhere {
+  and: [LegalPageWhere!]
+  or: [LegalPageWhere!]
+  not: LegalPageWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum LegalPageSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'legalPage' entries."
+type LegalPageConnection {
+  nodes: [LegalPage!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"Menu: the entry type 'menu' (a singleton)."
+type Menu implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  key: String
+  items: [MenuItem!]!
+}
+
+"MenuItem: the component type 'menuItem'."
+type MenuItem {
+  key: String
+  label: String
+  link: Link
+  items: [MenuItem!]!
+}
+
+"Note: the entry type 'note'."
+type Note implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  heading: String
+  summary: String
+  tagline: String
+  sections: [Section!]!
+  blocks: [Section!]!
+}
+
+input NoteWhere {
+  and: [NoteWhere!]
+  or: [NoteWhere!]
+  not: NoteWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum NoteSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'note' entries."
+type NoteConnection {
+  nodes: [Note!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"Product: the page type 'product'."
+type Product implements Entry & Page {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+  name: String
+  category: Category
+}
+
+input ProductWhere {
+  and: [ProductWhere!]
+  or: [ProductWhere!]
+  not: ProductWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum ProductSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'product' entries."
+type ProductConnection {
+  nodes: [Product!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"Promo: the component type 'promo'."
+type Promo {
+  key: String
+  text: String
+}
+
+"Redirect: the entry type 'redirect'."
+type RedirectEntry implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  from: String
+  to: Link
+  status: Int
+}
+
+input RedirectEntryWhere {
+  and: [RedirectEntryWhere!]
+  or: [RedirectEntryWhere!]
+  not: RedirectEntryWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum RedirectEntrySort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'redirect' entries."
+type RedirectEntryConnection {
+  nodes: [RedirectEntry!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"Settings: the entry type 'settings' (a singleton)."
+type Settings implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  newsPage: LandingPage
+}
+
+"Story: the page type 'story'."
+type Story implements Entry & Page {
+  id: ID!
+  locale: String
+  sys: Sys!
+  slug: String
+  heading: String
+  publishedOn: Date
+}
+
+input StoryWhere {
+  and: [StoryWhere!]
+  or: [StoryWhere!]
+  not: StoryWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum StorySort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'story' entries."
+type StoryConnection {
+  nodes: [Story!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"Tag: the entry type 'tag'."
+type Tag implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  parent: Tag
+  label: String
+}
+
+input TagWhere {
+  and: [TagWhere!]
+  or: [TagWhere!]
+  not: TagWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum TagSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'tag' entries."
+type TagConnection {
+  nodes: [Tag!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"The entry types, as entries and search take them."
+enum EntryType {
+  article
+  author
+  category
+  folderPage
+  image
+  landingPage
+  legalPage
+  menu
+  note
+  product
+  redirect
+  settings
+  story
+  tag
+}
+
+"What a listing of several types filters on: the fields every entry has."
+input EntryWhere {
+  and: [EntryWhere!]
+  or: [EntryWhere!]
+  not: EntryWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum EntrySort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of entries of several types."
+type EntryConnection {
+  nodes: [Entry!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"A page of search results, best first."
+type SearchConnection {
+  nodes: [Entry!]!
+  "The same results with what matched in each."
+  hits: [SearchHit!]!
+  pageInfo: PageInfo!
+}
+
+"A search result and what matched in it."
+type SearchHit {
+  node: Entry!
+  "An excerpt of the entry's searchable text with the matches marked (null when it has none). Selecting it makes the search excerpt each result."
+  snippet: SearchSnippet
+}
+
+"An excerpt of an entry's searchable text."
+type SearchSnippet {
+  text: String!
+  "Where the matches are in text, as UTF-16 offsets."
+  matches: [SnippetMatch!]!
+}
+
+"A match in a snippet: text from start up to end."
+type SnippetMatch {
+  start: Int!
+  end: Int!
+}
+
+"How search finds and ranks: full text (the default), by meaning (vector search), or both fused by reciprocal rank."
+enum SearchMode {
+  FTS
+  SEMANTIC
+  HYBRID
+}
+
+type Query {
+  "The catch-all route: the entry published at a path, or a redirect."
+  resolve(site: String, path: String!): ResolveResult
+  "One entry, in a locale of the site (or the first locale of its chain where it is live)."
+  entry(id: ID!, site: String, locale: String): Entry
+  "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
+  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String): EntryConnection
+  "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode)."
+  search(site: String, locale: String, q: String!, types: [EntryType!], mode: SearchMode, first: Int, after: String): SearchConnection
+  "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
+  tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
+  "A listing of 'article' entries, filtered, sorted and paged."
+  articles(site: String, locale: String, where: ArticleWhere, sort: [ArticleSort!], first: Int, after: String): ArticleConnection
+  "A listing of 'author' entries, filtered, sorted and paged."
+  authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String): AuthorConnection
+  "A listing of 'category' entries, filtered, sorted and paged."
+  categories(site: String, locale: String, where: CategoryWhere, sort: [CategorySort!], first: Int, after: String): CategoryConnection
+  "A listing of 'folderPage' entries, filtered, sorted and paged."
+  folderPages(site: String, locale: String, where: FolderPageWhere, sort: [FolderPageSort!], first: Int, after: String): FolderPageConnection
+  "A listing of 'image' entries, filtered, sorted and paged."
+  images(site: String, locale: String, where: ImageWhere, sort: [ImageSort!], first: Int, after: String): ImageConnection
+  "A listing of 'landingPage' entries, filtered, sorted and paged."
+  landingPages(site: String, locale: String, where: LandingPageWhere, sort: [LandingPageSort!], first: Int, after: String): LandingPageConnection
+  "A listing of 'legalPage' entries, filtered, sorted and paged."
+  legalPages(site: String, locale: String, where: LegalPageWhere, sort: [LegalPageSort!], first: Int, after: String): LegalPageConnection
+  "The site's 'menu'."
+  menu(site: String, key: String!, locale: String): Menu
+  "A listing of 'note' entries, filtered, sorted and paged."
+  notes(site: String, locale: String, where: NoteWhere, sort: [NoteSort!], first: Int, after: String): NoteConnection
+  "A listing of 'product' entries, filtered, sorted and paged."
+  products(site: String, locale: String, where: ProductWhere, sort: [ProductSort!], first: Int, after: String): ProductConnection
+  "A listing of 'redirect' entries, filtered, sorted and paged."
+  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String): RedirectEntryConnection
+  "The site's 'settings'."
+  settings(site: String, locale: String): Settings
+  "A listing of 'story' entries, filtered, sorted and paged."
+  stories(site: String, locale: String, where: StoryWhere, sort: [StorySort!], first: Int, after: String): StoryConnection
+  "A listing of 'tag' entries, filtered, sorted and paged."
+  tags(site: String, locale: String, where: TagWhere, sort: [TagSort!], first: Int, after: String): TagConnection
+}

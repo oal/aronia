@@ -1,0 +1,801 @@
+# 03 Content model
+
+The words used here are defined in [GLOSSARY.md](../../GLOSSARY.md). This page defines how the concepts fit
+together and which rules hold between them.
+
+## Overview
+
+```
+Site ──routes──▶ Pages (by route pattern; some placed in the site's tree) ──each is an──▶ Entry
+                                                                                        │
+                                   ┌────────────────────────────────────────────────────┼────────────────┐
+                              Invariant part                                       Variant (en)     Variant (nb)
+                                   │                                                    │                │
+                published version ─┤  shared draft (0..1)  ·  changeset drafts (0..n, one per changeset)
+                (immutable)        │  everyone edits it       forked, planned changes ("Spring campaign")
+                                   └─ every publish creates an immutable version
+```
+
+## Entries
+
+- An entry has one stable **id** (UUIDv7). It never changes and it is the same in every environment that received
+  the entry through a plan or sync. There are no secondary ids, no database-local integer ids and no "version id
+  inside the id".
+- An entry has exactly one **content type**, fixed at creation. Changing the type is a schema migration concern,
+  not an edit.
+- An entry is either **site-scoped** (belongs to one site) or **shared** (usable from every site). Pages are always
+  site-scoped. Content types can restrict which they allow: `[AllowedIn<TSite…>]` limits entries of a type to those
+  sites (so they can't be shared either), checked at create.
+- An entry's **lifecycle** is `active` or `deleted`. Deleting unpublishes every part and sets `deleted`, and
+  restoring reverses it. Deleting never moves the entry anywhere, so restoring needs no "original parent"
+  bookkeeping (a recycle bin that is a tree move makes restoring painful).
+- **Placement:**
+  - a tree page (one whose route pattern uses `.Parent()`) has a parent page, or is the site's root, and a sort key
+    among its siblings;
+  - any other entry may have a folder in the library, which only organises entries and scopes grants.
+
+  Placement is an invariant field. Moves and reorders are drafted, previewed and published like any other change.
+  As built, `entries.move` moves a tree page to another parent (or `root: true`) and/or between siblings (`after`,
+  `before`): a published page moves now, through the publishing pipeline, or the move is recorded in a changeset as a
+  `move` change and happens when it publishes; a page that isn't placed (never published, or unpublished) gets a new
+  drafted parent and **draft sort key** (its **drafted place**, which lives apart from its drafts until it is placed; M14-A2, M14-A4). Moving a published
+  page in the shared draft changes the site at once, so it needs a confirmation (`needs_confirmation`/
+  `confirmTokenRequired` without the dry run's token; the result's `moved` lists the addresses that change and how many,
+  the first 100); a move of an unplaced page or in a changeset doesn't. A move recorded in a changeset places the page among the siblings as the changeset
+  leaves them: its earlier recorded moves count, so `after`/`before` can name a page it moved there, and a chain of
+  reorders in one changeset publishes in the order they describe. The tree rules and cycles (`treeCycle`) are checked when the move is made and again
+  against the future state when it publishes.
+- **Sort keys** are fractional indexes. Reordering one page changes that page's key only, not its siblings'. A key
+  between two siblings is a midpoint; a key after the last sibling (or before the first) is a step from it, the key read
+  as a base-62 number of at least three digits plus (minus) one, so appending or prepending pages one at a time keeps
+  keys at three digits for about 119 000 pages (halving made them grow a digit per six appends). Aronia
+  never writes a key ending in `0` (a stored one still orders: an upper neighbour's trailing zeros are dropped).
+  **Siblings never share a key.** A key a changeset recorded (a move or a create after or before a sibling) can be
+  taken by the time it publishes: "after the last sibling" is the same key for every changeset that records it, and a
+  page appended when another publish ran gets it too. Publishing then moves the page right after the sibling holding
+  the key, to the key between it and the next one (`Between(key, next)`); pages of one publish that recorded one key
+  keep their order (each goes after the one before). A publish places its pages in that order: those keeping their
+  key first, then those at recorded keys, then those going after their siblings, each group by its create's order and
+  id. A changeset's own view of the siblings (what `after`/`before` name) places its recorded keys the same way, and a
+  preview stack places each layer's pages as publishing that layer would ([06](06-api.md#trees)). Storage backs it
+  with a unique constraint ([05](05-storage.md)). Where no key fits between two stored ones (equal keys, or `b` and
+  `b0`, which Aronia doesn't write), a move or a positioned create is `conflict`/`noRoomBetween`: move one of the
+  neighbours first. *M14-A3*: whoever chooses a key under a parent (a create, a move, a restore) takes that parent's
+  **placement lock** in its layer first ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)), so two
+  creates at once never choose one key. Keys can still meet across layers (a changeset's and the shared draft's) or
+  where a placed key meets a draft key; a move or positioned create naming a neighbour that shares its key re-keys the
+  siblings sharing it first, in the tree's order, where its layer may write them (unplaced pages' draft keys in the
+  shared draft, the changeset's own creates and moves in a changeset); only two keys it may not change (two shared
+  draft pages seen from a changeset) stay `noRoomBetween`. A tie on the other side of the gap is no obstacle (the page
+  goes before, or after, all the tied pages).
+- **Order of new pages.** Every tree page has a place among its siblings from the moment it exists (M14-A2). A page
+  that isn't placed has a **drafted place**: its drafted parent and a **draft sort key** in the shared draft.
+  `entries.create` gives it one (after the last sibling, or between the neighbours `after`/`before` name), a move gives
+  it a new one, and unpublishing (also only its last locale, while its invariant part stays published) or deleting
+  keeps the key the placement had. *M14-A4*: the place is not part of the page's drafts, so it outlives whatever happens
+  to them (an edit undone, a discard, a changeset publishing an invariant change that rebases the shared draft away); it
+  lasts while the page is unplaced and goes once publishing places it ([05](05-storage.md#drafted-places)). A
+  restored page goes back to its draft key, or right after the sibling that took that key while it was deleted. Unplaced pages count as siblings: `after`/`before` may name one, the
+  shared draft's tree lists them among the placed pages by key (a placed page first at an equal key), and publishing
+  takes the draft key as the page's recorded key, through the same rule as a changeset's (moved on past a sibling
+  holding it). In a changeset, a create or a move without a position records a key after the last sibling of the
+  changeset's view (placed pages, unplaced ones and its own creates and moves), and `after`/`before` record one between
+  the neighbours. So a page goes where the tree showed it, published or not. A move to where the page already is (the
+  same parent, between the same neighbours) is `unchanged` and records nothing.
+
+### System fields
+
+Every entry exposes these read-only fields. They are not part of the content type. On the wire they sit at the top
+level and under `sys`, beside `fields`, never inside it, so they can't collide with content field names (see
+[06 API](06-api.md#entries-components-and-references-on-the-wire)).
+
+| Field | Meaning |
+|---|---|
+| `id`, `type`, `site` | Identity, content type, owning site (null when shared) |
+| `locale` | The locale this read is for (null for an invariant-only read) |
+| `version` | The published version read, or for a draft read the published version it is based on (null when never published) |
+| `revision` | Authoring reads only: the part's draft revision, sent back as `baseRevision` |
+| `status` | `published`, `changed` (published, with a shared draft or changeset drafts) or `unpublished` |
+| `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt` | Timestamps, per part |
+| `title` | The display title (from the field marked `[Title]`, or the type's title function). *M14-B2*: an asset whose title field is empty goes by its blob's file name, so every surface names an upload alike before anyone describes it; the name is never written into a field (an image's alt text stays empty) |
+| `parent`, `folder`, `path` | Placement |
+| `url`, `alternates` | Canonical URL and other locales' URLs (pages only) |
+
+## Invariant part and variants
+
+Per-locale variants were chosen in [ADR 0003](../adr/0003-per-locale-variants.md).
+
+- A content type's fields are either **localized** (one value per locale) or **invariant** (one value shared by
+  all locales). The default is set per type, and a field can override it.
+- An entry has one **invariant part** and one **variant** per locale it has been written in. Each part has its own
+  published version, its own shared draft and its own changeset drafts.
+- A type with no localized fields has only an invariant part. It is served in every locale of the sites that use
+  it.
+- **An entry is live in locale L** when its invariant part is published and, if the type has localized fields,
+  its L variant is published.
+- **Publishing order is checked when the publish is validated, not when it runs.** A variant can't go live while
+  the invariant part has never been published. Validation reports `invariantNotPublished` with a fix (include the
+  invariant draft), so the problem shows up when a changeset is scheduled, not when it comes due. Refusing
+  only when the scheduled time arrives is the failure to avoid. See [scheduled changesets](#scheduled-changesets-are-future-published-state).
+- **Fallback.** A site defines a fallback chain per locale (`nb-NO → nb → en`). Fallback is applied when content is read, and
+  nothing is copied:
+  - **Entry fallback (the default):** wherever an entry is returned *by reference or listing* (an author, a
+    teaser, settings, a shared component), the first live variant in the chain is served. The response reports the
+    locale actually served (`locale` vs `requestedLocale`).
+  - **Field fallback (opt-in per site):** a live variant whose optional localized field is null shows the fallback
+    locale's value. This suits partially translated sites. Storyblok, Contentful and Umbraco offer field-level
+    fallback.
+  - **Routes don't fall back by default.** See [Fallback and routes](#fallback-and-routes).
+- **Working with variants (as built):**
+  - Reads and writes of a type with localized fields work in one locale, the site's default unless one is named (a
+    shared entry uses the first site's). A read combines the invariant part and that locale's variant; `sys.locales`
+    lists the variants the entry has. A write routes each field to the part that holds it, so one patch can change
+    both parts.
+  - A variant is created by the first write in its locale, or with `entries.addLocale` (empty, or copied from another
+    locale with `from`). The locale must be one of the entry's site locales.
+  - Revisions come from one sequence per entry, so a combined read has one `sys.revision` (the newer of its two
+    parts) and field revisions compare across parts.
+  - `entries.publish` publishes the invariant part and, by default, every variant with unpublished changes;
+    `locales` picks variants (`[]` for the invariant part alone) and `invariant: false` leaves the invariant draft out.
+  - Unpublishing a part keeps its values: its drafts stay based on the version it was last published as (their
+    changed fields, bases and views don't change), and a part without a shared draft gets an empty one, so publishing
+    again brings it back.
+  - A site's fallback chain is declared per locale with `[Fallback]`; without one, a locale falls back to the
+    default locale. The fallback-routing mode is declared on the site (`[Site(…, FallbackRouting = …)]`) and routes
+    follow it ([Fallback and routes](#fallback-and-routes)). Field fallback is declared per site
+    (`FieldFallback = true`, `sites[].fieldFallback` in the manifest); as built (M4-A), Query API reads in such a site
+    fill each optional localized field that is null in the served locale with the first non-null value along the
+    locale's fallback chain (one lookup per expansion level), for listed and expanded entries alike.
+
+## Drafts, changesets and versions
+
+[ADR 0015](../adr/0015-shared-drafts-and-changesets.md) records why this model was chosen, after comparing how
+established CMSs (Sanity, Contentful, Storyblok, Payload, Strapi, WordPress, Umbraco, Craft, Drupal, Optimizely) handle drafts.
+
+### Three kinds of state per part
+
+| State | How many | Mutable | What it's for |
+|---|---|---|---|
+| **Published version** | 0..1 current, all past ones kept | No | What the Query API serves |
+| **Shared draft** | 0..1 | Yes | The everyday working copy that every editor and the default flow edit. "The page's draft." |
+| **Changeset drafts** | 0..1 per changeset | Yes | Forked, planned changes that go live together: a campaign, a migration, an agent's proposal |
+
+- **A version** is an immutable snapshot of one part, created every time the part is published and at draft
+  checkpoints (explicit saves, review requests, and a time-bucketed autosave history). Versions record the actor,
+  time, schema hash and parents.
+- **A draft records which fields it changed.** It is stored as a full snapshot plus the list of top-level fields
+  that differ from its base, computed by comparison on every write, and for each of those fields the published
+  version it was based on. Reading a draft overlays its changed fields on whatever is published *now*.
+  - Changes published elsewhere show up in every draft that didn't touch those fields. The drafts of an
+    unpublished part are based on the version it was last published as. Craft CMS merges canonical
+    changes into drafts the same way. Sanity's release versions and Contentful's Timeline versions don't, so
+    their scheduled versions go stale.
+  - A field changed on both sides becomes a **conflict marker** on that field ("published value changed since you
+    edited it"), shown to editors and returned by the API. It is resolved by keeping the draft's value, taking the
+    published one, or entering a new one. A publish with unresolved conflicts fails validation (`fieldConflict`).
+  - **Identical values are never a conflict.** If the newly published value equals the draft's value (for example
+    after forking from the shared draft without discarding it, then publishing one of the two), the field is dropped
+    from the draft's changed fields instead.
+- **v0 and v1 merge at the level of top-level fields.** A component list counts as one field: two drafts that both change
+  `sections` conflict, even if they touched different components. Merging inside lists by component key is a later
+  refinement; the stored changed fields stay the same, so it can be added without breaking clients. Addressing
+  components by key in patches, plans and visual editing is part of v1 regardless.
+- **Diffs are per component.** What changed is reported by key even though merging isn't: `changesets.diff`, write
+  results and publish results share one differ in the core (`FieldChanges`). A keyed list (components, lists of plain
+  objects) is compared by key: an inserted item is `sections[k:7Hq2]` with `before` null, a removed one the same path
+  with `after` null, an item on both sides is compared field by field (`sections[k:7Hq2].headline`, as deep as it goes:
+  `sections[k:faq].items[k:q1].answer`), and unless the list after is the list before with its removed items dropped
+  and its new items appended at the end, `sections#order` carries the list's items (`{ key, type }`) before and after:
+  items moved, or one inserted anywhere but the end, report the order, so where an inserted item lands is always known. A single component or plain object is compared field by
+  field too (`seo.title`). A component whose type changed, a shared component, and everything else (scalars,
+  references, rich text, assets, lists without keys) is one change of the whole value. Each change names the
+  `component` (type) it is of or in: the innermost keyed item or component its path names, null for a plain object or
+  a field of the entry itself.
+- **Publishing applies changed fields.** The result is a new published version whose parents are the previous
+  published version and the draft's last checkpoint. Nothing else rides along. A "publishing your
+  version puts a colleague's unsaved edits live" accident can't happen, because only the fields in the publish are applied.
+
+### The shared draft: the everyday flow
+
+- A write that names no changeset goes to the part's **shared draft**, which is created on first write. This is how
+  Sanity, Contentful, Storyblok, Payload, Strapi, WordPress and Umbraco all work, and it is what editors expect: one
+  draft per page that the whole team sees.
+- `entries.publish(id, locales?)` publishes the entry's shared drafts (the invariant part plus the chosen
+  variants) atomically, after validation.
+- **Concurrent editing:**
+  - **API and agent writes are patches.** They carry the draft revision the caller last saw. A patch applies even
+    if the draft moved on, as long as none of the top-level fields it touches changed since that revision. Otherwise
+    it is a `conflict` naming the fields and both values. Full replacement (`PUT`) needs the exact current
+    revision.
+  - **Edit leases.** An interactive editor (the admin, v2: [13](13-admin.md#edit-leases)) holds a short, heartbeat-renewed lease on the parts
+    they have open. Others see who is editing. A write by someone else returns a `leasedBy` warning, or a `refused`
+    when the site's policy makes leases blocking. Taking over a lease is possible and is recorded. Payload locks
+    documents by default, and WordPress has post locking.
+  - **Real-time co-editing** is a later admin feature, layered on top of patches (a CRDT per rich-text field
+    while a session is open). The storage model doesn't rule it out. WordPress pulled real-time collaboration from
+    7.0 as not robust enough, which is a sign to build it carefully rather than early.
+
+### Changesets: planned and reviewable changes
+
+[ADR 0004](../adr/0004-changesets-for-every-write.md) (superseded by 0015).
+
+- A changeset is named ("Spring campaign", "Migrate author names"). It holds:
+  - **forked drafts**, at most one per part;
+  - **structural changes:** `create` (the entry exists only inside the changeset until it publishes), `move`,
+    `unpublish`, `delete` and `restore`;
+  - **metadata:** title, description, owner, an optional `publishAt`, approvals and comments.
+- **Adding an entry to a changeset forks it** from the published version, or from the shared draft
+  (`changesets.addEntry(…, from: "shared")`). Moving the shared draft into a changeset (fork, then discard the
+  shared draft) handles "I've been editing this; put it in the Spring campaign after all".
+- Changeset drafts are independent of the shared draft and of other changesets. They converge only through
+  publishing, using the field-level rules above. Drupal's Workspaces avoid conflicts by locking content to one
+  workspace, which leaves Live uneditable. Aronia merges by field instead and flags only real conflicts.
+- **Who uses changesets:**
+  - **People**, for anything planned, grouped, reviewed or scheduled.
+  - **Agents, by default.** Writes from agent clients go into the actor's per-client changeset ("Claude's changes
+    for Kari") unless a changeset or `target: "shared"` is named. An agent's work is then a reviewable proposal
+    rather than edits mixed into a colleague's draft. The environment policy can change the default.
+  - **Plans and content migrations**, which always apply as one changeset.
+  - **Tests**, for isolation ([11 DX](11-dx-testing.md#front-end-aronia-cmstesting)).
+
+### Changeset lifecycle
+
+```
+open ──request review──▶ in_review ──approve──▶ approved ──schedule──▶ scheduled
+  │                         │ reject                 │                     │ due
+  │◀────────────────────────┘                        ▼                     ▼
+  └──────────────publish (if policy allows)──────▶ publishing ──▶ published | failed
+open/in_review/approved ──abandon──▶ abandoned
+failed ──reopen──▶ open
+```
+
+In v0 there are no approvals ([12 Roadmap](12-roadmap.md#left-out-of-v0)): a changeset goes from `open` (or
+`in_review`) straight to `scheduled` or `publishing`.
+
+As built (M8-B2): `changesets.requestReview` (`POST …/request-review`, optional `comment`) validates the changeset as
+publishing would, writes a checkpoint (reason `review`) of each of its drafts through the same function as a save, moves
+it from `open` to `in_review` (again from `in_review` or `approved` changes nothing) and emits
+`changeset.reviewRequested`. `changesets.approve` (`contentHash` required, optional `comment`) moves `in_review` (or
+`approved`) to `approved`; only a person can (see [09 Security](09-security.md#approvals)): it is bound to the content
+hash the approver sent, refused when the content changed since (`contentChanged`), runs validation first, and records
+the approver (the whole actor), the time, how they stepped up (`passkey`, `oidc:{provider}`, `local`) and the comment
+(`changeset.approved`, the approver as the actor). `changesets.reject` (a `comment` of 1 to 2000 characters, needs
+`changesets.approve`) sends `in_review` or `approved` back to `open` (`changeset.rejected`); approvals before a rejection
+stop counting. **Any edit after approval drops it**: a write into an approved changeset (drafts, structural changes,
+added or removed entries, from any surface) takes the changeset's lock exclusively before its entry locks, and when the
+operation ends, if the content hash no longer matches an approval, the changeset goes back to `in_review`, a `dropped`
+step is recorded and `changeset.approvalDropped` is emitted; publishing it then answers `conflict`/`approvalStale` until
+someone approves it again. A change to its content that isn't a write into it drops an approval the same way (M8-C):
+another publish rebasing its drafts (a field the publish set to the draft's value leaves the draft) and a schema plan
+rewriting them; nobody becomes an author by it. A checkpoint (`drafts.checkpoint`) writes no content and drops nothing. An approval counts
+for its changeset's current content hash only, after the last rejection or drop, and only while its approver can still
+approve: when a publish counts it, the stored approver is checked again (the same user row, enabled, still holding
+`changesets.approve`, and not an author with four-eyes on), so an approver deleted, disabled or demoted since gives no
+approval, and neither does an approval given with a token revoked since (revoking a session-bound token voids the
+approvals given with it, on purpose: the credential may have been stolen; signing out only expires it and voids nothing; see [09](09-security.md#approvals)). The review view counts approvals the same way (an approval is current only while a publish would count it), and shows `in_review` for an `approved` changeset none of whose approvals counts any more. Unscheduling returns a changeset to `approved` when an approval of its content still counts, else to `open`.
+**Authors** are everyone who wrote to the changeset (its drafts or structural changes), recorded once per actor in
+`changeset_authors` when a write ends; an agent acts with its user's id, so an agent's writes count for that user; a
+checkpoint doesn't make anyone an author. `changesets.get` and `changesets.diff` carry the `review`: the last request,
+the approvals since the last rejection (each with its content hash and whether it is current), the last rejection,
+`approved`, `approvalStale`, and `approvalPath` (`/admin/changesets/{id}`, the approval page `AddAdmin()` serves since
+M8-C), and since M8-C the whole `history` (every request, approval, rejection and drop) and the `authors`; a listed
+changeset carries its `authors` and `reviewRequestedAt`. The **content
+hash** an approval binds to is the one publishing checks: each draft's changed fields with their values (by entry and
+locale, with the drafted parent) and each structural change, so it covers everything publishing would apply; the
+schedule is a separate state, and scheduling needs a valid approval when the policy requires one (checked again when it
+comes due). When the environment policy requires an approval (see
+[09](09-security.md#environments-and-policies)), `changesets.publish`, `changesets.schedule`, a due scheduled publish and
+a plan that publishes refuse a changeset without a valid approval (`refused`/`approvalRequired`, with `approvalPath` and a
+fix that requests a review) or with only stale ones (`conflict`/`approvalStale`), checked in `ChangesetPublishing` before
+any entry is locked; a change to published state made now without a changeset (an entry's publish, unpublish, delete or
+restore with `target: "shared"`) is refused where an approval would be needed, since there is nothing to approve.
+
+- **Validation** (`changesets.validate`, and the equivalent for an entry publish) runs automatically before review,
+  approval, scheduling and publishing. It checks the resulting published state as a whole:
+  - field validation on every merged result;
+  - required references pointing to entries that will be live;
+  - publishing order (`invariantNotPublished`);
+  - route uniqueness;
+  - unpublishes and deletes of referenced entries (`referenced`);
+  - field conflicts;
+  - the actor's publish rights on every change;
+  - whether approval is needed.
+- **Approval** binds to a hash of the changeset's contents. Editing a changeset after approval drops the approval.
+  The policy decides when approval is required, for example for production, for changesets written by agents, or
+  for some sites or types (see [09 Security](09-security.md#approvals)).
+- **Publishing is one transaction.** It writes the new published versions, routes, published documents, the
+  reference index, conflict markers on other drafts, the affected draft documents, and the events. It publishes
+  everything or nothing. A scheduled changeset is picked up by an idempotent worker. Scheduling is state, not a job
+  that might be switched off (a scheduler that has to be disabled on a developer's machine means nothing scheduled ever
+  publishes there).
+- **Publishes are serialised.** Every operation that changes published state (publish, unpublish, delete, restore
+  outside a changeset, and scheduled publishes) takes one global lock before it validates, so two publishes can't each pass validation
+  and together break a rule that spans entries ([ADR 0019](../adr/0019-global-publish-lock.md)). Draft writes don't
+  take it.
+- **Expiry and embargo** are scheduled changesets too: an unpublish change with `publishAt` in the future.
+
+### Scheduled changesets are future published state
+
+Validation at scheduling time isn't enough on its own, because published content keeps changing until the changeset
+comes due. So scheduled changesets count as part of the **future published state**:
+
+- Validating any publish, unpublish or delete also checks the scheduled changesets it would affect. If it would
+  break one (by removing the target of a required reference the changeset relies on, or taking a route it will
+  claim), it is refused with `breaksScheduled`, naming the changeset. The `fix` offers to unschedule that changeset
+  or to include the change in it.
+- Scheduled changesets are validated against each other in `publishAt` order. Scheduling one that conflicts with an
+  earlier one fails validation.
+- A due changeset is validated again when it runs, under the publish lock. It runs as the actor who scheduled it,
+  and that actor's publish rights are checked again at that time. As built (M8-B2), the stored actor itself is checked
+  again too (`StoredActors`): a scheduler who was deleted (or deleted and invited again), disabled, or whose token was
+  revoked can't act, so the changeset fails when due (`changeset.failed`, `unauthenticated`/`tokenRevoked`) instead of
+  publishing; their rights are read from their grants now, narrowed by the scopes they scheduled with.
+- Some failures can't be prevented this way: a schema change, the scheduling actor losing their rights, or a
+  database constraint. Then the changeset moves to `failed` with the problem recorded, emits `changeset.failed`
+  (which webhooks can deliver), and keeps its drafts, so it can be fixed and scheduled again.
+
+Content operations therefore can't break a scheduled changeset. Only the failures above can make one fail when it
+comes due.
+- **Unpublish and delete outside a changeset** are direct operations with the same validation, dry run and
+  events. Like draft writes, an agent's unpublish, delete and restore go to its per-client changeset unless it names
+  a changeset or `target: "shared"`.
+
+### Preview
+
+- A **layer** is the shared drafts, or one changeset. A preview token names a **stack** of layers, applied in order
+  over published content:
+  - one or more changesets, optionally including the shared drafts;
+  - a site;
+  - an expiry.
+
+  The Query API then answers as if that stack were published, with routes, references, fallbacks and listings
+  included. Sanity's perspectives stack releases the same way.
+- **Preview reads materialised draft documents** ([ADR 0013](../adr/0013-projected-published-documents.md)). Every
+  draft write projects that entry's draft document and draft routes for its layer in the same transaction. An
+  unpublish or delete in a changeset writes a tombstone. A stack is read as published documents plus the stack's
+  layers, taking the highest-priority layer per entry, except where layers overlap: an entry drafted in more than one
+  layer, or a page whose parent another layer moves, is merged per request (field by field, bottom layer first, as
+  publishing the layers in order merges them) and those merged documents and routes win. Listings, filters, sorting,
+  paging and draft-only routes therefore go through the same query engine code as published reads.
+- Preview responses are never cached publicly. Previewing "as of time T" (every changeset scheduled before T) is
+  planned, and is a stack of the scheduled changesets in `publishAt` order.
+- As built (M4-B, overlay M5-A, M5-A2): the stack is the shared drafts (when the token names them) under the token's
+  changesets, in the token's order. An entry drafted in one layer reads as that layer has it (its draft over what is
+  published now). An entry drafted in several layers reads merged: each field as the highest layer that changed it has
+  it, the others as published. Taking an entry down reads as publishing in order: a delete in any layer holds unless a
+  higher layer restores the entry; an unpublish holds in a locale unless a higher layer restores the entry or the
+  higher layers draft every part it needs to be live there (the invariant part and that locale's variant after a
+  whole-entry unpublish, the variant after a variant's), since publishing a part's draft publishes that part and
+  nothing else (the page comes back after its siblings). Drafts of a layer where the entry is still deleted don't
+  count (a shared draft left over on a deleted entry, or drafts below a lower layer's delete, don't publish): the merge
+  starts at the layer that restores it (M10-C2), and a changeset's recorded restore shows nothing of its own once the
+  entry is active again and it holds no draft. A page drafted in one layer under a parent another layer renames or
+  moves takes its path under the parent's path in the stack, and pages below a merged page whose path changed move
+  with it. A renamed tree page also moves the pages its own layer drafts below it. A reference prefix's source (a
+  category whose slug changes) drafted in a layer moves the pages below it in that layer; a mounted page takes its
+  mount's path from the highest layer that moves the mount (else the published one); reference prefixes of a merged
+  entry take their anchor from its highest layer. Above `Aronia:Query:OverlayLimit` overlapping entries (default 200)
+  the rest read as their highest layer has them and the response carries an `overlayLimited` warning
+  ([06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search), ADR 0013). `preview.createToken`
+  needs `content.read` and an open (not published or abandoned) changeset for each layer it names, takes at most ten
+  changesets, lasts an hour by default and at most 24 hours, and never outlives the token that created it. See
+  [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search).
+
+### As built (M2-B)
+
+- **Where a write goes.** `entries.create`, `entries.update` and `entries.addLocale` take `changeset` (an id) or
+  `target: "shared"`. With neither, the environment policy decides (`IChangesetPolicy`): agent clients write to their
+  per-client changeset (kind `agent`, titled "{client}'s changes for {user}", one open per actor and client, created on
+  first use), people to the shared draft. An agent changeset's id is UUIDv5 of its owner key and how many agent
+  changesets that key has had, so a dry run of the write that creates it reports the id the real call will use. Every write result says which target it used. Writing into a changeset
+  needs it `open` (or `in_review`/`approved`); otherwise the write is `conflict`/`changesetNotOpen`.
+- **Forking.** The first write to a part in a changeset forks it from the published version; a part that was never
+  published forks from the shared draft, since there is nothing published to start from. `changesets.addEntry` forks
+  explicitly (`parts`: `invariant` and locale codes; `from`: `published` or `shared`), and `discardShared: true` moves
+  the shared draft into the changeset. A changeset draft stays in the changeset even when it changes nothing, until
+  `changesets.removeEntry` takes it out.
+- **Entries created in a changeset** exist only there until it publishes: other layers don't find them, and only drafts
+  in the same changeset can reference them. Removing one from its changeset (or abandoning the changeset) removes it.
+- **Structural changes** are recorded with `entries.unpublish`, `entries.delete` and `entries.restore` given a
+  `changeset`, and take effect when it publishes (an unpublish with `publishAt` is an expiry). With neither a
+  changeset nor `target: "shared"`, the same `IChangesetPolicy` as for draft writes decides: an agent client's
+  structural change is recorded in its per-client changeset, a person's applies now. A changeset can't both
+  draft a part and take it down (a write that would create a variant in a changeset that deletes or unpublishes the
+  entry is refused too). A changeset that records a deleted entry's `restore` may draft it, while other layers still
+  don't find it: its first draft of a part copies the part's leftover shared draft (deleting leaves one, based on the
+  last published version, as forking any unpublished part does); publishing the changeset restores the entry and
+  publishes those drafts in one step, and abandoning it leaves the entry deleted. `entries.move` with a changeset
+  records a `move` change (the new parent and sort key), applied when the changeset publishes.
+- **Conflict markers** live on the draft (`conflicts`: `field`, `base` (the version the draft's value was based on),
+  `published` (the version that changed it), `theirs`, `mine`, `at`) and come back in write results as
+  `draft.conflicts`. Every publish rebases the other drafts of each part it changes, in the same transaction: a field
+  set to the draft's value leaves the draft, a field changed to something else gets a marker (`entry.draftRebased`).
+  An entry publish or changeset publish with markers on its drafts fails with `conflict`/`fieldConflict`, naming the
+  fields with both values. `drafts.resolveConflicts` resolves them: `mine` (keep the draft's value, now based on the
+  version that changed it), `theirs` (take the published value; the field leaves the draft) or `value` (a new value).
+  A patch keeps a field's marker unless the field leaves the draft.
+- **Publishing a changeset** takes the publish lock, locks the changeset, then its entries in id order (advisory
+  locks, all before the first write; see [05 Storage](05-storage.md#transactions-and-concurrency)), and runs
+  the same pipeline as an entry publish over every entry it changes: after-states first, validated together (field
+  rules on merged results, conflicts, publishing order, `[Unique]`, required references in both directions, routes,
+  live children, a deleted entry needs a restore (`entryDeleted`)), then every write, or none. Routes are written in
+  two phases (every moved or removed canonical route first, then the new ones), so pages published together can swap
+  paths. Its drafts are consumed;
+  its structural changes stay as its record. The `publishing` state isn't used, because the publish is one
+  transaction.
+- **Lifecycle in v0:** `open` → `scheduled` (`changesets.schedule`) → `published` or `failed`; `open` → `published`
+  (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed). Unscheduling a
+  `scheduled` or `failed` changeset reopens it. A scheduled changeset takes no writes and can't be published directly.
+  Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
+  (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
+- **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
+  every valid changeset due before it produces, and refuses with its own problem if that fails. Any publish,
+  unpublish, delete, schedule or unschedule then simulates each scheduled changeset in order, with and without the
+  change; one that fails only with the change refuses it with `breaksScheduled` (naming the changeset, with the cause
+  and a fix to unschedule it). One already failing without the change doesn't block unrelated work. A publish that
+  would put a conflict marker on a scheduled changeset's draft counts as breaking it: the editor is told the field is
+  scheduled to change, instead of the changeset failing when due. The simulation rebases each scheduled draft with
+  the same function a publish uses to rebase other drafts, so it predicts exactly the markers the write would set.
+  The worker publishes due changesets as the actor who scheduled them, after checking that actor's rights again. Only
+  a typed problem or the database refusing the data fails a changeset at once. A deadlock or a serialization failure
+  leaves it scheduled for the next tick. Any other error is treated as a bug that may repeat: the worker counts the
+  attempt (`attempts`), waits before trying it again (`retry_at`: 30 s, doubling, at most an hour) and moves on to the
+  next due changeset in the same tick, so one broken changeset never blocks the ones due after it. After five such
+  attempts the changeset fails with the error recorded. Scheduling or unscheduling resets the count.
+- **Revisions.** Every write to an entry takes the next number of the entry's sequence, publishes included. The
+  shared view's revisions live on the part; a changeset draft carries its own view revisions; a part a changeset
+  hasn't forked reads with the published view's revisions (`parts.published_revision`, `published_field_revisions`),
+  so a stale patch into a changeset is checked against publishes too. A publish that changes the view under any draft
+  bumps that view's revisions.
+- **Content hash:** SHA-256 over each draft's changed fields with their values (by entry and locale, with the drafted
+  parent) and each structural change. Titles, descriptions and conflict markers don't count. It is computed when read
+  and stored at schedule and publish; `changesets.publish` and `changesets.schedule` take `contentHash` to refuse a
+  changed changeset (`conflict`/`contentChanged`). The row `version` changes with every change to the changeset row
+  (title, state, schedule); operations that take `version` refuse a stale one (`revisionMismatch`).
+- **Draft documents** are written by every draft write (preview stacks read them since M4-B): every draft write projects the entry in its layer, a
+  publish reprojects every layer with a draft of the entry, and unpublish or delete changes write tombstones. The shared
+  drafts' layer id is the nil UUID. A draft document has the published document's shape, with `sys.status` of the
+  layer's view and `sys.version`/`publishedAt` null for a part never published. Draft routes are recomputed for
+  subtrees and mounts ([As built (M2-D)](#as-built-m2-d)).
+- **Not built yet:** preview-as-of-time. Review states and approvals came with M8-B2 ([Changeset lifecycle](#changeset-lifecycle)).
+
+### History
+
+- Published versions are kept forever by default. Draft checkpoints are kept for a retention period.
+- Restoring an old version writes its values into a draft (shared or in a changeset). Nothing is ever restored in
+  place.
+- Versions written under an older schema are read through the schema's upgrade rules (see
+  [04 Schema](04-schema.md#reading-old-versions)). They are never rewritten in place.
+- **As built (the v0 gap phase):**
+  - **Checkpoints** are versions with `kind = checkpoint`: a full snapshot of a draft's view (its changed fields over
+    what is published), with the draft's layer in `changeset_id` (null for the shared draft) and a `reason`. An
+    explicit save (`drafts.checkpoint`, `POST /entries/{id}/checkpoints`, with an optional `note` of up to 500
+    characters) checkpoints the parts of a locale that have a draft in the target layer (the agent's per-client
+    changeset by default, like any write), and is refused with `not_found`/`draft` when there is none. The
+    **autosave history** is time-bucketed: the first write to a draft in a new bucket of
+    `Aronia:History:AutosaveInterval` (default 10 minutes; zero turns it off) first copies the draft as it stood, with
+    the actor and time of its last write, so every bucket a draft was written in keeps its final state (the current
+    state is the draft itself). It copies nothing when a checkpoint since that write already holds it, or when the
+    draft changes nothing. Schema actions don't autosave. A review request (`changesets.requestReview`, M8-B2) writes a
+    checkpoint with reason `review` of each of the changeset's drafts through the same function.
+  - Checkpoints and published versions share one number sequence per part, so numbers never repeat. A checkpoint's
+    parent is the layer's previous checkpoint since that layer last published (and the draft's base too, when the
+    draft was rebased onto another layer's publish since), else the draft's base. A publish names the published
+    draft's last checkpoint since its layer last published as the new version's second parent (after the previous
+    published version). "Since its layer last published" is measured against the layer's own publishes, not the
+    part's: the shared draft saved as #2, a changeset published #3 (rebasing the shared draft), and the shared draft's
+    publish (#4) still names #2.
+  - **Retention:** the destructive job `versions.prune` (daily, 03:15) removes checkpoints older than
+    `Aronia:Retention:DraftCheckpoints` (90 days), except one a published version names as its parent, a part's
+    newest version, and each layer's newest checkpoint while that layer still has a draft of the part. It locks its
+    candidates first (skipping any a publish has locked to name as its parent) and deletes them in a second statement
+    that checks again on a fresh snapshot, so a publish that committed in between keeps its parent. Published
+    versions are never pruned. An entry removed with the changeset it was created in goes with its checkpoints.
+  - **Reading:** `entries.versions` (`GET /entries/{id}/versions?locale=&kind=&changeset=&limit=&cursor=`) lists an
+    entry's versions newest first (by time, then number), each with its part (`locale`, null for the invariant part;
+    `locale=invariant` filters to it), kind, reason, note, layer, actor, time, parents and whether it is what the part
+    publishes now. `entries.getVersion` (`GET /entries/{id}/versions/{version}`) returns one with the part's fields
+    read through the key history into the current shape. `entries.get` with `id@version` still reads published
+    versions only, as the whole entry at the time.
+  - **Restore:** `entries.restoreVersion` (`POST /entries/{id}/versions/{version}/restore`, optional `fields`,
+    `baseRevision`, `changeset`/`target`) writes the version's values for its part as one patch through
+    `entries.update`'s path, so forking, field permissions, validation, conflict checks and the undo call are the
+    same as for any edit. Fields the version doesn't hold (added since) and placement stay as they are; a singleton's
+    key never changes. Restoring is a draft write: nothing is published or changed in place.
+## Components
+
+Some CMSs have several overlapping block concepts (shared, local, inline, lists). Aronia has
+exactly two: **components**, embedded in an entry, and **references**, to other entries.
+
+- A field of type `Component<T>` holds one component, and `Components<T>` holds an ordered list. `T` is a
+  component type, or an interface several component types implement, which defines the allowed set.
+- Every component has a `key`, a short random id that is stable for its whole life, across reorders and versions.
+  Visual-editing paths, draft paths, plan operations and CLI commands address components by key, never by
+  position.
+- Components can nest, up to a configurable depth (default 4).
+- **Standalone component types** can also exist as their own entries (a "shared hero"). A `Components<T>` list
+  may hold either embedded instances or references to standalone entries of an allowed type. The Query API
+  returns both in the same shape. A shared one carries `ref` (the source entry id) in its metadata.
+- **Converting** an embedded component into a standalone entry, or the reverse, is an operation
+  (`components.extract`, `components.inline`; built in M3), not a manual copy.
+- **As built:** a key is 1–16 letters, digits, `-` and `_`, starting with a letter or digit (`hero-code`); Aronia generates four-character keys for components saved without
+  one and keeps any valid key a client sends. A whole field written again without keys (a Markdown body's directives,
+  a seed's list) keeps the keys it has place by place: a keyless component takes the key of the component of the same
+  type at the same position, unless the input names that key elsewhere, so applying the same input twice changes
+  nothing. Keys are unique within a part (`fieldInvalid` on a duplicate). A shared
+  component counts as a required reference: it is part of the entry, so its entry can't be unpublished while
+  published content uses it. Patches address a component's fields by key (`sections[k:7Hq2].headline`), an item of a
+  list of plain objects the same way (`links[k:l1].url`), and plain objects' fields by name (`seo.title`), so every
+  path a diff reports can be written back; inserting, moving and removing single components goes through a patch's
+  `ops` (built in M3, [06](06-api.md#field-patches)), and setting the field sends the whole list.
+- **Plain objects** (records without a type key, such as SEO metadata) are embedded like a component but aren't
+  polymorphic and have no key (an item of a list of plain objects has one, `{ "key", "fields" }`, so it keeps its
+  identity across reorders). A patch path into a plain object or a single component that is `null` is
+  `usage`/`badPath` ("'seo' is null; set the whole object").
+- **Localization of components.** A component embedded in an entry belongs to the part of the field that holds it;
+  its own fields' localization doesn't apply there. A standalone component type follows `[Localized]`/`[Invariant]`
+  like an entry type, so a shared component entry has an invariant part and variants, and an entry that uses it gets
+  the first live variant in its locale's fallback chain.
+- **Components in rich text.** A rich-text field of type `RichText<T>` (or `RichText` with `[AllowComponents<…>]`)
+  may hold `component` nodes at the top level of its document: `{ "type": "component", "attrs": { "key",
+  "componentType", "fields" } }`. They are embedded components like any other: keys are generated and unique within
+  the part, their fields are validated (required ones when publishing), and references in them are in the reference
+  index with paths by key (`content[k:Q81m].callToAction`) and expanded when read. They are never shared, and they
+  can't be nested inside other nodes. A component node may also be **shared**: `{ "type": "component", "attrs": {
+  "key", "componentType", "ref" } }` names a standalone component entry, exactly like a shared component in a list. It
+  is a required reference in the reference index, and reads resolve it to its entry's fields (`attrs.fields`, with
+  `attrs.sys.ref`); one whose entry isn't live drops out of the document in Query API reads.
+
+## References
+
+- `Ref<T>` points to one entry, and `Refs<T>` to an ordered list. `T` is a content type or an interface, and
+  `Ref<IEntry>` accepts any entry.
+- `Link` is either an internal reference (with an optional anchor and query) or an external URL. Menus, calls to
+  action and rich-text links all use `Link`, so internal links survive moves and renames.
+- **The reference index** records every reference from every published version and every draft, with its field
+  path. It is maintained in the same transaction as the write. It serves:
+  - where-used;
+  - delete and unpublish safety;
+  - cache tags;
+  - route recomputation (patterns that use a referenced entry's path);
+  - the reference closure of plan exports;
+  - preview overlays.
+- **Required means required, in published content too.** A required reference can't point to an entry that isn't live. The
+  validation refuses an unpublish or delete of an entry that published required references point to, unless the
+  same publish also changes those referrers. There is no force flag for required references. Optional references
+  to an entry that isn't live, or that the caller isn't allowed to see (its visibility), are returned as `null`, and their
+  generated TS type says `| null`.
+- **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
+  target of a required `Link`), and always for a shared component. A required reference from a document in locale L
+  is satisfied when its target is live somewhere in L's fallback chain. Rich-text links and optional references are
+  never required; one whose target isn't live comes back `null` (dropped from lists), and a rich-text link keeps its
+  text with a `null` URL. References are checked when written: the target must exist, not be deleted, and have an
+  allowed type. **Sites:** a site-scoped entry may point to entries of its own site and to shared entries; a shared
+  entry is served in every site, so it may point to a site-scoped entry only with an optional reference or a link
+  (which resolves only where that site is read), never a required one (a required field's reference or a shared
+  component). Anything else is refused when written (`validation`/`crossSite`). The reference index (`reference_index`) holds rows for every version and for each shared draft's
+  changed fields; `entries.whereUsed` reads it in both directions. A tree page with live children can't stop being
+  live in their locale (`liveChildren`).
+
+## Terms
+
+A taxonomy is an entry type that implements `ITerm<T>` (tags, categories). It gets a built-in, invariant, optional
+`parent` reference to another term of its type, so taxonomies can be nested. A term can't be its own parent or
+ancestor (`fieldInvalid`). Writes check it early (ancestors are found through the reference index in every layer, so
+the check is conservative while drafts disagree), and every publish checks the published ancestry again against the
+future state under the publish lock, so two concurrent writes (A under B, B under A) can't both go live.
+
+## Computed values
+
+A `[Computed]` get-only property of an entry type (`public int ReadingMinutes => Body.WordCount() / 220;`) is
+evaluated by the model's generated code from the entry's complete fields when it is published, stored in its
+published documents beside the fields, and returned and typed with them. A value that can't be computed fails the
+publish (`fieldInvalid`). Authoring reads and draft documents compute it too, as `null` when the draft can't be read
+as the C# type yet (a required field is missing). Computed values in input are ignored. Until a schema change's
+documents are rebuilt, they keep their previous values.
+
+## Assets
+
+- An asset is an entry whose content type derives from a built-in asset type (`Image`, `Video`, `Audio`, `File`).
+  Projects can derive their own (`ProductImage : Image` with extra fields).
+- An asset version references one **blob**, which is content-addressed (SHA-256) and immutable. Replacing the file
+  creates a new version with a new blob. The old blob stays while any version references it.
+- Typical split: the blob, focal point and dimensions are invariant; alt text and caption are localized.
+- Assets are drafted and published like everything else. An uploaded image isn't public until it is published.
+- **As built:** asset types (built-in `Image`, `Video`, `Audio`, `File`, or a project's `[Asset("…")]` type) are
+  entries with editorial fields and an invariant `blob` field (M6-A) that names an uploaded blob by its SHA-256, with
+  the file name its URL uses and a focal point; dimensions and media type come from the blob. A project's asset type
+  declares the same `[Invariant] public AssetBlob? Blob { get; init; }` (ARN0011 otherwise). An unpublished asset's file
+  isn't served.
+
+## Sites and routing
+
+Routing follows the CMSs that have handled it longest:
+
+- **Craft CMS:** a URI format per section, with `{parent.uri}/{slug}` for structures.
+- **Prismic:** route resolvers per type, including segments taken from related documents.
+- **Drupal Pathauto:** URL patterns per content type.
+- **WordPress:** hierarchical pages, plus permalink patterns for posts.
+
+The headless CMSs that leave routing to the front end (Sanity, Contentful, Strapi) make every front end rebuild link
+resolution, sitemaps, redirects and the URL-to-document mapping that visual editing needs. Sanity's Presentation
+tool needs resolvers in both directions for exactly this reason. Aronia owns routing and materialises routes on the
+server.
+
+### Sites
+
+A site is declared in code, with:
+
+- an id;
+- locales;
+- fallback chains;
+- a URL strategy:
+  - a locale prefix (`/en/…`, optionally with no prefix for the default locale);
+  - a host per locale;
+  - or one locale only;
+- a fallback-routing mode (below).
+
+Host names come from configuration per environment, each with a kind:
+
+| Kind | Used for |
+|---|---|
+| `primary` | The canonical host for a locale (or for all locales) |
+| `alias` | Other hosts that redirect to the primary |
+| `preview` | Where preview links point. This lets a preview deployment differ from the live site. |
+| `media` | A separate host for assets, recommended so uploads never run on the site's origin ([09 Security](09-security.md#content-and-upload-safety)) |
+
+### Route patterns
+
+Every routable content type (an `IPage<T>`) has a **route pattern**, declared in C# with a typed builder, so a
+renamed property or type updates its routes and the compiler checks them:
+
+```csharp
+// A tree page: the default when a page declares no Route
+public static RoutePattern<LandingPage> Route { get; } = RoutePattern.For<LandingPage>().Parent().Slug();
+
+// A collection mounted under the page that site settings point to
+public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()
+    .MountedAt<SiteSettings>(s => s.NewsPage).Segment(a => a.PublishedOn, "yyyy").Slug();
+
+// A segment taken from a referenced entry
+public static RoutePattern<Product> Route { get; } = RoutePattern.For<Product>()
+    .Literal("products").Segment(p => p.Category, c => c.Slug).Slug();
+```
+
+| Builder step | Meaning |
+|---|---|
+| `.Slug()` | The entry's localized slug |
+| `.Parent()` | The path of the tree parent. A pattern that uses it makes the type a **tree page**. |
+| `.Segment(x => x.Field, format)` | A field value. Dates take a format. The field must be required. |
+| `.Segment(x => x.Ref, r => r.Slug)` | The slug of an entry a required reference points to |
+| `.MountedAt<TSettings>(s => s.Page)` | Mount the collection under a page referenced from a site singleton, so editors decide where it lives |
+| `.Literal("…")` | A fixed segment. The site's locale prefix is added automatically. |
+
+A pattern that uses `.MountedAt` or a segment from a referenced entry has an **anchor**: the mount page, or the
+pattern up to that segment (`products/{category.slug}`). A pattern has at most one anchor, so it can't combine
+`.MountedAt` with a reference segment, or use two reference segments (analyzer `ARN0009`). Routes are stored relative to
+their anchor ([Routes](#routes)).
+
+- **Tree pages** live in a site's tree. A site has one root page (a tree page with no parent), whose path is the
+  locale prefix (`/`, or `/en` with a locale prefix); its slug isn't part of any path. Every other tree page appends
+  its slug to its parent's path, and can't be published before its parent (`parentNotLive`). A second root page
+  fails the publish on route uniqueness (`routeTaken`). Use the tree for hierarchical, navigation-shaped content. The tree rules
+  (`[ChildTypes<…>]`, `[ParentTypes<…>]`, `[LeafPage]`) are checked by the analyzer and by moves. As built, they are
+  in the manifest and checked when a page is created with a parent and when it moves (`notAllowedChild`): the
+  parent's child types and leaf flag, and the child's parent types (a page with parent types can't be a root). Only
+  tree pages have parents; a collection declaring tree rules is `ARN0010`.
+- **Collections** (articles, products, people) are routable without being in the tree, so 50,000 articles don't
+  become children of one page. Their URLs can still follow a page: moving the news page moves every article's URL.
+  Because their routes are stored relative to their anchor (below), that is a single-row change.
+
+### Routes
+
+- **Routes are derived from published state only.** Deriving live URLs from the latest draft would let an unpublished
+  slug rename change the live URL.
+  - They are stored in a routes table, unique per (site, locale, path) for canonical routes.
+  - **Tree pages store full paths.** A publish recomputes the entry and its subtree. Subtree moves are rare and
+    usually small.
+  - **Anchored routes are stored relative to their anchor:** the anchor plus the rest of the path (`2027/hello`).
+    An anchor is a mount page, or a prefix taken from a referenced entry, stored as a non-resolving `anchor` route
+    keyed by that entry (`/en/products/bikes`). Resolving a path finds the longest anchor prefix, then looks up the
+    rest. Moving or renaming the mount page, or changing the category's slug, updates one row and adds one
+    **prefix redirect** (`/en/blog/*` → `/en/news/*`). It doesn't rewrite 50,000 rows in the publish transaction
+    ([ADR 0016](../adr/0016-route-patterns.md)).
+  - A published change of path keeps the old route as a **redirect** (301) for a retention period.
+  - Each layer keeps its own draft routes, written with its draft documents. Preview resolves paths through the
+    stack's layers first.
+- **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,
+  and every `Link` and reference stub is resolved on the server. Front ends never rebuild URLs.
+- **Manual redirects** are entries of the built-in `Redirect` type (a from-path or pattern, a `Link` target and a
+  status code). They are drafted and published like anything else.
+- **Singletons** (`[Singleton]`) have exactly one entry per site, such as site settings, a menu, the header or the
+  footer.
+  They are created on demand and can't be deleted (keyed ones, such as menus, can).
+
+### Fallback and routes
+
+A page has a route in locale L only when it is live in L. This is Umbraco's behaviour, and it matches Google's
+guidance that untranslated duplicates shouldn't compete as separate pages. Links and alternates never point to a
+locale where the page isn't live. A link from an `nb` page to an entry with no `nb` variant resolves to the fallback
+locale's URL, with `hreflang` set to that locale (as built, a resolved link carries only its `url`; the
+locale it resolved to isn't on the wire yet, so `hreflang` on links comes with the rich-text renderers' link hooks in M6). (As built, a resolved link carries only the URL; front ends set `hreflang` on page
+alternates, which are per locale.)
+
+A site can choose a different **fallback-routing mode**:
+
+As built, a site in `redirect` or `canonical` mode gets a `fallback` route in each of its locales where a page isn't
+live but a locale of the chain is: its path is the one the page's pattern gives in that locale, from the fallback
+locale's values (under the parent's route, or fallback route, in that locale; under the mount there). A canonical
+route always wins over a fallback route at the same path. Resolve answers a `redirect`-mode fallback route with
+`{ kind: "redirect", status: 302 }` to the fallback locale's URL, and a `canonical`-mode one with the fallback
+locale's document and `route.canonical` (that URL); `route.locale` is the requested locale.
+
+| Mode | `/nb/x` when only `en` is live |
+|---|---|
+| `none` (default) | 404. Links and alternates use the `en` URL. |
+| `redirect` | A 302 to the `en` URL. Useful when old `nb` links exist. |
+| `canonical` | Serves the `en` content at `/nb/x` with the `nb` site chrome and `rel=canonical` to the `en` URL. Left out of `hreflang` alternates and the sitemap. This follows Google's documented approach for template-only localization. |
+
+### As built (M2-D)
+
+- **Route patterns** are read from the `Route` builder chain by the generator and written to the manifest as tokens
+  ([04 Schema](04-schema.md#manifest-format-version-1)). A pattern ends with `.Slug()`; a tree page's is exactly
+  `.Parent().Slug()`; `.MountedAt` comes first; only literals come before a reference segment; a field segment's field
+  is required (text, slug, number, enum, or a date with a format of `yyyy`, `MM` and `dd`). Text values become slugs.
+  A pattern without an anchor (`.Literal("people").Slug()`) gives full paths.
+- **Mounts.** A mount is the site's singleton of the settings type, live in the locale's fallback chain, whose reference
+  field points to a tree page live in the locale; the mount's path is that page's path. Without one, a mounted page can't
+  publish in the locale (`mountNotLive`). The mount row is kept in line after every publish that changes a tree page or
+  a singleton: pointing the setting at another page, renaming or moving the page (or an ancestor) updates the one row and
+  adds one prefix redirect. A change that would leave pages mounted under nothing is refused (`mountInUse`).
+- **Reference prefixes.** The anchor row of `products/{category.slug}` is keyed by the anchor key and the category, and
+  is created with the first route below it. Publishing the category with a new slug updates the row (one prefix
+  redirect); an anchor nothing is below any more is removed, and its prefix redirects become fixed ones to its last
+  path (where each route that was below it left a redirect of its own), so old URLs keep working for the retention
+  period. Two prefixes of one key can't share a path (two categories with one slug would share their products' URLs):
+  a publish that would move an anchor onto another's path, or publish a route below a prefix another category holds,
+  is `routeTaken` naming the other entry, and the database refuses it at commit too. Responses for pages below an
+  anchor, and pages showing their URLs, carry the anchor's cache tag `a:{anchorRouteId}`, which a publish that moves
+  the anchor emits ([06](06-api.md#caching)); drafted pages below a moved anchor are locked before the publish writes.
+- **Prefix redirects** don't apply to a path already below their target: after a mount moves from `/news` to
+  `/news/archive`, `/news/2027/x` redirects but a miss at `/news/archive/2027/missing` is a 404, not an endless chain.
+- **Collisions** are checked against the future state with the moves a publish causes: a stored route that moves with
+  an ancestor or an anchor doesn't hold its old path, and the stored descendants of a page whose path changes are checked
+  at their new paths, so whole subtrees can swap in one changeset. A collision is `conflict`/`routeTaken` with the
+  `path`, `entry` and `conflictingEntry`. Uniqueness is also enforced in the database at commit.
+- **Route history.** When a canonical path changes or goes away, the old path becomes a redirect to the entry for three
+  years (05). Resolve follows it to the entry's current URL in the same locale with a 301, or answers 404 with reason
+  `gone` while the entry isn't live there. A page published at a path supersedes the redirect there.
+- **Manual redirects** are entries of the built-in `Redirect` type (in every model with pages): `from` (a path with the
+  locale prefix, or a prefix ending in `/*` whose rest is kept), `to` (a `Link`: a page's current URL, or an external or
+  relative URL) and `status` (301 by default, 302, 307 or 308). They belong to a site. Publishing one writes its route;
+  one from a live page's path is `routeTaken`, so is a second one from the same path (or prefix), and one that leads
+  back to its own path, directly or through other manual redirects, is `redirectLoop`. A manual redirect wins over one
+  from history at the same path. A redirect to a page that is live only in a fallback locale goes to its URL there,
+  at publish and at resolve alike.
+- **Singletons** belong to a site; creating a second one is `conflict`/`singletonExists`, enforced by a unique index
+  too. `[Singleton(Key = "key")]` makes one per site and value of an invariant required text field, set when created
+  and fixed after (the built-in `Menu`, with `Components<MenuItem>` items that nest). `entries.singleton` finds one by
+  type (and key). Deleting a singleton is refused (`validation`/`singleton`), also in a changeset; a keyed singleton
+  (a menu) can be deleted: its key is freed for a new entry, and restoring it takes the key back unless another entry
+  has it (`singletonExists`).
+- **Draft routes per layer.** A drafted page's draft route is its path in the layer (under its parent's path there,
+  under the layer's mount). A tree page whose path in a layer differs from its published one writes derived routes for
+  its descendants in that layer (drafted descendants are projected again), and a layer that moves a mount (the
+  singleton's reference, or the mount page's path) records its own `mount` row, so preview (M4) can resolve
+  draft-only paths and pages below a moved mount.
+
+## Invariants (summary)
+
+1. An entry's id and type never change. (A type renamed with `[RenamedFrom]` is the same type under a new key: the schema
+   plan moves stored entries to the new key.)
+2. Versions are immutable. Drafts record which fields they changed relative to the published version.
+3. Published content changes only through a publish (of an entry's shared drafts, or of a changeset), each one validated
+   and atomic.
+4. Publishing applies changed paths. It never overwrites changes published since a draft's base without flagging a
+   conflict.
+5. Routes and published documents reflect published state only. Preview reads an explicit stack of layers.
+6. Required references always resolve in published content.
+7. Components are addressed by key, entries by id. Positions are never identities.
+8. Changes to published state are serialised, and content operations can't break a scheduled changeset.
+9. Every rule above is enforced in the domain core, whatever the surface.

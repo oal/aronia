@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Search.Vector</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Vector and hybrid search for Aronia on pgvector: embeddings per entry and locale (chunked) from any Microsoft.Extensions.AI embedding generator (an OpenAI-compatible endpoint and Ollama built in), kept by an event consumer, ranked by the Query API's search with mode=semantic or mode=hybrid (reciprocal rank fusion with full text).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+    <ProjectReference Include="../Aronia.Postgres/Aronia.Postgres.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+</Project>

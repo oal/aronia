@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Identity</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Identity for Aronia: built-in users with passkeys (ASP.NET Core Identity's passkey support on Aronia's own store) and optional passwords, invitations and recovery by email (SMTP with MailKit), sign-in through OIDC providers with role mapping and just-in-time provisioning, and an OAuth 2.1 authorization server for MCP hosts and the CLI (authorization code with PKCE, Client ID Metadata Documents, refresh tokens with rotation and reuse detection, revocation, protected resource metadata) with a consent page.</Description>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <PackageReference Include="MailKit" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/pages.css" LogicalName="Aronia.Identity.pages.css" />
+    <!-- Figtree, as the admin bundles it (one copy, in packages/admin/src/fonts): pages.css names the files beside it. -->
+    <EmbeddedResource Include="../../packages/admin/src/fonts/figtree-latin.woff2" LogicalName="Aronia.Identity.figtree-latin.woff2" />
+    <EmbeddedResource Include="../../packages/admin/src/fonts/figtree-latin-ext.woff2" LogicalName="Aronia.Identity.figtree-latin-ext.woff2" />
+    <None Include="../../packages/admin/src/fonts/OFL.txt" Pack="true" PackagePath="licenses/Figtree-OFL.txt" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+</Project>

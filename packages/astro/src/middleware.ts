@@ -1,0 +1,138 @@
+// The middleware (docs/spec/07-frontend.md#per-framework): what the TanStack Start adapter's aroniaHandler and
+// withRequest do, as Astro middleware. It mounts the preview routes and the revalidate endpoint, keeps a page cache that
+// a publish purges by tag, and for every other on-demand request binds the client to the request (the preview token,
+// a tag collector) in Astro.locals.aronia and sets the response's Cache-Tag and Cache-Control from what was read.
+
+import type { MiddlewareHandler } from "astro";
+import { createRevalidateHandler, createTagCache, createTagCollector, type AroniaClient, type SchemaShape, type TagCache } from "@aronia-cms/client";
+import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest } from "@aronia-cms/preview";
+import { setAronia } from "./locals.js";
+
+export interface AroniaMiddlewareOptions {
+  /** The CMS's base URL, for the preview check and the preview stream. Default `ARONIA_URL`. */
+  baseUrl?: string;
+  /** The revalidate webhook's secret (`whsec_…`). Default `ARONIA_REVALIDATE_SECRET`; without one the endpoint answers 404. */
+  revalidateSecret?: string;
+  /**
+   * The page cache. Default: one in memory when revalidation is configured (a revalidate secret), so a publish purges
+   * it; none without one, since nothing would tell it what changed. `null` turns it off (a CDN caches instead).
+   */
+  cache?: TagCache | null;
+  /** Purges elsewhere too, after the page cache: a CDN's purge-by-tag API (Cloudflare, Fastly, Netlify, …). */
+  purge?: (tags: readonly string[]) => void | Promise<void>;
+  /** Where the preview routes are mounted. Default `/__aronia/preview`. */
+  previewPath?: string;
+  /** Where the revalidate endpoint is mounted. Default `/__aronia/revalidate`. */
+  revalidatePath?: string;
+  /** Mark the preview cookie Secure. Default true (browsers treat http://localhost as secure). */
+  secureCookie?: boolean;
+  /** The response header that carries cache tags. Default `Cache-Tag`. */
+  tagHeader?: string;
+  /** `Cache-Control` for published pages. Default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`: a CDN (or the page cache) keeps them until a publish purges them. */
+  cacheControl?: string;
+  /**
+   * Stream HTML as Astro renders it instead of reading it whole first. Off by default: a page is read whole so the reads
+   * of components rendered after its frontmatter (Astro streams those) still reach its Cache-Tag; with it on, only reads
+   * made before the response starts (the page's frontmatter) tag it.
+   */
+  stream?: boolean;
+  /** A fetch implementation for the preview check and stream. Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+}
+
+const PUBLIC = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
+
+/** Statuses whose responses come from published content and are purged by tag: a page, a redirect, a not-found or gone. */
+function cacheableStatus(status: number): boolean {
+  return status === 200 || status === 203 || status === 204 || (status >= 300 && status <= 308) || status === 404 || status === 410;
+}
+
+/** Environment variables where the runtime has them (Node, Bun, Deno's Node compatibility), none on others. */
+function env(name: string): string | undefined {
+  return (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env[name];
+}
+
+/** Splits a `Cache-Tag` value into its tags. */
+function tagsOf(value: string | null): string[] {
+  return (value ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
+}
+
+/**
+ * The Aronia middleware: export it from `src/middleware.ts` (`export const onRequest = aroniaMiddleware(cms);`, or in a
+ * `sequence`). For a prerendered page (a static build) it only binds the client, since there is no request to read.
+ *
+ * - `GET /__aronia/preview?path=…` (the bootstrap page), `POST /__aronia/preview` (checks the token with the CMS and sets
+ *   the HttpOnly cookie), `/__aronia/preview/exit` and `/__aronia/preview/stream` (the SSE bridge) come from
+ *   `@aronia-cms/preview`; `POST /__aronia/revalidate` verifies the signed webhook and purges the page cache (and `purge`).
+ *   Astro's own origin check (`security.checkOrigin`) runs before middleware, so a form post to enter preview must come
+ *   from the site's origin, as the bootstrap page's does.
+ * - Everything else: `Astro.locals.aronia` gets the client bound to the request's preview token (checked with the CMS)
+ *   and a tag collector; a response that read from the CMS gets `Cache-Tag` (failed reads included, so a 404 is purged
+ *   when the page appears) and `Cache-Control` (`private, no-store` in preview, which is set on every response then;
+ *   a `private` or `no-store` the page set itself wins); a response that read nothing is left as it is.
+ * - Outside preview, GET responses go through the page cache: kept while they are 200, tagged, public and set no cookie,
+ *   and purged by tag on publish (`s:{site}` the whole site); `X-Aronia-Cache` says hit or miss.
+ */
+export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, options: AroniaMiddlewareOptions = {}): MiddlewareHandler {
+  const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
+  const cache = options.cache === undefined ? (configuredSecret() ? createTagCache() : null) : options.cache;
+  const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
+  const tagHeader = options.tagHeader ?? "Cache-Tag";
+  const baseUrl = () => options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
+  let revalidate: ((request: Request) => Promise<Response>) | null = null;
+  let revalidateSecret: string | undefined;
+
+  return async (context, next) => {
+    if (context.isPrerendered) {
+      setAronia(context.locals, { client: cms, preview: null, tags: createTagCollector() });
+      return next();
+    }
+    const request = context.request;
+    const preview = await handlePreviewRequest(request, {
+      baseUrl: baseUrl(),
+      ...(options.previewPath ? { basePath: options.previewPath } : {}),
+      ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+    });
+    if (preview) return preview;
+    if (context.url.pathname === revalidatePath) {
+      const secret = configuredSecret();
+      if (!secret) return new Response("Revalidation isn't configured (ARONIA_REVALIDATE_SECRET).", { status: 404 });
+      if (!revalidate || revalidateSecret !== secret) {
+        revalidateSecret = secret;
+        revalidate = createRevalidateHandler({
+          secret,
+          purge: async (tags) => {
+            cache?.purge(tags);
+            await options.purge?.(tags);
+          },
+        });
+      }
+      return revalidate(request);
+    }
+
+    const render = async (): Promise<Response> => {
+      const session = await previewSessionOfRequest(request, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
+      const tags = createTagCollector();
+      const client = (session ? cms.withToken(session.token) : cms).withTags(tags);
+      setAronia(context.locals, { client, preview: session?.session ?? null, tags });
+      const response = await next();
+      // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
+      const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;
+      const body = html ? await response.arrayBuffer() : response.body;
+      if (tags.tags.length === 0 && !session) return html ? new Response(body, response) : response;
+      const headers = new Headers(response.headers);
+      const merged = [...new Set([...tagsOf(headers.get(tagHeader)), ...tags.tags])];
+      if (merged.length > 0) headers.set(tagHeader, merged.join(","));
+      const previous = headers.get("Cache-Control");
+      // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is.
+      const mine = session ? "private, no-store" : cacheableStatus(response.status) ? (options.cacheControl ?? PUBLIC) : "no-store";
+      headers.set("Cache-Control", previous && /\b(private|no-store)\b/i.test(previous) ? previous : mine);
+      return new Response(body, { status: response.status, statusText: response.statusText, headers });
+    };
+
+    // Requests in preview never touch the cache (their responses are private, no-store anyway).
+    const inPreview = previewTokenOfRequest(request) !== null;
+    return cache && !inPreview ? cache.handle(request, render) : render();
+  };
+}

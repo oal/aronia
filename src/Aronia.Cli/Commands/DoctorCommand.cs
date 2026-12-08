@@ -1,0 +1,274 @@
+using System.CommandLine;
+using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Codegen;
+using Aronia.Cli.Config;
+using Aronia.Cli.Host;
+using Aronia.Cli.Manifest;
+using Aronia.Cli.Output;
+using Aronia.Cli.Skill;
+
+namespace Aronia.Cli.Commands;
+
+/// <summary>
+/// <c>aronia doctor</c> (docs/spec/11-dx-testing.md#aronia-doctor): what's wrong and what to run. Each finding has a
+/// severity (<c>ok</c>, <c>info</c>, <c>warning</c>, <c>error</c>) and, when something is to be done, a <c>fix</c> command.
+/// It exits 0 unless a finding is an error (exit code 5).
+/// </summary>
+internal static class DoctorCommand
+{
+    /// <summary>A consumer this many events behind, or with an event waiting this long, is lagging.</summary>
+    private const long LagEvents = 1000;
+    private static readonly TimeSpan LagAge = TimeSpan.FromMinutes(5);
+
+    public static Command Create(CliContext context, Func<CliOutput> output, Func<Command> root)
+    {
+        var command = new Command("doctor",
+            "Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API and preview URLs. Each finding has a severity and a fix.");
+        Verb.Local(command, output, async (parse, ct) =>
+        {
+            var findings = new JsonArray();
+            void Add(string check, string severity, string message, string? fix = null, string? environment = null)
+            {
+                var finding = new JsonObject { ["check"] = check, ["severity"] = severity, ["message"] = message, ["fix"] = fix is null ? null : CliProblem.Command(fix) };
+                if (environment is not null)
+                {
+                    finding["environment"] = environment;
+                }
+                findings.Add((JsonNode)finding);
+            }
+
+            var config = ProjectConfig.Find(context);
+            Add("cli", "ok", $"aronia {CliOutput.Version}.");
+            if (config is null)
+            {
+                Add("config", "warning", "There is no aronia.json here or above, so there are no environments to check.", "aronia doctor  # in the project");
+            }
+            else
+            {
+                Add("config", "ok", $"{context.Display(config.Path)} names {config.Environments.Count} environment(s).");
+                CheckFiles(context, config, Add);
+            }
+
+            var chosen = parse.GetValue(Common.Env);
+            var names = chosen is not null ? [chosen] : config?.Environments.Keys.ToList() ?? [];
+            foreach (var name in names)
+            {
+                await CheckEnvironmentAsync(context, output(), name, root, config, Add, ct).ConfigureAwait(false);
+            }
+            var counts = findings.GroupBy(f => (string?)f!["severity"]).ToDictionary(g => g.Key ?? "", g => g.Count());
+            var text = new StringBuilder();
+            foreach (var finding in findings)
+            {
+                var mark = (string?)finding!["severity"] switch { "ok" => "ok  ", "info" => "info", "warning" => "warn", _ => "FAIL" };
+                text.Append($"[{mark}] {(finding["environment"] is { } env ? env + ": " : "")}{finding["message"]}");
+                if (finding["fix"]?["command"] is { } fix)
+                {
+                    text.Append($"\n       fix: {fix}");
+                }
+                text.Append('\n');
+            }
+            output().Result(new JsonObject { ["findings"] = findings, ["errors"] = counts.GetValueOrDefault("error"), ["warnings"] = counts.GetValueOrDefault("warning") }, text.ToString().TrimEnd());
+            return counts.GetValueOrDefault("error") > 0 ? ExitCodes.Conflict : ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    /// <summary>The project's files: the manifest and whether aronia.gen.ts is generated from it.</summary>
+    private static void CheckFiles(CliContext context, ProjectConfig config, Action<string, string, string, string?, string?> add)
+    {
+        if (config.ManifestPath is not { } manifestPath)
+        {
+            add("manifest", "info", "aronia.json names no model project, so there is no manifest to check.", null, null);
+            return;
+        }
+        if (!File.Exists(manifestPath))
+        {
+            add("manifest", "error", $"{context.Display(manifestPath)} doesn't exist.", $"dotnet build {context.Display(config.ModelDirectory!)}", null);
+            return;
+        }
+        try
+        {
+            var loaded = ManifestLoader.FromFile(manifestPath, context);
+            add("manifest", "ok", $"{context.Display(manifestPath)} ({Short(loaded.Manifest.Hash)}).", null, null);
+            var target = config.CodegenOutput ?? context.ResolvePath(CodegenCommand.DefaultOutput);
+            var expected = TypeScriptGenerator.Generate(loaded.Manifest);
+            var current = File.Exists(target) ? File.ReadAllText(target).Replace("\r\n", "\n", StringComparison.Ordinal) : null;
+            if (current == expected.Replace("\r\n", "\n", StringComparison.Ordinal))
+            {
+                add("codegen", "ok", $"{context.Display(target)} is current.", null, null);
+            }
+            else
+            {
+                add("codegen", "warning", $"{context.Display(target)} is {(current is null ? "missing" : "out of date with the manifest")}.", "aronia codegen", null);
+            }
+        }
+        catch (CliProblemException e)
+        {
+            add("manifest", "error", e.Problem.Message, $"dotnet build {context.Display(config.ModelDirectory!)}", null);
+        }
+    }
+
+    private static async Task CheckEnvironmentAsync(CliContext context, CliOutput output, string name, Func<Command> root, ProjectConfig? config,
+        Action<string, string, string, string?, string?> add, CancellationToken ct)
+    {
+        Connection connection;
+        try
+        {
+            connection = Connection.Open(context, output, name);
+        }
+        catch (CliProblemException e)
+        {
+            add("environment", "error", e.Problem.Message, null, name);
+            return;
+        }
+        using (connection)
+        {
+            try
+            {
+                var health = await connection.Client.SendAsync(HttpMethod.Get, "api/query/v1/health", null, null, ct).ConfigureAwait(false);
+                add("reachable", "ok", $"{connection.BaseUrl} answers; the Query API serves public reads without a token.", null, name);
+                _ = health;
+            }
+            catch (CliProblemException e)
+            {
+                add("reachable", "error", e.Problem.Message, null, name);
+                return;
+            }
+            MetaInfo meta;
+            try
+            {
+                await connection.SignInAsync(ct).ConfigureAwait(false);
+                meta = await connection.MetaAsync(ct).ConfigureAwait(false);
+            }
+            catch (CliProblemException e)
+            {
+                add("signedIn", e.Problem.Code == "unauthenticated" ? "warning" : "error", e.Problem.Message, $"aronia login --env {name}", name);
+                return;
+            }
+            add("signedIn", "ok", $"Signed in as {meta.ActorLabel} ({meta.Environment}).", null, name);
+            if (Connection.VersionWarning(meta.Version) is { } versionWarning)
+            {
+                add("version", "warning", versionWarning, "dotnet tool update -g Aronia.Cli", name);
+            }
+            else
+            {
+                add("version", "ok", $"The server runs Aronia {meta.Version}; the catalog ({Short(meta.CatalogHash)}) binds.", null, name);
+            }
+
+            try
+            {
+                var schema = await SchemaCommands.StatusAsync(connection, ct).ConfigureAwait(false);
+                if ((bool?)schema["upToDate"] == true)
+                {
+                    add("schema", "ok", $"The schema is applied ({Short((string?)schema["hash"])}).", null, name);
+                }
+                else
+                {
+                    add("schema", "warning", $"{schema["pending"]} schema step(s) are pending.", $"aronia schema apply --env {name}", name);
+                }
+                if (schema["retired"] is JsonArray { Count: > 0 } retired)
+                {
+                    add("schemaRetired", "info", $"Retired, served until pruned: {string.Join(", ", retired.Select(r => (string?)r))}.", $"aronia schema plan --env {name}", name);
+                }
+                if (config?.ManifestPath is { } manifestPath && File.Exists(manifestPath))
+                {
+                    var local = ManifestLoader.FromFile(manifestPath, context).Manifest.Hash;
+                    if (local != (string?)schema["hash"])
+                    {
+                        add("manifestHost", connection.IsLoopback ? "warning" : "info",
+                            $"The host runs a different model ({Short((string?)schema["hash"])}) than the manifest here ({Short(local)}).",
+                            connection.IsLoopback ? "restart the host after building the model" : null, name);
+                    }
+                }
+            }
+            catch (CliProblemException e)
+            {
+                add("schema", "error", e.Problem.Message, null, name);
+            }
+
+            try
+            {
+                var status = (await Exec.RunAsync(connection, "system.status", [], new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+                var lagging = 0;
+                foreach (var consumer in status["consumers"]?.AsArray() ?? [])
+                {
+                    var pending = (long?)consumer!["pending"] ?? 0;
+                    var oldest = consumer["oldestPendingAt"] is JsonValue at && DateTimeOffset.TryParse((string?)at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var time) ? time : (DateTimeOffset?)null;
+                    if (pending >= LagEvents || (oldest is { } o && DateTimeOffset.UtcNow - o > LagAge))
+                    {
+                        lagging++;
+                        add("outbox", "warning", $"The consumer '{consumer["name"]}' is {pending}{(pending >= 10_000 ? "+" : "")} events behind{(oldest is { } t ? $" (oldest from {t:u})" : "")}.",
+                            "check that a process runs the worker role (Aronia:Roles)", name);
+                    }
+                }
+                if (lagging == 0)
+                {
+                    add("outbox", "ok", $"{status["consumers"]?.AsArray().Count ?? 0} event consumer(s), none lagging.", null, name);
+                }
+                add("scheduler", (bool?)status["scheduler"]?["on"] == true ? "ok" : "warning",
+                    (bool?)status["scheduler"]?["on"] == true ? "The scheduled-publishing worker runs in this host." : "This host doesn't run the worker role: scheduled changesets and runs wait for a process that does.",
+                    (bool?)status["scheduler"]?["on"] == true ? null : "set Aronia:Roles to web,worker on one process", name);
+                switch ((string?)status["restored"])
+                {
+                    case "restored":
+                        add("restored", "warning", $"The database belongs to another environment ({status["identity"]?["name"]}, {status["identity"]?["kind"]}): restored mode keeps jobs, webhooks, email and embeddings off.",
+                            "aronia env adopt", name);
+                        break;
+                    case "restoredOutboundOn":
+                        add("restored", "warning", $"The database was stamped by another environment ({status["identity"]?["name"]}, {status["identity"]?["kind"]}); this production environment's policy keeps outbound work on.",
+                            "aronia env adopt", name);
+                        break;
+                    case "no":
+                        add("restored", "ok", $"The database is this environment's ({status["identity"]?["name"]}, {status["identity"]?["kind"]}).", null, name);
+                        break;
+                    default:
+                        add("restored", "info", "The host checks no environment identity: not checked.", null, name);
+                        break;
+                }
+                if (status["connections"] is JsonObject pools)
+                {
+                    var (operations, reads, other) = ((int?)pools["operations"] ?? 0, (int?)pools["reads"] ?? 0, (int?)pools["other"] ?? 0);
+                    var (max, reserved) = ((int?)pools["serverMax"] ?? 0, (int?)pools["reserved"] ?? 0);
+                    var exceeds = (bool?)pools["exceeds"] == true;
+                    add("connections", exceeds ? "warning" : "ok",
+                        $"The host may open {operations + reads + other} connections ({reads} connections for reads, {operations} for operations, {other} other); the database takes {max - reserved} ({max} max_connections less {reserved} reserved)."
+                            + (exceeds ? " A burst can make it refuse connections." : ""),
+                        exceeds ? "lower Maximum Pool Size in the host's connection string, or raise max_connections" : null, name);
+                }
+            }
+            catch (CliProblemException e)
+            {
+                add("outbox", "warning", e.Problem.Message, null, name);
+            }
+
+            add("cors", "info", "Aronia sets no CORS policy: the Query API is read server-side by the front end, or through the host's own CORS configuration.", null, name);
+            add("preview", config?.PreviewUrl is null ? "info" : "ok",
+                config?.PreviewUrl is null ? "No preview URL for the front end (preview.url in aronia.json): aronia cs preview gives a token only." : $"Preview links go to {config.PreviewUrl}.",
+                config?.PreviewUrl is null ? "add \"preview\": { \"url\": \"https://…/preview?token={token}\" } to aronia.json" : null, name);
+
+            foreach (var repo in new[] { true, false })
+            {
+                string folder;
+                try
+                {
+                    folder = SkillCommands.Folder(context, connection, repo);
+                }
+                catch (CliProblemException)
+                {
+                    continue;
+                }
+                if (!File.Exists(Path.Combine(folder, "SKILL.md")))
+                {
+                    continue;
+                }
+                var skill = await SkillCommands.GenerateAsync(connection, root(), ct).ConfigureAwait(false);
+                var state = SkillCommands.State(folder, skill);
+                add("skill", state == "current" ? "ok" : "warning", $"The skill in {context.Display(folder)} is {state}.",
+                    state == "current" ? null : $"aronia skill install{(repo ? " --repo" : "")}{(state == "edited" ? " --force" : "")}", name);
+            }
+        }
+    }
+
+    private static string Short(string? hash) => hash is null ? "none" : hash.Length > 15 ? hash[..15] + "…" : hash;
+}

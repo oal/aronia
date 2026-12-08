@@ -1,0 +1,382 @@
+/*
+ * The host's own pages (sign-in, consent, the device code, invitations, recovery, step-up, errors) in the admin's look:
+ * its tokens (packages/admin/src/styles.css: the same values, which packages/admin/test/tokens.test.ts checks), light
+ * and dark, Figtree and the product mark. The pages' CSP allows only this file (style-src 'self') and the two font
+ * files beside it (font-src 'self'), served by Aronia.Identity from the admin's copy (packages/admin/src/fonts, SIL OFL
+ * 1.1: OFL.txt there); no inline styles.
+ */
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("figtree-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("figtree-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+:root {
+  color-scheme: light;
+  --bg: #f4f3f7;
+  --surface: #ffffff;
+  --surface-2: #f8f7fa;
+  --surface-3: #ecebf1;
+  --hover: #f0eef4;
+  --border: #e3e1ea;
+  --border-strong: #d2cfdc;
+  --control-border: #807b8f;
+  --text: #1b1824;
+  --text-2: #514c62;
+  --text-3: #615c72;
+  --accent: #5a3fb0;
+  --accent-hover: #4a3393;
+  --accent-solid: #5a3fb0;
+  --accent-solid-hover: #4a3393;
+  --on-accent: #ffffff;
+  --accent-soft: #eeeafa;
+  --accent-soft-text: #3f2a86;
+  --focus: #5a3fb0;
+  --attn: #8f5200;
+  --attn-soft: #fdf0d9;
+  --attn-line: #e9c27e;
+  --warning: var(--attn);
+  --warning-soft: var(--attn-soft);
+  --warning-line: var(--attn-line);
+  --danger: #b4232b;
+  --danger-soft: #fcecea;
+  --danger-line: #f0bfbd;
+  --brand: #d0608f;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --font: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "Noto Sans Mono", Menlo, Consolas, monospace;
+  --text-sm: 0.84375rem;
+  --text-base: 0.9375rem;
+  --text-md: 1rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.875rem;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --shadow-sm: 0 1px 2px rgb(27 24 36 / 0.06), 0 1px 1px rgb(27 24 36 / 0.03);
+  --shadow: 0 2px 6px rgb(27 24 36 / 0.06), 0 8px 24px rgb(27 24 36 / 0.06);
+  --shadow-lg: 0 12px 40px rgb(27 24 36 / 0.18), 0 2px 8px rgb(27 24 36 / 0.08);
+  font-family: var(--font);
+  font-size: 100%;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #120f18;
+  --surface: #1a1622;
+  --surface-2: #1f1a28;
+  --surface-3: #272130;
+  --hover: #241e2e;
+  --border: #2e2838;
+  --border-strong: #3c344a;
+  --control-border: #847d94;
+  --text: #eeecf2;
+  --text-2: #c3bdd0;
+  --text-3: #aaa3b9;
+  --accent: #b19cff;
+  --accent-hover: #c5b5ff;
+  --accent-solid: #b19cff;
+  --accent-solid-hover: #c5b5ff;
+  --on-accent: #1a1033;
+  --accent-soft: #2a2148;
+  --accent-soft-text: #d0c4ff;
+  --focus: #b19cff;
+  --brand: #ec84b2;
+  --attn: #f2bd62;
+  --attn-soft: #31260f;
+  --attn-line: #6a4d18;
+  --danger: #ff8c8c;
+  --danger-soft: #3a1719;
+  --danger-line: #6e2a2e;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  --shadow-lg: 0 16px 48px rgb(0 0 0 / 0.55);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #120f18;
+    --surface: #1a1622;
+    --surface-2: #1f1a28;
+    --surface-3: #272130;
+    --hover: #241e2e;
+    --border: #2e2838;
+    --border-strong: #3c344a;
+    --control-border: #847d94;
+    --text: #eeecf2;
+    --text-2: #c3bdd0;
+    --text-3: #aaa3b9;
+    --accent: #b19cff;
+    --accent-hover: #c5b5ff;
+    --accent-solid: #b19cff;
+    --accent-solid-hover: #c5b5ff;
+    --on-accent: #1a1033;
+    --accent-soft: #2a2148;
+    --accent-soft-text: #d0c4ff;
+    --focus: #b19cff;
+    --brand: #ec84b2;
+    --attn: #f2bd62;
+    --attn-soft: #31260f;
+    --attn-line: #6a4d18;
+    --danger: #ff8c8c;
+    --danger-soft: #3a1719;
+    --danger-line: #6e2a2e;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+    --shadow-lg: 0 16px 48px rgb(0 0 0 / 0.55);
+  }
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  background: var(--bg);
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  padding: var(--space-8) var(--space-4);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--text-base);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 auto var(--space-6);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+}
+.mark {
+  display: block;
+  flex: none;
+}
+/* The admin's mark (packages/admin/src/components/icons.tsx): its disc in violet here, on the ground, not the sidebar. */
+.mark-disc {
+  fill: var(--accent-solid);
+}
+.mark-dot {
+  fill: var(--brand);
+  stroke: var(--bg);
+}
+main {
+  display: flow-root;
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: var(--space-7);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+/* Above the element rules (h1, p: margin 0), which would otherwise win at the same specificity. */
+main > :not(:first-child) {
+  margin-top: var(--space-4);
+}
+main > h1 + p:not(:first-child) {
+  margin-top: var(--space-2);
+}
+h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+p {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+strong {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+a:hover {
+  color: var(--accent-hover);
+}
+small {
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+img {
+  float: right;
+  width: 48px;
+  height: 48px;
+  margin: 0 0 var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+}
+.host {
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+.warn {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--attn-line);
+  border-left: 3px solid var(--attn);
+  border-radius: var(--radius);
+  background: var(--attn-soft);
+  color: var(--text);
+}
+form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+form > p,
+form > label {
+  flex-basis: 100%;
+}
+label {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+label:has(input[type="checkbox"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: normal;
+}
+input[type="email"],
+input[type="password"],
+input[type="text"] {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: normal;
+}
+input[type="email"]:focus-visible,
+input[type="password"]:focus-visible,
+input[type="text"]:focus-visible {
+  border-color: var(--focus);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent-solid);
+}
+input:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+button,
+a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: var(--weight-semibold);
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+button:hover,
+a.button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+button.primary {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--on-accent);
+}
+button.primary:hover {
+  background: var(--accent-solid-hover);
+  border-color: var(--accent-solid-hover);
+}
+p:has(> a.button) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+main > .or,
+.or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+#passkey-status:empty {
+  display: none;
+}
+@media (max-width: 520px) {
+  body {
+    padding: var(--space-5) var(--space-4);
+  }
+  main {
+    padding: var(--space-5);
+  }
+}

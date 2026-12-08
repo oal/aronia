@@ -1,0 +1,378 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Aronia.Cli.IntegrationTests;
+
+/// <summary>
+/// M5's "a coding agent edits the sample site through the stdio MCP": <c>aronia mcp</c> runs as a process, as Claude Code
+/// would start it, against a host listening on loopback; the test speaks MCP to it over stdin and stdout.
+/// </summary>
+public sealed class McpStdioTests
+{
+    [Fact]
+    public async Task A_coding_agent_finds_updates_previews_and_publishes_an_article_through_aronia_mcp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        (await cli.RunAsync("seed", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject
+        {
+            ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } },
+            ["model"] = Repo.PathOf("samples", "Example.Model"),
+            ["codegen"] = new JsonObject { ["output"] = Path.Combine(cli.Home, "aronia.gen.ts") },
+            ["preview"] = new JsonObject { ["url"] = "https://www.example.com/preview?token={token}" },
+        }.ToJsonString());
+
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+        var init = await mcp.RequestAsync("initialize", new JsonObject
+        {
+            ["protocolVersion"] = "2025-06-18",
+            ["capabilities"] = new JsonObject(),
+            ["clientInfo"] = new JsonObject { ["name"] = "test-agent", ["version"] = "1.0" },
+        }, ct);
+        Assert.Equal("2025-06-18", (string?)init["protocolVersion"]);
+        Assert.Equal("aronia", (string?)init["serverInfo"]!["name"]);
+        var instructions = (string)init["instructions"]!;
+        Assert.Contains("Never work around a refusal", instructions, StringComparison.Ordinal);
+        Assert.Contains("an agent: untargeted writes go to your per-client changeset", instructions, StringComparison.Ordinal);
+        await mcp.NotifyAsync("notifications/initialized", ct);
+
+        var tools = (await mcp.RequestAsync("tools/list", [], ct))["tools"]!.AsArray();
+        JsonNode Tool(string name) => tools.Single(t => (string?)t!["name"] == name)!;
+        foreach (var name in new[] { "whoami", "describe_schema", "find_entries", "get_entry", "update_entry", "create_changeset", "publish_changeset", "preview_link", "schema_status", "schema_plan", "codegen", "count_words", "get_history", "get_version", "restore_version", "search", "diff_versions" })
+        {
+            Assert.Contains(tools, t => (string?)t!["name"] == name);
+        }
+        Assert.True((bool)Tool("get_entry")["annotations"]!["readOnlyHint"]!);
+        Assert.True((bool)Tool("get_history")["annotations"]!["readOnlyHint"]!);
+        Assert.False((bool)Tool("restore_version")["annotations"]!["readOnlyHint"]!);
+        Assert.True((bool)Tool("publish_changeset")["annotations"]!["destructiveHint"]!);
+        Assert.False((bool)Tool("update_entry")["annotations"]!["readOnlyHint"]!);
+        Assert.NotNull(Tool("update_entry")["inputSchema"]!["properties"]!["set"]);
+        Assert.NotNull(Tool("publish_changeset")["inputSchema"]!["properties"]!["confirmToken"]);
+        // One definition: every tool the catalog declares with [McpTool] is listed with the catalog's title, description and
+        // annotations (the remote MCP server builds its tools from the same metadata).
+        var executor = host.Services.GetRequiredService<Aronia.Operations.OperationExecutor>();
+        foreach (var operation in executor.Catalog.Operations.Where(o => o.Metadata.McpTool is not null))
+        {
+            var declared = operation.Metadata.McpTool!;
+            var listed = Tool(declared.Name);
+            Assert.Equal(Aronia.Operations.McpToolRules.Title(declared), (string?)listed["title"]);
+            Assert.Equal(declared.Description ?? operation.Metadata.Summary, (string?)listed["description"]);
+            var annotations = Aronia.Operations.McpToolRules.Annotations(operation.Metadata);
+            Assert.Equal(annotations.ReadOnlyHint, (bool)listed["annotations"]!["readOnlyHint"]!);
+            Assert.Equal(annotations.DestructiveHint, (bool)listed["annotations"]!["destructiveHint"]!);
+        }
+        Assert.Equal(Aronia.Operations.AgentRules.All, Aronia.Cli.Skill.SkillGenerator.Rules);
+
+        // Orient, find the article, read it.
+        Assert.True((bool)(await mcp.CallAsync("whoami", [], ct))["actor"]!["agent"]!);
+        var article = (await mcp.CallAsync("describe_schema", new JsonObject { ["type"] = "article" }, ct));
+        Assert.Contains(article["fields"]!.AsArray(), f => (string?)f!["key"] == "body");
+        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "hello" }, ct);
+        var id = (string)found["items"]![0]!["id"]!;
+        var read = await mcp.CallAsync("get_entry", new JsonObject { ["entry"] = id }, ct);
+        Assert.Equal("Hello world", (string?)read["fields"]!["heading"]);
+
+        // Update it with Markdown: the change goes to the agent's per-client changeset.
+        var updated = await mcp.CallAsync("update_entry", new JsonObject
+        {
+            ["entry"] = id,
+            ["set"] = new JsonObject
+            {
+                ["summary"] = "Rewritten by a coding agent.",
+                ["body"] = new JsonObject { ["$markdown"] = "## Updated\n\nNow edited by an **agent** through MCP." },
+            },
+        }, ct);
+        Assert.Equal("changeset", (string?)updated["target"]!["kind"]);
+        var changeset = (string)updated["target"]!["changeset"]!["id"]!;
+        // The result names the entry and says what changed; get_entry reads its fields.
+        Assert.Null(updated["entry"]!["fields"]);
+        Assert.Equal(id, (string?)updated["entry"]!["id"]);
+        Assert.Equal("heading", (string?)updated["changes"]!.AsArray().Single(c => (string?)c!["path"] == "body")!["after"]!["content"]![0]!["type"]);
+        var stillPublished = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", ct))!;
+        Assert.Equal("A first article, created and patched over HTTP.", (string?)stillPublished["entry"]!["fields"]!["summary"]);
+
+        // The changeset's diff, a page at a time: the first page with its total and next.
+        var withDiff = await mcp.CallAsync("get_changeset", new JsonObject { ["changeset"] = changeset, ["diff"] = true }, ct);
+        Assert.Equal(1, (int)withDiff["diff"]!["total"]!);
+        Assert.Null(withDiff["diff"]!["next"]);
+        Assert.Equal(id, (string?)withDiff["diff"]!["entries"]![0]!["entry"]);
+        var badCursor = await mcp.CallAsync("get_changeset", new JsonObject { ["changeset"] = changeset, ["diffCursor"] = "nope" }, ct, expectError: true);
+        Assert.Contains("badCursor", badCursor.ToJsonString(), StringComparison.Ordinal);
+
+        // A preview link for the user.
+        var preview = await mcp.CallAsync("preview_link", new JsonObject { ["changesets"] = new JsonArray(changeset) }, ct);
+        Assert.StartsWith("https://www.example.com/preview?token=arp_", (string?)preview["url"]);
+
+        // Publishing needs a confirmation: the first call returns the dry run and a token, and nothing changes.
+        var asked = await mcp.CallAsync("publish_changeset", new JsonObject { ["changeset"] = changeset }, ct);
+        Assert.True((bool)asked["needsConfirmation"]!);
+        Assert.NotNull(asked["dryRun"]);
+        var token = (string)asked["confirmToken"]!;
+        var unchanged = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", ct))!;
+        Assert.Equal("A first article, created and patched over HTTP.", (string?)unchanged["entry"]!["fields"]!["summary"]);
+        // A refusal is a tool error with the server's reason and hint, never a crash.
+        var refused = await mcp.CallAsync("publish_changeset", new JsonObject { ["changeset"] = changeset, ["confirmToken"] = "not-a-token" }, ct, expectError: true);
+        Assert.Equal("badConfirmToken", (string?)refused["error"]!["reason"]);
+        // A flag that isn't a JSON boolean is a typed usage problem, as on HTTP, and nothing runs.
+        var mistyped = await mcp.CallAsync("publish_changeset", new JsonObject { ["changeset"] = changeset, ["dryRun"] = "true" }, ct, expectError: true);
+        Assert.Equal("badInput", (string?)mistyped["error"]!["reason"]);
+        // The user agreed: confirm with the token.
+        var published = await mcp.CallAsync("publish_changeset", new JsonObject { ["changeset"] = changeset, ["confirmToken"] = token }, ct);
+        Assert.Equal("published", (string?)published["changeset"]?["state"] ?? (string?)published["state"]);
+        var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", ct))!;
+        Assert.Equal("Rewritten by a coding agent.", (string?)live["entry"]!["fields"]!["summary"]);
+        Assert.Equal("Updated", (string?)live["entry"]!["fields"]!["body"]!["content"]![0]!["content"]![0]!["text"]);
+
+        // The developer tools and a module's tool.
+        Assert.True((bool)(await mcp.CallAsync("schema_status", [], ct))["upToDate"]!);
+        Assert.Equal(3, (int)(await mcp.CallAsync("count_words", new JsonObject { ["text"] = "one two three" }, ct))["words"]!);
+        var generated = await mcp.CallAsync("codegen", [], ct);
+        Assert.True(File.Exists(Path.Combine(cli.Home, "aronia.gen.ts")), generated.ToJsonString());
+        Assert.Equal(0, await mcp.CloseAsync(ct));
+    }
+
+    [Fact]
+    public async Task Publishing_asks_the_user_through_elicitation_and_closing_stdin_with_a_question_open_exits_cleanly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        (await cli.RunAsync("seed", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject
+        {
+            ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } },
+        }.ToJsonString());
+
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+        await mcp.RequestAsync("initialize", new JsonObject
+        {
+            ["protocolVersion"] = "2025-06-18",
+            ["capabilities"] = new JsonObject { ["elicitation"] = new JsonObject() },
+            ["clientInfo"] = new JsonObject { ["name"] = "test-agent", ["version"] = "1.0" },
+        }, ct);
+        await mcp.NotifyAsync("notifications/initialized", ct);
+        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "hello" }, ct);
+        var id = (string)found["items"]![0]!["id"]!;
+        var updated = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Confirmed through elicitation." } }, ct);
+        var changeset = (string)updated["target"]!["changeset"]!["id"]!;
+
+        // The host declares elicitation: publishing asks the user, and the user's yes publishes.
+        var call = await mcp.StartRequestAsync("tools/call", new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = changeset } }, ct);
+        var question = await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        Assert.Contains("changesets.publish", (string?)question["params"]!["message"], StringComparison.Ordinal);
+        Assert.Equal("boolean", (string?)question["params"]!["requestedSchema"]!["properties"]!["confirm"]!["type"]);
+        await mcp.RespondAsync(question["id"]!, new JsonObject { ["action"] = "accept", ["content"] = new JsonObject { ["confirm"] = true } }, ct);
+        var published = await mcp.ReadResponseAsync(call, ct);
+        Assert.False((bool)published["isError"]!, published.ToJsonString());
+        var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", ct))!;
+        Assert.Equal("Confirmed through elicitation.", (string?)live["entry"]!["fields"]!["summary"]);
+
+        // A question nobody answers: closing stdin ends the server anyway.
+        var second = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Never published." } }, ct);
+        await mcp.StartRequestAsync("tools/call", new JsonObject { ["name"] = "publish_changeset", ["arguments"] = new JsonObject { ["changeset"] = (string)second["target"]!["changeset"]!["id"]! } }, ct);
+        await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        Assert.Equal(0, await mcp.CloseAsync(ct));
+    }
+
+    [Fact]
+    public async Task Request_review_opens_the_approval_page_through_url_elicitation_or_returns_its_url()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await SampleHost.StartAsync(listen: true);
+        var address = host.Address!.ToString().TrimEnd('/');
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        (await cli.RunAsync("login", "--env", address)).Ok();
+        (await cli.RunAsync("seed", "--env", address)).Ok();
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"), new JsonObject
+        {
+            ["environments"] = new JsonObject { ["local"] = new JsonObject { ["url"] = address } },
+        }.ToJsonString());
+
+        await using var mcp = McpProcess.Start(cli.Home, cli.ConfigDirectory);
+        var init = await mcp.RequestAsync("initialize", new JsonObject
+        {
+            ["protocolVersion"] = "2025-11-25",
+            ["capabilities"] = new JsonObject { ["elicitation"] = new JsonObject { ["form"] = new JsonObject(), ["url"] = new JsonObject() } },
+            ["clientInfo"] = new JsonObject { ["name"] = "test-agent", ["version"] = "1.0" },
+        }, ct);
+        Assert.Contains("can't approve", (string?)init["instructions"], StringComparison.Ordinal);
+        await mcp.NotifyAsync("notifications/initialized", ct);
+        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "hello" }, ct);
+        var updated = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = (string)found["items"]![0]!["id"]!, ["set"] = new JsonObject { ["summary"] = "For review." } }, ct);
+        var changeset = (string)updated["target"]!["changeset"]!["id"]!;
+
+        var call = await mcp.StartRequestAsync("tools/call", new JsonObject { ["name"] = "request_review", ["arguments"] = new JsonObject { ["changeset"] = changeset } }, ct);
+        var question = await mcp.ReadServerRequestAsync("elicitation/create", ct);
+        Assert.Equal("url", (string?)question["params"]!["mode"]);
+        Assert.Equal($"{address}/admin/changesets/{changeset}", (string?)question["params"]!["url"]);
+        await mcp.RespondAsync(question["id"]!, new JsonObject { ["action"] = "accept" }, ct);
+        var reviewed = await mcp.ReadResponseAsync(call, ct);
+        Assert.False((bool)reviewed["isError"]!, reviewed.ToJsonString());
+        Assert.Null(reviewed["structuredContent"]);
+        var result = JsonNode.Parse((string)reviewed["content"]![0]!["text"]!)!;
+        Assert.Equal("in_review", (string?)result["state"]);
+        Assert.Equal($"{address}/admin/changesets/{changeset}", (string?)result["approvalUrl"]);
+        Assert.Equal("accept", (string?)result["approval"]!["action"]);
+        Assert.Equal(0, await mcp.CloseAsync(ct));
+
+        // The CLI's own verbs: cs review prints the approval page, cs approve only points at it.
+        var review = (await cli.RunAsync("cs", "review", changeset, "--env", address, "--json")).Ok();
+        Assert.Contains($"/admin/changesets/{changeset}", review.Out, StringComparison.Ordinal);
+        var approve = (await cli.RunAsync("cs", "approve", changeset, "--no-browser", "--env", address, "--json")).Ok();
+        Assert.Contains($"{address}/admin/changesets/{changeset}", approve.Out, StringComparison.Ordinal);
+        Assert.Contains("\"opened\":false", approve.Out.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    /// <summary>The aronia CLI's <c>mcp</c> command as a process, spoken to line by line.</summary>
+    private sealed class McpProcess : IAsyncDisposable
+    {
+        private readonly Process _process;
+        private readonly System.Text.StringBuilder _stderr = new();
+        private int _id;
+
+        private McpProcess(Process process)
+        {
+            _process = process;
+            process.ErrorDataReceived += (_, e) =>
+            {
+                lock (_stderr)
+                {
+                    _stderr.AppendLine(e.Data);
+                }
+            };
+            process.BeginErrorReadLine();
+        }
+
+        public static McpProcess Start(string workingDirectory, string configDirectory)
+        {
+            var start = new ProcessStartInfo("dotnet")
+            {
+                WorkingDirectory = workingDirectory,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "aronia.dll"));
+            start.ArgumentList.Add("mcp");
+            foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("ARONIA_", StringComparison.Ordinal)).ToList())
+            {
+                start.Environment.Remove(name);
+            }
+            start.Environment["ARONIA_CONFIG_DIR"] = configDirectory;
+            start.Environment["HOME"] = workingDirectory;
+            return new McpProcess(Process.Start(start)!);
+        }
+
+        public async Task<JsonObject> RequestAsync(string method, JsonObject parameters, CancellationToken ct)
+        {
+            var id = ++_id;
+            await WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters }, ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            while (true)
+            {
+                var line = await _process.StandardOutput.ReadLineAsync(timeout.Token)
+                    ?? throw new InvalidOperationException($"aronia mcp closed its output.\nstderr: {Stderr}");
+                var message = JsonNode.Parse(line)!.AsObject();
+                if ((int?)message["id"] != id)
+                {
+                    continue;
+                }
+                if (message["error"] is { } error)
+                {
+                    throw new InvalidOperationException($"{method}: {error.ToJsonString()}\nstderr: {Stderr}");
+                }
+                return message["result"]!.AsObject();
+            }
+        }
+
+        /// <summary>Sends a request without waiting for its response (the server may ask something first).</summary>
+        public async Task<int> StartRequestAsync(string method, JsonObject parameters, CancellationToken ct)
+        {
+            var id = ++_id;
+            await WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters }, ct);
+            return id;
+        }
+
+        /// <summary>Reads lines until the server sends a request with <paramref name="method"/>.</summary>
+        public Task<JsonObject> ReadServerRequestAsync(string method, CancellationToken ct) => ReadUntilAsync(m => (string?)m["method"] == method, ct);
+
+        /// <summary>Reads lines until the response to request <paramref name="id"/>.</summary>
+        public async Task<JsonObject> ReadResponseAsync(int id, CancellationToken ct) =>
+            (await ReadUntilAsync(m => m["method"] is null && (int?)m["id"] == id, ct))["result"]!.AsObject();
+
+        private async Task<JsonObject> ReadUntilAsync(Func<JsonObject, bool> match, CancellationToken ct)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            while (true)
+            {
+                var line = await _process.StandardOutput.ReadLineAsync(timeout.Token)
+                    ?? throw new InvalidOperationException($"aronia mcp closed its output.\nstderr: {Stderr}");
+                var message = JsonNode.Parse(line)!.AsObject();
+                if (match(message))
+                {
+                    return message;
+                }
+            }
+        }
+
+        public Task RespondAsync(JsonNode id, JsonObject result, CancellationToken ct) =>
+            WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id.DeepClone(), ["result"] = result }, ct);
+
+        public async Task<JsonObject> CallAsync(string tool, JsonObject arguments, CancellationToken ct, bool expectError = false)
+        {
+            var result = await RequestAsync("tools/call", new JsonObject { ["name"] = tool, ["arguments"] = arguments }, ct);
+            Assert.True((bool)result["isError"]! == expectError, $"{tool}: {result.ToJsonString()}");
+            Assert.Null(result["structuredContent"]);
+            return JsonNode.Parse((string)result["content"]![0]!["text"]!)!.AsObject();
+        }
+
+        public Task NotifyAsync(string method, CancellationToken ct) => WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["method"] = method }, ct);
+
+        private async Task WriteAsync(JsonObject message, CancellationToken ct)
+        {
+            await _process.StandardInput.WriteLineAsync(message.ToJsonString().AsMemory(), ct);
+            await _process.StandardInput.FlushAsync(ct);
+        }
+
+        public async Task<int> CloseAsync(CancellationToken ct)
+        {
+            _process.StandardInput.Close();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            await _process.WaitForExitAsync(timeout.Token);
+            return _process.ExitCode;
+        }
+
+        private string Stderr
+        {
+            get
+            {
+                lock (_stderr)
+                {
+                    return _stderr.ToString();
+                }
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            if (!_process.HasExited)
+            {
+                _process.Kill(entireProcessTree: true);
+            }
+            _process.Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+}

@@ -1,0 +1,79 @@
+{
+  "description": "Links can't contain links and images can't contain images (the inner one wins, as in CommonMark); a link around an image keeps the image's text; an image's text is the plain text it encloses.",
+  "markdown": "[a [b](https://example.com/b) c](https://example.com/e) and [![logo](logo.png)](https://example.com) and ![x ![y](y.png)](z.png) and ![alt *with* [link](https://example.com)](i.png)",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "[a "
+          },
+          {
+            "type": "text",
+            "text": "b",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "https://example.com/b"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " c](https://example.com/e) and "
+          },
+          {
+            "type": "text",
+            "text": "logo",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "https://example.com"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and ![x y](z.png) and alt with link"
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "image"
+  ],
+  "issues": [
+    {
+      "kind": "image",
+      "line": 1,
+      "column": 62,
+      "block": 0
+    },
+    {
+      "kind": "image",
+      "line": 1,
+      "column": 110,
+      "block": 0
+    },
+    {
+      "kind": "image",
+      "line": 1,
+      "column": 134,
+      "block": 0
+    }
+  ],
+  "roundTrip": false
+}

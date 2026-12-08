@@ -1,0 +1,14 @@
+{
+  "environments": {
+    "local": { "url": "http://localhost:5180" }
+  },
+  "model": "AroniaStarter.Model",
+//#if (web)
+  "codegen": { "output": "web/src/aronia.gen.ts" },
+  "preview": { "url": "http://localhost:5181/__aronia/preview?path=/#token={token}" },
+  "dev": { "host": "AroniaStarter.Cms", "web": "web", "webPort": 5181 },
+//#else
+  "dev": { "host": "AroniaStarter.Cms" },
+//#endif
+  "seed": "seed/plan.yaml"
+}

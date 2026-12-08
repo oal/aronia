@@ -1,0 +1,528 @@
+# 10 Platform
+
+## Event log
+
+[ADR 0010](../adr/0010-event-log-outbox.md). Every operation that changes state appends events to the `events` table
+**in the same transaction** as the change. Emitting events from an in-process bus after commit would lose them on a crash,
+and writes from other processes would never reach webhooks.
+
+- An event has: `position` (a gap-tolerant, monotonic bigint), `id`, `type`, `at`, `actor`, `changesetId`,
+  `entryId`, `payload`, and `cacheTags` for publish events.
+- **Event types** are named `{area}.{verb}`:
+  - `entry.created`, `entry.draftSaved`, `entry.moved`, `entry.deleted`, `entry.restored`;
+  - `changeset.created`, `changeset.reviewRequested`, `changeset.approved`, `changeset.scheduled`,
+    `changeset.published` (the affected entries, parts, versions, routes and cache tags), `changeset.failed`;
+  - `schema.applied`, `user.*`, `grant.*`, `token.*`, `operation.refused`, and others. As built (M7):
+    `authorization.created` and `authorization.revoked` (a connection: user, client, scopes, audience; audit class).
+    As built (M8-A, audit class): `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants
+    change as part of it, so there is no separate `grant.*`), `user.disabled`, `user.enabled`, `user.recovered`,
+    `user.deleted` ([09](09-security.md#audit)); since M11-A2 `user.preferencesChanged` (user, language); since M15-B `user.invitationRevoked` (user); since M8-C `user.passkeyAdded` and `user.passkeyRemoved` (user, passkey
+id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
+    registration or a service client: id, kind, name, roles, scopes, redirect URIs; never a secret),
+    `client.secretRotated` and `client.deleted`; `connections.revoke` writes `authorization.revoked`. As built (M8-B2,
+    audit class): `changeset.reviewRequested`, `changeset.approved` (the approver as the actor; the content hash, the
+    step-up method and the comment), `changeset.rejected` (with the comment), `changeset.approvalDropped` (an edit
+    changed what an approval was bound to; the new content hash) and `schema.planApproved` (the plan's hash, from and to
+    which manifests, the step-up method). As built (M9-B2, audit class): `graphql.documentsRegistered` (the trusted
+    documents a registration stored: their ids and operation names). As built (M10-B, audit class): `environment.adopted`
+    (the new identity, the one it replaced, and how many webhooks, deliveries, job runs and, since M10-B2, recovery
+    requests (`recoveryRequestsCleared`) and, before v1, tokens, connections, sessions and service client secrets
+    (`tokensRevoked`, `connectionsRevoked`, `sessionsEnded`, `clientSecretsCleared`) adopting quieted; all zeros on a
+    production host) and `sync.applied` (a page
+    of another environment's changes written into a sync changeset, entries set aside before it publishes (`setAside`,
+    M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor).
+
+  Payloads are typed records in C# and appear in the OpenAPI document as webhook schemas.
+
+  Written today: `entry.created`, `entry.draftSaved` (draft retention; one per part written, `locale` null for the
+  invariant part, with `revision`, `changedFields`, the top-level fields the draft changes relative to its base, and
+  `fields`, the part's top-level fields the write changed: always field keys, never paths inside a field, so a
+  consumer can match them against the model; the write result's `changes` has the paths), `entry.variantCreated`, `entry.published` (the parts and versions published, the locales the
+  entry is live in, its routes, moved descendants; cache tags in the event), `entry.unpublished`, `entry.deleted`,
+  `entry.restored`, `entry.draftRebased` (draft retention: a publish changed the base under a draft; the fields that
+  left it, got conflict markers, or changed in its view), `entry.checkpointSaved` (draft retention: an explicit save;
+  the part, version, number, reason and note; the autosave history writes no event), `changeset.created`, `changeset.updated`,
+  `changeset.entryAdded`, `changeset.entryRemoved`, `changeset.changeAdded`, `changeset.scheduled`,
+  `changeset.unscheduled`, `changeset.published` (every entry it changed; the cache tags of the whole publish),
+  `changeset.failed` (a scheduled publish that couldn't run: the problem's code, reason and detail),
+  `changeset.abandoned`, `schema.applied` (the revision, its steps, and the cache tags of anchors the plan moved) and
+  `operation.refused`. *M11-C2*: an agent's changeset has an empty title (each surface names it), so the changeset
+  events (`changeset.created`, `updated`, `scheduled`, `unscheduled`, `abandoned`, `published`, `failed`,
+  `reviewRequested`, `approved`, `rejected`, `approvalDropped`) carry its `kind` and `owner` (`{ kind, id, client }`:
+  the person or service it works for and the client) beside `title`; a webhook receiver names it from them, as the
+  scheduled publisher's log lines do in English ("Claude Code's changes for kari@example.com"). A schema plan that recomputes routes emits `entry.moved` for each page whose URL changed. A
+  publish that moves an anchor lists its `a:{anchorRouteId}` tag ([06](06-api.md#caching)). Events of a changeset write or publish carry its
+  `changesetId` (the entry events of a changeset publish too). Each `EventType` in `EventTypes` declares its retention
+  class.
+- **Consumers** keep a cursor in `consumers` and process events in order, claiming batches with a transaction-scoped
+  advisory lock (a row lock would take a transaction id and hold the horizon back).
+  `LISTEN/NOTIFY` wakes them, and polling is the fallback. Built-in consumers:
+  - webhook delivery;
+  - cache purge integrations;
+  - the search indexer;
+  - published-document rebuilds after schema changes;
+  - module subscribers.
+- **Ordering and gaps.** Consumers read up to the oldest in-flight transaction's horizon, using
+  `pg_snapshot_xmin`-style visibility tracking, so a late-committing transaction is never skipped. A long
+  transaction holds every consumer back, which is one reason large plans apply in chunks
+  ([ADR 0020](../adr/0020-chunked-plan-application.md)).
+  - **As built** ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md)): positions are taken before
+    commit, so they don't follow commit order. A reader sees only events
+    whose `tx_id` is below `pg_snapshot_xmin(pg_current_snapshot())` (every such transaction has finished), in
+    (`tx_id`, `position`) order, and a consumer's cursor is that pair. A transaction still running has an id at or
+    above the horizon, so its events always sort after anything already read: nothing is skipped, whichever of two
+    transactions writes or commits first. Events of one entry follow its write order: entry and changeset locks
+    are advisory locks (they assign no transaction id), and every writer takes its entry locks before its first
+    write, so a transaction that waited for a writer of the entry gets a larger id than it. The store refuses an
+    entry lock taken after a write.
+  - The horizon is cluster-wide: a long transaction in *any* database of the Postgres cluster delays every
+    consumer (it never makes one skip).
+  - `IStorage.EventLog` (`IEventLog`) reads the log (`ReadAsync`) and hands out batches per consumer (`ClaimAsync`).
+    A claim holds a transaction-scoped advisory lock (which needs no transaction id, so it doesn't hold the horizon
+    back), so two workers of one consumer never get the same batch; `AcknowledgeAsync` moves the cursor (only
+    forward).
+  - As built (M6-A): every append also runs `pg_notify('aronia_events')` in its transaction, so the notification
+    arrives when it commits. `PostgresWakeSignals` listens on one dedicated connection (`aronia_events`,
+    `aronia_jobs`), reconnects with backoff after a failure, and wakes the worker loops (the search indexer, the
+    webhook dispatcher, the jobs scheduler); each loop still polls on its interval, so a lost listener only slows it.
+- **Retention classes.** Every event type declares one:
+  - `audit` events (publishes, structural changes, schema, access, tokens and refusals) are kept forever, because
+    they are the audit trail;
+  - `draft` events (`entry.draftSaved` and similar draft-level events, which autosave produces often) are kept for
+    90 days, matching draft checkpoints.
+
+  The log stays append-only. Expired `draft` events are removed by a declared, non-destructive maintenance job.
+- **Read surfaces built on the log:**
+  - entry history (`GET /entries/{id}/events`);
+  - audit (`GET /events`);
+  - the change feed (`GET /feed`, published changes only, filtered per site);
+  - environment sync ([11 DX](11-dx-testing.md#environment-sync); as built, M10-B, `sync.changes` reads the log in
+    transaction order from a cursor the target keeps).
+
+## Webhooks
+
+- Configured through the Authoring API or code. Each webhook has event types, optional filters (site, type,
+  locale), a URL, a secret and headers.
+- Deliveries are signed with HMAC-SHA256 following the Standard Webhooks convention (`webhook-id`,
+  `webhook-timestamp`, `webhook-signature`), so common libraries verify them.
+- A delivery worker sends them with exponential backoff and a dead-letter state. SSRF guards are checked at connect
+  time ([09 Security](09-security.md#content-and-upload-safety)). A failing endpoint is disabled automatically after
+  a threshold.
+- Payloads are thin by default (ids, cache tags, links). `include: document` adds the published document.
+- A publish's cache tags include the referrers of any entry whose title or URL changed
+  ([06 API](06-api.md#caching)), so one rename can produce many tags. Purge integrations send them in batches that fit
+  the CDN's API limits.
+- `aronia webhooks test <id>` and replaying a delivery are built in.
+
+As built (M6-A):
+
+- **Two kinds.** An `events` webhook gets each event whose type it subscribes to (`entry.published`, a prefix such
+  as `entry.*`, or `*`), filtered by site, type and locale when it names any; its body is
+  `{ "type": "<event type>", "timestamp", "data": { "id", "type", "at", "entryId", "changesetId", "actor", "payload",
+  "cacheTags" } }` (the event as the log has it; `include: document` is not built). A `revalidate` webhook gets the
+  cache tags of every publish (below), for framework adapters and CDN purges.
+- **Where they come from.** `webhooks.create` (and `list`, `get`, `update`, `delete`, `test`, `deliveries`,
+  `redeliver`; permission `webhooks.manage`) or configuration: `Aronia:Webhooks:Endpoints:{name}` with `Url`,
+  `Secret`, `Kind` and `Events`, kept in step with the `webhooks` table at startup and read-only through the API
+  (`refused`/`configuredInCode`; enabling a disabled one again is allowed). A secret is `whsec_` and base64 of at least
+  24 bytes; one is generated when none is given and returned once. Secrets are stored as given in v0 (encrypted at
+  rest with v1's data protection).
+- **Dispatch.** The `webhooks` event consumer turns each event into one delivery per matching webhook created no later
+  than the event, with the message id `msg_{eventId}` (and `_{part}`), unique per webhook, so a batch processed again
+  after a crash adds nothing twice. The delivery loop (the worker role's `WebhookService`, every
+  `Aronia:Webhooks:Interval`, default 2 s, or when events commit) claims due deliveries with `FOR UPDATE SKIP LOCKED`
+  under a lease and posts them, eight at a time.
+- **Signatures** follow Standard Webhooks: `webhook-id` (the message id, the same on every retry and redelivery),
+  `webhook-timestamp` (Unix seconds) and `webhook-signature: v1,<base64 HMAC-SHA256 of "{id}.{timestamp}.{body}">`
+  keyed by the secret's bytes (the base64 after `whsec_`). `WebhookSignature.Verify` is the reference check; a receiver
+  should also refuse timestamps more than five minutes off.
+- **Outcomes.** A 2xx succeeds. Anything else (or no response within `Aronia:Webhooks:Timeout`, default 10 s) is
+  retried after 30 s, doubling (±10% jitter, at most 6 h) until `Aronia:Webhooks:MaxAttempts` (default 8), then the
+  delivery is `dead`. `Aronia:Webhooks:FailureThreshold` (default 20) failed attempts in a row disable the webhook
+  with its reason, once that run of failures also spans `Aronia:Webhooks:FailurePeriod` (since v1; default 24 h, kept
+  as the webhook's `failing_since`): a receiver down for a while during a burst of publishing (a front end's redeploy)
+  isn't switched off, and its pending deliveries go out on their own retry schedule when it is back (a delivery is
+  `dead` after its attempts, about two hours; `webhooks.redeliver` queues it again). A success ends the run;
+  `webhooks.update` with `enabled: true` turns it on again and resets the count. The first 2 KB of
+  each response and the error are kept on the delivery for 30 days. `webhooks.test` posts a signed `webhook.test`
+  message at once and returns the receiver's answer; `webhooks.redeliver` queues a delivery again, dead ones too.
+- **SSRF guards.** `SafeHttp`'s connect callback resolves the host and connects only to an address it checked:
+  private, loopback, link-local, CGNAT, multicast, documentation and reserved ranges (IPv4, IPv6, mapped and NAT64)
+  are refused, redirects are never followed, no proxy is used, and response reads are capped. A webhook URL must be
+  absolute http(s) without credentials, https outside development, and not a private literal address.
+  `Aronia:Webhooks:AllowPrivateTargets` allows private targets; unset, it allows them in development only (where the
+  front end runs on localhost).
+- **Revalidation payload** (the contract `@aronia-cms/tanstack-start` and the other adapters implement in
+  `handleRevalidate(request)`): one message per publish, `{ "type": "aronia.revalidate", "timestamp",
+  "data": { "tags": ["e:…", "l:main:article:en", "a:…", "r:main:en", …], "event": { "id", "type", "at" },
+  "part": 1, "parts": 1 } }`. The tags are the publish event's (`entry.published`, `entry.unpublished`,
+  `entry.deleted`, `changeset.published`, `schema.applied`, `entry.moved`, any event with cache tags); the entry events
+  of a changeset publish are left out, because the changeset's event carries every tag of the publish. More than
+  `Aronia:Webhooks:MaxTagsPerDelivery` (default 250) tags are sent in parts. The adapter verifies the signature, then
+  purges or revalidates every tag (`s:{site}` means the whole site).
+
+## Jobs
+
+A small Postgres-backed scheduler, with no external dependency.
+
+- **Jobs are declared in code** with a name, a schedule (cron or interval), a timeout, a concurrency key and
+  **`Destructive: true|false`**. As built, the declaration is a static member, so registering a job reads no attributes
+  at run time (`cms.AddJob<PruneVersions>()`):
+
+  ```csharp
+  public sealed class PruneVersions : IJob
+  {
+      public static JobDefinition Definition => new("versions.prune", "0 3 * * *") { Destructive = true };
+      public Task<JsonNode?> RunAsync(JobContext context, CancellationToken ct) { … }
+  }
+  ```
+- Runs are claimed with `SKIP LOCKED`, have heartbeats, are retried on failure, and are recorded in `job_runs`.
+  `aronia jobs run <name>` exists, and destructive jobs need `--allow-destructive`, which nothing else implies.
+- **Restored databases don't run jobs** until an operator turns the scheduler on for that environment. A copy of
+  production started on a laptop never empties a recycle bin or sends emails. Local copies need the scheduler off for exactly this reason.
+- As built (M6-A): schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
+  `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on, every
+  `Aronia:Jobs:Interval`, default 15 s, or when a run is queued) first moves each due job's `jobs.next_run_at` to its
+  next time with one conditional update (so one replica takes each slot and queues the run), then claims queued runs
+  with `FOR UPDATE SKIP LOCKED`, one running run per concurrency key (the job's name by default; claims of one key are
+  serialised by a transaction-scoped advisory lock and re-checked on a fresh snapshot, so two workers can't both claim
+  it), under a lease (`Aronia:Jobs:Lease`, default 1 min) that a heartbeat extends a third of the way through. A
+  heartbeat that fails (the database briefly away) is logged and doesn't fault the run; a heartbeat that finds the run
+  no longer its own (the lease ran out and another worker took it over) cancels the job, and the other worker records
+  the outcome. A run past its timeout
+  is cancelled; a failure is retried after 30 s, doubling, up to the job's attempts (default 3); a worker that died
+  leaves its run to be taken over when the lease runs out. `jobs.list`, `jobs.get`, `jobs.run` (202, queued; a
+  destructive job needs `allowDestructive: true`) and `jobs.getRun` need `jobs.run`; `aronia jobs ls|show|run` wraps
+  them. Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
+  nothing until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
+  Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
+  the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
+  `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `blobs.collect` (04:00,
+  destructive: blobs nothing references, after a day's grace, and their cached transforms), `transforms.cleanup`
+  (04:15: cached transforms unused for 30 days, except AVIF preset renders the background job made) and `transforms.avif` (M10-A, every 15 minutes and queued with the
+  trigger `request` by an AVIF fallback: AVIF renders in the background, [media](#media)). `AddIdentity()` adds `users.recovery` (M8-A2: the recovery emails;
+  queued by each recovery request as a run with the trigger `request`, unless one is queued already, and every 5 m for
+  requests a lost run left; one attempt) and `oauth.registrations` (M8-B1, hourly: dynamically registered OAuth clients
+  past their end with no live connection). Scheduled
+  publishing, runs and the search indexer stay their own loops: they are state machines over their own tables and
+  must run whether or not jobs are enabled.
+- **Scheduled publishing is not a job.** It is changeset state, processed by a dedicated worker loop that is always
+  on and idempotent ([03 Content model](03-content-model.md#changeset-lifecycle)). As built: `ScheduledPublisher` in
+  the domain core, run by a hosted service in processes with the `worker` role every
+  `Aronia:Worker:ScheduledPublishingInterval` (default 5 s) on the host's `TimeProvider`. An unlocked check comes
+  first, so an idle worker never takes the publish lock; then, under the publish lock, it claims the first due
+  changeset with `FOR UPDATE SKIP LOCKED`, publishes it as the actor who scheduled it (whose rights are checked again),
+  or records it as `failed`.
+
+## Search
+
+- **Full text in Postgres:**
+  - `search_documents` is built from published documents by an event consumer;
+  - each field's weight comes from `[Searchable(Weight)]`;
+  - each locale has its own text-search configuration (`locales.fts_config`);
+  - `pg_trgm` covers fuzzy title matches.
+
+  Nothing is hard-coded (such as `body->>'title'`); everything comes from the schema.
+- **Vector search** (the `Aronia.Search.Vector` package):
+  - pgvector embeddings per (entry, locale) from an `IEmbeddingProvider` (an OpenAI-compatible endpoint, Ollama,
+    and others);
+  - chunking for long rich text;
+  - an HNSW index, with the dimension taken from configuration and checked at startup;
+  - **hybrid** ranking by reciprocal rank fusion of full-text and vector results.
+- Query API search (`GET /search`) respects site, locale, visibility and preview overlays. Authoring search also
+  includes drafts and is filtered by permissions.
+- As built (M4-B): `search_documents` holds one row per published document (shared entries once per locale, like
+  published documents). The **search indexer** (`SearchIndexer`, consumer `search`, the worker role's
+  `SearchIndexService`, every `Aronia:Worker:SearchIndexInterval`, default 2 s) claims the events after its cursor (in
+  transaction order, so a late-committing publish is still indexed), recomputes the search documents of every entry
+  they name (a changeset's publish names its entries) from the published documents, removes those no longer published,
+  and rebuilds everything after `schema.applied` and whenever a locale's `locales.fts_config` differs from the
+  configurations the search documents were built with (recorded in `system_keys` as `search.fts`, checked at the start
+  of every pass). Indexing is idempotent, so a batch processed twice after a crash does
+  no harm. The vector is computed in SQL from the document: the title at weight A, each `[Searchable]` field at its
+  weight (rich text by its text nodes), in `locales.fts_config` of the document's locale. The same expression gives a
+  preview stack's drafted documents their vectors when searched. Since v1 a search can return snippets (`snippet=true`,
+  [06](06-api.md#query-api)): `ts_headline` over the hits' searchable text, computed when read for the page's hits
+  only (search documents keep no text). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+- As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
+  `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
+  - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec
+    called `IEmbeddingProvider`): the host's own when it registers one (any MEAI generator: OpenAI's SDK, Azure,
+    OllamaSharp, …), else one of two built in over plain HTTP, `Provider: openai` (an OpenAI-compatible
+    `POST {Endpoint}/embeddings`: OpenAI, Azure OpenAI's v1 API, Ollama's `/v1`, vLLM, LM Studio) or `Provider: ollama`
+    (`POST {Endpoint}/api/embed`). `Model` and `Dimensions` (1–2000) are required; `ApiKey` goes in the
+    `Authorization` header only and is never logged. Connections go through `SafeHttp`: a provider on loopback or a
+    private network only when the endpoint is an IP literal there or `localhost`, or with `AllowPrivateNetworks`.
+  - **Storage**, in the host's database and system schema, made by the package's startup task (never by the system
+    migrations, so hosts without the package need no pgvector): `CREATE EXTENSION IF NOT EXISTS vector` (in the system
+    schema when it isn't installed yet; its type and operators are then named through the schema it lives in),
+    `vector_meta` (the model and dimensions the index was built for, and when a full build finished) and
+    `vector_chunks` (`site_id`, `entry_id`, `locale`, `chunk`, `type`, `visibility`, `text_hash`, `embedding
+    vector(Dimensions)`, an HNSW index with `vector_cosine_ops`). Another model or dimensions at startup drop and make
+    `vector_chunks` again (under an advisory lock), and the indexer builds it from the published documents.
+  - **Chunks.** A published document's text is its title and its `[Searchable]` fields (rich text block by block),
+    as paragraphs packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with
+    `ChunkOverlap` (200) repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk.
+  - **The indexer** (`VectorIndexer`, consumer `search.vector`, the worker role's `VectorIndexService` every
+    `IndexInterval`, 5 s, or when events are committed) works like the full-text one: it claims the events after its
+    cursor, re-embeds every entry they name (and removes what is no longer published), rebuilds everything after
+    `schema.applied` or when the index was made anew, and acknowledges. A chunk's embedding is first looked up by the
+    SHA-256 of the model and its text among the stored chunks, so unchanged text (a republish, a rebuild) costs no
+    provider call; the provider gets batches of `BatchSize` (64) texts at most `MaxRequestsPerMinute` (300) a minute. A
+    failing provider fails the pass before the batch is acknowledged, so the next pass tries again; indexing is
+    idempotent. Vector search trails publishing as full text does. Every build, the first included, runs under the
+    consumer's claim (M10-B), so two workers never build at once and an older build can't overwrite fresher chunks.
+  - **Search** (`mode=semantic` and `mode=hybrid` on the Query API's `search`, REST, batch and GraphQL; [06](06-api.md#as-built-m4-b-preview-stacks-batch-and-search)):
+    the query text is embedded (the last `QueryCacheSize`, 1024, kept in memory, least recently used out first; a new
+    one within the request's `search` rate policy and this replica's own query budget, `MaxQueryEmbeddingsPerMinute`
+    120 and `MaxConcurrentQueryEmbeddings` 4, apart from the indexer's pace; without room the search ranks by full
+    text with a `searchFallback` warning, M10-B), the nearest chunks in the site and locale that the reader may see
+    (each chunk carries its document's visibility as indexed) are read through the HNSW index (`hnsw.iterative_scan = relaxed_order`, `ef_search` 400, set for the
+    transaction, so filtered scans keep going), each document at its nearest chunk's cosine distance, at most
+    `Candidates` (200) documents, joined to the read source so only documents it still has as published count (a
+    stack's drafts and takedowns replace them) with visibility as full text applies it. `semantic` ranks by
+    similarity (1 − distance); `hybrid` fuses the full-text list and the vector list by **reciprocal rank**: each list's
+    rank r (1 first) adds 1 / (60 + r), so a document found both ways ranks above one found one way. In a preview
+    stack, drafted documents rank by full text only: their embeddings aren't computed per request (`hybrid` finds them,
+    `semantic` shows the stack's published documents it doesn't replace). A provider that fails a search is
+    `unavailable`/`embeddingsUnavailable` (503); without the package, or before startup made the index, the vector
+    modes are `usage`/`notSupported`.
+  - **Locally** with Ollama: run Postgres with pgvector (`podman run … docker.io/pgvector/pgvector:pg18`), `ollama pull
+    nomic-embed-text`, and start the sample with `Aronia__Search__Vector__Provider=ollama`,
+    `Aronia__Search__Vector__Model=nomic-embed-text` and `Aronia__Search__Vector__Dimensions=768` (the sample adds
+    vector search only when a model is configured).
+- **Not in core:** analytics, best bets, synonym management. They are candidates for modules.
+
+## Media
+
+- **Blob store** abstraction (`IBlobStore`): the file system (built in), S3-compatible stores and Azure Blob (packages,
+  built in the v0 gap phase). Blobs
+  are content-addressed by SHA-256, so uploading the same file twice stores it once. Uploads stream as multipart in v1. Resumable
+  [tus](https://tus.io/) uploads for very large files come after v1.
+- **Images.**
+  - Probed on upload: dimensions, media type, a ThumbHash placeholder, and EXIF location stripped.
+  - **Decompression bombs are refused before decoding:** the dimensions are read from the header and checked against
+    a pixel limit (default 64 megapixels) and the maximum output size.
+  - Transforms with NetVips (MIT, over libvips). ImageSharp was rejected because of its licence: see
+    [02 Architecture](02-architecture.md#technology-choices). Transforms: `w`, `h`, `fit` (`cover`, `contain`, `fill`, `inside`), `fmt` (`avif`, `webp`, `jpeg`,
+    `png`), `q`, `dpr`, and focal-point aware cropping.
+  - **Named presets** are declared in code (size, fit, formats), appear in the manifest and never need a signature.
+  - **AVIF has a CPU budget.** AVIF encoding is far slower than WebP. Concurrent AVIF encodes are capped by a
+    semaphore. When the budget is full, the request gets WebP, and a background job pre-generates AVIF for presets.
+  - Results go to a disk/blob cache with LRU cleanup, behind the CDN.
+- **The transform policy** decides which parameters need no signature ([07 Frontend](07-frontend.md#images)).
+  Requests outside it need an HMAC signature. Transforms can break unnoticed for months, so
+  an integration test renders every documented parameter.
+- **External transformers** (imgproxy, Cloudflare Images, a CDN's image service) can replace the built-in one
+  through `IImageUrlBuilder`.
+- **Video and audio** are stored and served with range requests. Metadata comes from ffprobe when it is available.
+  Transcoding is out of scope; use a video service through a module.
+
+As built (M6-A, the v0 subset: WebP, JPEG and PNG, a basic pixel cap; M10-A added AVIF with its budget and the
+decompression-bomb checks):
+
+- **Blob store.** `IBlobStore` with the built-in `FileSystemBlobStore` (`cms.UseFileSystemBlobs("./data/blobs")`):
+  keys `blobs/ab/cd/<sha256>` and `transforms/ab/<sha256>/<params hash>.<ext>`, written to a temporary file and moved
+  into place. A store that doesn't take a file (a folder that isn't writable, a bucket or container out of
+  reach) fails the upload as `unavailable`/`blobStoreUnavailable` (503; the blob row rolls back, the cause goes to the
+  host's log, not the answer), while what it holds is still served; a transform it can't keep is served anyway,
+  uncached, and rendered again next time (the AVIF job lets the failure stand, so its run retries).
+- **Blob stores** (the v0 gap phase, G-B). Two packages implement `IBlobStore` with the file system store's
+  semantics; a shared contract suite (`BlobStoreContract`) runs against all three, the cloud ones against MinIO and
+  Azurite in containers:
+  - **`Aronia.Blobs.S3`** (`cms.UseS3Blobs(o => …)`, or `Aronia:Blobs:S3` in configuration: `Bucket`, `Prefix`,
+    `Region`, `ServiceUrl` for S3-compatible stores, `ForcePathStyle` (default true with a `ServiceUrl`), `CreateBucket`,
+    `PartSize`). On the AWS SDK (`AWSSDK.S3`): it is the reference client for S3 and its lookalikes, it carries the
+    default credential chain (environment, shared profile, container and instance roles, SSO) and SigV4, and a lighter
+    client would mean re-implementing those; its size only lands in hosts that choose S3. Credentials come from that
+    chain; `AccessKey`/`SecretKey` exist for local stores such as MinIO. With a `ServiceUrl` the SDK sends checksums only
+    where S3 requires them, since not every compatible store takes its trailing checksums.
+  - **`Aronia.Blobs.Azure`** (`cms.UseAzureBlobs(o => …)`, or `Aronia:Blobs:Azure`: `Container`, `ConnectionString`
+    (Azurite, or an account key) or `ServiceUri` with `DefaultAzureCredential` (Azure.Identity: managed and workload
+    identity, environment, the Azure CLI), `Prefix`, `CreateContainer`, `BlockSize`). On `Azure.Storage.Blobs`, the
+    only maintained client.
+  - Puts stream the staged file (an S3 multipart upload, Azure staged blocks) and become visible only when complete,
+    so a reader never sees a partial file; a key that exists is skipped (Azure also puts under `If-None-Match: *`).
+    Reads are seekable streams that fetch byte ranges as they are read (S3: 8 MiB ranged GETs pinned to the ETag;
+    Azure: the SDK's lazy read stream), so range requests read only their range and nothing is buffered whole.
+    Transforms copy the source to the staging folder first (only the file system store is read in place). Deletes
+    (the retention jobs) ignore missing keys. Secrets are never logged. There is no health check for the store: the
+    file system store has none either, and a failing store shows up as failing uploads and asset requests.
+  - Switching a host (the template's `Program.cs` included): reference the package and replace
+    `UseFileSystemBlobs(…)` with `UseS3Blobs()` or `UseAzureBlobs()`, configured in `appsettings` or user secrets.
+    The sample host references `Aronia.Blobs.S3` and uses it when `Aronia:Blobs:S3:Bucket` is set (the production
+    rehearsal runs it on MinIO that way, configured through environment variables only).
+    Blobs already stored move with any copy tool, since keys are the same in every store.
+- **Uploads.** `uploads.create` (`POST /api/authoring/v1/uploads`, multipart/form-data with one part named `file`,
+  permission `assets.upload`) is the catalog operation whose endpoint streams: `BlobUploads` stages the part in a
+  temporary file (in `Aronia:Media:StagingDirectory`, default a `aronia-uploads` folder in the system's temp folder;
+  a host that dies mid-upload leaves its file there, and every start removes staged files older than an hour) while
+  hashing it, sniffs the media type from the first bytes (never the name or the client's type),
+  cuts the stream off at that type's limit (`Aronia:Media:MaxImageBytes` 30 MB, `MaxVideoBytes` 1 GB,
+  `MaxAudioBytes` 200 MB, `MaxFileBytes` 100 MB), reads an image's header (no decoding) and refuses one over
+  `Aronia:Media:MaxPixels` (64 megapixels), and re-encodes an image whose EXIF has a location without its metadata (the
+  stripped file is the blob, and the uploaded file's hash is kept as `metadata.sourceSha256`). An image the processor
+  can't read can't be checked for a location, so it is refused (`usage`/`badUpload`): HEIC, since `NetVips.Native` has
+  no HEVC decoder. The endpoint checks the scope and permission before it reads the file, and probing and stripping
+  share the transform concurrency cap. The blob is recorded once per SHA-256 (`created: false` for bytes already
+  there). `uploads.get` answers whether a SHA-256 is uploaded, by the stored hash or the uploaded file's
+  (`sourceSha256`), so clients upload only what is missing (applying a plan with `$asset` again uploads nothing).
+  Stored names keep the upload's name with an extension that matches the sniffed type (`photo.png` holding a JPEG is
+  `photo.jpg`). Uploads from a URL and ffprobe metadata are not built in v0.
+- **Assets.** An asset type's bytes are its invariant `blob` field (kind `blob`, C# `AssetBlob`):
+  `{ "sha256", "name", "focalPoint": { "x", "y" } | null }` as written; saving it checks that the blob was uploaded
+  and fits the asset's kind (an image asset holds an image; `usage`/`badUpload` otherwise), and fills in `mediaType`,
+  `size`, `width`, `height` and `duration` from `blobs`. A blob is referenced by any version, draft or conflict marker
+  that names its hash, which is what `blobs.collect` checks.
+- **Serving.** `GET /api/query/v1/assets/{id}/{name}?v=<sha256[..12]>` serves a published asset's file (an
+  unpublished asset is `not_found`/`asset`, as is a `v` that isn't the current blob) with range requests, a strong
+  ETag, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy:
+  cross-origin`, `Content-Disposition: attachment` for active types (HTML, SVG, XML, PDF; `inline` otherwise, with an
+  ASCII `filename` and the UTF-8 name in `filename*`), `Cache-Tag: e:{id}`, and
+  `Cache-Control: public, max-age=31536000, immutable` when `v` is given (the URL changes with the file).
+  `Aronia:Media:BaseUrl` puts asset URLs on another origin (the `media` host kind, until host names are configured per
+  site).
+- **Transforms** (`Aronia.Media.NetVips`, `cms.UseNetVips()`, libvips 8.17 from `NetVips.Native`): `w`, `h`, `fit`
+  (`cover`, `contain`, `fill`, `inside`; cover by default), `fmt` (`webp`, `jpeg`, `png`; WebP by default), `q`,
+  `dpr` (1–3), `fp` (`x,y`), or `preset` (with an optional `w` bucket, `fmt` among the preset's formats, and `dpr`).
+  Images are turned upright by their EXIF orientation, converted to sRGB, shrunk on load, cropped around the focal
+  point (the asset's, or `fp`), padded for `contain` (white for JPEG, transparent otherwise), and saved without
+  metadata. Each render is kept in the blob store and `transform_cache`, so it runs once; renders are capped at
+  `Aronia:Media:MaxConcurrentTransforms` (the processor count) and `Aronia:Media:MaxDimension` (8192) pixels a side.
+  AVIF and its CPU budget came with M10-A (below).
+- **AVIF** (M10-A): `fmt=avif` renders through libvips' `heifsave` (AV1 in HEIF; `NetVips.Native` 8.17 bundles libheif
+  with aom, so every platform it ships for encodes AVIF; `Aronia:Media:AvifEffort`, 0–9, default 4; the transform's
+  quality is mapped onto AVIF's lower scale, 80 → 58), served as `image/avif`. It is in the unsigned space (a `w` bucket
+  with `fmt=avif`, or a preset that lists `avif`; `ImageFormat.Avif` in `[ImagePreset(Formats = …)]`); AVIF uploads are
+  read (their dimensions, renders from them).
+  - **The budget.** At most `Aronia:Media:MaxConcurrentAvifEncodes` AVIF encodes run at once in a process (default a
+    quarter of the processors, at least one), inside the transform cap. A request for an AVIF that isn't cached takes a
+    slot only if one is free now; when none is, it gets the same transform as WebP with `Cache-Control: no-store` (so
+    neither a CDN nor a browser keeps WebP as that URL's answer; the URL names the format, so `Vary` has nothing to say)
+    and `Aronia-Transform-Fallback: webp`, and the AVIF is queued (`transform_queue`, at most
+    `MaxQueuedTransforms`, 10 000) for the `transforms.avif` job, which a fallback wakes. Browsers negotiate formats
+    themselves through `<picture>` sources, so URLs stay cacheable without `Vary: Accept` (there is no `fmt=auto`).
+  - **Pre-generation.** `transforms.avif` (every 15 minutes and when a fallback queues work) queues, for every preset
+    that lists `avif`, each published image's AVIF renders that aren't cached (the preset, and each width bucket up to
+    the preset's and the image's width, as `<Image>` asks for them), then renders the queue, waiting for AVIF slots, at
+    most 200 a run; a render that fails three times is dropped. Since M10-B: a run looks at
+    `Aronia:Media:PresetSweepImages` (2 000) published images from a cursor it keeps in `jobs.state`, starting over after
+    the last, so a run's cost doesn't grow with the library; renders made for a preset (and cached ones the sweep finds)
+    are **pregenerated**, which `transforms.cleanup` keeps (they go with their blob, through `blobs.collect`), so the
+    sweep and the cleanup don't render and remove the same files in turn; renders a request queued go before the
+    sweep's backlog (a request for one the sweep queued moves it up), and the sweep fills at most half the queue.
+- **Decompression bombs** (M10-A, beyond the pixel cap): every upload and every render reads the image's header (no
+  decoding) and refuses (`usage`/`imageTooLarge`) more than `Aronia:Media:MaxPixels` (64 megapixels), a side longer
+  than `MaxInputSide` (32 768), more than `MaxFrames` frames (256; animated and multi-page images), frames whose pixels
+  together pass `MaxTotalPixels` (1 gigapixel), or a frame that would take more than `MaxDecodedBytes` decoded (512 MB:
+  width × height × bands × bytes per sample, so a 16-bit or float image of many bands counts double or more). Renders
+  read the header again, so a blob that predates a lower limit is refused too. Animated images render their first
+  frame. libvips' operation cache is off, its loaders marked untrusted are blocked (`BlockUntrusted`), and its threads
+  per operation are the processors divided by the transform cap (`LibvipsThreads` overrides), so concurrent renders don't
+  each spread over every core. An adversarial set (huge declared dimensions in a few dozen bytes, a thin image, many
+  frames, deep samples) is refused in milliseconds (`MediaAvifTests`).
+- **Transform policy.** The unsigned space is small enough for a cache to hold: without a signature, a URL may name a
+  preset (with an optional `w` bucket and `fmt` among the preset's formats) or a `w` from `Aronia:Media:Widths`
+  (64 … 3840, with an optional `fmt` of `avif`, `webp` or `jpeg`), either with `dpr` 1 or 2, and an unsigned transform never
+  renders larger than the source (the whole box shrinks by one factor, so a crop keeps its aspect; a 64×64 upload asked
+  for at `w=3840&dpr=2` comes back 64×64). Everything else (`h`, `fit`, `q`, `fp`, `png`, `dpr=3`, enlarging) needs
+  `sig`: base64url of the first 16 bytes of HMAC-SHA256 over `{assetId}?{the other parameters sorted by name, as
+  name=value joined by &}`, keyed by `Aronia:Media:SigningKey` (base64) or a key the system keeps in `system_keys`
+  (`media.signing`). A missing or wrong signature is `refused`/`signatureRequired`. `GET /api/query/v1/media/policy`
+  publishes the unsigned set (`widths`, `formats`, `dpr`, `enlarge: false`, `presets`, `defaultQuality`,
+  `maxDimension`) and what a signature adds (`signed`: parameters, formats, fits, the quality range, `dpr`, `enlarge`,
+  the algorithm). `@aronia-cms/react`'s `Image` builds `srcset` from presets and width buckets only.
+- **The integration test renders every documented parameter** (`MediaTests.Every_documented_transform_renders`) and
+  checks the output's size and format.
+
+## Email
+
+Invitations and recovery links go by email ([09](09-security.md#identity)). As built (M8-A): the domain core sends
+through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates are plain and generic). Two senders:
+
+- `DevelopmentEmailSender` (core): logs each message (links included, so development only), keeps the last 100 in
+  memory (tests read `Sent`), and writes `.eml` files to `Aronia:Email:Directory` when set.
+- `SmtpEmailSender` (`Aronia.Identity`, on MailKit): `Aronia:Email:Smtp` (`Host`, `Port` (587), `Security`: `auto`
+  (implicit TLS on 465, else STARTTLS, required except to a relay on loopback), `starttls`, `tls` or `none`;
+  `UserName`, `Password`, `Timeout`), from `Aronia:Email:From`. MailKit rather than `System.Net.Mail.SmtpClient`, which
+  Microsoft recommends against for new code and which has no implicit TLS.
+
+`AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
+development environment, and none otherwise; without a sender `users.invite` and recovery are
+`unavailable`/`emailUnavailable`. A send that fails fails the invitation (nothing is kept): an invitation is an
+administrator's operation, sent in its transaction, and the administrator should hear that it didn't go. Recovery
+emails (M8-A2) go out from the `users.recovery` job instead, after the link is committed and outside any request or
+transaction (a failed send fails the job's run and is logged; the person asks again), so a recovery request never
+says, by its answer or its timing, whether the address is a user's. One message per connection: these are rare.
+
+## Modules
+
+A module is a class library with an `IAroniaModule`, registered through `cms.AddModule<T>()`.
+
+```csharp
+public sealed class NewsletterModule : IAroniaModule
+{
+    public void Configure(IAroniaModuleBuilder m)
+    {
+        m.AddContentTypes<NewsletterModel>();
+        m.AddOperations<SendNewsletter>();          // appears in the API, CLI and MCP automatically
+        m.AddEventConsumer<ScheduleOnPublish>();     // outbox consumer with its own cursor
+        m.AddJob<CleanupBounces>();
+        m.AddMigrations(typeof(NewsletterModule).Assembly);   // its own tables, its own schema
+        m.ConfigureModel<NewsPage>(t => t.AllowChild<NewsletterIssue>());   // typed rules on core or host types
+    }
+}
+```
+
+| Extension point | Kind | Runs |
+|---|---|---|
+| Content types and field types | Model | Compile time and startup |
+| `IValidator<T>`, `IChangesetValidator` | Synchronous, in the transaction | On save and on validation |
+| `IBeforeSave<T>` | Synchronous, in the transaction; its changes are reported as `sideEffects` | On save |
+| Operations | Through the executor | Requests |
+| Event consumers | Asynchronous, from the outbox | After commit |
+| Jobs | Scheduled | The worker |
+| Endpoints | Plain ASP.NET Core, beside the CMS | Requests |
+| Admin extensions | Later | – |
+
+The rules for modules:
+
+- **Modules never write core tables.** They change content through operations, like every other client. A module that
+  writes raw `UPDATE` statements duplicates core logic and ends up with its own parallel auth.
+- **Core gives modules real seams:** services through DI, identity abstractions and the event log, so a module
+  never has to go around core to get something done.
+- Modules own their tables in their own Postgres schema, with their own migrations.
+
+As built (M3): `AddModule` and the module builder come later; a host adds a module's operations today with
+`cms.AddOperations(Descriptors, AddHandlers, JsonContext)`: the module's `[OperationCatalog]` class (filled by the
+same source generator) and the source-generated JSON contract of its inputs and results. Its operations run through
+the executor with Aronia's own (authorization, validation, dry runs, idempotency, confirm tokens, events), and appear
+on HTTP, in `GET /operations` and in OpenAPI.
+
+## Observability
+
+- **OpenTelemetry** traces, metrics and logs:
+  - one span per operation (as built: `aronia {operation}` from the `Aronia.Operations` source, with the name, effect,
+    actor, dry run, outcome and reason; the `Aronia.Operations` meter counts executions and records their duration);
+  - spans for Query API reads;
+  - Npgsql spans.
+- **Metrics:**
+  - read latency by endpoint;
+  - cache-tag fan-out;
+  - publish duration;
+  - outbox lag per consumer;
+  - webhook failures;
+  - job durations.
+- **Health:** `/health/live` and `/health/ready`. Readiness covers the database, migrations, the schema status and
+  outbox lag above a threshold.
+- As built (M6-A): `MapAronia()` maps `/health/live` (the process answers) and `/health/ready` (startup finished, the
+  schema is applied, the database answers, and no consumer's oldest pending event is older than
+  `Aronia:Health:MaxOutboxLag`, default 10 minutes; since M10-A an advisory consumer's lag, one that waits on something
+  outside the host such as vector search's embedding provider (`AdvisoryConsumer`), answers `Degraded`, which stays
+  ready). The worker loops trace to the `Aronia.Workers` activity source
+  (`aronia job {name}`, `aronia webhook delivery`) and record on the `Aronia.Workers` meter: `aronia.job.runs` and
+  `aronia.job.duration` (by job and outcome), `aronia.webhook.deliveries` and `aronia.webhook.failures`,
+  `aronia.publish.cache_tags` (the fan-out of each publish event), `aronia.media.transforms` (hit or rendered) and
+  `aronia.media.transform.duration`. Outbox lag per consumer is `system.status`'s and readiness's; read latency by
+  endpoint comes from ASP.NET Core's own metrics.
+- **Structured logs** carry the actor, operation and changeset ids. Content values and secrets are never logged.

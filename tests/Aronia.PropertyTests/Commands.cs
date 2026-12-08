@@ -1,0 +1,201 @@
+using CsCheck;
+
+namespace Aronia.PropertyTests;
+
+/// <summary>A step of a generated program over a few note entries and changeset slots.</summary>
+public abstract record Command;
+
+/// <summary>A patch of one field of a part (0: invariant, 1: en, 2: nb), in the shared draft (Slot null) or a changeset.</summary>
+public sealed record Set(int? Slot, int Entry, int Part, string Field, string? Value) : Command;
+
+/// <summary>entries.publish of an entry's shared drafts.</summary>
+public sealed record PublishEntry(int Entry) : Command;
+
+/// <summary>changesets.publish; the slot then gets a fresh changeset.</summary>
+public sealed record PublishChangeset(int Slot) : Command;
+
+/// <summary>Resolves every conflict on a part's draft by keeping mine or taking theirs.</summary>
+public sealed record ResolveAll(int? Slot, int Entry, int Part, bool Mine) : Command;
+
+/// <summary>changesets.abandon; the slot then gets a fresh changeset.</summary>
+public sealed record AbandonChangeset(int Slot) : Command;
+
+/// <summary>entries.unpublish of the whole entry, applied now.</summary>
+public sealed record Unpublish(int Entry) : Command;
+
+/// <summary>entries.delete, applied now.</summary>
+public sealed record Delete(int Entry) : Command;
+
+/// <summary>entries.restore, applied now.</summary>
+public sealed record Restore(int Entry) : Command;
+
+/// <summary>entries.delete recorded in a changeset (a structural change, applied when it publishes).</summary>
+public sealed record DeleteIn(int Slot, int Entry) : Command;
+
+/// <summary>entries.restore recorded in a changeset: it may then draft the deleted entry, and publishing it restores the entry.</summary>
+public sealed record RestoreIn(int Slot, int Entry) : Command;
+
+/// <summary>changesets.schedule, after every changeset scheduled before.</summary>
+public sealed record Schedule(int Slot) : Command;
+
+/// <summary>changesets.unschedule (reopens a scheduled or failed changeset).</summary>
+public sealed record Unschedule(int Slot) : Command;
+
+/// <summary>Asks for a review of a changeset (M8-B2): validated as publishing would, then in review; content doesn't change.</summary>
+public sealed record RequestReview(int Slot) : Command;
+
+/// <summary>
+/// entries.restoreVersion of one of the part's published versions (by its index, oldest first, modulo how many there are)
+/// into the shared draft (Slot null) or a changeset. Programs only: the version is picked from what Aronia lists.
+/// </summary>
+public sealed record RestoreVersion(int? Slot, int Entry, int Part, int Index) : Command;
+
+/// <summary>
+/// drafts.discard of an entry's draft in a layer (Slot null: the shared draft), one part (Part) or every part with
+/// changes (null): kept as a checkpoint, then gone (an unpublished part keeps an empty shared draft).
+/// </summary>
+public sealed record Discard(int? Slot, int Entry, int? Part) : Command;
+
+/// <summary>changesets.addEntry with move: the shared draft's parts fork into the changeset and the shared draft is discarded.</summary>
+public sealed record MoveIn(int Slot, int Entry) : Command;
+
+/// <summary>
+/// entries.create of a throwaway note in a changeset (outside the model's entries: it only rides along), so abandoning
+/// the changeset or publishing it removes or publishes an entry the changeset made.
+/// </summary>
+public sealed record CreateIn(int Slot) : Command;
+
+/// <summary>
+/// A throwaway note created in the shared draft and never published (outside the model's entries, like
+/// <see cref="CreateIn"/>), titled from <see cref="Programs.Texts"/> with the run's tag; then (Kind 1) its deletion
+/// recorded in a changeset, or (Kind 2) its shared draft copied into one (changesets.addEntry), or (Kind 0) nothing. A
+/// changeset's view summarises such an entry from its shared draft only while it holds no draft of it and records no
+/// deletion of it (<c>layer: "shared"</c>, M15-A/M15-B): the runner checks every changeset's summaries after each step.
+/// </summary>
+public sealed record SharedOnly(int Slot, int Kind, int Text) : Command;
+
+/// <summary>Advances the clock past every scheduled changeset and runs the worker.</summary>
+public sealed record Tick : Command;
+
+/// <summary>In a concurrent round: the worker publishes every due changeset (the clock was advanced before the round).</summary>
+public sealed record RunDue : Command;
+
+/// <summary>
+/// drafts.lease by an actor (0: the writer, who runs every other command; 1: another editor) on a variant (Part 1: en,
+/// 2: nb) in the shared draft (Slot null) or a changeset: taken, renewed, or (TakeOver) taken from its holder.
+/// </summary>
+public sealed record TakeLease(int Actor, int? Slot, int Entry, int Part, bool TakeOver) : Command;
+
+/// <summary>drafts.releaseLease by an actor: only the holder's lease goes.</summary>
+public sealed record ReleaseLease(int Actor, int? Slot, int Entry, int Part) : Command;
+
+/// <summary>Advances the clock past a lease's lifetime: every lease lapses.</summary>
+public sealed record LapseLeases : Command;
+
+/// <summary>Generators for programs, and for rounds of commands that run at the same time.</summary>
+public static class Programs
+{
+    public const int Entries = 2;
+    public const int Changesets = 2;
+
+    /// <summary>Small pools, so the same values meet often: identical values, conflicts and merges all happen.</summary>
+    public static readonly string?[] Texts = ["Alpha", "Beta", "Gamma"];
+
+    /// <summary>Component lists by their keys: none, one faq, two faqs.</summary>
+    public static readonly string?[] Sections = ["", "f1", "f1,f2"];
+
+    private static readonly Gen<int> Entry = Gen.Int[0, Entries - 1];
+    private static readonly Gen<int> Slot = Gen.Int[0, Changesets - 1];
+    private static readonly Gen<int?> Layer = Gen.Int[-1, Changesets - 1].Select(c => c < 0 ? (int?)null : c);
+    private static readonly Gen<int> Part = Gen.Frequency((2, Gen.Const(0)), (3, Gen.Const(1)), (2, Gen.Const(2)));
+
+    private static Gen<(string Field, string? Value)> FieldValue(int part) => part == 0
+        ? Gen.OneOf(
+            Gen.Int[0, Texts.Length - 1].Select(i => ("tagline", Texts[i])),
+            Gen.Int[0, Sections.Length - 1].Select(i => ("sections", Sections[i])))
+        : Gen.OneOf(
+            // Heading is required: null is allowed in a draft and refused when publishing.
+            Gen.Frequency((6, Gen.Int[0, Texts.Length - 1].Select(i => ("heading", Texts[i]))), (1, Gen.Const(("heading", (string?)null)))),
+            Gen.Frequency((4, Gen.Int[0, Texts.Length - 1].Select(i => ("summary", Texts[i]))), (1, Gen.Const(("summary", (string?)null)))));
+
+    private static readonly Gen<Command> DiscardCommand =
+        Gen.Select(Layer, Entry, Gen.Int[-1, 2], (c, e, p) => (Command)new Discard(c, e, p < 0 ? null : p));
+
+    private static readonly Gen<Command> MoveCommand = Gen.Select(Slot, Entry, (c, e) => (Command)new MoveIn(c, e));
+
+    /// <summary>Mostly the other editor, so the writer's writes meet their leases.</summary>
+    private static readonly Gen<int> Actor = Gen.Frequency((1, Gen.Const(0)), (3, Gen.Const(1)));
+
+    private static readonly Gen<int> Variant = Gen.Int[1, 2];
+
+    private static readonly Gen<Command> LeaseCommand = Gen.Select(Actor, Layer, Entry, Variant, Gen.Frequency((3, Gen.Const(false)), (1, Gen.Const(true))))
+        .Select(t => (Command)new TakeLease(t.Item1, t.Item2, t.Item3, t.Item4, t.Item5));
+
+    private static readonly Gen<Command> ReleaseCommand = Gen.Select(Actor, Layer, Entry, Variant, (a, c, e, p) => (Command)new ReleaseLease(a, c, e, p));
+
+    private static readonly Gen<Command> SetCommand =
+        Gen.Select(Layer, Entry, Part).SelectMany(t => FieldValue(t.Item3).Select(fv => (Command)new Set(t.Item1, t.Item2, t.Item3, fv.Field, fv.Value)));
+
+    public static readonly Gen<Command> Command = Gen.Frequency(
+        (9, SetCommand),
+        (3, Entry.Select(e => (Command)new PublishEntry(e))),
+        (2, Slot.Select(c => (Command)new PublishChangeset(c))),
+        (2, Gen.Select(Layer, Entry, Part, Gen.Bool, (c, e, p, mine) => (Command)new ResolveAll(c, e, p, mine))),
+        (2, Slot.Select(c => (Command)new AbandonChangeset(c))),
+        (1, Entry.Select(e => (Command)new Unpublish(e))),
+        (1, Entry.Select(e => (Command)new Delete(e))),
+        (1, Entry.Select(e => (Command)new Restore(e))),
+        (1, Gen.Select(Slot, Entry, (c, e) => (Command)new DeleteIn(c, e))),
+        (2, Gen.Select(Slot, Entry, (c, e) => (Command)new RestoreIn(c, e))),
+        (2, Slot.Select(c => (Command)new Schedule(c))),
+        (1, Slot.Select(c => (Command)new Unschedule(c))),
+        (1, Slot.Select(c => (Command)new RequestReview(c))),
+        (1, Gen.Const((Command)new Tick())),
+        (2, Gen.Select(Layer, Entry, Part, Gen.Int[0, 7], (c, e, p, i) => (Command)new RestoreVersion(c, e, p, i))),
+        (2, DiscardCommand),
+        (2, MoveCommand),
+        (2, Slot.Select(c => (Command)new CreateIn(c))),
+        (2, Gen.Select(Slot, Gen.Int[0, 2], Gen.Int[0, Texts.Length - 1], (c, k, t) => (Command)new SharedOnly(c, k, t))),
+        (4, LeaseCommand),
+        (1, ReleaseCommand),
+        (1, Gen.Const((Command)new LapseLeases())));
+
+    public static readonly Gen<Command[]> Program = Command.Array[1, 24];
+
+    /// <summary>
+    /// A command a round runs on its own: anything but a restore, whose version is read before it runs, the lease
+    /// commands (the sequential programs cover leases; rounds run as the writer only) and the shared-draft-only notes
+    /// (the sequential programs check their summaries).
+    /// </summary>
+    private static readonly Gen<Command> SingleCommand = Command.Where(c => c is not (RestoreVersion or TakeLease or ReleaseLease or LapseLeases or SharedOnly));
+
+    /// <summary>Commands that may run at the same time as others (resolving conflicts reads the model's markers, so it runs alone).</summary>
+    private static readonly Gen<Command> ConcurrentCommand = Gen.Frequency(
+        (9, SetCommand),
+        (3, Entry.Select(e => (Command)new PublishEntry(e))),
+        (2, Slot.Select(c => (Command)new PublishChangeset(c))),
+        (1, Slot.Select(c => (Command)new AbandonChangeset(c))),
+        (1, Entry.Select(e => (Command)new Unpublish(e))),
+        (1, Entry.Select(e => (Command)new Delete(e))),
+        (1, Entry.Select(e => (Command)new Restore(e))),
+        (1, Gen.Select(Slot, Entry, (c, e) => (Command)new DeleteIn(c, e))),
+        (1, Gen.Select(Slot, Entry, (c, e) => (Command)new RestoreIn(c, e))),
+        (2, Slot.Select(c => (Command)new Schedule(c))),
+        (1, Slot.Select(c => (Command)new Unschedule(c))),
+        (1, DiscardCommand),
+        (1, MoveCommand),
+        (1, Slot.Select(c => (Command)new CreateIn(c))));
+
+    private static bool TouchesSlots(Command c) => c is Schedule or Unschedule or PublishChangeset or AbandonChangeset or RequestReview;
+
+    /// <summary>
+    /// A round: two to four commands at once (at most one schedule, so the due order is the order they were sent), a few
+    /// entry writes beside the scheduled-publishing worker, or one command of any kind on its own.
+    /// </summary>
+    public static readonly Gen<Command[]> Round = Gen.Frequency(
+        (5, ConcurrentCommand.Array[2, 4].Where(r => r.Count(c => c is Schedule) <= 1)),
+        (2, ConcurrentCommand.Array[1, 3].Where(r => !r.Any(TouchesSlots)).Select(r => (Command[])[.. r, new RunDue()])),
+        (2, SingleCommand.Select(c => (Command[])[c])));
+
+    public static readonly Gen<Command[][]> Rounds = Round.Array[1, 10];
+}

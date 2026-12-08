@@ -1,0 +1,12 @@
+---
+// A node override for RichText.astro: a code block with its language as a label, around the markup it would have had.
+import type { CodeBlockNode } from "@aronia-cms/richtext";
+
+interface Props {
+  node: CodeBlockNode;
+  html: string;
+}
+
+const { node, html } = Astro.props;
+---
+<figure class="code" data-language={node.attrs?.language}><Fragment set:html={html} /></figure>

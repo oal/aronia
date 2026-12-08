@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The aronia CLI, installed with `dotnet tool install -g Aronia.Cli`. It is an HTTP client of an Aronia host and reads
+    files (aronia.json, the schema manifest); it references no other Aronia assembly ("protocol only").
+
+    Trim-safe from the first commit: the trim, AOT and single-file analyzers run on every build and their warnings
+    are errors, JSON goes through source generation only, so native AOT is a switch (v1), not a rewrite.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Aronia.Cli</RootNamespace>
+    <!-- The executable is aronia, so help and usage lines name the command people type. -->
+    <AssemblyName>aronia</AssemblyName>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>aronia</ToolCommandName>
+    <PackageId>Aronia.Cli</PackageId>
+    <Description>The aronia CLI: codegen from the schema manifest, and (later) every Aronia operation from the terminal, for people and coding agents.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <!--
+    A native AOT publish (`dotnet publish -c Release -r <rid> -p:PublishAot=true`, the v1 distribution) restores
+    the ILCompiler packages and RID-specific graphs. They get their own lock file, covering every RID the CLI ships
+    for, so the regular packages.lock.json stays the same and a locked (CI) AOT publish restores cleanly.
+  -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <RuntimeIdentifiers>linux-x64;linux-arm64;osx-arm64;win-x64</RuntimeIdentifiers>
+    <NuGetLockFilePath>packages.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The GraphQL schema writer the model's source generator and the host share: codegen writes the introspection from it. -->
+    <Compile Include="../Aronia.GraphQL/Sdl/*.cs" Link="GraphQL/Sdl/%(Filename)%(Extension)" />
+    <!-- The core's Markdown parser and writer, compiled in (they use nothing else of the core): export writes rich text as Markdown when it reads back the same. -->
+    <Compile Include="../Aronia.Core/Content/Markdown.cs;../Aronia.Core/Content/MarkdownWriter.cs" Link="Markdown/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <PropertyGroup>
+    <!-- Those files' namespace is Aronia.Cli.Content here, so a test project that references the core too sees two. -->
+    <DefineConstants>$(DefineConstants);ARONIA_CLI</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Cli.Tests" />
+    <InternalsVisibleTo Include="Aronia.Cli.IntegrationTests" />
+  </ItemGroup>
+</Project>

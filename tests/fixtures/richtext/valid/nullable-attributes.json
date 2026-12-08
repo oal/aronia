@@ -1,0 +1,73 @@
+{
+  "description": "The attributes that may be null (TipTap writes these defaults): heading id, code block language, cell colwidth. Optional numbers are omitted, and empty paragraphs have no content.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "heading",
+        "attrs": {
+          "level": 3,
+          "id": null
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Plain"
+          }
+        ]
+      },
+      {
+        "type": "codeBlock",
+        "attrs": {
+          "language": null
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "x"
+          }
+        ]
+      },
+      {
+        "type": "orderedList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "table",
+        "content": [
+          {
+            "type": "tableRow",
+            "content": [
+              {
+                "type": "tableCell",
+                "attrs": {
+                  "colwidth": null
+                },
+                "content": [
+                  {
+                    "type": "paragraph"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "html": "<h3>Plain</h3><pre><code>x</code></pre><ol><li><p></p></li></ol><table><tbody><tr><td><p></p></td></tr></tbody></table>",
+  "text": "Plain\n\nx",
+  "markdown": "### Plain\n\n```\nx\n```\n\n1. \n\n|  |\n| --- |"
+}

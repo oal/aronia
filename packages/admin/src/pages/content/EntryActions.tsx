@@ -1,0 +1,174 @@
+// The Content section's entry actions (docs/spec/13-admin.md#content): unpublish, delete, restore and duplicate, each
+// in the tab's layer (the shared draft, or recorded in the working changeset). A dry run first says what the call would
+// do (its changes, side effects and warnings, as the core reports them); the real call carries the confirm token when
+// the dry run gave one. Nothing here decides whether the action is allowed: the core's refusal shows as it comes.
+import { useEffect, useState } from "react";
+import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { useApp } from "../../app.js";
+import { Loading, ProblemNotice } from "../../components/Problem.js";
+import { Button, Notice } from "../../components/ui.js";
+import { useI18n } from "../../i18n/i18n.js";
+import type { PlainKey } from "../../i18n/types.js";
+
+export type EntryAction = "unpublish" | "delete" | "restore" | "duplicate";
+
+type Result = AuthoringResult<"entries.delete">;
+
+const TITLES: { readonly [A in EntryAction]: PlainKey } = {
+  unpublish: "content.action.unpublish.title",
+  delete: "content.action.delete.title",
+  restore: "content.action.restore.title",
+  duplicate: "content.action.duplicate.title",
+};
+
+/** The titles for a page (a tree page, or any entry of a page type): "Delete this page?". */
+const PAGE_TITLES: { readonly [A in EntryAction]: PlainKey } = {
+  unpublish: "content.action.unpublish.titlePage",
+  delete: "content.action.delete.titlePage",
+  restore: "content.action.restore.titlePage",
+  duplicate: "content.action.duplicate.titlePage",
+};
+
+const CONFIRMS: { readonly [A in EntryAction]: PlainKey } = {
+  unpublish: "content.action.unpublish",
+  delete: "content.action.delete",
+  restore: "content.action.restore",
+  duplicate: "content.action.duplicate",
+};
+
+const TEXTS: { readonly [A in EntryAction]: PlainKey } = {
+  unpublish: "content.action.unpublish.text",
+  delete: "content.action.delete.text",
+  restore: "content.action.restore.text",
+  duplicate: "content.action.duplicate.text",
+};
+
+/** What an action changes beyond the entry itself (its side effects), counted per path's first segment. */
+function effectsOf(result: Result): string[] {
+  return (result.sideEffects ?? []).map((e) => e.path);
+}
+
+export function EntryActionDialog({
+  action,
+  entry,
+  title,
+  changeset,
+  page = false,
+  onClose,
+  onDone,
+}: {
+  /** The action asked for; null keeps the dialog closed. */
+  action: EntryAction | null;
+  entry: string;
+  title: string;
+  changeset: string | null;
+  /** Whether the entry is a page (the title says "this page" rather than "this entry"). */
+  page?: boolean;
+  onClose: () => void;
+  /** After the real call: the result (a duplicate's new entry is `result.entry`). */
+  onDone: (action: EntryAction, result: Result) => void;
+}) {
+  const { t } = useI18n();
+  const { api } = useApp();
+  const [dry, setDry] = useState<{ result: Result; token: string | null } | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const layer = changeset ? { changeset } : { target: "shared" };
+  const run = (act: EntryAction, options: { dryRun?: boolean; confirmToken?: string; onConfirmToken?: (token: string) => void }): Promise<Result> => {
+    const input = { entry, ...layer };
+    switch (act) {
+      case "unpublish":
+        return api.call("entries.unpublish", input, options);
+      case "delete":
+        return api.call("entries.delete", input, options);
+      case "restore":
+        return api.call("entries.restore", input, options);
+      case "duplicate":
+        return api.call("entries.duplicate", input, options);
+    }
+  };
+  useEffect(() => {
+    if (action === null) return;
+    let live = true;
+    setDry(null);
+    setError(null);
+    setBusy(false);
+    let token: string | null = null;
+    run(action, { dryRun: true, onConfirmToken: (tk) => (token = tk) })
+      .then((result) => {
+        if (live) setDry({ result, token });
+      })
+      .catch((err: unknown) => {
+        if (live) setError(err);
+      });
+    return () => {
+      live = false;
+    };
+    // Asked again each time the dialog opens for an action.
+  }, [action, entry, changeset]);
+  const confirm = () => {
+    if (action === null) return;
+    setBusy(true);
+    setError(null);
+    run(action, dry?.token ? { confirmToken: dry.token } : {})
+      .then((result) => {
+        onClose();
+        onDone(action, result);
+      })
+      .catch((err: unknown) => {
+        setError(err);
+        setBusy(false);
+      });
+  };
+  const effects = dry ? effectsOf(dry.result) : [];
+  const warnings = dry?.result.warnings ?? [];
+  // A delete that hides pages under it (never published, or taken down) says so in the UI language, with the count.
+  const hidden = warnings.find((w) => w.code === "unplacedChildren") ?? null;
+  const others = warnings.filter((w) => w !== hidden);
+  return (
+    <ModalOverlay className="modal-overlay" isOpen={action !== null} onOpenChange={(open) => (open ? undefined : onClose())} isDismissable>
+      <Modal className="modal">
+        <Dialog role="alertdialog" className="dialog" data-testid="entry-action-dialog">
+          {action === null ? null : (
+            <>
+              <Heading slot="title" className="dialog-title">
+                {t((page ? PAGE_TITLES : TITLES)[action])}
+              </Heading>
+              <div className="dialog-body">
+                <p>
+                  <strong>{title}</strong>
+                </p>
+                <p>{t(TEXTS[action])}</p>
+                <p className="muted">{changeset ? t("content.action.inChangeset") : t("content.action.inShared")}</p>
+                {dry === null && !error ? <Loading label={t("content.action.checking")} /> : null}
+                {effects.length > 0 ? (
+                  <p data-testid="entry-action-effects">{t("content.action.effects", { count: effects.length })}</p>
+                ) : null}
+                {hidden ? (
+                  <Notice tone="warning" testId="unplaced-children" title={t("content.action.unplacedChildren.title", { count: hidden.count ?? 0 })}>
+                    <p>{t("content.action.unplacedChildren.text", { count: hidden.count ?? 0 })}</p>
+                  </Notice>
+                ) : null}
+                {others.length > 0 ? (
+                  <ul className="entry-action-warnings" data-testid="entry-action-warnings">
+                    {others.map((w, i) => (
+                      <li key={i}>{w.message}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                {error ? <ProblemNotice error={error} /> : null}
+              </div>
+              <div className="dialog-actions">
+                <Button onPress={onClose}>{t("common.cancel")}</Button>
+                <Button variant={action === "delete" || action === "unpublish" ? "danger" : "primary"} isDisabled={busy || dry === null} onPress={confirm} data-testid="entry-action-confirm">
+                  {t(CONFIRMS[action])}
+                </Button>
+              </div>
+            </>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}

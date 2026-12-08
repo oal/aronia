@@ -1,0 +1,252 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Aronia.Search;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// The Query API latency harness (docs/perf/m4.md, docs/spec/01-vision-scope.md#quality-bars). It seeds a realistic
+/// read model (ARONIA_PERF_ENTRIES landing pages, default 100 000, under 100 section pages, with published documents,
+/// routes, placements and search documents written directly in SQL), drafts a few pages in the shared drafts, and
+/// measures server time in process (the HTTP pipeline, the engine and Postgres; no network, no CDN) for resolve,
+/// listings, batch, preview and search, reporting p50/p95/p99. Runs only with ARONIA_PERF=1; v0 measures and doesn't gate.
+/// </summary>
+public sealed class LatencyBenchmark(ITestOutputHelper output)
+{
+    private static bool Enabled => Environment.GetEnvironmentVariable("ARONIA_PERF") == "1";
+
+    private static int Size => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ENTRIES"), out var n) ? n : 100_000;
+
+    private static int Samples => int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_SAMPLES"), out var n) ? n : 1000;
+
+    private const int Sections = 100;
+
+    [Fact]
+    public async Task Query_api_latency()
+    {
+        Assert.SkipUnless(Enabled, "Set ARONIA_PERF=1 to run the latency harness (docs/perf/m4.md).");
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await Hosts.StartAsync();
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var drafted = new List<string>();
+        for (var i = 0; i < 20; i++)
+        {
+            drafted.Add(await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"real-{i}", $"Real {i}", site: "main", parent: root,
+                extra: new JsonObject { ["readingMinutes"] = i * 10, ["summary"] = $"Real page {i}" })));
+        }
+        var seeded = Stopwatch.StartNew();
+        await SeedAsync(host, Guid.Parse(root), Size, ct);
+        await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(ct);
+        await ExecuteAsync(host, "ANALYZE", ct);
+        var seedTime = seeded.Elapsed;
+        foreach (var id in drafted.Take(10))
+        {
+            (await Cs.PatchAsync(host, id, null, new JsonObject { ["heading"] = "Drafted", ["readingMinutes"] = 5 })).Expect(HttpStatusCode.OK);
+        }
+        var fresh = await Entries.CreateAsync(host, Entries.LandingPage("fresh", "Fresh", site: "main", parent: root));
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+        // A changeset drafting five of the shared drafts' pages too: a stack of both overlaps on them (the per-request overlay).
+        var changeset = await Cs.CreateAsync(host, "Overlap");
+        foreach (var id in drafted.Take(5))
+        {
+            (await Cs.PatchAsync(host, id, changeset, new JsonObject { ["summary"] = "From the changeset" })).Expect(HttpStatusCode.OK);
+        }
+        var stack = await PreviewTests.PreviewTokenAsync(host, "main", shared: true, changeset);
+
+        var random = new Random(42);
+        string RealPage(int n) => $"/s{(n % Sections) + 1}/p{n}";
+        string AnyPage() { var n = random.Next(1, Size + 1); return RealPage(n); }
+        var batch = Uri.EscapeDataString("""{"latest":{"entries":{"limit":10,"select":"heading","site":"main","sort":"-publishedAt","type":"landingPage"}},"page":{"resolve":{"path":"PATH","site":"main"}}}""");
+
+        var scenarios = new (string Name, Func<string> Url, string? Token)[]
+        {
+            ("resolve (a page, cache miss)", () => $"sites/main/resolve?path={Uri.EscapeDataString(AnyPage())}", null),
+            ("resolve with select", () => $"sites/main/resolve?path={Uri.EscapeDataString(AnyPage())}&select=heading,summary", null),
+            ("listing: newest 20", () => "entries?site=main&type=landingPage&limit=20&select=heading", null),
+            ("listing: filtered and sorted on an indexed field", () => $"entries?site=main&type=landingPage&where[readingMinutes][gte]={random.Next(0, 590)}&sort=readingMinutes&limit=20&select=heading", null),
+            ("listing: children of a section", () => $"entries?site=main&type=landingPage&where[parent]={SectionId(random.Next(1, Sections + 1))}&sort=title&limit=20&select=heading", null),
+            ("tree: root, depth 1", () => "sites/main/tree?depth=1&select=heading", null),
+            ("batch: resolve + listing", () => "batch?q=" + batch.Replace("PATH", Uri.EscapeDataString(AnyPage()), StringComparison.Ordinal), null),
+            ("search: a common and a rare word", () => $"search?site=main&q=page%20{random.Next(1, Size + 1)}&limit=10&select=heading", null),
+            ("preview resolve (a page)", () => $"sites/main/resolve?path={Uri.EscapeDataString(AnyPage())}", token),
+            ("preview resolve (a drafted page)", () => $"sites/main/resolve?path=/real-{random.Next(0, 10)}", token),
+            ("preview listing: filtered and sorted", () => $"entries?site=main&type=landingPage&where[readingMinutes][gte]={random.Next(0, 590)}&sort=readingMinutes&limit=20&select=heading", token),
+            ("preview listing: newest 20", () => "entries?site=main&type=landingPage&limit=20&select=heading", token),
+            ("overlapping stack: resolve (a merged page)", () => $"sites/main/resolve?path=/real-{random.Next(0, 5)}", stack),
+            ("overlapping stack: resolve (a page)", () => $"sites/main/resolve?path={Uri.EscapeDataString(AnyPage())}", stack),
+            ("overlapping stack: listing filtered and sorted", () => $"entries?site=main&type=landingPage&where[readingMinutes][gte]={random.Next(0, 590)}&sort=readingMinutes&limit=20&select=heading", stack),
+        };
+        _ = fresh;
+
+        var report = new StringBuilder();
+        report.AppendLine(CultureInfo.InvariantCulture, $"Seeded {Size} pages in {seedTime.TotalSeconds:F1} s; {Samples} samples per scenario after 100 warm-up requests; times in ms.");
+        report.AppendLine("| Scenario | p50 | p95 | p99 | mean |");
+        report.AppendLine("|---|---|---|---|---|");
+        foreach (var (name, url, auth) in scenarios)
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                await GetAsync(host, url(), auth);
+            }
+            var times = new List<double>(Samples);
+            var budget = Stopwatch.StartNew();
+            // At most a minute per scenario: a slow one reports what it measured.
+            for (var i = 0; i < Samples && budget.Elapsed < TimeSpan.FromMinutes(1); i++)
+            {
+                var target = url();
+                var watch = Stopwatch.StartNew();
+                await GetAsync(host, target, auth);
+                times.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            times.Sort();
+            double P(double q) => times[Math.Min(times.Count - 1, (int)Math.Ceiling(q * times.Count) - 1)];
+            report.AppendLine(CultureInfo.InvariantCulture, $"| {name} | {P(0.50):F2} | {P(0.95):F2} | {P(0.99):F2} | {times.Average():F2} |{(times.Count < Samples ? $" ({times.Count} samples)" : "")}");
+            if (Environment.GetEnvironmentVariable("ARONIA_PERF_OUT") is { Length: > 0 } progress)
+            {
+                await File.WriteAllTextAsync(progress, report.ToString(), ct);
+            }
+        }
+        output.WriteLine(report.ToString());
+        if (Environment.GetEnvironmentVariable("ARONIA_PERF_OUT") is { Length: > 0 } file)
+        {
+            await File.WriteAllTextAsync(file, report.ToString(), ct);
+        }
+
+        string SectionId(int s) => _sections[s - 1].ToString();
+    }
+
+    private Guid[] _sections = [];
+
+    private static async Task GetAsync(AroniaTestHost host, string url, string? token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (token is not null)
+        {
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        }
+        using var response = await host.Query.SendAsync(request);
+        if (response.StatusCode != HttpStatusCode.OK)
+        {
+            throw new InvalidOperationException($"GET {url}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        }
+        await response.Content.ReadAsByteArrayAsync();
+    }
+
+    /// <summary>Writes sections /s1…/s100 under the root and pages /s{k}/p{n} below them straight into the read model.</summary>
+    private async Task SeedAsync(AroniaTestHost host, Guid root, int size, CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(ct);
+        var sql = $"""
+            SET search_path = aronia;
+            CREATE TEMP TABLE seed AS
+                SELECT n, CASE WHEN n <= {Sections} THEN 0 ELSE ((n - {Sections}) % {Sections}) + 1 END AS section, uuidv7() AS id
+                FROM generate_series(1, {Sections + size}) AS n;
+            CREATE TEMP TABLE seed_pages AS
+                SELECT s.n, s.id, s.section, coalesce(sec.id, '{root}'::uuid) AS parent,
+                       CASE WHEN s.section = 0 THEN '/s' || s.n ELSE '/s' || s.section || '/p' || (s.n - {Sections}) END AS path,
+                       CASE WHEN s.section = 0 THEN 'Section ' || s.n ELSE 'Page ' || (s.n - {Sections}) END AS title
+                FROM seed s LEFT JOIN seed sec ON s.section > 0 AND sec.n = s.section;
+            CREATE INDEX ON seed_pages (n);
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+                SELECT id, 'landingPage', 'main', 'active', now(), (SELECT created_by FROM entries WHERE id = '{root}'), 1 FROM seed_pages;
+            INSERT INTO placements (entry_id, parent_id, sort_key, site_id, tree_path)
+                SELECT p.id, p.parent, 'b' || lpad(p.n::text, 8, '0'), 'main',
+                       (SELECT tree_path FROM placements WHERE entry_id = '{root}') || CASE WHEN p.section = 0 THEN '' ELSE '/' || p.parent END || '/' || p.id
+                FROM seed_pages p;
+            INSERT INTO routes (site_id, locale, path, entry_id, kind, created_at)
+                SELECT 'main', 'en', path, id, 'canonical', now() FROM seed_pages;
+            INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, doc, schema_hash, published_at, etag, parent_id, sort_key)
+                SELECT 'main', p.id, 'en', 'landingPage', 'public', d.doc, (SELECT schema_hash FROM published_documents WHERE entry_id = '{root}' LIMIT 1),
+                       now() - make_interval(secs => p.n), md5(d.doc::text), p.parent, 'b' || lpad(p.n::text, 8, '0')
+                FROM seed_pages p, LATERAL (SELECT jsonb_build_object(
+                    'id', p.id, 'type', 'landingPage', 'locale', 'en',
+                    'sys', jsonb_build_object('site', 'main', 'version', p.id, 'status', 'published', 'title', p.title, 'url', p.path,
+                        'createdAt', '2027-01-01T00:00:00Z', 'updatedAt', '2027-01-01T00:00:00Z', 'publishedAt', '2027-01-01T00:00:00Z',
+                        'firstPublishedAt', '2027-01-01T00:00:00Z', 'parent', p.parent, 'requestedLocale', 'en'),
+                    'fields', jsonb_build_object('slug', CASE WHEN p.section = 0 THEN 's' || p.n ELSE 'p' || (p.n - {Sections}) END, 'heading', p.title,
+                        'summary', CASE WHEN p.n % 7 = 0 THEN NULL ELSE 'A summary of ' || p.title END, 'readingMinutes', p.n % 600,
+                        'publishedOn', (date '2026-01-01' + (p.n % 1000))::text, 'status', 'published', 'featured', p.n % 2 = 0)) AS doc) d;
+            {BulkSeeds.PublishedParts("SELECT id FROM seed_pages", root.ToString())}
+            """;
+        await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 600 };
+        await command.ExecuteNonQueryAsync(ct);
+        await using var sections = new NpgsqlCommand("SELECT id FROM seed WHERE n <= 100 ORDER BY n", connection);
+        var ids = new List<Guid>();
+        await using (var reader = await sections.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                ids.Add(reader.GetGuid(0));
+            }
+        }
+        _sections = [.. ids];
+    }
+
+    private static async Task ExecuteAsync(AroniaTestHost host, string sql, CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 600 };
+        await command.ExecuteNonQueryAsync(ct);
+    }
+}
+
+/// <summary>
+/// How a preview stack's read time grows with its overlap (docs/perf/m4.md, ADR 0013): N pages drafted in both the
+/// shared drafts and a changeset (ARONIA_PERF_OVERLAPS, default 5,100,500), each read with the default overlay limit
+/// and (above it) with the limit raised past N. Reports the median of resolve "/" and of a listing. Runs only with
+/// ARONIA_PERF=1.
+/// </summary>
+public sealed class OverlayBenchmark(ITestOutputHelper output)
+{
+    [Fact]
+    public async Task Overlay_latency_by_overlap()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the overlay benchmark (docs/perf/m4.md).");
+        var sizes = (Environment.GetEnvironmentVariable("ARONIA_PERF_OVERLAPS") ?? "5,100,500").Split(',').Select(n => int.Parse(n, CultureInfo.InvariantCulture)).ToList();
+        var report = new StringBuilder("| overlapping entries | overlay limit | resolve / (median ms) | listing (median ms) |\n|---|---|---|---|\n");
+        foreach (var size in sizes)
+        {
+            foreach (var limit in size > Query.QueryOptions.DefaultOverlayLimit ? new[] { Query.QueryOptions.DefaultOverlayLimit, size } : [Query.QueryOptions.DefaultOverlayLimit])
+            {
+                await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:OverlayLimit"] = limit.ToString(CultureInfo.InvariantCulture) });
+                var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+                var changeset = await Cs.CreateAsync(host, "Overlap");
+                for (var i = 0; i < size; i++)
+                {
+                    var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"p-{i}", $"Page {i}", site: "main", parent: root));
+                    (await Cs.PatchAsync(host, id, null, new JsonObject { ["summary"] = "Shared" })).Expect(HttpStatusCode.OK);
+                    (await Cs.PatchAsync(host, id, changeset, new JsonObject { ["heading"] = "From the changeset" })).Expect(HttpStatusCode.OK);
+                }
+                var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true, changeset);
+                async Task<double> MedianAsync(string url)
+                {
+                    var times = new List<double>();
+                    for (var s = 0; s < 21; s++)
+                    {
+                        var started = Stopwatch.GetTimestamp();
+                        (await host.Query.GetJson(url, PreviewTests.With(token))).Expect(HttpStatusCode.OK);
+                        times.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                    }
+                    return times.Skip(1).Order().ElementAt(10);
+                }
+                var resolve = await MedianAsync("sites/main/resolve?path=/");
+                var listing = await MedianAsync("entries?site=main&type=landingPage&limit=20&select=heading,summary");
+                report.Append(CultureInfo.InvariantCulture, $"| {size} | {limit} | {resolve:F1} | {listing:F1} |\n");
+                output.WriteLine($"{size} overlapping, limit {limit}: resolve {resolve:F1} ms, listing {listing:F1} ms");
+            }
+        }
+        output.WriteLine(report.ToString());
+        if (Environment.GetEnvironmentVariable("ARONIA_PERF_OUT") is { Length: > 0 } file)
+        {
+            await File.WriteAllTextAsync(file, report.ToString(), TestContext.Current.CancellationToken);
+        }
+    }
+}

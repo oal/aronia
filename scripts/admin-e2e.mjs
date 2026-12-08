@@ -1,0 +1,339 @@
+#!/usr/bin/env node
+// The person's browser for scripts/e2e-admin.sh (M8-C's done-when, and M11-B's shell): headless Chromium (Playwright)
+// with its virtual WebAuthn authenticator. A person registers a passkey from an invitation; the host gets realistic
+// work (scripts/admin-shots.mjs seed); she opens the approval URL an assistant got from request_review, sees the
+// rendered diff, is asked to step up, approves; publishing then works; an edit after the approval shows it dropped;
+// Settings lists and revokes connections and adds and removes passkeys; the screenshot tour checks every page with
+// axe and for CSP violations in both languages and themes; the host's sign-in, invitation and step-up pages and the
+// invitation email in their languages; the entry editor (M12-A: autosave, components, an upload, conflicts between two
+// browsers and with another person, leases taken over, the problems panel; M12-B: Add locale, translation mode, history
+// and Restore, Discard, a conflict marker, working in a changeset, the picker's Create new; M13-A: rich text); sign-out
+// from the person's menu.
+//
+//   node scripts/admin-e2e.mjs <playwright dir> <work dir>
+//
+// It reads E2E_HOST, E2E_INVITATION, E2E_APPROVAL, E2E_CHANGESET, E2E_DEV_TOKEN, E2E_USER_TOKEN, E2E_KARI_TOKEN and
+// E2E_STEP_UP_SECONDS from the environment. Screenshots go to <work dir>/shots and the tour's to
+// artifacts/admin-shots/m16 (m11-c before M16-B; the host's own pages' and M12-B's to m12-b, M12-B2's to m12-b2, M13-A's to m13-a, the entry editor's to m12-a). Exits non-zero on the first failed check.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, seed, sessionToken, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
+
+const [pwDir, work] = process.argv.slice(2);
+const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
+const host = env("E2E_HOST");
+const invitation = env("E2E_INVITATION");
+const approval = env("E2E_APPROVAL");
+const changeset = env("E2E_CHANGESET");
+const devToken = env("E2E_DEV_TOKEN");
+const userToken = env("E2E_USER_TOKEN");
+const kariToken = env("E2E_KARI_TOKEN");
+const stepUpSeconds = Number(env("E2E_STEP_UP_SECONDS"));
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const tourOut = join(repo, "artifacts/admin-shots/m16");
+const editorOut = join(repo, "artifacts/admin-shots/m12-a");
+const m12bOut = join(repo, "artifacts/admin-shots/m12-b");
+const m12b2Out = join(repo, "artifacts/admin-shots/m12-b2");
+const m13aOut = join(repo, "artifacts/admin-shots/m13-a");
+const m13bOut = join(repo, "artifacts/admin-shots/m13-b");
+const m14aOut = join(repo, "artifacts/admin-shots/m14-a");
+const m14bOut = join(repo, "artifacts/admin-shots/m14-b");
+const m15aOut = join(repo, "artifacts/admin-shots/m15-a");
+const m15bOut = join(repo, "artifacts/admin-shots/m15-b");
+// E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
+// runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
+// tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
+// (E2E_ONLY=m14b, m15a and m15b likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
+const phase = process.env.E2E_PHASE ?? "main";
+const only = process.env.E2E_ONLY ?? null;
+/** Whether a flow runs: every one in a full pass; with E2E_ONLY, the named milestones' only. */
+const runs = (...milestones) => only === null || milestones.includes(only);
+const shots = join(work, "shots");
+mkdirSync(shots, { recursive: true });
+
+function fail(message) {
+  console.error(`admin-e2e: FAIL: ${message}`);
+  process.exit(1);
+}
+const ok = (message) => console.error(`  ok: ${message}`);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function api(method, path, token, body) {
+  const res = await fetch(`${host}/api/authoring/v1/${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null };
+}
+
+const { chromium } = await import(pathToFileURL(join(pwDir, "node_modules/playwright-core/index.mjs")).href);
+// No font hinting: the same glyphs in every run, so screenshots compare.
+const browser = await chromium.launch({ headless: true, args: ["--font-render-hinting=none"] });
+let failed = false;
+if (phase === "four-eyes") {
+  try {
+    const passkeys = JSON.parse(readFileSync(join(work, "ola-passkeys.json"), "utf8"));
+    const noraPasskeys = JSON.parse(readFileSync(join(work, "nora-passkeys.json"), "utf8"));
+    const files = await fourEyesFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m15bOut, dev: devToken, passkeys, noraPasskeys });
+    writeFileSync(join(work, "shots-four-eyes.txt"), files.join("\n"));
+  } catch (error) {
+    failed = true;
+    console.error(`admin-e2e: FAIL: ${error?.stack ?? error}`);
+  } finally {
+    await browser.close();
+  }
+  process.exit(failed ? 1 : 0);
+}
+if (phase === "cross-site") {
+  try {
+    const saved = JSON.parse(readFileSync(join(work, "tour.json"), "utf8"));
+    const files = await crossSiteFlow({ browser, host, storageState: join(work, "state-cross-site.json"), out: m14aOut, dev: devToken, article: saved.article, previewSite: env("E2E_PREVIEW_SITE") });
+    writeFileSync(join(work, "shots-cross-site.txt"), files.join("\n"));
+  } catch (error) {
+    failed = true;
+    console.error(`admin-e2e: FAIL: ${error?.stack ?? error}`);
+  } finally {
+    await browser.close();
+  }
+  process.exit(failed ? 1 : 0);
+}
+try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  await context.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__cspViolations.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+  const page = await context.newPage();
+  page.on("dialog", (dialog) => void dialog.accept());
+  const errors = [];
+  // Refusals the page handles (a 403 asking for a step-up, the 401 after signing out) show as failed loads; anything else counts.
+  page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable", { enableUI: false });
+  const authenticator = async () =>
+    (
+      await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+      })
+    ).authenticatorId;
+  const first = await authenticator();
+  const text = async (selector) => {
+    const locator = page.locator(selector).first();
+    await locator.waitFor({ timeout: 15_000 });
+    return (await locator.textContent()) ?? "";
+  };
+  const expectText = async (selector, expected) => {
+    const deadline = Date.now() + 15_000;
+    let seen = "";
+    while (Date.now() < deadline) {
+      seen = await page.locator(selector).first().textContent({ timeout: 15_000 }).catch(() => "");
+      if (seen?.includes(expected)) return;
+      await sleep(200);
+    }
+    await page.screenshot({ path: join(shots, "failure.png"), fullPage: true });
+    fail(`${selector} doesn't say "${expected}" (it says "${seen}"); errors: ${errors.join(" | ")}`);
+  };
+  /** Clicks Approve; follows the step-up page if the host asks for it; waits until the page says it's approved. */
+  const approve = async () => {
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    const outcome = await Promise.race([
+      page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
+      page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 }).then(() => "approved"),
+    ]);
+    if (outcome === "step-up") {
+      await page.screenshot({ path: join(shots, "step-up.png"), fullPage: true });
+      await page.getByRole("button", { name: "Confirm with your passkey" }).click();
+      await page.waitForURL(new RegExp(`/admin/changesets/${changeset}`), { timeout: 15_000 });
+      await page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 });
+    }
+    return outcome;
+  };
+
+  // 1. Ola registers a passkey from her invitation (the virtual authenticator answers): signed in, stepped up.
+  await page.goto(invitation);
+  await page.getByRole("button", { name: "Register a passkey" }).click();
+  await page.waitForURL(/\/auth\/done/, { timeout: 15_000 });
+  const registeredAt = Date.now();
+  ok("ola@example.com registered a passkey from her invitation and is signed in");
+
+  // 1b. Realistic work for the shell's pages, written as Ola (her session's token), Kari, and a writing assistant.
+  await page.goto(`${host}/admin/`);
+  await page.getByRole("heading", { level: 1, name: /Hello, Ola/ }).waitFor({ timeout: 15_000 });
+  if ((await page.evaluate(() => document.documentElement.lang)) !== "en") fail("<html lang> isn't en for an English browser");
+  const seeded = await seed({ host, ola: await sessionToken(page), kari: kariToken, dev: devToken });
+  await page.reload();
+  await expectText('[aria-labelledby="home-review"]', "Autumn newsletter");
+  await expectText('[aria-labelledby="home-recent"]', "Planning a spring garden");
+  await expectText('[aria-labelledby="home-agents"]', "Writing assistant");
+  ok("signing in lands on Home: waiting for review, recent entries and the agent's changeset show");
+
+  // 2. The approval URL Claude got: the review page with the rendered diff.
+  const title = (await api("GET", `changesets/${changeset}`, devToken)).json.title;
+  await page.goto(approval);
+  await expectText("h1", title);
+  await expectText('[data-field="heading"] .side-after', "Welcome from Claude");
+  await expectText('[data-field="heading"] .side-before', "Welcome");
+  await expectText('[data-field="body"] .side-after .block-added', "drafted by an assistant");
+  if ((await text('[data-field="body"] .side-after .block-added strong')) !== "words") fail("the Markdown's bold isn't rendered as rich text");
+  await expectText('[data-field="body"] .side-before .block-removed', "The old text.");
+  await expectText('[data-testid="state"]', "In review");
+  await expectText(".history", "Review requested");
+  await page.screenshot({ path: join(shots, "review.png"), fullPage: true });
+  ok("the approval page shows the diff: the heading before and after, the body rendered with the removed and added blocks marked");
+
+  // 3. Publishing needs a person's approval first.
+  const early = await api("POST", `changesets/${changeset}/publish`, userToken, {});
+  if (early.status !== 403 || early.json?.reason !== "approvalRequired") fail(`publishing before the approval answered ${early.status} ${JSON.stringify(early.json)}`);
+  ok("publishing before the approval is refused (approvalRequired)");
+
+  // 4. Approve: the passkey sign-in is older than the step-up window now, so the host asks to step up first.
+  const wait = registeredAt + (stepUpSeconds + 1) * 1000 - Date.now();
+  if (wait > 0) await sleep(wait);
+  if ((await approve()) !== "step-up") fail("approving didn't ask for a step-up after the window");
+  await expectText('[data-testid="state"]', "Approved");
+  ok("asked to step up, Ola confirmed with her passkey and the page approved the changeset on its return");
+
+  // 5. An edit after the approval drops it: the page, read again, says so.
+  const read = await api("GET", `changesets/${changeset}`, devToken);
+  const entry = read.json.entries[0].id;
+  const edit = await api("PATCH", `entries/${entry}`, devToken, { changeset, locale: "en", set: { heading: "Welcome from Claude, edited" } });
+  if (edit.status !== 200) fail(`the edit answered ${edit.status} ${JSON.stringify(edit.json)}`);
+  await page.reload();
+  await expectText('[data-testid="state"]', "In review");
+  await expectText(".badge-stale", "Approval dropped");
+  await expectText(".history", "Approval dropped (the content changed)");
+  await expectText('[data-field="heading"] .side-after', "Welcome from Claude, edited");
+  await page.screenshot({ path: join(shots, "dropped.png"), fullPage: true });
+  const stale = await api("POST", `changesets/${changeset}/publish`, userToken, {});
+  if (stale.status !== 409 || stale.json?.reason !== "approvalStale") fail(`publishing after the edit answered ${stale.status} ${JSON.stringify(stale.json)}`);
+  ok("the edit dropped the approval: the page shows it in review with the approval dropped; publishing says the approval is stale");
+
+  // 6. Approved again as it is now, the changeset publishes.
+  await approve();
+  const published = await api("POST", `changesets/${changeset}/publish`, userToken, {});
+  if (published.status !== 200 || published.json?.changeset?.state !== "published") fail(`publishing answered ${published.status} ${JSON.stringify(published.json)}`);
+  const live = await (await fetch(`${host}/api/query/v1/sites/main/resolve?path=/`)).json();
+  if (live.entry?.fields?.heading !== "Welcome from Claude, edited") fail(`the Query API serves ${JSON.stringify(live.entry?.fields?.heading)}`);
+  ok("approved again, the changeset published; the Query API serves it");
+
+  // 7. Connections: everyone's (Ola is an admin), and revoking Claude's.
+  await page.goto(`${host}/admin/settings/connections`);
+  await page.getByText("Everyone's connections").click();
+  await expectText("table.list", "Claude");
+  await page.screenshot({ path: join(shots, "connections.png"), fullPage: true });
+  await page.getByRole("button", { name: "Revoke Claude" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
+  await expectText("main", "No live connections.");
+  ok("the connections page listed Claude's connection and revoked it");
+
+  // 8. Passkeys: add one (a second authenticator, as on a phone) within a fresh step-up, then remove it.
+  await page.goto(`${host}/auth/step-up?return=${encodeURIComponent("/admin/settings/passkeys")}`);
+  await page.getByRole("button", { name: "Confirm with your passkey" }).click();
+  await page.waitForURL(/\/admin\/settings\/passkeys/, { timeout: 15_000 });
+  await page.locator(".passkey").first().waitFor({ timeout: 15_000 });
+  if ((await page.locator(".passkey").count()) !== 1) fail("the passkeys page doesn't list Ola's passkey");
+  // Ola's first passkey is kept aside (its private key), for signing in again at the end.
+  const olaPasskeys = (await cdp.send("WebAuthn.getCredentials", { authenticatorId: first })).credentials;
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: first });
+  const second = await authenticator();
+  await page.getByLabel(/^Name/).fill("Phone");
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await expectText("main", "Added Phone.");
+  await page.waitForFunction(() => document.querySelectorAll(".passkey").length === 2, null, { timeout: 15_000 });
+  await page.screenshot({ path: join(shots, "passkeys.png"), fullPage: true });
+  await page.getByRole("button", { name: "Remove Phone" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expectText("main", "Removed.");
+  await page.waitForFunction(() => document.querySelectorAll(".passkey").length === 1, null, { timeout: 15_000 });
+  ok("the passkeys page added a passkey and removed it");
+  const violations = await page.evaluate(() => window.__cspViolations ?? []);
+  if (violations.length > 0) fail(`CSP violations during the flow: ${violations.join(" | ")}`);
+
+  // 9. The screenshot tour: every page in both languages and themes, at desktop and phone width, axe and CSP clean.
+  const state = join(work, "state.json");
+  await context.storageState({ path: state });
+  writeFileSync(join(work, "tour.json"), JSON.stringify({ review: seeded.review, open: seeded.open }));
+  // The tour runs in a full pass and with E2E_ONLY=m16 (M16-B: the frame, Home and the Content section).
+  const files = !runs("m16") ? [] : await tour({ browser, host, storageState: state, out: tourOut, review: seeded.review, open: seeded.open });
+  // 9b. The host's own pages and the invitation email in their languages (M11-D), axe and CSP clean; since M16-D in the
+  // m16 tour (host-…), with recovery, the device page, dark and phone.
+  if (runs("m16")) files.push(...(await identityShots({ browser, host, storageState: state, out: tourOut, dev: devToken, mailDir: join(work, "mail") })));
+  // 9c. The entry editor (M12-A): autosave, a component added and moved, an upload, a conflict between two browsers
+  // and one with Kari, leases taken over both ways, the problems panel; axe and CSP clean, screenshots in m12-a.
+  const olaSession = await sessionToken(page);
+  const editor = await editorFlow({ browser, host, storageState: state, out: editorOut, ola: olaSession, kari: kariToken, dev: devToken, work, about: seeded.about });
+  files.push(...editor);
+  writeFileSync(join(work, "tour.json"), JSON.stringify({ review: seeded.review, open: seeded.open, article: editor.article }));
+  // 9c'. M16-C: the entry editor in the m16 tour (Canvas in both languages and themes, the "…" menu, the sheet at
+  // 1024 px, a phone, translation mode), axe and CSP clean.
+  if (runs("m16")) files.push(...(await editorTour({ browser, host, storageState: state, out: tourOut, article: editor.article })));
+  // 9c''. M16-D: the rest of the admin in the m16 tour (a changeset's dialogs, the schema plan, assets with an upload,
+  // the asset form and picker, People with the invitation dialog, Connections), axe and CSP clean.
+  if (runs("m16")) files.push(...(await sectionsTour({ browser, host, storageState: state, out: tourOut, dev: devToken, open: seeded.open, article: editor.article })));
+  // 9d. M12-B: Add locale, translation mode and Copy, history with a diff and Restore, Discard, a conflict marker,
+  // working in a changeset and the picker's Create new there; axe and CSP clean, screenshots in m12-b.
+  if (runs()) files.push(...(await m12bFlow({ browser, host, storageState: state, out: m12bOut, ola: olaSession, kari: kariToken, dev: devToken, article: editor.article, about: seeded.about })));
+  // 9e. M12-B2: the diff by the model's labels (history in both languages, restore, review), the layer switch's dialog
+  // with a value refused in a closed changeset, and Create new's parent search; screenshots in m12-b2.
+  if (runs()) files.push(...(await m12b2Flow({ browser, host, storageState: state, out: m12b2Out, ola: olaSession, kari: kariToken, dev: devToken, article: editor.article })));
+  // 9f. M13-A: rich text (a heading by its input rule, bold by its shortcut, an internal link through the picker, a
+  // quote inserted and filled, Markdown pasted, checked through the API), a field allowing a few features, a conflict
+  // rendered, translation mode beside the text; screenshots in m13-a.
+  if (runs()) files.push(...(await m13aFlow({ browser, host, storageState: state, out: m13aOut, ola: olaSession, kari: kariToken, dev: devToken, article: editor.article, about: seeded.about })));
+  // 9g. M13-B: the preview pane on the sample front end (the article's page beside the form, a field outlined there, a
+  // region focusing its field, an edit after autosave, the device widths, an author's pages, the tablet tab); m13-b.
+  if (runs()) files.push(...(await m13bFlow({ browser, host, storageState: state, out: m13bOut, dev: devToken, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
+  // 9h. M14-A: the Content section (the tree, keyboard and drag moves, Move to…, New child page, a type's list, delete
+  // and restore, changeset mode, phone width) and the preview's carry-overs (an unpublished image, a client-side
+  // navigation, two tabs on different layers); screenshots in m14-a.
+  if (runs("m14a")) files.push(...(await m14aFlow({ browser, host, storageState: state, out: m14aOut, ola: olaSession, kari: kariToken, dev: devToken, work, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
+  // 9i. M14-B: the media library (thumbnails, search, a drop upload with progress and a refusal), the focal point by
+  // keyboard, where used, the asset picker, global search (a search and a pasted path), the delete warning for pages
+  // under a deleted one, phone width; screenshots in m14-b.
+  if (runs("m14a", "m14b")) files.push(...(await m14bFlow({ browser, host, storageState: state, out: m14bOut, dev: devToken, work, article: editor.article })));
+  // 9j. M15-A: the Changesets section (create, add and remove, schedule in a time zone and unschedule, publish after a
+  // dry run), an agent's changeset reviewed, worked in, approved, dropped live and published, Request review from the
+  // shared draft where approval is needed, shared-draft-only entries in the library and the tree; screenshots in m15-a.
+  if (runs("m15a")) files.push(...(await m15aFlow({ browser, host, storageState: state, out: m15aOut, dev: devToken, passkeys: olaPasskeys })));
+  // 9k. M15-B: People (list, invite in Norwegian, roles with configuration's read-only, a refusal, disable and enable),
+  // the whole way in Norwegian as the person invited, reviewed and published in English, the schedule's zone names,
+  // and the accessibility sweep (keyboard only, reflow at 320 and 640 px, reduced motion, target sizes); m15-b.
+  if (runs("m15b")) files.push(...(await m15bFlow({ browser, host, storageState: state, out: m15bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys, article: editor.article, work })));
+  writeFileSync(join(work, "shots.txt"), files.join("\n"));
+
+  // 10. Sign out from the person's menu: the session ends; the page's token stops working.
+  await page.goto(`${host}/admin/`);
+  await page.getByRole("button", { name: /Ola Nordmann/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.waitForURL(/\/oauth\/signin|\/auth\/signin/, { timeout: 15_000 });
+  const after = await page.evaluate(async () => (await fetch("/auth/session/token", { method: "POST", credentials: "same-origin" })).status);
+  if (after !== 401) fail(`the session token endpoint answered ${after} after signing out`);
+  ok("signing out ended the session");
+  // Signed in again with her first passkey (the device holding the removed Phone one is put away): the session the
+  // cross-site pass (after the host's restart) starts from.
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: second });
+  const third = await authenticator();
+  for (const credential of olaPasskeys) await cdp.send("WebAuthn.addCredential", { authenticatorId: third, credential });
+  await page.locator("#passkey button[type=submit]").click();
+  await page.waitForURL(/\/admin\//, { timeout: 15_000 }).catch(async () => {
+    await page.screenshot({ path: join(work, "signin-again-failure.png"), fullPage: true });
+    fail(`signing in again stayed at ${page.url()}: ${(await page.locator("body").innerText()).slice(0, 400)}`);
+  });
+  await page.getByRole("button", { name: /Ola Nordmann/ }).waitFor({ timeout: 15_000 });
+  await context.storageState({ path: join(work, "state-cross-site.json") });
+  // Ola's passkey as this browser counted it, for the four-eyes pass's step-ups (after the host's restart).
+  writeFileSync(join(work, "ola-passkeys.json"), JSON.stringify((await cdp.send("WebAuthn.getCredentials", { authenticatorId: third })).credentials));
+  ok("signed in again with the passkey");
+  if (errors.length > 0) fail(`the page logged errors: ${errors.join(" | ")}`);
+} catch (error) {
+  failed = true;
+  console.error(`admin-e2e: FAIL: ${error?.stack ?? error}`);
+} finally {
+  await browser.close();
+}
+process.exit(failed ? 1 : 0);

@@ -1,0 +1,23 @@
+{
+  "steps": [
+    {
+      "op": "entries.create",
+      "input": {
+        "type": "article",
+        "fields": {
+          "heading": "Hello: world",
+          "body": "## Title\n\nPara\n",
+          "tags": [
+            "a",
+            "b",
+            "c, d"
+          ]
+        }
+      }
+    },
+    {
+      "key": "body\n",
+      "other": 2
+    }
+  ]
+}

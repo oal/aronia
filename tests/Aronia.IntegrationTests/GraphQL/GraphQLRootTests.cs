@@ -1,0 +1,224 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.GraphQL;
+using Aronia.Query;
+using Aronia.Search;
+
+namespace Aronia.IntegrationTests.GraphQL;
+
+/// <summary>
+/// Every root field (M9-B1) against the REST endpoint it compiles to: the same items, values and cache tags. Per-type
+/// selections over several types (a listing of several types, the tree, search) work in both syntaxes, and REST refuses
+/// a per-type selection for a type the query never returns.
+/// </summary>
+public sealed class GraphQLRootTests
+{
+    private static List<string?> Tags(JsonNode? tags) => [.. tags!.AsArray().Select(t => (string?)t).Order(StringComparer.Ordinal)];
+
+    [Fact]
+    public async Task Entries_of_several_types_take_per_type_selections_like_REST()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var gql = new GraphQLHarness(host);
+        var body = await gql.RunAsync("""
+            {
+              entries(types: [article, author], sort: [title_ASC], first: 10) {
+                nodes { __typename id ... on Article { heading } ... on Author { name } }
+                pageInfo { hasNextPage }
+                totalCount
+              }
+            }
+            """);
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        var nodes = body["data"]!["entries"]!["nodes"]!.AsArray();
+        var rest = (await host.Query.GetJson("entries?site=main&type=article,author&sort=title&limit=10&count=exact&select=...article{heading},...author{name}")).Expect(HttpStatusCode.OK).Json;
+        var items = rest["items"]!.AsArray();
+        Assert.Equal(items.Select(i => (string?)i!["id"]), nodes.Select(n => (string?)n!["id"]));
+        foreach (var (node, item) in nodes.Zip(items))
+        {
+            var fields = item!["fields"]!.AsObject();
+            if ((string?)item["type"] == "article")
+            {
+                Assert.Equal("Article", (string?)node!["__typename"]);
+                Assert.Equal((string?)fields["heading"], (string?)node["heading"]);
+                // REST returns only what the type's selection names.
+                Assert.Equal(["heading"], fields.Select(f => f.Key));
+            }
+            else
+            {
+                Assert.Equal("Author", (string?)node!["__typename"]);
+                Assert.Equal((string?)fields["name"], (string?)node["name"]);
+                Assert.Equal(["name"], fields.Select(f => f.Key));
+            }
+        }
+        Assert.Equal((long)rest["total"]!, (long)body["data"]!["entries"]!["totalCount"]!);
+        Assert.Equal(Tags(rest["meta"]!["cacheTags"]), Tags(body["extensions"]!["cacheTags"]));
+    }
+
+    [Fact]
+    public async Task REST_refuses_a_per_type_selection_for_a_type_the_query_never_returns()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var refused = (await host.Query.GetJson("entries?site=main&type=article&select=heading,...author{name}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        Assert.Contains("article", (string?)refused["hint"], StringComparison.Ordinal);
+        (await host.Query.GetJson("sites/main/singletons/siteSettings?select=...article{heading}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        // resolve and an entry by id may return any entry type: their per-type selections name any of them.
+        (await host.Query.GetJson($"entries/{SampleContent.Id("kari")}?site=main&select=...article{{heading}},...author{{name}}")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task The_tree_returns_REST_trees_pages_with_a_selection_per_page_type()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var gql = new GraphQLHarness(host);
+        var body = await gql.RunAsync("""
+            {
+              tree(depth: 2) {
+                nodes { depth hasChildren entry { __typename id sys { url parent } ... on LandingPage { heading summary } ... on NewsPage { heading } } }
+                pageInfo { hasNextPage endCursor }
+                treeVersion
+              }
+            }
+            """);
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        var tree = body["data"]!["tree"]!;
+        var rest = (await host.Query.GetJson("sites/main/tree?depth=2&select=...landingPage{heading,summary},...newsPage{heading}")).Expect(HttpStatusCode.OK).Json;
+        var items = rest["items"]!.AsArray();
+        var nodes = tree["nodes"]!.AsArray();
+        Assert.Equal(items.Select(i => (string?)i!["id"]), nodes.Select(n => (string?)n!["entry"]!["id"]));
+        Assert.Equal(items.Select(i => (int)i!["depth"]!), nodes.Select(n => (int)n!["depth"]!));
+        Assert.Equal(items.Select(i => (bool)i!["hasChildren"]!), nodes.Select(n => (bool)n!["hasChildren"]!));
+        Assert.Equal(items.Select(i => (string?)i!["sys"]!["parent"]), nodes.Select(n => (string?)n!["entry"]!["sys"]!["parent"]));
+        var root = nodes[0]!["entry"]!;
+        Assert.Equal("LandingPage", (string?)root["__typename"]);
+        Assert.Equal((string?)items[0]!["fields"]!["heading"], (string?)root["heading"]);
+        Assert.Equal((string?)items[0]!["fields"]!["summary"], (string?)root["summary"]);
+        Assert.Equal((string?)items[0]!["sys"]!["url"], (string?)root["sys"]!["url"]);
+        Assert.Equal("News", (string?)nodes.Single(n => (string?)n!["entry"]!["__typename"] == "NewsPage")!["entry"]!["heading"]);
+        Assert.Equal((string?)rest["meta"]!["treeVersion"], (string?)tree["treeVersion"]);
+        Assert.Equal(rest["next"] is not null, (bool)tree["pageInfo"]!["hasNextPage"]!);
+        Assert.Equal(Tags(rest["meta"]!["cacheTags"]), Tags(body["extensions"]!["cacheTags"]));
+
+        // Paged with first and after, it's the same walk.
+        var paged = new List<string?>();
+        string? after = null;
+        do
+        {
+            var page = await gql.RunAsync("query P($after: String) { tree(depth: 2, first: 2, after: $after) { nodes { entry { id } } pageInfo { hasNextPage endCursor } } }",
+                new JsonObject { ["after"] = after });
+            Assert.True(page["errors"] is null, page.ToJsonString());
+            var connection = page["data"]!["tree"]!;
+            Assert.True(connection["nodes"]!.AsArray().Count <= 2);
+            paged.AddRange(connection["nodes"]!.AsArray().Select(n => (string?)n!["entry"]!["id"]));
+            after = (bool)connection["pageInfo"]!["hasNextPage"]! ? (string?)connection["pageInfo"]!["endCursor"] : null;
+        }
+        while (after is not null);
+        Assert.Equal(items.Select(i => (string?)i!["id"]), paged);
+        // A cursor of another query is refused.
+        var refused = await gql.RunAsync($"{{ tree(depth: 1, after: \"{(string?)(await gql.RunAsync("{ tree(depth: 2, first: 1) { pageInfo { endCursor } } }"))["data"]!["tree"]!["pageInfo"]!["endCursor"]}\") {{ nodes {{ depth }} }} }}");
+        Assert.Equal("badCursor", (string?)refused["errors"]![0]!["extensions"]!["reason"]);
+    }
+
+    [Fact]
+    public async Task Search_returns_REST_search_results_with_per_type_selections()
+    {
+        await using var host = await SampleContent.StartAsync();
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(TestContext.Current.CancellationToken);
+        var gql = new GraphQLHarness(host);
+        var body = await gql.RunAsync("""
+            query Find($q: String!) {
+              search(q: $q, first: 5) { nodes { __typename id ... on Article { heading kind } } pageInfo { hasNextPage endCursor } }
+            }
+            """, new JsonObject { ["q"] = "guide" });
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        var rest = (await host.Query.GetJson("search?site=main&q=guide&limit=5&select=...article{heading,kind}")).Expect(HttpStatusCode.OK).Json;
+        var nodes = body["data"]!["search"]!["nodes"]!.AsArray();
+        Assert.Equal(rest["items"]!.AsArray().Select(i => (string?)i!["id"]), nodes.Select(n => (string?)n!["id"]));
+        Assert.NotEmpty(nodes);
+        Assert.All(nodes.Where(n => (string?)n!["__typename"] == "Article"), n => Assert.NotNull((string?)n!["heading"]));
+        Assert.Equal((string?)rest["next"], (string?)body["data"]!["search"]!["pageInfo"]!["endCursor"]);
+        Assert.Equal(Tags(rest["meta"]!["cacheTags"]), Tags(body["extensions"]!["cacheTags"]));
+    }
+
+    [Fact]
+    public async Task Search_hits_carry_REST_snippets_when_selected()
+    {
+        await using var host = await SampleContent.StartAsync();
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(TestContext.Current.CancellationToken);
+        var gql = new GraphQLHarness(host);
+        var body = await gql.RunAsync("""
+            query Find($q: String!) {
+              search(q: $q, first: 5) { hits { node { id ... on Article { heading } } snippet { text matches { start end } } } }
+            }
+            """, new JsonObject { ["q"] = "guide" });
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        var rest = (await host.Query.GetJson("search?site=main&q=guide&limit=5&select=...article{heading}&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        var hits = body["data"]!["search"]!["hits"]!.AsArray();
+        Assert.NotEmpty(hits);
+        var items = rest["items"]!.AsArray();
+        Assert.Equal(items.Select(i => (string?)i!["id"]), hits.Select(h => (string?)h!["node"]!["id"]));
+        Assert.Equal(items.Select(i => i!["meta"]!["snippet"]!.ToJsonString()), hits.Select(h => h!["snippet"]!.ToJsonString()));
+        Assert.All(hits, h => Assert.NotEmpty(h!["snippet"]!["matches"]!.AsArray()));
+
+        // Without a snippet selected, nothing is excerpted (and nodes and hits read the same page).
+        var plain = await gql.RunAsync("{ search(q: \"guide\", first: 5) { nodes { id } hits { node { id } } } }");
+        Assert.True(plain["errors"] is null, plain.ToJsonString());
+        Assert.Equal(plain["data"]!["search"]!["nodes"]!.AsArray().Select(n => (string?)n!["id"]), plain["data"]!["search"]!["hits"]!.AsArray().Select(h => (string?)h!["node"]!["id"]));
+    }
+
+    [Fact]
+    public async Task An_entry_and_a_singleton_return_what_REST_returns()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var gql = new GraphQLHarness(host);
+        var article = SampleContent.Id("hello-world");
+        var body = await gql.RunAsync($$"""
+            {
+              __typename
+              entry(id: "{{article}}") { id locale ... on Article { heading tags { sys { title } } author { name } } }
+              siteSettings { newsPage { id } menu { label } }
+            }
+            """);
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        Assert.Equal("Query", (string?)body["data"]!["__typename"]);
+        var rest = (await host.Query.GetJson($"entries/{article}?site=main&select=heading,tags,author{{name}}")).Expect(HttpStatusCode.OK).Json;
+        var entry = body["data"]!["entry"]!;
+        Assert.Equal((string?)rest["locale"], (string?)entry["locale"]);
+        Assert.Equal((string?)rest["fields"]!["heading"], (string?)entry["heading"]);
+        Assert.Equal((string?)rest["fields"]!["author"]!["fields"]!["name"], (string?)entry["author"]!["name"]);
+        Assert.Equal(rest["fields"]!["tags"]!.AsArray().Select(t => (string?)t!["sys"]!["title"]), entry["tags"]!.AsArray().Select(t => (string?)t!["sys"]!["title"]));
+        var settings = (await host.Query.GetJson("sites/main/singletons/siteSettings?select=newsPage,menu")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal((string?)settings["fields"]!["newsPage"]!["id"], (string?)body["data"]!["siteSettings"]!["newsPage"]!["id"]);
+        Assert.Equal(Tags(new JsonArray([.. rest["meta"]!["cacheTags"]!.AsArray().Concat(settings["meta"]!["cacheTags"]!.AsArray()).Select(t => (JsonNode)(string)t!).DistinctBy(t => (string)t!)])),
+            Tags(body["extensions"]!["cacheTags"]));
+    }
+
+    [Fact]
+    public async Task The_committed_aronia_graphql_is_the_schema_the_host_serves()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var gql = new GraphQLHarness(host);
+        var committed = await File.ReadAllTextAsync(Path.Combine(Repository.Root, "samples", "Example.Model", "aronia.graphql"), TestContext.Current.CancellationToken);
+        Assert.Equal(committed, gql.Executor.Schema.Sdl);
+        // GET /graphql/schema serves it.
+        var served = await host.Query.GetStringAsync("graphql/schema", TestContext.Current.CancellationToken);
+        Assert.Equal(committed, served);
+    }
+}
+
+internal static class Repository
+{
+    public static string Root
+    {
+        get
+        {
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Aronia.slnx")))
+            {
+                directory = directory.Parent;
+            }
+            return directory?.FullName ?? throw new InvalidOperationException("The repository root wasn't found.");
+        }
+    }
+}

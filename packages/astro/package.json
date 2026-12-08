@@ -1,0 +1,46 @@
+{
+  "name": "@aronia-cms/astro",
+  "version": "0.1.0",
+  "description": "The Aronia adapter for Astro: the middleware (preview routes, the revalidate endpoint, a tag-indexed page cache, Cache-Tag and Cache-Control from a tag collector), page resolution for the catch-all route, the template registry, RichText, Image, SeoHead and AroniaPreview components, editable attributes, and the content layer loader over routes and the change feed.",
+  "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oal/aronia.git",
+    "directory": "packages/astro"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "keywords": ["astro-component", "withastro", "aronia"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./loader": {
+      "types": "./dist/loader.d.ts",
+      "default": "./dist/loader.js"
+    },
+    "./RichText.astro": "./components/RichText.astro",
+    "./Image.astro": "./components/Image.astro",
+    "./PageTemplate.astro": "./components/PageTemplate.astro",
+    "./AroniaPreview.astro": "./components/AroniaPreview.astro",
+    "./SeoHead.astro": "./components/SeoHead.astro"
+  },
+  "files": ["dist", "components"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@aronia-cms/client": "workspace:*",
+    "@aronia-cms/preview": "workspace:*",
+    "@aronia-cms/richtext": "workspace:*"
+  },
+  "peerDependencies": {
+    "astro": ">=7"
+  },
+  "devDependencies": {
+    "astro": "7.4.13"
+  }
+}

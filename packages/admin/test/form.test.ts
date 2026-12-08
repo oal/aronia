@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { enumLabel, fieldLabel, groupLabel, readForm, sections, typeLabel } from "../src/model/form.js";
+import { pointerToPath } from "../src/model/problems.js";
+import { fromLocalInput, toLocalInput } from "../src/editor/fields.js";
+
+const manifest = {
+  types: [
+    {
+      key: "article",
+      name: "Article",
+      label: "Article",
+      localized: true,
+      titleField: "heading",
+      fields: [
+        { key: "slug", kind: "slug", builtIn: true, required: true, localized: true },
+        { key: "heading", kind: "text", label: "Heading", required: true, localized: true, constraints: { maxLength: 120 } },
+        { key: "kind", kind: "enum", enum: "ArticleKind", group: "Details" },
+        { key: "secret", kind: "text", hidden: true },
+        { key: "seo", kind: "object", object: "SeoMeta", group: "SEO" },
+        { key: "publishedOn", kind: "date", group: "Details", order: 1 },
+        { key: "sections", kind: "components", components: ["hero"], localized: true },
+      ],
+      computed: [{ key: "readingTime", kind: "number" }],
+    },
+    { key: "hero", kind: "component", name: "Hero", titleField: "headline", fields: [{ key: "headline", kind: "text", label: "Headline" }] },
+  ],
+  objects: [{ name: "SeoMeta", fields: [{ key: "title", kind: "text", label: "Title" }] }],
+  enums: [{ name: "ArticleKind", values: ["story", "guide"], labels: { story: "Story", guide: "Guide" } }],
+  labels: { nb: { article: "Artikkel", "article.heading": "Overskrift", "group:Details": "Detaljer", "ArticleKind.guide": "Veiledning", "SeoMeta.title": "Tittel" } },
+};
+
+describe("the form model", () => {
+  it("labels fields, types, groups and enum members in the UI language, falling back to the model's names", () => {
+    const nb = readForm(manifest, "nb");
+    const en = readForm(manifest, "en");
+    const article = nb.types.get("article")!;
+    const heading = article.fields.find((f) => f.key === "heading")!;
+    expect(fieldLabel(nb, { type: "article" }, heading)).toBe("Overskrift");
+    expect(fieldLabel(en, { type: "article" }, heading)).toBe("Heading");
+    expect(fieldLabel(nb, { type: "article" }, article.fields.find((f) => f.key === "slug")!, () => "Adressenavn")).toBe("Adressenavn");
+    expect(fieldLabel(nb, { object: "SeoMeta", usedIn: "article.seo" }, nb.objects.get("SeoMeta")!.fields[0]!)).toBe("Tittel");
+    expect(typeLabel(nb, "article")).toBe("Artikkel");
+    expect(typeLabel(en, "hero")).toBe("Hero");
+    expect(groupLabel(nb, "Details")).toBe("Detaljer");
+    expect(enumLabel(nb, "ArticleKind", "guide")).toBe("Veiledning");
+    expect(enumLabel(nb, "ArticleKind", "story")).toBe("Story");
+  });
+
+  it("orders by Order then declaration, groups by where each group's first field is, and leaves hidden fields out", () => {
+    const article = readForm(manifest, "en").types.get("article")!;
+    const list = sections(article.fields);
+    expect(list.map((s) => [s.group, s.fields.map((f) => f.key)])).toEqual([
+      ["Details", ["publishedOn", "kind"]],
+      [null, ["slug", "heading", "sections", "readingTime"]],
+      ["SEO", ["seo"]],
+    ]);
+    expect(article.fields.find((f) => f.key === "readingTime")!.computed).toBe(true);
+  });
+
+  it("places a validation pointer on the form's path by item key", () => {
+    const model = readForm(manifest, "en");
+    const fields = model.types.get("article")!.fields;
+    const values = { heading: "", seo: { title: "x" }, sections: [{ key: "a1", type: "hero", fields: { headline: "" } }] };
+    expect(pointerToPath(model, fields, values, "/fields/heading")).toBe("heading");
+    expect(pointerToPath(model, fields, values, "/fields/seo/title")).toBe("seo.title");
+    expect(pointerToPath(model, fields, values, "/fields/sections/0/fields/headline")).toBe("sections[k:a1].headline");
+    expect(pointerToPath(model, fields, values, "/fields/sections/3/fields/headline")).toBe("sections");
+    expect(pointerToPath(model, fields, values, "/locale")).toBeNull();
+    expect(pointerToPath(model, fields, values, null)).toBeNull();
+  });
+});
+
+describe("editor values", () => {
+  it("shows instants in the browser's zone and stores them in UTC", () => {
+    const local = toLocalInput("2027-03-01T08:30:00Z");
+    expect(fromLocalInput(local)).toBe("2027-03-01T08:30:00Z");
+    expect(fromLocalInput("")).toBeNull();
+  });
+});

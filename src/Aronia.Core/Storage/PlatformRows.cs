@@ -1,0 +1,385 @@
+using System.Text.Json.Nodes;
+using Aronia.Operations;
+
+namespace Aronia.Storage;
+
+/// <summary>A content-addressed file (<c>blobs</c>): its SHA-256 (lowercase hex), size, sniffed media type, where the blob store keeps it, and what probing found.</summary>
+public sealed record BlobRow(
+    string Sha256,
+    long Size,
+    string MediaType,
+    string StorageKey,
+    int? Width,
+    int? Height,
+    double? Duration,
+    JsonObject Metadata,
+    DateTimeOffset CreatedAt,
+    ActorRef? CreatedBy);
+
+/// <summary>A cached derived image (<c>transform_cache</c>).</summary>
+public sealed record TransformRow(string BlobSha256, string ParamsHash, string Params, string StorageKey, string MediaType, long Size, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt)
+{
+    /// <summary>Rendered by <c>transforms.avif</c> for a preset: kept by <c>transforms.cleanup</c> (removed with its blob).</summary>
+    public bool Pregenerated { get; init; }
+}
+
+/// <summary>A render waiting to be generated in the background (an AVIF the budget had no room for): the blob, the render's key and canonical form, and the render itself.</summary>
+public sealed record QueuedTransformRow(string BlobSha256, string ParamsHash, string Params, JsonObject Request, DateTimeOffset QueuedAt, int Attempts)
+{
+    /// <summary>Queued by the preset sweep (rendered after the renders requests queued).</summary>
+    public bool Preset { get; init; }
+}
+
+/// <summary>A published image asset: its entry and its blob field as published.</summary>
+public sealed record PublishedImageRow(Guid EntryId, JsonObject File);
+
+/// <summary>A run of a declared job (<c>job_runs</c>).</summary>
+public sealed record JobRunRow(
+    Guid Id,
+    string Job,
+    string ConcurrencyKey,
+    string Trigger,
+    string State,
+    ActorRef? Actor,
+    int Attempts,
+    DateTimeOffset NotBefore,
+    DateTimeOffset? LeaseUntil,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? HeartbeatAt,
+    DateTimeOffset? FinishedAt,
+    JsonNode? Result,
+    string? Error,
+    DateTimeOffset CreatedAt);
+
+public static class JobRunStates
+{
+    public const string Queued = "queued";
+    public const string Running = "running";
+    public const string Succeeded = "succeeded";
+    public const string Failed = "failed";
+}
+
+/// <summary>A webhook (<c>webhooks</c>): where to send which events, signed with its secret.</summary>
+public sealed record WebhookRow(
+    Guid Id,
+    string Name,
+    string Kind,
+    string Source,
+    string Url,
+    IReadOnlyList<string> Events,
+    IReadOnlyList<string> Sites,
+    IReadOnlyList<string> Types,
+    IReadOnlyList<string> Locales,
+    JsonObject Headers,
+    string Secret,
+    bool Enabled,
+    int Failures,
+    string? DisabledReason,
+    DateTimeOffset CreatedAt,
+    ActorRef? CreatedBy,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>One delivery of one message to one webhook (<c>webhook_deliveries</c>).</summary>
+public sealed record DeliveryRow(
+    Guid Id,
+    Guid WebhookId,
+    string MessageId,
+    Guid? EventId,
+    string Type,
+    JsonObject Payload,
+    string State,
+    int Attempts,
+    DateTimeOffset NextAttemptAt,
+    DateTimeOffset? LeaseUntil,
+    int? LastStatus,
+    string? LastResponse,
+    string? LastError,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? DeliveredAt);
+
+public static class DeliveryStates
+{
+    public const string Pending = "pending";
+    public const string Sending = "sending";
+    public const string Succeeded = "succeeded";
+    public const string Dead = "dead";
+}
+
+/// <summary>What the platform keeps besides content: blobs, derived images, jobs, webhooks and their deliveries, and retention.</summary>
+public interface IPlatformStore
+{
+    // Blobs
+
+    ValueTask<BlobRow?> GetBlobAsync(string sha256, CancellationToken ct);
+
+    /// <summary>
+    /// The position of the latest event that can change what a preview stack shows: shared drafts and publishing (no
+    /// changeset) or one of the stack's changesets. 0 when there is none.
+    /// </summary>
+    ValueTask<long> LatestStackEventAsync(IReadOnlyCollection<Guid> changesets, CancellationToken ct);
+
+    /// <summary>The blob stored for an upload whose bytes had this SHA-256 before they were changed (a location stripped).</summary>
+    ValueTask<BlobRow?> GetBlobBySourceAsync(string sourceSha256, CancellationToken ct);
+
+    /// <summary>Blobs by SHA-256, locked against the collector until the transaction ends (for writes that reference them).</summary>
+    ValueTask<IReadOnlyList<BlobRow>> GetBlobsAsync(IReadOnlyCollection<string> sha256s, CancellationToken ct);
+
+    /// <summary>Records a blob; false when it was there already (content-addressed: the same bytes are stored once).</summary>
+    ValueTask<bool> InsertBlobAsync(BlobRow blob, CancellationToken ct);
+
+    /// <summary>Blobs created before <paramref name="before"/> that no version, draft or change of any entry references.</summary>
+    ValueTask<IReadOnlyList<BlobRow>> ListUnreferencedBlobsAsync(DateTimeOffset before, int limit, CancellationToken ct);
+
+    /// <summary>Removes a blob's row (and its cached transforms) when it is still unreferenced; false when something references it now.</summary>
+    ValueTask<bool> DeleteUnreferencedBlobAsync(string sha256, CancellationToken ct);
+
+    /// <summary>An asset's published <c>file</c> value (the same in every locale: the field is invariant), with the entry's type; null when it isn't published.</summary>
+    ValueTask<(string Type, JsonObject? File)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct);
+
+    // The transform cache
+
+    ValueTask<TransformRow?> GetTransformAsync(string sha256, string paramsHash, CancellationToken ct);
+
+    ValueTask InsertTransformAsync(TransformRow transform, CancellationToken ct);
+
+    /// <summary>Marks a cached transform used (only when its last use is older than <paramref name="olderThan"/>, so hits stay cheap).</summary>
+    ValueTask TouchTransformAsync(string sha256, string paramsHash, DateTimeOffset at, DateTimeOffset olderThan, CancellationToken ct);
+
+    /// <summary>Cached transforms unused since <paramref name="before"/>, oldest first, except pregenerated ones.</summary>
+    ValueTask<IReadOnlyList<TransformRow>> ListTransformsUnusedSinceAsync(DateTimeOffset before, int limit, CancellationToken ct);
+
+    /// <summary>Marks these cached renders pregenerated (a preset's: kept by the cleanup).</summary>
+    ValueTask MarkTransformsPregeneratedAsync(IReadOnlyCollection<(string Sha256, string ParamsHash)> renders, CancellationToken ct);
+
+    ValueTask DeleteTransformAsync(string sha256, string paramsHash, CancellationToken ct);
+
+    /// <summary>Every cached transform of a blob.</summary>
+    ValueTask<IReadOnlyList<TransformRow>> ListTransformsOfAsync(string sha256, CancellationToken ct);
+
+    /// <summary>Which of these renders (blob and params hash) are in the transform cache, as <c>{sha256}/{paramsHash}</c>.</summary>
+    ValueTask<IReadOnlySet<string>> GetCachedTransformsAsync(IReadOnlyCollection<(string Sha256, string ParamsHash)> renders, CancellationToken ct);
+
+    /// <summary>Queues a render for the background, unless it is queued already or the queue holds <paramref name="max"/>; true when it queued it.</summary>
+    ValueTask<bool> EnqueueTransformAsync(QueuedTransformRow transform, int max, CancellationToken ct);
+
+    /// <summary>The oldest queued renders, those a request queued before the preset sweep's, locked for this transaction (others skip them).</summary>
+    ValueTask<IReadOnlyList<QueuedTransformRow>> ClaimQueuedTransformsAsync(int limit, CancellationToken ct);
+
+    /// <summary>Removes a queued render (done), or counts a failed attempt (removed after <paramref name="maxAttempts"/>).</summary>
+    ValueTask FinishQueuedTransformAsync(string sha256, string paramsHash, bool done, int maxAttempts, CancellationToken ct);
+
+    /// <summary>Published image assets (an image in their blob field), by entry id after <paramref name="after"/>.</summary>
+    ValueTask<IReadOnlyList<PublishedImageRow>> ListPublishedImagesAsync(Guid? after, int limit, CancellationToken ct);
+
+    // Jobs
+
+    /// <summary>The jobs table: each declared job's next scheduled run.</summary>
+    ValueTask<IReadOnlyDictionary<string, DateTimeOffset?>> GetJobSchedulesAsync(CancellationToken ct);
+
+    /// <summary>Adds a job's row when missing (with its first run), and keeps an existing one.</summary>
+    ValueTask EnsureJobAsync(string name, DateTimeOffset? firstRun, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>A job's own state between runs (<c>jobs.state</c>; null when it keeps none).</summary>
+    ValueTask<JsonObject?> GetJobStateAsync(string name, CancellationToken ct);
+
+    /// <summary>Keeps a job's state for its next run (a job the scheduler registered; nothing otherwise).</summary>
+    ValueTask SetJobStateAsync(string name, JsonObject? state, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>Moves a due job's schedule to <paramref name="next"/>; true when this caller took the slot (so it queues the run).</summary>
+    ValueTask<bool> TakeScheduledSlotAsync(string name, DateTimeOffset now, DateTimeOffset? next, CancellationToken ct);
+
+    ValueTask InsertJobRunAsync(JobRunRow run, CancellationToken ct);
+
+    /// <summary>Inserts the run unless one of its job is queued already (and not yet running); true when inserted.</summary>
+    ValueTask<bool> InsertJobRunUnlessQueuedAsync(JobRunRow run, CancellationToken ct);
+
+    /// <summary>
+    /// Claims the next runnable run (queued and due, or running with an expired lease) whose concurrency key has no other
+    /// run under a live lease, with <c>FOR UPDATE SKIP LOCKED</c>: it becomes running, its attempts go up by one, and it holds a lease.
+    /// </summary>
+    ValueTask<JobRunRow?> ClaimJobRunAsync(DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct);
+
+    /// <summary>Extends a run's lease (fenced by its attempts); false when the run isn't this claim's any more.</summary>
+    ValueTask<bool> HeartbeatJobRunAsync(Guid id, int attempts, DateTimeOffset at, DateTimeOffset leaseUntil, CancellationToken ct);
+
+    /// <summary>Finishes (or requeues, when <paramref name="state"/> is queued) a run, fenced by its attempts.</summary>
+    ValueTask<bool> FinishJobRunAsync(Guid id, int attempts, string state, JsonNode? result, string? error, DateTimeOffset at, DateTimeOffset? notBefore, CancellationToken ct);
+
+    ValueTask<JobRunRow?> GetJobRunAsync(Guid id, CancellationToken ct);
+
+    ValueTask<IReadOnlyList<JobRunRow>> ListJobRunsAsync(string? job, int limit, CancellationToken ct);
+
+    /// <summary>Each job's latest run.</summary>
+    ValueTask<IReadOnlyDictionary<string, JobRunRow>> GetLatestJobRunsAsync(CancellationToken ct);
+
+    // Webhooks
+
+    ValueTask InsertWebhookAsync(WebhookRow webhook, CancellationToken ct);
+
+    ValueTask UpdateWebhookAsync(WebhookRow webhook, CancellationToken ct);
+
+    ValueTask<bool> DeleteWebhookAsync(Guid id, CancellationToken ct);
+
+    ValueTask<WebhookRow?> GetWebhookAsync(Guid id, CancellationToken ct);
+
+    ValueTask<WebhookRow?> GetWebhookByNameAsync(string name, CancellationToken ct);
+
+    ValueTask<IReadOnlyList<WebhookRow>> ListWebhooksAsync(CancellationToken ct);
+
+    ValueTask InsertDeliveriesAsync(IReadOnlyList<DeliveryRow> deliveries, CancellationToken ct);
+
+    /// <summary>Claims due deliveries (pending, or sending with an expired lease) with <c>FOR UPDATE SKIP LOCKED</c>: they become sending under a lease, attempts up by one.</summary>
+    ValueTask<IReadOnlyList<DeliveryRow>> ClaimDeliveriesAsync(DateTimeOffset now, DateTimeOffset leaseUntil, int limit, CancellationToken ct);
+
+    /// <summary>Records an attempt's outcome, fenced by its attempts: succeeded, dead, or pending again at <paramref name="nextAttemptAt"/>.</summary>
+    ValueTask<bool> CompleteDeliveryAsync(Guid id, int attempts, string state, int? status, string? response, string? error, DateTimeOffset nextAttemptAt, DateTimeOffset? deliveredAt, CancellationToken ct);
+
+    ValueTask<DeliveryRow?> GetDeliveryAsync(Guid id, CancellationToken ct);
+
+    ValueTask<IReadOnlyList<DeliveryRow>> ListDeliveriesAsync(Guid webhookId, int limit, CancellationToken ct);
+
+    /// <summary>Sends a delivery again: pending now, its attempts kept (redelivery is a new attempt of the same message).</summary>
+    ValueTask<bool> RequeueDeliveryAsync(Guid id, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>
+    /// Counts a webhook's consecutive failures (or resets them on success); disables it when they reach
+    /// <paramref name="threshold"/>. Returns true when this call disabled it.
+    /// </summary>
+    ValueTask<bool> RecordWebhookOutcomeAsync(Guid id, bool success, int threshold, TimeSpan period, string reason, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>Notifies a wake channel (<see cref="WakeChannels"/>) when the transaction commits.</summary>
+    ValueTask NotifyAsync(string channel, CancellationToken ct);
+
+    // Retention
+
+    /// <summary>Removes events of the <c>draft</c> retention class older than <paramref name="before"/>.</summary>
+    ValueTask<long> PruneDraftEventsAsync(DateTimeOffset before, CancellationToken ct);
+
+    ValueTask<long> PruneDeliveriesAsync(DateTimeOffset before, CancellationToken ct);
+
+    /// <summary>Removes finished job runs older than <paramref name="before"/>.</summary>
+    ValueTask<long> PruneJobRunsAsync(DateTimeOffset before, CancellationToken ct);
+
+    /// <summary>Removes redirects from route history whose expiry passed.</summary>
+    ValueTask<long> PruneExpiredRedirectsAsync(DateTimeOffset now, CancellationToken ct);
+
+    // The ASP.NET Core Data Protection key ring (data_protection_keys), shared by every replica.
+
+    /// <summary>Every stored key element, as XML, oldest first.</summary>
+    ValueTask<IReadOnlyList<string>> GetDataProtectionKeysAsync(CancellationToken ct);
+
+    /// <summary>Stores a key element under its friendly name (a name stored before keeps its first element).</summary>
+    ValueTask InsertDataProtectionKeyAsync(string name, string xml, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>
+    /// Serialises the key ring's warm-up across replicas until the transaction ends (a transaction-scoped advisory lock):
+    /// replicas starting together against an empty ring create one key, not one each.
+    /// </summary>
+    ValueTask AcquireDataProtectionLockAsync(CancellationToken ct);
+
+    // The environment the database belongs to (M10-B)
+
+    /// <summary>The database's environment identity, or null before a host stamped it.</summary>
+    ValueTask<EnvironmentRow?> GetEnvironmentAsync(CancellationToken ct);
+
+    /// <summary>Stamps the database with an environment identity unless it has one; returns the one it has afterwards.</summary>
+    ValueTask<EnvironmentRow> StampEnvironmentAsync(EnvironmentRow environment, CancellationToken ct);
+
+    /// <summary>Locks the identity row for this transaction (adopting), or null when there is none.</summary>
+    ValueTask<EnvironmentRow?> LockEnvironmentAsync(CancellationToken ct);
+
+    /// <summary>Writes an adopted identity (the row exists).</summary>
+    ValueTask UpdateEnvironmentAsync(EnvironmentRow environment, CancellationToken ct);
+
+    /// <summary>
+    /// What a restored database brought that must not go out once it is adopted: webhooks made through the API are
+    /// disabled (their URLs are the other environment's), deliveries not sent are dropped, the webhook consumer moves to
+    /// the end of the log, queued or running job runs fail. Returns how many webhooks, deliveries and runs it touched.
+    /// </summary>
+    ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, DateTimeOffset now, CancellationToken ct);
+
+    // Environment sync (M10-B)
+
+    /// <summary>Serialises syncs of one source (a transaction-scoped advisory lock: it assigns no transaction id, so entry locks may follow).</summary>
+    ValueTask LockSyncSourceAsync(string name, CancellationToken ct);
+
+    ValueTask<SyncSourceRow?> GetSyncSourceAsync(string name, CancellationToken ct);
+
+    ValueTask<IReadOnlyList<SyncSourceRow>> ListSyncSourcesAsync(CancellationToken ct);
+
+    ValueTask UpsertSyncSourceAsync(SyncSourceRow source, CancellationToken ct);
+
+    /// <summary>The published-state hash the last sync from <paramref name="source"/> left on each of these entries.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct);
+
+    /// <summary>Records each entry's base (and clears a conflict the last sync left on it).</summary>
+    ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, string Hash)> entries, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>Marks entries a sync left alone as conflicts (their base is kept), so a sync that takes the incoming side reads them again.</summary>
+    ValueTask MarkSyncConflictsAsync(string source, IReadOnlyCollection<Guid> entries, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>Clears the conflict marks of entries a sync has now written (their base follows when the changeset publishes).</summary>
+    ValueTask ClearSyncConflictsAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct);
+
+    /// <summary>The entries the last syncs from <paramref name="source"/> left as conflicts, at most <paramref name="limit"/>.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetSyncConflictsAsync(string source, int limit, CancellationToken ct);
+
+    /// <summary>
+    /// Records the hash each entry of a sync changeset gone to review will have once it publishes (replacing what was
+    /// recorded for the source before), so the sync after a person publishes it takes them as the bases.
+    /// </summary>
+    ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, string Hash)> entries, CancellationToken ct);
+
+    /// <summary>The hashes recorded for <paramref name="changeset"/> when it went to review (empty when none were).</summary>
+    ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct);
+
+    /// <summary>Forgets what was recorded for the source's changesets (once the changeset is settled).</summary>
+    ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct);
+}
+
+/// <summary>
+/// A sync source as the target keeps it (<c>sync_sources</c>): the source environment, the cursor in its change feed applied
+/// so far, and the sync changeset being written or waiting (<see cref="CaughtUp"/>: the feed was read to its end into it).
+/// </summary>
+public sealed record SyncSourceRow(string Name, string Direction, Guid? SourceId, string? SourceName, string? SourceKind, string? Cursor, Guid? PendingChangeset,
+    bool CaughtUp, DateTimeOffset? LastSyncedAt, DateTimeOffset? LastPublishedAt, DateTimeOffset UpdatedAt);
+
+/// <summary>
+/// The environment a database belongs to (<c>environment</c>, docs/spec/11-dx-testing.md#environment-sync): an id of its
+/// own, and the configured name and kind of the host that stamped (or adopted) it.
+/// </summary>
+public sealed record EnvironmentRow(Guid EnvironmentId, string Name, string Kind, DateTimeOffset CreatedAt)
+{
+    public DateTimeOffset? AdoptedAt { get; init; }
+
+    public ActorRef? AdoptedBy { get; init; }
+
+    /// <summary>The identity it had before it was adopted (id, name, kind).</summary>
+    public JsonObject? AdoptedFrom { get; init; }
+}
+
+/// <summary>
+/// Wakes worker loops when there is work (docs/spec/10-platform.md#event-log): <c>LISTEN/NOTIFY</c> in Postgres, so a
+/// committed event or a queued job run is picked up at once; the loops still poll on their interval as the fallback.
+/// </summary>
+public interface IWakeSignals
+{
+    /// <summary>Completes when <paramref name="channel"/> is notified (<see cref="WakeChannels"/>); without a listener it never completes.</summary>
+    Task WaitAsync(string channel, CancellationToken cancellationToken);
+}
+
+/// <summary>The channels worker loops wake on.</summary>
+public static class WakeChannels
+{
+    /// <summary>Events were committed (every append notifies it).</summary>
+    public const string Events = "aronia_events";
+
+    /// <summary>A job run was queued.</summary>
+    public const string Jobs = "aronia_jobs";
+}
+
+/// <summary>No listener: loops wake on their interval only.</summary>
+public sealed class NoWakeSignals : IWakeSignals
+{
+    public Task WaitAsync(string channel, CancellationToken cancellationToken) => Task.Delay(Timeout.Infinite, cancellationToken);
+}

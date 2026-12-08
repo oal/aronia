@@ -1,0 +1,244 @@
+using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Aronia.AspNetCore;
+using Aronia.Hosting;
+using Aronia.Identity;
+using Aronia.Operations.Users;
+
+namespace Aronia.Admin;
+
+/// <summary><c>Aronia:Admin</c>: what the review UI needs to know from the host.</summary>
+public sealed class AroniaAdminOptions
+{
+    public const string Section = "Aronia:Admin";
+
+    /// <summary>
+    /// The front end's preview route, with <c>{token}</c> where a preview token goes (the review page's preview link);
+    /// without it, <c>Aronia:Mcp:PreviewUrl</c>; without either, the page offers no preview link.
+    /// </summary>
+    public string? PreviewUrl { get; set; }
+
+    /// <summary>
+    /// The origin people open the admin at (<c>https://cms.example.com</c>), which the preview check names so a front
+    /// end's overlay talks to the admin's preview pane there only; without it, the origin of <c>Aronia:Identity:Issuer</c>
+    /// (the request's own in development, where the issuer may be left out).
+    /// </summary>
+    public string? Origin { get; set; }
+
+    /// <summary>The preview route's origin (<c>https://www.example.com</c>), the one origin the admin's page may frame; null without a preview URL.</summary>
+    internal static string? FrameOriginOf(string? previewUrl) =>
+        previewUrl is { Length: > 0 } && previewUrl.Contains("{token}", StringComparison.Ordinal) &&
+        Uri.TryCreate(previewUrl.Replace("{token}", "t", StringComparison.Ordinal), UriKind.Absolute, out var uri)
+            ? OriginOf(uri)
+            : null;
+
+    /// <summary>
+    /// An http(s) URL's origin as a browser serializes it (<c>event.origin</c>, CSP sources): scheme, host in ASCII
+    /// (punycode, <see cref="Uri.IdnHost"/>; an IPv6 address in brackets) and the port unless it is the scheme's default;
+    /// never user info or a path. Null for any other scheme.
+    /// </summary>
+    internal static string? OriginOf(Uri uri)
+    {
+        if (!uri.IsAbsoluteUri || uri.Scheme is not ("https" or "http") || uri.IdnHost.Length == 0)
+        {
+            return null;
+        }
+        var host = uri.HostNameType == UriHostNameType.IPv6 && !uri.IdnHost.StartsWith('[') ? $"[{uri.IdnHost}]" : uri.IdnHost.ToLowerInvariant();
+        return uri.IsDefaultPort ? $"{uri.Scheme}://{host}" : $"{uri.Scheme}://{host}:{uri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+    }
+}
+
+/// <summary>The admin's origin for the preview handshake: <see cref="AroniaAdminOptions.Origin"/>, else the issuer's.</summary>
+internal sealed class AdminPreviewOrigin(IOptions<AroniaAdminOptions> options) : IPreviewAdminOrigin
+{
+    public string? Of(HttpContext context)
+    {
+        var configured = options.Value.Origin is { Length: > 0 } origin ? origin : IdentityUrls.IssuerOf(context);
+        return Uri.TryCreate(configured, UriKind.Absolute, out var uri) ? AroniaAdminOptions.OriginOf(uri) : null;
+    }
+}
+
+public static class AdminBuilderExtensions
+{
+    /// <summary>
+    /// Adds the review and approval web UI (docs/spec/09-security.md#approvals, ADR 0024): the static bundle at
+    /// <c>/admin</c>, mapped by <c>MapAronia()</c>, where the approval URLs the CLI, MCP and problems give
+    /// (<c>/admin/changesets/{id}</c>, <c>/admin/schema/plans/{hash}</c>) open. It signs people in through the host's
+    /// own pages and calls the Authoring API with session-bound tokens (ADR 0025), so it adds <c>AddIdentity()</c>.
+    /// </summary>
+    public static AroniaBuilder AddAdmin(this AroniaBuilder builder, Action<AroniaAdminOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.AddIdentity();
+        var options = builder.Services.AddOptions<AroniaAdminOptions>().BindConfiguration(AroniaAdminOptions.Section);
+        if (configure is not null)
+        {
+            options.Configure(configure);
+        }
+        builder.Services.TryAddSingleton(_ => AdminBundle.Load());
+        builder.Services.TryAddSingleton<IPreviewAdminOrigin, AdminPreviewOrigin>();
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, AdminPreviewOriginCheck>());
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, AdminEndpoints>());
+        return builder;
+    }
+}
+
+/// <summary>The embedded build of <c>packages/admin</c>: its index page and its hashed assets, read once.</summary>
+internal sealed class AdminBundle
+{
+    private const string Prefix = "Aronia.Admin.bundle/";
+
+    public required string Index { get; init; }
+
+    public required IReadOnlyDictionary<string, AdminAsset> Assets { get; init; }
+
+    public static AdminBundle Load()
+    {
+        var assembly = typeof(AdminBundle).Assembly;
+        var types = new FileExtensionContentTypeProvider();
+        string? index = null;
+        var assets = new Dictionary<string, AdminAsset>(StringComparer.Ordinal);
+        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)))
+        {
+            var path = name[Prefix.Length..].Replace('\\', '/');
+            var bytes = Read(assembly, name);
+            if (path == "index.html")
+            {
+                index = Encoding.UTF8.GetString(bytes);
+                continue;
+            }
+            var type = types.TryGetContentType(path, out var known) ? known : "application/octet-stream";
+            if (type.StartsWith("text/", StringComparison.Ordinal) || type is "application/javascript" or "text/javascript")
+            {
+                type += "; charset=utf-8";
+            }
+            assets[path] = new AdminAsset(bytes, type, "\"" + Convert.ToHexStringLower(SHA256.HashData(bytes))[..32] + "\"");
+        }
+        return new AdminBundle
+        {
+            Index = index ?? throw new InvalidOperationException("Aronia.Admin has no embedded bundle: build packages/admin and run its bundle script (see AGENTS.md)."),
+            Assets = assets,
+        };
+    }
+
+    private static byte[] Read(Assembly assembly, string name)
+    {
+        using var stream = assembly.GetManifestResourceStream(name)!;
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+}
+
+internal sealed record AdminAsset(byte[] Content, string ContentType, string ETag);
+
+/// <summary>What the page reads from its config meta tag: the preview route and the shipped UI languages (<see cref="UiLanguages.All"/>).</summary>
+internal sealed record AdminPageConfig(string? PreviewUrl, IReadOnlyList<string> Languages);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(AdminPageConfig))]
+internal sealed partial class AdminJsonContext : JsonSerializerContext;
+
+/// <summary>
+/// <c>/admin</c>: hashed files under <c>/admin/static/</c> (cached for a year, immutable), and the index page for every
+/// other path under <c>/admin/</c> (the router's pages; never cached), with the auth pages' hardening: a CSP allowing only
+/// this origin's scripts, styles and connections (no inline script: the host's settings go in a meta tag), frames from
+/// the preview route's origin only (the preview pane; none without a preview URL), <c>frame-ancestors 'none'</c>,
+/// <c>nosniff</c> and no referrer.
+/// </summary>
+internal sealed class AdminEndpoints : IAroniaEndpoints
+{
+    /// <summary>The page's Content-Security-Policy (docs/spec/09-security.md#web-hardening), without a preview frame.</summary>
+    public const string ContentSecurityPolicy =
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; " +
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+    /// <summary>The policy with <c>frame-src</c> for the preview route's origin, when there is one.</summary>
+    public static string ContentSecurityPolicyFor(string? frameOrigin) => frameOrigin is null ? ContentSecurityPolicy : $"{ContentSecurityPolicy}; frame-src {frameOrigin}";
+
+    private const string ConfigPlaceholder = "<meta name=\"aronia-config\" content=\"{}\" />";
+
+    public void Map(IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapMethods("/admin/static/{**file}", ["GET", "HEAD"], AssetAsync).ExcludeFromDescription();
+        endpoints.MapMethods("/admin/{**path}", ["GET", "HEAD"], PageAsync).ExcludeFromDescription();
+    }
+
+    private static string? PreviewUrlOf(HttpContext context)
+    {
+        var admin = context.RequestServices.GetRequiredService<IOptions<AroniaAdminOptions>>().Value;
+        var preview = admin.PreviewUrl ?? context.RequestServices.GetRequiredService<IConfiguration>()["Aronia:Mcp:PreviewUrl"];
+        return preview is { Length: > 0 } && preview.Contains("{token}", StringComparison.Ordinal) ? preview : null;
+    }
+
+    private static void Harden(HttpContext context)
+    {
+        var response = context.Response;
+        response.Headers.ContentSecurityPolicy = ContentSecurityPolicyFor(AroniaAdminOptions.FrameOriginOf(PreviewUrlOf(context)));
+        response.Headers.XFrameOptions = "DENY";
+        response.Headers.XContentTypeOptions = "nosniff";
+        response.Headers["Referrer-Policy"] = "no-referrer";
+        response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+    }
+
+    private static async Task AssetAsync(HttpContext context)
+    {
+        var bundle = context.RequestServices.GetRequiredService<AdminBundle>();
+        var file = context.Request.RouteValues["file"] as string ?? "";
+        Harden(context);
+        if (!bundle.Assets.TryGetValue("static/" + file, out var asset))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            context.Response.Headers.CacheControl = "no-store";
+            return;
+        }
+        context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        context.Response.Headers.ETag = asset.ETag;
+        if (context.Request.Headers.IfNoneMatch.ToString() == asset.ETag)
+        {
+            context.Response.StatusCode = StatusCodes.Status304NotModified;
+            return;
+        }
+        context.Response.ContentType = asset.ContentType;
+        context.Response.ContentLength = asset.Content.Length;
+        if (!HttpMethods.IsHead(context.Request.Method))
+        {
+            await context.Response.Body.WriteAsync(asset.Content, context.RequestAborted).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task PageAsync(HttpContext context)
+    {
+        if (!context.Request.Path.Value!.EndsWith('/') && context.Request.Path.Value.Equals("/admin", StringComparison.OrdinalIgnoreCase))
+        {
+            // The router's base is /admin/: relative paths resolve under it.
+            context.Response.StatusCode = StatusCodes.Status302Found;
+            context.Response.Headers.Location = $"{context.Request.PathBase}/admin/";
+            return;
+        }
+        var bundle = context.RequestServices.GetRequiredService<AdminBundle>();
+        var config = JsonSerializer.Serialize(new AdminPageConfig(PreviewUrlOf(context), UiLanguages.All), AdminJsonContext.Default.AdminPageConfig);
+        var html = bundle.Index.Replace(ConfigPlaceholder, $"<meta name=\"aronia-config\" content=\"{WebUtility.HtmlEncode(config)}\" />", StringComparison.Ordinal);
+        Harden(context);
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.ContentType = "text/html; charset=utf-8";
+        var bytes = Encoding.UTF8.GetBytes(html);
+        context.Response.ContentLength = bytes.Length;
+        if (!HttpMethods.IsHead(context.Request.Method))
+        {
+            await context.Response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
+        }
+    }
+}

@@ -1,0 +1,890 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Json;
+
+namespace Aronia.Schema;
+
+[JsonConverter(typeof(CamelCaseEnumConverter<SchemaStepKind>))]
+public enum SchemaStepKind
+{
+    AddSite,
+    AlterSite,
+    AddType,
+    AlterType,
+    AddField,
+    AlterField,
+
+    /// <summary>An optional field becomes required: publishing validates it from then on (breaking for consumers).</summary>
+    Require,
+
+    /// <summary>A type, field or enum member has a new key (<c>[RenamedFrom]</c>); the old key is served as a deprecated alias.</summary>
+    Rename,
+
+    /// <summary>A field or type is retired (<c>[Retired]</c>): read-only and still served until it is pruned.</summary>
+    Retire,
+
+    /// <summary>A field or type disappears from the model: its drafts and documents lose it (destructive, breaking).</summary>
+    Prune,
+
+    /// <summary>An invariant field becomes localized: variants read the invariant value until they set their own.</summary>
+    Localize,
+
+    /// <summary>A field becomes (or stops being) <c>[Filterable]</c>/<c>[Sortable]</c>: its expression index is created or dropped.</summary>
+    Index,
+
+    /// <summary>A page type's route pattern changes: every route of the type is recomputed, the old paths kept as redirects.</summary>
+    Route,
+
+    /// <summary>A change no plan can apply (kind changes, unlocalizing, removing sites or locales): it needs a content migration.</summary>
+    Unsupported,
+}
+
+[JsonConverter(typeof(CamelCaseEnumConverter<SchemaActionKind>))]
+public enum SchemaActionKind
+{
+    /// <summary>Creates a field's expression index on the read model.</summary>
+    CreateIndex,
+
+    /// <summary>Drops a field's expression index.</summary>
+    DropIndex,
+
+    /// <summary>Moves stored entries (and their documents) from a type's earlier key to its current key.</summary>
+    RenameTypeKey,
+
+    /// <summary>Recomputes the routes of every live page of a type, keeping the old paths as redirects.</summary>
+    RerouteType,
+
+    /// <summary>Recomputes the routes of every live page of a site (its fallback-routing mode changed).</summary>
+    RerouteSite,
+
+    /// <summary>Projects the published and draft documents of every entry of a type again (computed values changed).</summary>
+    RebuildDocuments,
+
+    /// <summary>Removes a field's values from drafts and its rows from the reference index, then rebuilds the documents.</summary>
+    PruneField,
+
+    /// <summary>Removes what is left of a type with no active entries (documents, drafts and routes of deleted ones).</summary>
+    PruneType,
+
+    /// <summary>Records each entry's singleton key (a type became a singleton, or its key field changed).</summary>
+    SetSingletonKeys,
+
+    /// <summary>Clears the singleton keys of a type that is no longer a singleton.</summary>
+    ClearSingletonKeys,
+
+    /// <summary>
+    /// Gives every entry of a type that gains its first localized field a variant per locale, holding the localized
+    /// fields' values: a published variant version where the invariant part is published (or was), and variant drafts
+    /// in the layers whose invariant drafts change them.
+    /// </summary>
+    CreateVariants,
+
+    /// <summary>
+    /// Rewrites the drafts of every entry of a type in the current shape: values under earlier keys (of fields and of
+    /// embedded component types) move to the current keys, and pruned values go. Versions are never rewritten; they are
+    /// read through the key history.
+    /// </summary>
+    RewriteDrafts,
+}
+
+/// <summary>
+/// One data change a step makes when the plan is applied. Actions over entries (<see cref="PerEntry"/>) work through the
+/// entries of a type or site in batches, so a resumable run (M3) can split them across transactions.
+/// </summary>
+public sealed record SchemaAction
+{
+    public required SchemaActionKind Kind { get; init; }
+
+    public string? Site { get; init; }
+
+    public string? Type { get; init; }
+
+    public string? Field { get; init; }
+
+    /// <summary><see cref="SchemaActionKind.RenameTypeKey"/>: the earlier key.</summary>
+    public string? From { get; init; }
+
+    /// <summary>Index actions: the index's name (<c>aronia_f_{type}_{field}</c>) and method (<c>btree</c> or <c>gin</c>).</summary>
+    public string? Index { get; init; }
+
+    public string? Method { get; init; }
+
+    /// <summary>Whether the action works through entries one batch at a time (chunkable), rather than one statement.</summary>
+    public bool PerEntry => Kind is SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite or SchemaActionKind.RebuildDocuments or SchemaActionKind.PruneField
+        or SchemaActionKind.SetSingletonKeys or SchemaActionKind.CreateVariants or SchemaActionKind.RewriteDrafts;
+}
+
+/// <summary>What the analysis of a step looks at in stored content before the plan is applied.</summary>
+internal enum SchemaCheck
+{
+    None,
+
+    /// <summary>Published values the field's new rules (constraints, allowed types, nodes, enum members) would refuse.</summary>
+    Values,
+
+    /// <summary>Published entries with no value for a field that becomes required.</summary>
+    Required,
+
+    /// <summary>Entries a type that becomes a singleton would have more than one of, per site (and key).</summary>
+    Singleton,
+
+    /// <summary>Placed pages the type's new tree rules wouldn't allow.</summary>
+    TreeRules,
+
+    /// <summary>Entries in sites the type is no longer allowed in.</summary>
+    AllowedSites,
+
+    /// <summary>Live entries of a type being retired (retiring needs none).</summary>
+    RetireType,
+
+    /// <summary>Stored values of a field (or entries of a type) a prune would remove; with none, it isn't destructive.</summary>
+    PruneData,
+}
+
+/// <summary>One step of a schema plan, classified for storage, for consumers and for older replicas.</summary>
+public sealed record SchemaStep
+{
+    public required SchemaStepKind Kind { get; init; }
+
+    public string? Site { get; init; }
+
+    public string? Type { get; init; }
+
+    public string? Field { get; init; }
+
+    /// <summary>A step about a plain object type's field (a nested prune): the object type's name.</summary>
+    public string? Object { get; init; }
+
+    /// <summary>A rename's earlier key.</summary>
+    public string? From { get; init; }
+
+    public required string Description { get; init; }
+
+    /// <summary>Whether a front end built against the previous manifest keeps working (expand/contract).</summary>
+    public required bool ConsumerSafe { get; init; }
+
+    /// <summary>Whether applying the step removes data. Destructive steps need an explicit approval.</summary>
+    public bool Destructive { get; init; }
+
+    /// <summary>Whether a plan can apply the step. A plan with an unsupported step can't be applied.</summary>
+    public bool Supported { get; init; } = true;
+
+    /// <summary>
+    /// Whether a replica running the previous manifest can keep running after the step was applied (a rolling deploy):
+    /// added types and fields, field renames, retirements, localizing, and added indexes.
+    /// </summary>
+    public bool ExpandCompatible { get; init; }
+
+    /// <summary>The data changes applying the step makes, in order.</summary>
+    public IReadOnlyList<SchemaAction> Actions { get; init; } = [];
+
+    /// <summary>Entries the step affects in stored content (the first few), found by the plan's analysis.</summary>
+    public IReadOnlyList<Guid> Affected { get; init; } = [];
+
+    /// <summary>How many entries the step affects; null when the step has no analysis.</summary>
+    public int? AffectedCount { get; init; }
+
+    [JsonIgnore]
+    internal SchemaCheck Check { get; init; }
+}
+
+/// <summary>The diff between the applied manifest and the code's manifest.</summary>
+public sealed record SchemaPlan
+{
+    public string? FromHash { get; init; }
+
+    public required string ToHash { get; init; }
+
+    public required IReadOnlyList<SchemaStep> Steps { get; init; }
+
+    [JsonIgnore]
+    public bool IsEmpty => FromHash == ToHash && Steps.Count == 0;
+
+    /// <summary>Whether every step can be applied without asking: supported and not destructive.</summary>
+    public bool CanApply => Steps.All(s => s.Supported && !s.Destructive);
+
+    /// <summary>Whether any step is destructive (it needs an explicit approval).</summary>
+    public bool HasDestructive => Steps.Any(s => s.Destructive);
+
+    /// <summary>Whether every step is consumer-safe (front ends built against the previous manifest keep working).</summary>
+    public bool ConsumerSafe => Steps.All(s => s.ConsumerSafe);
+}
+
+/// <summary>
+/// Diffs two manifests into a schema plan (docs/spec/04-schema.md#schema-migrations, ADR 0021): every step classified
+/// as consumer-safe or breaking, destructive or not, and expand-compatible for older replicas or not, with the data
+/// actions applying it takes. Pure: the analysis of stored content and the application happen elsewhere.
+/// </summary>
+public static class SchemaPlanner
+{
+    public static SchemaPlan Plan(ContentSchema? applied, ContentSchema code)
+    {
+        var steps = new List<SchemaStep>();
+        if (applied is not null && applied.Hash == code.Hash)
+        {
+            return new SchemaPlan { FromHash = applied.Hash, ToHash = code.Hash, Steps = steps };
+        }
+
+        PlanSites(applied, code, steps);
+        PlanTypes(applied, code, steps);
+        PlanObjects(applied, code, steps);
+        return new SchemaPlan { FromHash = applied?.Hash, ToHash = code.Hash, Steps = steps };
+    }
+
+    /// <summary>Whether an older replica can keep running after this step was applied by a newer one.</summary>
+    public static bool IsExpandCompatible(SchemaStep step) => step.ExpandCompatible;
+
+    /// <summary>The name of a field's expression index on the read model: after the manifest field, within Postgres' 63 characters.</summary>
+    public static string IndexName(string type, string field)
+    {
+        var name = $"aronia_f_{type}_{field}";
+        if (name.Length <= 63)
+        {
+            return name;
+        }
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name)))[..8];
+        return name[..54] + "_" + hash;
+    }
+
+    /// <summary>The index method a field's kind needs: btree for scalars (filter and sort), GIN for references and lists (containment).</summary>
+    public static string IndexMethod(FieldSchema field) => field.Kind is FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.List ? "gin" : "btree";
+
+    private static bool Indexed(FieldSchema field) => field.Manifest.Filterable || field.Manifest.Sortable;
+
+    private static SchemaAction CreateIndex(string type, FieldSchema field) =>
+        new() { Kind = SchemaActionKind.CreateIndex, Type = type, Field = field.Key, Index = IndexName(type, field.Key), Method = IndexMethod(field) };
+
+    private static SchemaAction DropIndex(string type, string field) =>
+        new() { Kind = SchemaActionKind.DropIndex, Type = type, Field = field, Index = IndexName(type, field) };
+
+    private static void PlanSites(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
+    {
+        foreach (var site in code.Sites)
+        {
+            var previous = applied?.FindSite(site.Id);
+            if (previous is null)
+            {
+                steps.Add(new SchemaStep { Kind = SchemaStepKind.AddSite, Site = site.Id, Description = $"Add site '{site.Id}' ({string.Join(", ", site.Locales)})", ConsumerSafe = true });
+                continue;
+            }
+
+            var removed = previous.Locales.Except(site.Locales).ToList();
+            if (removed.Count > 0)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Unsupported, Site = site.Id, ConsumerSafe = false, Supported = false,
+                    Description = $"Remove locale(s) {string.Join(", ", removed)} from site '{site.Id}' (their variants and routes would have no locale; unpublish and delete them first, with a content migration)",
+                });
+                continue;
+            }
+            if (!previous.Locales.SequenceEqual(site.Locales) || previous.UrlStrategy != site.UrlStrategy)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterSite, Site = site.Id, ConsumerSafe = previous.UrlStrategy == site.UrlStrategy,
+                    Description = $"Change site '{site.Id}' (locales {string.Join(", ", site.Locales)}, {site.UrlStrategy})",
+                    Actions = previous.UrlStrategy == site.UrlStrategy ? [] : [new SchemaAction { Kind = SchemaActionKind.RerouteSite, Site = site.Id }],
+                });
+            }
+            if (previous.FallbackRouting != site.FallbackRouting)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterSite, Site = site.Id, ConsumerSafe = true,
+                    Description = $"Route site '{site.Id}' in locales where a page isn't live by fallback mode '{site.FallbackRouting.ToString().ToLowerInvariant()}' (its fallback routes are recomputed)",
+                    Actions = [new SchemaAction { Kind = SchemaActionKind.RerouteSite, Site = site.Id }],
+                });
+            }
+            if (previous.FieldFallback != site.FieldFallback)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterSite, Site = site.Id, ConsumerSafe = true,
+                    Description = $"Turn field fallback {(site.FieldFallback ? "on" : "off")} in site '{site.Id}' (applied when reading)",
+                });
+            }
+            if (previous.Locales.SequenceEqual(site.Locales) && previous.UrlStrategy == site.UrlStrategy &&
+                site.Locales.Any(l => !previous.Fallbacks(l).SequenceEqual(site.Fallbacks(l))))
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AlterSite, Site = site.Id, ConsumerSafe = true,
+                    Description = $"Change the fallback chains of site '{site.Id}'",
+                    Actions = site.FallbackRouting == FallbackRouting.None ? [] : [new SchemaAction { Kind = SchemaActionKind.RerouteSite, Site = site.Id }],
+                });
+            }
+        }
+
+        foreach (var site in applied?.Sites ?? [])
+        {
+            if (code.FindSite(site.Id) is null)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Unsupported, Site = site.Id, ConsumerSafe = false, Supported = false,
+                    Description = $"Remove site '{site.Id}' (its entries and routes would have no site)",
+                });
+            }
+        }
+    }
+
+    private static void PlanTypes(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
+    {
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        // Type renames in this plan, by earlier key: references and component fields that name the earlier key still accept the type.
+        var renames = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var type in code.Types.Where(t => applied is not null && applied.FindType(t.Key) is null))
+        {
+            if (type.RenamedFrom.Where(k => code.FindType(k) is null).FirstOrDefault(k => applied!.FindType(k) is not null) is { } earlier)
+            {
+                renames[earlier] = type.Key;
+            }
+        }
+        foreach (var type in code.Types)
+        {
+            var previous = applied?.FindType(type.Key);
+            if (previous is null && applied is not null &&
+                type.RenamedFrom.Where(k => code.FindType(k) is null).Select(applied.FindType).OfType<ContentTypeSchema>().FirstOrDefault() is { } renamed)
+            {
+                previous = renamed;
+                renames[renamed.Key] = type.Key;
+                // Expression indexes are partial on the type key: the old ones go, the new type's are created.
+                List<SchemaAction> actions = [new SchemaAction { Kind = SchemaActionKind.RenameTypeKey, Type = type.Key, From = renamed.Key },
+                    .. renamed.Fields.Where(Indexed).Select(f => DropIndex(renamed.Key, f.Key)), .. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))];
+                if (type.IsComponent)
+                {
+                    // Embedded instances name the type: drafts are rewritten under the new key, versions read through the history.
+                    actions.AddRange(RewriteEmbedding(code, type.Key, null));
+                }
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Rename, Type = type.Key, From = renamed.Key, ConsumerSafe = false,
+                    Description = $"Rename type '{renamed.Key}' to '{type.Key}' (stored entries{(type.IsComponent ? " and embedded components" : "")} move to the new key and are " +
+                        "served under it, so front ends that compare type keys must move; input may still name the old key while [RenamedFrom] stays)",
+                    Actions = actions,
+                });
+            }
+            if (previous is null)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AddType, Type = type.Key, ConsumerSafe = true, ExpandCompatible = true,
+                    Description = $"Add {type.Manifest.Kind} type '{type.Key}' with {type.Fields.Count} field(s)",
+                    Actions = [.. type.Fields.Where(Indexed).Select(f => CreateIndex(type.Key, f))],
+                });
+                continue;
+            }
+            matched.Add(previous.Key);
+            PlanType(previous, type, code, renames, steps);
+        }
+
+        foreach (var type in applied?.Types ?? [])
+        {
+            if (!matched.Contains(type.Key) && code.FindType(type.Key) is null)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Prune, Type = type.Key, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.PruneData,
+                    Description = type.Retired
+                        ? $"Prune the retired type '{type.Key}'"
+                        : $"Remove type '{type.Key}' (mark it [Retired] first to keep serving its entries until consumers move off it)",
+                    Actions = [new SchemaAction { Kind = SchemaActionKind.PruneType, Type = type.Key }, .. type.Fields.Where(Indexed).Select(f => DropIndex(type.Key, f.Key))],
+                });
+            }
+        }
+    }
+
+    private static void PlanType(ContentTypeSchema previous, ContentTypeSchema type, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps)
+    {
+        var key = type.Key;
+        if (previous.Kind != type.Kind)
+        {
+            steps.Add(Unsupported(key, null, $"Change '{key}' from {previous.Manifest.Kind} to {type.Manifest.Kind} (add a new type and migrate the content instead)"));
+            return;
+        }
+        foreach (var alias in previous.RenamedFrom.Except(type.RenamedFrom))
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = false,
+                Description = $"Stop accepting the type's earlier key '{alias}' in input ([RenamedFrom] removed; stored values are still read through the key history)",
+                Actions = type.IsComponent ? RewriteEmbedding(code, key, null) : [],
+            });
+        }
+        if (!previous.Retired && type.Retired)
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Retire, Type = key, ConsumerSafe = true, ExpandCompatible = true, Check = SchemaCheck.RetireType,
+                Description = $"Retire type '{key}' (no new entries; it can be pruned once nothing live uses it)",
+            });
+        }
+        else if (previous.Retired && !type.Retired)
+        {
+            steps.Add(new SchemaStep { Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true, Description = $"Bring the retired type '{key}' back" });
+        }
+        if (previous.IsTreePage != type.IsTreePage)
+        {
+            steps.Add(Unsupported(key, null, $"Change '{key}' {(type.IsTreePage ? "from a collection to tree pages" : "from tree pages to a collection")} " +
+                "(its pages' placements would have to be created or dropped: add a new type and migrate the content instead)"));
+        }
+        else if (!(previous.Manifest.Route?.Tokens ?? []).SequenceEqual(type.Manifest.Route?.Tokens ?? []))
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Route, Type = key, ConsumerSafe = true,
+                Description = $"Change the route pattern of '{key}' from {Tokens(previous)} to {Tokens(type)} (every route of the type is recomputed; the old paths redirect)",
+                Actions = [new SchemaAction { Kind = SchemaActionKind.RerouteType, Type = key }],
+            });
+        }
+        if (previous.Standalone != type.Standalone)
+        {
+            steps.Add(new SchemaStep { Kind = SchemaStepKind.AlterType, Type = key, Description = $"Make component type '{key}' {(type.Standalone ? "standalone" : "embedded only")}", ConsumerSafe = type.Standalone });
+        }
+        var titleRenamed = previous.TitleField is { } oldTitle && type.TitleField is { } newTitle && type.FindField(newTitle)?.RenamedFrom.Contains(oldTitle) == true;
+        if (previous.TitleField != type.TitleField && !titleRenamed)
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = true,
+                Description = $"Use '{type.TitleField ?? "(none)"}' as the title of '{key}'",
+                Actions = type.CanBeEntry ? [new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = key }] : [],
+            });
+        }
+        PlanTreeRules(previous, type, steps);
+        PlanSingleton(previous, type, steps);
+        if (!Same(previous.Manifest.Computed, type.Manifest.Computed))
+        {
+            var removed = (previous.Manifest.Computed ?? []).Where(c => !(type.Manifest.Computed ?? []).Any(n => n.Key == c.Key && n.Kind == c.Kind && n.Nullable == c.Nullable)).ToList();
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = key, ConsumerSafe = removed.Count == 0,
+                Description = $"Change the computed values of '{key}' (published documents are projected again)",
+                Actions = [new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = key }],
+            });
+        }
+
+        // Fields: matched by key, or by an earlier key the code names with [RenamedFrom].
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in type.Fields)
+        {
+            var old = previous.FindField(field.Key);
+            if (old is null && field.RenamedFrom.Where(k => type.FindField(k) is null).Select(previous.FindField).OfType<FieldSchema>().FirstOrDefault() is { } renamed)
+            {
+                old = renamed;
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Rename, Type = key, Field = field.Key, From = renamed.Key, ConsumerSafe = true, ExpandCompatible = true,
+                    Description = $"Rename '{key}.{renamed.Key}' to '{field.Key}' (stored values are read through the rename; '{renamed.Key}' is served as a deprecated alias while [RenamedFrom] stays)",
+                    Actions = Indexed(renamed) ? [DropIndex(key, renamed.Key)] : [],
+                });
+                if (Indexed(renamed) && Indexed(field))
+                {
+                    steps.Add(IndexStep(key, field, created: true));
+                }
+            }
+            if (old is null)
+            {
+                var note = field.Required && field.Manifest.Default is null
+                    ? " (required: entries published before this change need a value before they can be published again)"
+                    : "";
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.AddField, Type = key, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
+                    Description = $"Add {field.Manifest.Kind} field '{key}.{field.Key}'{note}",
+                    Actions = Indexed(field) ? [CreateIndex(key, field)] : [],
+                });
+                continue;
+            }
+            matched.Add(old.Key);
+            PlanField(type, old, field, code, renames, steps);
+        }
+
+        foreach (var field in previous.Fields)
+        {
+            if (!matched.Contains(field.Key) && type.FindField(field.Key) is null)
+            {
+                List<SchemaAction> actions = type.CanBeEntry ? [new SchemaAction { Kind = SchemaActionKind.PruneField, Type = key, Field = field.Key }] : [];
+                if (Indexed(field))
+                {
+                    actions.Add(DropIndex(key, field.Key));
+                }
+                if (type.IsComponent)
+                {
+                    // Embedded instances in other entries hold the field too.
+                    actions.AddRange(RewriteEmbedding(code, key, null));
+                }
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Prune, Type = key, Field = field.Key, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.PruneData,
+                    Description = field.Retired
+                        ? $"Prune the retired field '{key}.{field.Key}' (its values leave drafts and documents; versions keep their history)"
+                        : $"Remove field '{key}.{field.Key}' (mark it [Retired] first to keep serving it until consumers move off it, or [RenamedFrom] on its replacement)",
+                    Actions = actions,
+                });
+            }
+        }
+
+        if (!previous.HasVariants && type.HasVariants && type.CanBeEntry)
+        {
+            // Entries stored without variants would be live in no locale: each gets a variant per locale.
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Localize, Type = key, ConsumerSafe = true,
+                Description = $"Give the entries of '{key}' variants (its first localized field): a variant per locale holding the localized fields' values, published where the entry is",
+                Actions = [new SchemaAction { Kind = SchemaActionKind.CreateVariants, Type = key }],
+            });
+        }
+    }
+
+    /// <summary>Plain object types: a field removed from one (and not renamed) is pruned wherever the object is stored.</summary>
+    private static void PlanObjects(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
+    {
+        foreach (var obj in code.Objects)
+        {
+            if (applied?.Objects.FirstOrDefault(o => o.Name == obj.Name) is not { } previous)
+            {
+                continue;
+            }
+            foreach (var field in previous.Fields.Where(f => obj.FindField(f.Key) is null && !obj.Fields.Any(n => n.RenamedFrom.Contains(f.Key))))
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Prune, Object = obj.Name, Field = field.Key, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.PruneData,
+                    Description = $"Remove field '{obj.Name}.{field.Key}' from the object type (its values leave drafts and documents wherever the object is stored; versions keep their history)",
+                    Actions = RewriteEmbedding(code, null, obj.Name),
+                });
+            }
+        }
+    }
+
+    /// <summary>Rewrites the drafts, and projects the documents again, of every type that stores a component type's or object type's values.</summary>
+    private static List<SchemaAction> RewriteEmbedding(ContentSchema schema, string? component, string? obj) =>
+        [.. InstancePaths(schema, component, obj).Select(p => p.Type).Distinct(StringComparer.Ordinal)
+            .SelectMany(t => new[] { new SchemaAction { Kind = SchemaActionKind.RewriteDrafts, Type = t }, new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t } })];
+
+    /// <summary>How deep component and object values are searched for instances.</summary>
+    private const int MaxDepth = 6;
+
+    /// <summary>
+    /// The SQL/JSON paths, per entry type, to every stored instance of a component type (its <c>fields</c> object) or a
+    /// plain object type (the object), in the parts' stored values: <c>$."sections"[*] ? (@."type" == "hero")."fields"</c>.
+    /// A component type is matched under its earlier keys too.
+    /// </summary>
+    internal static List<(string Type, string Path)> InstancePaths(ContentSchema schema, string? component, string? obj)
+    {
+        var result = new List<(string, string)>();
+        foreach (var type in schema.Types.Where(t => t.CanBeEntry))
+        {
+            Walk(type, "$", 0);
+
+            void Walk(IFieldSet set, string prefix, int depth)
+            {
+                if (depth > MaxDepth)
+                {
+                    return;
+                }
+                foreach (var field in set.Fields)
+                {
+                    var path = $"{prefix}.\"{field.Key}\"";
+                    switch (field.Kind)
+                    {
+                        case FieldKind.Object or FieldKind.Objects when field.Object is { } objectType:
+                        {
+                            var at = field.Kind == FieldKind.Object ? path : path + "[*].\"fields\"";
+                            if (objectType.Name == obj)
+                            {
+                                result.Add((type.Key, at));
+                            }
+                            Walk(objectType, at, depth + 1);
+                            break;
+                        }
+                        case FieldKind.Component or FieldKind.Components:
+                            foreach (var key in field.Components)
+                            {
+                                if (schema.FindType(key) is not { } componentType)
+                                {
+                                    continue;
+                                }
+                                var keys = new[] { key }.Concat(componentType.RenamedFrom).Concat(schema.History.Data.Types?.Where(p => p.Value == key).Select(p => p.Key) ?? [])
+                                    .Distinct(StringComparer.Ordinal).Select(k => $"@.\"type\" == \"{k}\"");
+                                var at = (field.Kind == FieldKind.Component ? path : path + "[*]") + $" ? ({string.Join(" || ", keys)}).\"fields\"";
+                                if (key == component)
+                                {
+                                    result.Add((type.Key, at));
+                                }
+                                Walk(componentType, at, depth + 1);
+                            }
+                            break;
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private static void PlanTreeRules(ContentTypeSchema previous, ContentTypeSchema type, List<SchemaStep> steps)
+    {
+        var before = previous.Manifest;
+        var after = type.Manifest;
+        if (!Same(before.ChildTypes, after.ChildTypes) || !Same(before.ParentTypes, after.ParentTypes) || before.Leaf != after.Leaf)
+        {
+            var tightened = (!before.Leaf && after.Leaf) ||
+                (after.ChildTypes is { } children && (before.ChildTypes is null || before.ChildTypes.Except(children).Any())) ||
+                (after.ParentTypes is { } parents && (before.ParentTypes is null || before.ParentTypes.Except(parents).Any()));
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = type.Key, ConsumerSafe = true, Check = tightened ? SchemaCheck.TreeRules : SchemaCheck.None,
+                Description = $"Change the tree rules of '{type.Key}'" + (tightened ? " (placed pages that break them stay until they are moved)" : ""),
+            });
+        }
+        if (!Same(before.AllowedSites, after.AllowedSites))
+        {
+            var tighter = after.AllowedSites is { } allowed && (before.AllowedSites is null || before.AllowedSites.Except(allowed).Any());
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = type.Key, ConsumerSafe = true, Check = tighter ? SchemaCheck.AllowedSites : SchemaCheck.None,
+                Description = $"Allow '{type.Key}' in {(after.AllowedSites is null ? "every site" : string.Join(", ", after.AllowedSites))}" +
+                    (tighter ? " (entries in other sites stay, but no new ones are created there)" : ""),
+            });
+        }
+    }
+
+    private static void PlanSingleton(ContentTypeSchema previous, ContentTypeSchema type, List<SchemaStep> steps)
+    {
+        if (previous.IsSingleton == type.IsSingleton && previous.SingletonKey == type.SingletonKey)
+        {
+            return;
+        }
+        if (type.IsSingleton)
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterType, Type = type.Key, ConsumerSafe = true, Check = SchemaCheck.Singleton,
+                Description = type.SingletonKey is { } keyField
+                    ? $"Make '{type.Key}' a singleton per site and '{keyField}' (refused while a site has two with one key)"
+                    : $"Make '{type.Key}' a singleton (refused while a site has more than one)",
+                Actions = [new SchemaAction { Kind = SchemaActionKind.SetSingletonKeys, Type = type.Key }],
+            });
+            return;
+        }
+        steps.Add(new SchemaStep
+        {
+            Kind = SchemaStepKind.AlterType, Type = type.Key, ConsumerSafe = false,
+            Description = $"Stop making '{type.Key}' a singleton (entries.singleton no longer finds it)",
+            Actions = [new SchemaAction { Kind = SchemaActionKind.ClearSingletonKeys, Type = type.Key }],
+        });
+    }
+
+    private static SchemaStep IndexStep(string type, FieldSchema field, bool created) => new()
+    {
+        Kind = SchemaStepKind.Index, Type = type, Field = field.Key, ConsumerSafe = created, ExpandCompatible = created,
+        Description = created
+            ? $"Index '{type}.{field.Key}' for filtering and sorting ({IndexName(type, field.Key)})"
+            : $"Drop the index of '{type}.{field.Key}' (queries that filter or sort on it stop being supported)",
+        Actions = created ? [CreateIndex(type, field)] : [DropIndex(type, field.Key)],
+    };
+
+    private static void PlanField(ContentTypeSchema owner, FieldSchema old, FieldSchema field, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps)
+    {
+        var type = owner.Key;
+        var path = $"{type}.{field.Key}";
+        if (old.Kind != field.Kind || old.Format != field.Format || old.Item?.Kind != field.Item?.Kind || old.Item?.Format != field.Item?.Format)
+        {
+            steps.Add(Unsupported(type, field.Key, $"Change '{path}' from {Describe(old)} to {Describe(field)} (add a new field, migrate the content with a content migration, then retire this one)"));
+            return;
+        }
+        if (old.Manifest.Localized != field.Manifest.Localized)
+        {
+            if (field.Localized)
+            {
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Localize, Type = type, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
+                    Description = $"Localize '{path}' (each variant reads the invariant value until it sets its own)",
+                });
+            }
+            else
+            {
+                steps.Add(Unsupported(type, field.Key,
+                    $"Make '{path}' invariant (choosing which locale's value wins needs a content migration: add an invariant field, migrate into it, then retire this one)"));
+                return;
+            }
+        }
+        foreach (var alias in old.RenamedFrom.Except(field.RenamedFrom))
+        {
+            // The contract step: stored values stay readable through the key history; drafts and documents are
+            // rewritten under the current key, and the deprecated alias is no longer served.
+            List<SchemaAction> actions = owner.CanBeEntry
+                ? [new SchemaAction { Kind = SchemaActionKind.RewriteDrafts, Type = type }, new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = type }]
+                : [];
+            if (owner.IsComponent)
+            {
+                actions.AddRange(RewriteEmbedding(code, type, null).Where(a => a.Type != type || !owner.CanBeEntry));
+            }
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = false,
+                Description = $"Stop serving '{path}' under its earlier key '{alias}' ([RenamedFrom] removed; stored values are read through the key history, and drafts and documents move to '{field.Key}')",
+                Actions = actions,
+            });
+        }
+        if (!old.Retired && field.Retired)
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Retire, Type = type, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
+                Description = $"Retire '{path}' (read-only and still served, marked deprecated, until it is pruned)",
+            });
+        }
+        else if (old.Retired && !field.Retired)
+        {
+            steps.Add(new SchemaStep { Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = true, Description = $"Make the retired '{path}' writable again" });
+        }
+        if (!old.Required && field.Required)
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Require, Type = type, Field = field.Key, ConsumerSafe = false, Check = SchemaCheck.Required,
+                Description = $"Make '{path}' required (publishing validates it from then on; published entries without a value keep it until they are published again)",
+            });
+        }
+        if (Indexed(old) != Indexed(field))
+        {
+            steps.Add(IndexStep(type, field, created: Indexed(field)));
+        }
+
+        var changes = new List<string>();
+        var safe = true;
+        var check = false;
+        if (old.Required && !field.Required)
+        {
+            changes.Add("make it optional");
+        }
+        if (old.Nullable != field.Nullable && old.Required == field.Required)
+        {
+            // A field that becomes required (or optional) changes its nullability with it; that is the require step.
+            changes.Add(field.Nullable ? "allow null" : "disallow null");
+            safe = false;
+        }
+        if (!JsonNode.DeepEquals(old.Manifest.Default, field.Manifest.Default))
+        {
+            changes.Add("change its default");
+        }
+        if (old.Constraints != field.Constraints)
+        {
+            changes.Add("change its constraints");
+            check |= Tightens(old.Constraints, field.Constraints);
+        }
+        if ((old.TextFormat ?? old.Item?.TextFormat) != (field.TextFormat ?? field.Item?.TextFormat))
+        {
+            // [Format] is checked when a publish is validated: a new one can refuse values the old rules took.
+            var format = field.TextFormat ?? field.Item?.TextFormat;
+            changes.Add(format is null ? "drop its format" : $"check its format ({format})");
+            check |= format is not null;
+        }
+        // Targets and component types renamed in this plan are the same types under their new keys.
+        var oldTargets = old.Targets.Select(t => renames.GetValueOrDefault(t, t)).ToList();
+        var oldComponents = old.Components.Select(t => renames.GetValueOrDefault(t, t)).ToList();
+        if (!oldTargets.SequenceEqual(field.Targets) || !oldComponents.SequenceEqual(field.Components))
+        {
+            // Accepting more types is safe for storage, but a front end's types don't know the new ones yet.
+            var removed = oldTargets.Except(field.Targets).Concat(oldComponents.Except(field.Components)).ToList();
+            changes.Add(removed.Count > 0 ? $"stop accepting {string.Join(", ", removed)}" : "accept more types");
+            safe = false;
+            check |= removed.Count > 0;
+        }
+        if (!Same(old.Manifest.Allow?.Nodes, field.Manifest.Allow?.Nodes) || !Same(old.Manifest.Allow?.Marks, field.Manifest.Allow?.Marks))
+        {
+            var tighter = field.Manifest.Allow is { } allow && (old.Manifest.Allow is not { } was || was.Nodes.Except(allow.Nodes).Any() || was.Marks.Except(allow.Marks).Any());
+            changes.Add(tighter ? "allow fewer rich-text nodes or marks" : "allow more rich-text nodes or marks");
+            check |= tighter;
+        }
+        if (old.Manifest.RequiresPermission != field.Manifest.RequiresPermission)
+        {
+            changes.Add(field.Manifest.RequiresPermission is { } permission ? $"require the permission {permission}" : "require no permission");
+        }
+        PlanEnum(type, old, field, steps, changes, ref safe, ref check);
+        if (old.Object?.Name != field.Object?.Name ||
+            (old.Object is not null && field.Object is not null && !SameShape(old.Object, field.Object)))
+        {
+            changes.Add($"change the fields of its object type {field.Object?.Name}");
+            safe &= old.Object is not null && field.Object is not null &&
+                old.Object.Fields.All(f => field.Object.FindField(f.Key) is not null || field.Object.Fields.Any(n => n.RenamedFrom.Contains(f.Key)));
+        }
+        if (changes.Count > 0)
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.AlterField, Type = type, Field = field.Key, ConsumerSafe = safe, Check = check ? SchemaCheck.Values : SchemaCheck.None,
+                Description = $"Change '{path}': {string.Join(", ", changes)}" + (check ? " (published values that break the new rules stay until they are published again)" : ""),
+            });
+        }
+    }
+
+    /// <summary>Enum members: a renamed member is a rename; a removed one is breaking and checked; an added one is breaking for exhaustive consumers.</summary>
+    private static void PlanEnum(string type, FieldSchema old, FieldSchema field, List<SchemaStep> steps, List<string> changes, ref bool safe, ref bool check)
+    {
+        var before = old.Item?.Kind == FieldKind.Enum ? old.Item : old;
+        var after = field.Item?.Kind == FieldKind.Enum ? field.Item : field;
+        if (before.Kind != FieldKind.Enum || after.Kind != FieldKind.Enum || before.EnumValues.SequenceEqual(after.EnumValues))
+        {
+            return;
+        }
+        foreach (var member in before.EnumValues.Where(m => !after.EnumValues.Contains(m) && after.EnumRenames.ContainsKey(m)))
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Rename, Type = type, Field = field.Key, From = member, ConsumerSafe = true, ExpandCompatible = true,
+                Description = $"Rename the member '{member}' of '{type}.{field.Key}' to '{after.EnumRenames[member]}' (stored values read as the new key)",
+            });
+        }
+        var removed = before.EnumValues.Where(m => !after.EnumValues.Contains(m) && !after.EnumRenames.ContainsKey(m)).ToList();
+        var added = after.EnumValues.Where(m => !before.EnumValues.Contains(m) && !after.EnumRenames.Any(r => r.Value == m && before.EnumValues.Contains(r.Key))).ToList();
+        if (removed.Count > 0)
+        {
+            changes.Add($"remove the member(s) {string.Join(", ", removed)}");
+            safe = false;
+            check = true;
+        }
+        if (added.Count > 0)
+        {
+            changes.Add($"add the member(s) {string.Join(", ", added)}");
+            safe = false;
+        }
+        if (removed.Count == 0 && added.Count == 0)
+        {
+            changes.Add("reorder its members");
+        }
+    }
+
+    /// <summary>Whether new constraints can refuse a value the old ones accepted.</summary>
+    private static bool Tightens(ManifestConstraints old, ManifestConstraints now) =>
+        Lower(old.MaxLength, now.MaxLength) || Higher(old.MinLength, now.MinLength) || Lower(old.Max, now.Max) || Higher(old.Min, now.Min) ||
+        Lower(old.MaxItems, now.MaxItems) || (now.Pattern is not null && now.Pattern != old.Pattern) || (now.Unique && !old.Unique);
+
+    private static bool Lower<T>(T? old, T? now) where T : struct, IComparable<T> => now is { } n && (old is not { } o || n.CompareTo(o) < 0);
+
+    private static bool Higher<T>(T? old, T? now) where T : struct, IComparable<T> => now is { } n && (old is not { } o || n.CompareTo(o) > 0);
+
+    private static bool Same<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b) =>
+        (a is null && b is null) || (a is not null && b is not null && a.Count == b.Count && a.Zip(b).All(p => EqualityComparer<T>.Default.Equals(p.First, p.Second)));
+
+    private static bool SameShape(ObjectSchema a, ObjectSchema b) =>
+        a.Fields.Count == b.Fields.Count && a.Fields.All(f => b.FindField(f.Key) is { } other &&
+            JsonNode.DeepEquals(JsonSerializer.SerializeToNode(f.Manifest, AroniaJson.Context.ManifestField), JsonSerializer.SerializeToNode(other.Manifest, AroniaJson.Context.ManifestField)));
+
+    private static string Tokens(ContentTypeSchema type) => "[" + string.Join(", ", type.Manifest.Route?.Tokens ?? ["parent", "slug"]) + "]";
+
+    private static string Describe(FieldSchema field) =>
+        field.Item is { } item ? $"list of {item.Manifest.Kind}"
+        : field.Format == NumberFormat.None ? field.Manifest.Kind : $"{field.Manifest.Kind} ({field.Manifest.Format})";
+
+    private static SchemaStep Unsupported(string type, string? field, string description) =>
+        new() { Kind = SchemaStepKind.Unsupported, Type = type, Field = field, Description = description, ConsumerSafe = false, Supported = false };
+}
+
+/// <summary>A field change recorded with a schema revision, for audit.</summary>
+public sealed record SchemaRevisionInfo(Guid Id, int Number, string Hash, DateTimeOffset AppliedAt, JsonObject AppliedBy);

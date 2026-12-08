@@ -1,0 +1,220 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Jobs;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>Draft checkpoints and history (docs/spec/03-content-model.md#history): saves, autosave buckets, publish parents, retention, restore.</summary>
+public sealed class HistoryTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static JsonArray Items(Reply reply) => reply.Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+
+    private static async Task<JsonArray> HistoryAsync(Aronia.Testing.AroniaTestHost host, string id, string query = "") =>
+        Items(await host.Authoring.GetJson($"entries/{id}/versions{query}"));
+
+    [Fact]
+    public async Task Saves_and_autosave_buckets_become_checkpoints_a_publish_keeps_its_parent_and_retention_prunes_the_rest()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        // Start at the beginning of an autosave bucket (10 minutes by default).
+        var bucket = TimeSpan.FromMinutes(10).Ticks;
+        host.Clock.Advance(TimeSpan.FromTicks(bucket - host.Clock.GetUtcNow().UtcTicks % bucket));
+        var start = host.Clock.GetUtcNow();
+
+        // Two writes in one bucket: nothing is copied.
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "One" } })).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Two" } })).Expect(HttpStatusCode.OK);
+        Assert.Single(await HistoryAsync(host, id));
+
+        // The first write in a later bucket copies the draft as it stood, with its author and time.
+        host.Clock.Advance(TimeSpan.FromMinutes(15));
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Three" } })).Expect(HttpStatusCode.OK);
+        var history = await HistoryAsync(host, id);
+        Assert.Equal(2, history.Count);
+        var autosave = history[0]!;
+        Assert.Equal("checkpoint", (string?)autosave["kind"]);
+        Assert.Equal("autosave", (string?)autosave["reason"]);
+        Assert.Equal(2, (int)autosave["number"]!);
+        Assert.Null(autosave["changeset"]);
+        Assert.Equal(start.AddMinutes(1), DateTimeOffset.Parse((string)autosave["createdAt"]!, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal("Two", (string?)(await host.Authoring.GetJson($"entries/{id}/versions/{autosave["id"]}")).Expect(HttpStatusCode.OK).Json["fields"]!["summary"]);
+        var first = history[1]!;
+        Assert.Equal("published", (string?)first["kind"]);
+        Assert.True((bool)first["current"]!);
+
+        // A write in the same bucket again, then an explicit save with a note.
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Four" } })).Expect(HttpStatusCode.OK);
+        var saved = (await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["note"] = "Before the rewrite" })).Expect(HttpStatusCode.Created);
+        var save = Assert.Single(saved.Json["versions"]!.AsArray())!;
+        Assert.Equal("save", (string?)save["reason"]);
+        Assert.Equal("Before the rewrite", (string?)save["note"]);
+        Assert.Equal(3, (int)save["number"]!);
+        Assert.Equal([(string)autosave["id"]!], JsonAssert.Strings(save["parents"]));
+        Assert.Equal($"/api/authoring/v1/entries/{id}/versions/{save["id"]}", saved.Response.Headers.Location?.ToString());
+        Assert.Equal(1, await Database.CountEventsAsync(host, "entry.checkpointSaved"));
+
+        // The publish names the draft's last checkpoint as a parent.
+        var published = (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(4, (int)published["published"]!["number"]!);
+        history = await HistoryAsync(host, id, "?kind=published");
+        Assert.Equal(2, history.Count);
+        Assert.Equal([(string)first["id"]!, (string)save["id"]!], JsonAssert.Strings(history[0]!["parents"]));
+        Assert.Equal(2, (await HistoryAsync(host, id, "?kind=checkpoint")).Count);
+
+        // Paging: one at a time, newest first.
+        var page = (await host.Authoring.GetJson($"entries/{id}/versions?limit=1")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(4, (int)page["items"]![0]!["number"]!);
+        page = (await host.Authoring.GetJson($"entries/{id}/versions?limit=1&cursor={page["next"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(3, (int)page["items"]![0]!["number"]!);
+
+        // Past the retention period, versions.prune removes the autosave but keeps the save a published version names.
+        host.Clock.Advance(TimeSpan.FromDays(91));
+        (await host.Authoring.PostJson("jobs/versions.prune/run")).Problem(HttpStatusCode.Forbidden, "refused", "destructiveNotAllowed");
+        var run = (await host.Authoring.PostJson("jobs/versions.prune/run", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.Accepted).Json;
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        var finished = (await host.Authoring.GetJson($"jobs/runs/{run["id"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("succeeded", (string?)finished["state"]);
+        Assert.Equal(1, (int)finished["result"]!["checkpoints"]!);
+        Assert.Equal(new[] { 4, 3, 1 }, await NumbersAsync(host, id));
+        (await host.Authoring.GetJson($"entries/{id}/versions/{autosave["id"]}")).Problem(HttpStatusCode.NotFound, "not_found", "version");
+    }
+
+    [Fact]
+    public async Task A_part_keeps_its_newest_number_and_an_autosave_never_repeats_a_save()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        (await host.Authoring.PostJson($"entries/{id}/checkpoints")).Problem(HttpStatusCode.NotFound, "not_found", "draft");
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "One" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{id}/checkpoints")).Expect(HttpStatusCode.Created);
+
+        // An old checkpoint that is a part's newest version stays, so a number is never handed out twice.
+        host.Clock.Advance(TimeSpan.FromDays(91));
+        Assert.Equal(0, await PruneAsync(host));
+        // The save already holds the draft as it stood, so the next bucket's first write copies nothing.
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Two" } })).Expect(HttpStatusCode.OK);
+        Assert.Equal(new[] { 2, 1 }, await NumbersAsync(host, id));
+        (await host.Authoring.PostJson($"entries/{id}/checkpoints")).Expect(HttpStatusCode.Created);
+        Assert.Equal(1, await PruneAsync(host));
+        Assert.Equal(new[] { 3, 1 }, await NumbersAsync(host, id));
+    }
+
+    private static async Task<int[]> NumbersAsync(Aronia.Testing.AroniaTestHost host, string id) =>
+        [.. (await HistoryAsync(host, id)).Select(v => (int)v!["number"]!)];
+
+    private static async Task<int> PruneAsync(Aronia.Testing.AroniaTestHost host)
+    {
+        var run = (await host.Authoring.PostJson("jobs/versions.prune/run", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.Accepted).Json;
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        return (int)(await host.Authoring.GetJson($"jobs/runs/{run["id"]}")).Expect(HttpStatusCode.OK).Json["result"]!["checkpoints"]!;
+    }
+
+    [Fact]
+    public async Task Restore_writes_a_version_into_the_shared_draft_or_a_changeset_through_the_write_path()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:writer:0"] = "content.read",
+            ["Aronia:Access:Roles:writer:1"] = "content.write",
+        });
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAsync(host, Entries.Article("hello", "Hello", author, parent: root, extra: new JsonObject { ["summary"] = "First" }));
+        (await host.Authoring.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["seo.title"] = "Search" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+        var v1 = (await HistoryAsync(host, article, "?locale=en&kind=published"))[0]!;
+        Assert.Equal("en", (string?)v1["locale"]);
+        (await host.Authoring.PatchJson($"entries/{article}", new JsonObject
+        {
+            ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Hello again", ["summary"] = "Second", ["seo.title"] = "Other" },
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+
+        // Into the shared draft: a patch of the version's values; published stays as it is.
+        var restored = (await host.Authoring.PostJson($"entries/{article}/versions/{v1["id"]}/restore", new JsonObject { ["target"] = "shared" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("shared", (string?)restored["target"]!["kind"]);
+        Assert.Equal("Hello", (string?)restored["entry"]!["fields"]!["heading"]);
+        Assert.Equal("First", (string?)restored["entry"]!["fields"]!["summary"]);
+        Assert.Equal(["heading", "summary", "seo"], JsonAssert.Strings(restored["draft"]!["changedFields"]));
+        Assert.Equal("entries.update", (string?)restored["undo"]!["operation"]);
+        var live = (await host.Query.GetJson($"entries/{article}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Hello again", (string?)live["fields"]!["heading"]);
+
+        // Into a changeset, only some fields: the part is forked, and the shared draft doesn't move.
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Back to the start" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        var forked = (await host.Authoring.PostJson($"entries/{article}/versions/{v1["id"]}/restore", new JsonObject { ["changeset"] = changeset, ["fields"] = new JsonArray("summary") }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(changeset, (string?)forked["target"]!["changeset"]!["id"]);
+        Assert.Equal("First", (string?)forked["entry"]!["fields"]!["summary"]);
+        Assert.Equal("Hello again", (string?)forked["entry"]!["fields"]!["heading"]);
+        Assert.Equal(["summary"], JsonAssert.Strings(forked["draft"]!["changedFields"]));
+        var shared = (await host.Authoring.GetJson($"entries/{article}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Hello", (string?)shared["fields"]!["heading"]);
+
+        // The invariant part's version restores invariant fields; a field of the other part is refused.
+        var invariant = (await HistoryAsync(host, article, "?locale=invariant"))[0]!;
+        Assert.Null(invariant["locale"]);
+        (await host.Authoring.PostJson($"entries/{article}/versions/{invariant["id"]}/restore", new JsonObject { ["fields"] = new JsonArray("heading"), ["target"] = "shared" }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "unknownField");
+        (await host.Authoring.PostJson($"entries/{article}/versions/{invariant["id"]}/restore", new JsonObject { ["fields"] = new JsonArray("publishedOn"), ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK);
+
+        // Field permissions hold: restoring seo needs the permission its writes need.
+        var token = (string)(await host.Authoring.PostJson("tokens", new JsonObject
+        {
+            ["kind"] = "service", ["name"] = "Writer", ["roles"] = new JsonArray("writer"), ["scopes"] = new JsonArray("content:read", "content:write"),
+        })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        using var writer = host.CreateAuthoringClient(token);
+        var v2 = (await HistoryAsync(host, article, "?locale=en&kind=published"))[0]!;
+        (await writer.PostJson($"entries/{article}/versions/{v2["id"]}/restore", new JsonObject { ["target"] = "shared" }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await writer.PostJson($"entries/{article}/versions/{v2["id"]}/restore", new JsonObject { ["target"] = "shared", ["fields"] = new JsonArray("heading", "summary") }))
+            .Expect(HttpStatusCode.OK);
+
+        // Another entry's version, or none at all, is not found.
+        (await host.Authoring.PostJson($"entries/{author}/versions/{v1["id"]}/restore", new JsonObject { ["target"] = "shared" }))
+            .Problem(HttpStatusCode.NotFound, "not_found", "version");
+    }
+
+    [Fact]
+    public async Task A_changeset_drafts_checkpoints_carry_the_changeset_and_a_version_reads_through_the_key_history()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Spring" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["summary"] = "Spring" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{id}/checkpoints")).Problem(HttpStatusCode.NotFound, "not_found", "draft");
+        var save = (await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.Created).Json;
+        Assert.Equal(changeset, (string?)save["target"]!["changeset"]!["id"]);
+        Assert.Equal(changeset, (string?)save["versions"]![0]!["changeset"]);
+        Assert.Single(await HistoryAsync(host, id, $"?changeset={changeset}"));
+
+        // A version stored under the field's earlier key (landingPage.heading was renamed from title) reads as the field.
+        var version = (string)save["versions"]![0]!["id"]!;
+        await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = (data - 'heading') || jsonb_build_object('title', 'Old title') WHERE id = $1", Guid.Parse(version));
+        var read = (await host.Authoring.GetJson($"entries/{id}/versions/{version}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Old title", (string?)read["fields"]!["heading"]);
+        Assert.Equal("landingPage", (string?)read["type"]);
+        var restored = (await host.Authoring.PostJson($"entries/{id}/versions/{version}/restore", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Old title", (string?)restored["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task An_entry_created_in_a_changeset_goes_with_its_checkpoints()
+    {
+        await using var host = await Hosts.StartAsync();
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Draft" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "author", ["changeset"] = changeset, ["fields"] = new JsonObject { ["name"] = "Ola" },
+        })).Expect(HttpStatusCode.Created);
+        var id = (string)created.Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1", Guid.Parse(id)));
+    }
+}

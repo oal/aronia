@@ -1,0 +1,116 @@
+{
+ "description": "Nodes nest at most 20 levels deep (RichTextValidator.MaxDepth: the document is level 1); 19 quotes around a paragraph put its text at level 22 and the paragraph at 21.",
+ "doc": {
+  "type": "doc",
+  "attrs": {
+   "schemaVersion": 1
+  },
+  "content": [
+   {
+    "type": "blockquote",
+    "content": [
+     {
+      "type": "blockquote",
+      "content": [
+       {
+        "type": "blockquote",
+        "content": [
+         {
+          "type": "blockquote",
+          "content": [
+           {
+            "type": "blockquote",
+            "content": [
+             {
+              "type": "blockquote",
+              "content": [
+               {
+                "type": "blockquote",
+                "content": [
+                 {
+                  "type": "blockquote",
+                  "content": [
+                   {
+                    "type": "blockquote",
+                    "content": [
+                     {
+                      "type": "blockquote",
+                      "content": [
+                       {
+                        "type": "blockquote",
+                        "content": [
+                         {
+                          "type": "blockquote",
+                          "content": [
+                           {
+                            "type": "blockquote",
+                            "content": [
+                             {
+                              "type": "blockquote",
+                              "content": [
+                               {
+                                "type": "blockquote",
+                                "content": [
+                                 {
+                                  "type": "blockquote",
+                                  "content": [
+                                   {
+                                    "type": "blockquote",
+                                    "content": [
+                                     {
+                                      "type": "blockquote",
+                                      "content": [
+                                       {
+                                        "type": "blockquote",
+                                        "content": [
+                                         {
+                                          "type": "paragraph",
+                                          "content": [
+                                           {
+                                            "type": "text",
+                                            "text": "deep"
+                                           }
+                                          ]
+                                         }
+                                        ]
+                                       }
+                                      ]
+                                     }
+                                    ]
+                                   }
+                                  ]
+                                 }
+                                ]
+                               }
+                              ]
+                             }
+                            ]
+                           }
+                          ]
+                         }
+                        ]
+                       }
+                      ]
+                     }
+                    ]
+                   }
+                  ]
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pointer": "/fields/body/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0"
+}

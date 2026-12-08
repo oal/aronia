@@ -1,0 +1,158 @@
+// The fake Aronia host the tests and the stories share: the session token endpoint, sign-out, and Authoring API routes
+// answered by a handler (then defaults), with the admin's services and providers wired to it. Never imported by the
+// app (src/main.tsx), so it stays out of the production bundle.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { authoringFor, previewResolverFor, uploaderFor } from "../src/api.js";
+import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
+import type { UiLanguage } from "../src/i18n/i18n.js";
+import { Session, type SessionEnvironment } from "../src/session.js";
+
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
+/** A recorded call to the fake host. */
+export interface Call {
+  method: string;
+  path: string;
+  body: Json | null;
+  authorization: string | null;
+  /** The Idempotency-Key header, when the call sent one. */
+  idempotencyKey: string | null;
+  /** A multipart body's file (an upload). */
+  file: string | null;
+  /** The Aronia-Confirm-Token header, when the call sent one. */
+  confirmToken: string | null;
+}
+
+/** A response: its status, JSON body and any extra headers (a dry run's `aronia-confirm-token`). */
+export type Answer = { status: number; body: Json; headers?: { [name: string]: string } } | undefined;
+
+/** Answers a call, now or later (a promise lets a test hold a response back). */
+export type Handler = (call: Call) => Answer | Promise<Answer>;
+
+const BASE = "/api/authoring/v1";
+
+/** access.mine as the fake host answers by default: Ola, a person who may approve, with no language chosen. */
+export function accessOf(overrides: { [key: string]: Json } = {}): { [key: string]: Json } {
+  return {
+    actor: { kind: "user", id: "ola@example.com", name: "Ola Nordmann", client: null, agent: false },
+    scopes: ["content:read", "content:write", "content:publish", "admin"],
+    permissions: ["content.read", "content.write", "content.publish", "changesets.approve", "tokens.manage", "users.manage"],
+    publishDirectly: true,
+    publishApproval: null,
+    approve: true,
+    sites: [{ site: "main", types: [] }],
+    operations: ["access.mine", "changesets.approve", "changesets.get", "changesets.list", "changesets.reject", "entries.find", "schema.get", "sites.list", "users.setPreferences"],
+    preferences: { language: null },
+    ...overrides,
+  };
+}
+
+/** What the fake host answers when the test's handler doesn't: access.mine, sites.list and empty lists. */
+function defaults(call: Call): Answer {
+  const url = new URL(call.path, "https://cms.example.com");
+  switch (url.pathname) {
+    case `${BASE}/access`:
+      return { status: 200, body: accessOf() };
+    case `${BASE}/sites`:
+      return { status: 200, body: { items: [{ id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", hosts: [] }] } };
+    case `${BASE}/changesets`:
+      return { status: 200, body: { items: [], next: null } };
+    case `${BASE}/entries`:
+      return { status: 200, body: { items: [], next: null } };
+    default:
+      return undefined;
+  }
+}
+
+/** A fake Aronia host: the session token endpoint, sign-out, and Authoring API routes answered by `handle` (then defaults). */
+export function fakeHost(handle: Handler) {
+  const calls: Call[] = [];
+  const navigated: string[] = [];
+  let tokens = 0;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = new URL(String(input), "https://cms.example.com");
+    const text = typeof init?.body === "string" ? init.body : null;
+    const call: Call = {
+      method: init?.method ?? "GET",
+      path: url.pathname + url.search,
+      body: text ? (JSON.parse(text) as Json) : null,
+      authorization: new Headers(init?.headers).get("authorization"),
+      idempotencyKey: new Headers(init?.headers).get("idempotency-key"),
+      file: init?.body instanceof FormData ? ((init.body.get("file") as File | null)?.name ?? null) : null,
+      confirmToken: new Headers(init?.headers).get("aronia-confirm-token"),
+    };
+    calls.push(call);
+    if (url.pathname === "/auth/session/token") {
+      tokens++;
+      return json(200, {
+        access_token: `aro_${tokens}`,
+        expires_in: 900,
+        csrf: "csrf-1",
+        user: { id: "ola@example.com", name: "Ola Nordmann", email: "ola@example.com" },
+        session: { method: "passkey", authenticatedAt: "2026-11-29T10:00:00Z", steppedUpAt: null, stepUpUntil: null },
+      });
+    }
+    if (url.pathname === "/auth/signout") return new Response(null, { status: 204 });
+    const answer = (await handle(call)) ?? defaults(call);
+    return answer ? json(answer.status, answer.body, answer.headers) : json(404, { code: "not_found", title: "Not found", status: 404, reason: "operation" });
+  };
+  const env: SessionEnvironment = {
+    fetch: fetchImpl,
+    now: () => Date.parse("2026-11-29T10:00:00Z"),
+    location: () => "/admin/",
+    navigate: (url) => navigated.push(url),
+  };
+  return { calls, navigated, env, fetch: fetchImpl };
+}
+
+/** A JSON response; a string body with its own content type (an image's SVG, say) goes as it is. */
+function json(status: number, body: Json, headers: { [name: string]: string } = {}): Response {
+  if (typeof body === "string" && headers["content-type"] !== undefined) return new Response(body, { status, headers });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+}
+
+export interface RenderOptions {
+  previewUrl?: string | null;
+  /** The browser's languages (default `en-US`). */
+  browserLanguages?: readonly string[];
+  /** The languages the host ships (default both). */
+  languages?: readonly UiLanguage[];
+}
+
+export type FakeHost = ReturnType<typeof fakeHost>;
+
+/** The admin's services (session, Authoring API client, uploads, configuration) against the fake host. */
+export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppServices {
+  const session = new Session(host.env);
+  return {
+    session,
+    api: authoringFor(session, host.fetch),
+    config: { previewUrl: options.previewUrl ?? null, languages: options.languages ?? ["en", "nb"] },
+    navigate: host.env.navigate,
+    browserLanguages: options.browserLanguages ?? ["en-US"],
+    upload: uploaderFor(session, host.fetch),
+    resolvePreview: previewResolverFor(host.fetch),
+  };
+}
+
+/** A query client as the tests use it: no retries, nothing kept fresh. */
+export function testQueryClient(): QueryClient {
+  return new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+}
+
+/** What every page sits in (services, queries, the language, the site and where edits go), wired to the fake host. */
+export function FakeAdmin({ services, queries, children }: { services: AppServices; queries: QueryClient; children: ReactNode }) {
+  return (
+    <AppProvider services={services}>
+      <QueryClientProvider client={queries}>
+        <AppRoot>{children}</AppRoot>
+      </QueryClientProvider>
+    </AppProvider>
+  );
+}
+
+/** A problem body as the host answers. */
+export function problem(status: number, code: string, reason: string, detail: string, hint: string, extra: { [key: string]: Json } = {}): { status: number; body: Json } {
+  return { status, body: { type: "about:blank", title: "Refused", status, code, reason, detail, hint, ...extra } };
+}

@@ -1,0 +1,17 @@
+---
+// A page in the site's tree. In preview, its fields carry visual-editing attributes.
+import { editableFor, type TemplateProps } from "@aronia-cms/astro";
+import RichText from "@aronia-cms/astro/RichText.astro";
+import type { Schema } from "../aronia.gen";
+
+type Props = TemplateProps<Schema, "page">;
+
+const { entry } = Astro.props;
+const { heading, summary, body } = entry.fields;
+const editable = editableFor(Astro.locals.aronia.preview);
+---
+<article>
+  <h1 {...editable(entry, "heading")}>{heading}</h1>
+  {summary !== null && <p class="summary" {...editable(entry, "summary")}>{summary}</p>}
+  <RichText value={body} class="body" />
+</article>

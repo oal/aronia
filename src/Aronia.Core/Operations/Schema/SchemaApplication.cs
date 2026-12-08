@@ -1,0 +1,618 @@
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Operations.Entries;
+using Aronia.Problems;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Schema;
+
+/// <summary>The environment's rules for schema plans (docs/spec/09-security.md#environments-and-policies).</summary>
+public interface ISchemaPolicy
+{
+    /// <summary>
+    /// A development environment: destructive steps apply when the apply asks for them (<c>allowDestructive</c>).
+    /// Elsewhere they also need a person's approval of the plan (<c>schema.approve</c>, bound to its hash).
+    /// </summary>
+    bool IsDevelopment { get; }
+}
+
+/// <summary>The default schema policy: production-like unless told it is development.</summary>
+public sealed class SchemaPolicy(bool development = false) : ISchemaPolicy
+{
+    public bool IsDevelopment { get; } = development;
+}
+
+/// <summary>The rule for destructive steps, the same for every surface (startup, schema.apply over HTTP, the CLI).</summary>
+internal static class SchemaRules
+{
+    /// <summary>
+    /// A plan's hash: the manifests it goes from and to, and each step (kind, what it names, its description and whether
+    /// it is destructive). What a person approves and <c>schema.apply</c>'s <c>plan</c> names; its analysis (how many entries
+    /// a step affects) isn't part of it.
+    /// </summary>
+    public static string PlanHash(SchemaPlan plan)
+    {
+        var text = new System.Text.StringBuilder().Append(plan.FromHash).Append("->").Append(plan.ToHash).Append('\n');
+        foreach (var step in plan.Steps)
+        {
+            text.Append(step.Kind).Append('|').Append(step.Site).Append('|').Append(step.Type).Append('|').Append(step.Field).Append('|').Append(step.Object).Append('|')
+                .Append(step.From).Append('|').Append(step.Destructive).Append('|').Append(step.Description).Append('\n');
+        }
+        return "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())));
+    }
+
+    /// <summary>Where a person approves a schema plan in a browser (M8-C serves it), relative to the host.</summary>
+    public static string ApprovalPath(string planHash) => "/admin/schema/plans/" + Uri.EscapeDataString(planHash);
+
+    public static async ValueTask CheckDestructiveAsync(OperationContext ctx, ISchemaPolicy policy, SchemaPlan plan, bool requested, string? approvedPlan, CancellationToken ct)
+    {
+        var destructive = plan.Steps.Where(s => s.Destructive).ToList();
+        if (destructive.Count == 0)
+        {
+            return;
+        }
+        var list = string.Join("; ", destructive.Select(s => s.Description));
+        var errors = destructive.Select(s => new ProblemError($"/plan/steps/{IndexOf(plan.Steps, s)}", "destructive", s.Description)).ToList();
+        var hash = PlanHash(plan);
+        if (!requested)
+        {
+            throw Fail.NeedsConfirmation(NeedsConfirmationReason.DestructiveSteps, "The schema plan removes data",
+                $"The schema plan has destructive steps: {list}.",
+                policy.IsDevelopment
+                    ? "Review them, then apply with allowDestructive: true (aronia schema apply --allow-destructive)."
+                    : $"Review them, have a person approve the plan (schema.approve, on {ApprovalPath(hash)}), then apply it with allowDestructive: true and plan: \"{hash}\" (aronia schema apply --plan {hash}).",
+                errors);
+        }
+        if (policy.IsDevelopment)
+        {
+            return;
+        }
+        // Outside development destructive steps run only as an approved plan (docs/spec/04-schema.md#applying-plans):
+        // a person's approval of exactly this plan's hash, from an approver who can still apply schema plans.
+        var extensions = new System.Text.Json.Nodes.JsonObject { ["planHash"] = hash, ["approvalPath"] = ApprovalPath(hash) };
+        if (approvedPlan is not null && approvedPlan != hash)
+        {
+            throw Fail.Conflict(ConflictReason.ApprovalStale, $"The approved plan ({approvedPlan}) isn't the plan any more: it is {hash} now.",
+                "Review the plan again and have a person approve its current hash.", extensions: extensions);
+        }
+        if (await ctx.Session.Schema.GetSchemaApprovalAsync(hash, ct).ConfigureAwait(false) is { } approval)
+        {
+            try
+            {
+                var approver = await Access.StoredActors.RecheckAsync(ctx.Session, ctx.Access, approval.Approver, ct).ConfigureAwait(false);
+                if (approver.HasPermission(Access.Permissions.SchemaApply))
+                {
+                    ctx.Observe("schema.approval", hash);
+                    return;
+                }
+            }
+            catch (ProblemException)
+            {
+                // The approver can't act any more: the approval doesn't count.
+            }
+        }
+        if ((await ctx.Session.Schema.GetSchemaApprovalsFromAsync(plan.FromHash, ct).ConfigureAwait(false)).Count > 0)
+        {
+            throw Fail.Conflict(ConflictReason.ApprovalStale, $"A plan from this schema was approved, but not this one ({hash}), or its approver can't approve any more: {list}.",
+                "Review the plan again and have a person approve its current hash.", extensions: extensions);
+        }
+        throw Fail.Refused(RefusedReason.ApprovalRequired, $"Outside development destructive schema steps apply only as a plan a person approved: {list}.",
+            $"Have a person approve the plan on {ApprovalPath(hash)} (schema.approve), then apply it with allowDestructive: true and plan: \"{hash}\".",
+            null, extensions);
+    }
+
+    public static int IndexOf(IReadOnlyList<SchemaStep> steps, SchemaStep step)
+    {
+        for (var i = 0; i < steps.Count; i++)
+        {
+            if (ReferenceEquals(steps[i], step))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+}
+
+/// <summary>
+/// What a plan's steps affect in stored content, read before it is applied: published values new rules would refuse,
+/// entries a singleton or tree rule would conflict with, live entries of a type being retired, and whether a prune
+/// removes anything. Steps that can't apply because of what is stored are marked unsupported, with the entries named.
+/// </summary>
+internal static class SchemaAnalysis
+{
+    /// <summary>How many affected entries a step lists.</summary>
+    public const int Sample = 20;
+
+    private const int Page = 500;
+
+    public static async ValueTask<SchemaPlan> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, ContentSchema? applied, ContentSchema code, CancellationToken ct)
+    {
+        if (applied is null || plan.Steps.All(s => s.Check == SchemaCheck.None))
+        {
+            return plan;
+        }
+        var steps = new List<SchemaStep>();
+        foreach (var step in plan.Steps)
+        {
+            steps.Add(step.Check == SchemaCheck.None ? step : await AnalyzeAsync(ctx, plan, step, applied, code, ct).ConfigureAwait(false));
+        }
+        return plan with { Steps = steps };
+    }
+
+    /// <summary>The key a type's entries are stored under before the plan applies (its earlier key when the plan renames it).</summary>
+    private static string StoredKey(SchemaPlan plan, string type) =>
+        plan.Steps.FirstOrDefault(s => s.Kind == SchemaStepKind.Rename && s.Type == type && s.Field is null)?.From ?? type;
+
+    private static async ValueTask<SchemaStep> AnalyzeAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, ContentSchema applied, ContentSchema code, CancellationToken ct)
+    {
+        if (step.Object is { } objectName)
+        {
+            // A plain object type's field: stored wherever the object is, in every type that holds it.
+            var anyNested = await HasNestedAsync(ctx, applied, null, objectName, step.Field!, ct).ConfigureAwait(false);
+            return anyNested ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
+        }
+        var typeKey = step.Type!;
+        var stored = StoredKey(plan, typeKey);
+        var type = code.FindType(typeKey);
+        switch (step.Check)
+        {
+            case SchemaCheck.Values or SchemaCheck.Required when type?.FindField(step.Field!) is { } field:
+            {
+                var affected = await InvalidValuesAsync(ctx, stored, field, code, step.Check == SchemaCheck.Required, ct).ConfigureAwait(false);
+                if (step.Check == SchemaCheck.Values && field.Constraints.Unique && applied.FindType(stored)?.FindField(field.Key) is { Constraints.Unique: false })
+                {
+                    // [Unique] added: published entries that share a value are listed too.
+                    affected.AddRange(await ctx.Content.GetDuplicateValuesAsync(stored, field.Key, ct).ConfigureAwait(false));
+                    affected = [.. affected.Distinct().Order()];
+                }
+                return Affected(step, affected);
+            }
+            case SchemaCheck.Singleton when type is not null:
+            {
+                var candidates = await ctx.Content.GetSingletonCandidatesAsync(stored, type.SingletonKey, ct).ConfigureAwait(false);
+                var conflicting = candidates
+                    .GroupBy(c => (c.Site, c.Key ?? ""))
+                    .Where(g => g.Key.Site is null || g.Count() > 1 || (type.SingletonKey is not null && g.Key.Item2.Length == 0))
+                    .SelectMany(g => g.Select(c => c.Entry))
+                    .Order()
+                    .ToList();
+                return conflicting.Count == 0 ? Affected(step, []) : Refused(Affected(step, conflicting),
+                    type.SingletonKey is { } key
+                        ? $"entries share a site and '{key}' (or have no site or no '{key}'); delete the extra ones first"
+                        : "a site has more than one entry of the type (or an entry has no site); delete the extra ones first");
+            }
+            case SchemaCheck.TreeRules when type is not null:
+            {
+                var violations = new List<Guid>();
+                foreach (var (entry, childType, parent, parentType) in await ctx.Content.GetPlacementsAroundAsync(stored, ct).ConfigureAwait(false))
+                {
+                    var child = code.FindType(childType == stored ? typeKey : childType);
+                    var parentSchema = parentType is null ? null : code.FindType(parentType == stored ? typeKey : parentType);
+                    if (child is null || (parent is null ? !child.AllowsRoot : parentSchema is null || !parentSchema.AllowsChild(child)))
+                    {
+                        violations.Add(entry);
+                    }
+                }
+                return Affected(step, violations);
+            }
+            case SchemaCheck.AllowedSites when type?.AllowedSites is { } sites:
+                return Affected(step, await ctx.Content.GetEntriesOutsideSitesAsync(stored, sites, ct).ConfigureAwait(false));
+            case SchemaCheck.RetireType:
+            {
+                var live = await ctx.Content.GetEntryIdsAsync(stored, EntryScope.Live, null, Sample, ct).ConfigureAwait(false);
+                var count = live.Count == 0 ? 0 : (int)await ctx.Content.CountEntriesAsync(stored, EntryScope.Live, ct).ConfigureAwait(false);
+                var result = step with { Affected = live, AffectedCount = count };
+                return count == 0 ? result : Refused(result, "it has live entries; unpublish them, or delete them with a content migration, first");
+            }
+            case SchemaCheck.PruneData when step.Field is { } fieldKey:
+            {
+                var any = await ctx.Content.HasStoredFieldAsync(stored, fieldKey, ct).ConfigureAwait(false) ||
+                    (applied.FindType(stored) is { IsComponent: true } && await HasNestedAsync(ctx, applied, stored, null, fieldKey, ct).ConfigureAwait(false));
+                return any ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
+            }
+            case SchemaCheck.PruneData:
+            {
+                var active = await ctx.Content.GetEntryIdsAsync(stored, EntryScope.Active, null, Sample, ct).ConfigureAwait(false);
+                if (active.Count > 0)
+                {
+                    var count = (int)await ctx.Content.CountEntriesAsync(stored, EntryScope.Active, ct).ConfigureAwait(false);
+                    return Refused(step with { Affected = active, AffectedCount = count }, "it still has entries; delete them first (a content migration can)");
+                }
+                var any = await ctx.Content.CountEntriesAsync(stored, EntryScope.All, ct).ConfigureAwait(false) > 0;
+                return any ? step : step with { Destructive = false, Description = step.Description + " (it has no entries, so nothing is removed)" };
+            }
+            default:
+                return step;
+        }
+    }
+
+    /// <summary>Whether a field of a component type or a plain object type has a value in any stored instance (in any version or draft).</summary>
+    private static async ValueTask<bool> HasNestedAsync(OperationContext ctx, ContentSchema applied, string? component, string? obj, string field, CancellationToken ct)
+    {
+        foreach (var (type, path) in SchemaPlanner.InstancePaths(applied, component, obj))
+        {
+            if (await ctx.Content.HasStoredValuesAsync(type, $"{path} ? (exists(@.\"{field}\"))", ct).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Field indexes that should exist but don't (dropped by hand, or a failed build), and leftover ones no indexed field
+    /// has: steps that create or drop them, beside what the plan already does.
+    /// </summary>
+    public static async ValueTask<SchemaPlan> RepairIndexesAsync(OperationContext ctx, SchemaPlan plan, ContentSchema code, CancellationToken ct)
+    {
+        var existing = (await ctx.Session.Schema.GetFieldIndexesAsync(ct).ConfigureAwait(false)).ToHashSet(StringComparer.Ordinal);
+        var actions = plan.Steps.SelectMany(s => s.Actions).ToList();
+        var created = actions.Where(a => a.Kind == SchemaActionKind.CreateIndex).Select(a => a.Index!).ToHashSet(StringComparer.Ordinal);
+        var dropped = actions.Where(a => a.Kind == SchemaActionKind.DropIndex).Select(a => a.Index!).ToHashSet(StringComparer.Ordinal);
+        var expected = new Dictionary<string, (ContentTypeSchema Type, FieldSchema Field)>(StringComparer.Ordinal);
+        foreach (var type in code.Types)
+        {
+            foreach (var field in type.Fields.Where(f => f.Manifest.Filterable || f.Manifest.Sortable))
+            {
+                expected[SchemaPlanner.IndexName(type.Key, field.Key)] = (type, field);
+            }
+        }
+        var steps = new List<SchemaStep>(plan.Steps);
+        foreach (var (name, (type, field)) in expected.Where(e => !existing.Contains(e.Key) && !created.Contains(e.Key)))
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Index, Type = type.Key, Field = field.Key, ConsumerSafe = true, ExpandCompatible = true,
+                Description = $"Create the missing index of '{type.Key}.{field.Key}' ({name})",
+                Actions = [new SchemaAction { Kind = SchemaActionKind.CreateIndex, Type = type.Key, Field = field.Key, Index = name, Method = SchemaPlanner.IndexMethod(field) }],
+            });
+        }
+        foreach (var name in existing.Where(n => !expected.ContainsKey(n) && !dropped.Contains(n)).Order(StringComparer.Ordinal))
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Index, ConsumerSafe = true, ExpandCompatible = true,
+                Description = $"Drop the leftover index {name} (no indexed field has it)",
+                Actions = [new SchemaAction { Kind = SchemaActionKind.DropIndex, Index = name }],
+            });
+        }
+        return steps.Count == plan.Steps.Count ? plan : plan with { Steps = steps };
+    }
+
+    /// <summary>Entries with a published value of the field its rules (constraints, allowed types and nodes, enum members, or being required) refuse.</summary>
+    private static async ValueTask<List<Guid>> InvalidValuesAsync(OperationContext ctx, string type, FieldSchema field, ContentSchema code, bool required, CancellationToken ct)
+    {
+        var affected = new List<Guid>();
+        var single = new SingleField(field);
+        Guid? after = null;
+        while (true)
+        {
+            var page = await ctx.Content.GetPublishedValuesAsync(type, field.Key, field.Localized, after, Page, ct).ConfigureAwait(false);
+            foreach (var (entry, _, json) in page)
+            {
+                var value = json is null ? null : JsonNode.Parse(json);
+                var issues = FieldValues.Check(single, new JsonObject { [field.Key] = field.UpgradeValue(value) }, code);
+                if (issues.Any(i => (i.Code == "requiredMissing") == required) && (affected.Count == 0 || affected[^1] != entry))
+                {
+                    affected.Add(entry);
+                }
+            }
+            if (page.Count == 0)
+            {
+                return affected;
+            }
+            var last = page[^1].Entry;
+            if (last == after)
+            {
+                return affected;
+            }
+            after = last;
+        }
+    }
+
+    private static SchemaStep Affected(SchemaStep step, IReadOnlyList<Guid> entries) =>
+        step with { Affected = [.. entries.Distinct().Take(Sample)], AffectedCount = entries.Distinct().Count() };
+
+    private static SchemaStep Refused(SchemaStep step, string why) =>
+        step with { Supported = false, Description = $"{step.Description}: refused, {why}" };
+
+    /// <summary>One field as a field set, to check its value alone.</summary>
+    private sealed class SingleField(FieldSchema field) : IFieldSet
+    {
+        public IReadOnlyList<FieldSchema> Fields { get; } = [field];
+
+        public FieldSchema? FindField(string key) => key == field.Key ? field : null;
+    }
+}
+
+/// <summary>
+/// Applies a plan's data actions (docs/spec/04-schema.md#applying-plans) in the schema apply's transaction, under the
+/// publish lock, with every entry they touch locked up front. Actions over entries go through them in batches
+/// (<see cref="BatchSize"/>), so a resumable run (M3, ADR 0020) can move each batch into a transaction of its own.
+/// </summary>
+internal static class SchemaApplication
+{
+    public const int BatchSize = 500;
+
+    /// <summary>Applies the plan's actions; returns the cache tags of what changed without an entry's own event (anchors, re-projected documents).</summary>
+    public static async ValueTask<IReadOnlyList<string>> ApplyAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct)
+    {
+        var actions = plan.Steps.SelectMany(s => s.Actions).ToList();
+        var tags = new List<string>();
+        if (actions.Count == 0)
+        {
+            return tags;
+        }
+        var touchesContent = actions.Any(a => a.Kind is not (SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex));
+        if (touchesContent)
+        {
+            await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+            var locks = await EntriesToLockAsync(ctx, actions, ct).ConfigureAwait(false);
+            await ctx.Content.LockEntriesAsync([.. locks], ct).ConfigureAwait(false);
+            ctx.EntriesLocked = true;
+        }
+        try
+        {
+            foreach (var action in actions)
+            {
+                await RunAsync(ctx, action, tags, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ctx.EntriesLocked = false;
+        }
+        return [.. tags.Distinct(StringComparer.Ordinal)];
+    }
+
+    private static async ValueTask<SortedSet<Guid>> EntriesToLockAsync(OperationContext ctx, IReadOnlyList<SchemaAction> actions, CancellationToken ct)
+    {
+        var ids = new SortedSet<Guid>();
+        var renamed = actions.Where(a => a.Kind == SchemaActionKind.RenameTypeKey).ToDictionary(a => a.Type!, a => a.From!, StringComparer.Ordinal);
+        foreach (var action in actions)
+        {
+            switch (action.Kind)
+            {
+                case SchemaActionKind.RenameTypeKey:
+                    ids.UnionWith(await AllAsync(ctx, action.From!, EntryScope.All, ct).ConfigureAwait(false));
+                    break;
+                case SchemaActionKind.RerouteType or SchemaActionKind.RerouteSite:
+                    // Routes hang off each other (parents, mounts, anchors), so every live page may move.
+                    foreach (var page in ctx.Schema.Types.Where(t => t.IsPage))
+                    {
+                        ids.UnionWith(await AllAsync(ctx, renamed.GetValueOrDefault(page.Key, page.Key), EntryScope.Live, ct).ConfigureAwait(false));
+                    }
+                    var anchored = ctx.Schema.Types.Where(t => t.Route?.AnchorKey is not null).Select(t => t.Key).ToList();
+                    if (anchored.Count > 0)
+                    {
+                        ids.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchored, ct).ConfigureAwait(false));
+                    }
+                    break;
+                case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex:
+                    break;
+                default:
+                    ids.UnionWith(await AllAsync(ctx, renamed.GetValueOrDefault(action.Type!, action.Type!), EntryScope.All, ct).ConfigureAwait(false));
+                    break;
+            }
+        }
+        return ids;
+    }
+
+    private static async ValueTask<List<Guid>> AllAsync(OperationContext ctx, string type, EntryScope scope, CancellationToken ct)
+    {
+        var all = new List<Guid>();
+        for (Guid? after = null; ;)
+        {
+            var page = await ctx.Content.GetEntryIdsAsync(type, scope, after, 1000, ct).ConfigureAwait(false);
+            all.AddRange(page);
+            if (page.Count < 1000)
+            {
+                return all;
+            }
+            after = page[^1];
+        }
+    }
+
+    private static async ValueTask RunAsync(OperationContext ctx, SchemaAction action, List<string> tags, CancellationToken ct)
+    {
+        switch (action.Kind)
+        {
+            case SchemaActionKind.CreateIndex:
+                await ctx.Session.Schema.CreateFieldIndexAsync(action.Index!, action.Type!, action.Field!, action.Method ?? "btree", ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.DropIndex:
+                await ctx.Session.Schema.DropFieldIndexAsync(action.Index!, ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.RenameTypeKey:
+                await ctx.Content.RenameTypeKeyAsync(action.From!, action.Type!, ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.RerouteType:
+                await MoveReferencePrefixesAsync(ctx, action.Type!, tags, ct).ConfigureAwait(false);
+                // A collection's routes depend on its mount or anchor, never on each other, so batches are independent.
+                for (Guid? after = null; ;)
+                {
+                    var batch = await ctx.Content.GetEntryIdsAsync(action.Type!, EntryScope.Live, after, BatchSize, ct).ConfigureAwait(false);
+                    await RerouteAsync(ctx, batch, ct).ConfigureAwait(false);
+                    if (batch.Count < BatchSize)
+                    {
+                        break;
+                    }
+                    after = batch[^1];
+                }
+                break;
+            case SchemaActionKind.RerouteSite:
+            {
+                // Tree pages' routes follow their parents', so a site is rerouted in one publish, parents first.
+                var pages = ctx.Schema.Types.Where(t => t.IsPage).Select(t => t.Key).ToList();
+                var all = new List<Guid>();
+                for (Guid? after = null; ;)
+                {
+                    var batch = await ctx.Content.GetLivePagesAsync(action.Site!, pages, after, 1000, ct).ConfigureAwait(false);
+                    all.AddRange(batch);
+                    if (batch.Count < 1000)
+                    {
+                        break;
+                    }
+                    after = batch[^1];
+                }
+                await RerouteAsync(ctx, all, ct).ConfigureAwait(false);
+                break;
+            }
+            case SchemaActionKind.RebuildDocuments:
+                await RebuildAsync(ctx, action.Type!, tags, ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.PruneField:
+                await ctx.Content.PruneFieldAsync(action.Type!, action.Field!, ct).ConfigureAwait(false);
+                await RebuildAsync(ctx, action.Type!, tags, ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.PruneType:
+                await ctx.Content.PruneTypeAsync(action.Type!, ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.SetSingletonKeys:
+            {
+                var type = ctx.Schema.FindType(action.Type!)!;
+                var candidates = await ctx.Content.GetSingletonCandidatesAsync(type.Key, type.SingletonKey, ct).ConfigureAwait(false);
+                await ctx.Content.SetSingletonKeysAsync([.. candidates.Select(c => c.Entry)], [.. candidates.Select(c => c.Key ?? "")], ct).ConfigureAwait(false);
+                break;
+            }
+            case SchemaActionKind.ClearSingletonKeys:
+            {
+                var ids = await AllAsync(ctx, action.Type!, EntryScope.All, ct).ConfigureAwait(false);
+                await ctx.Content.SetSingletonKeysAsync(ids, [.. ids.Select(_ => (string?)null)], ct).ConfigureAwait(false);
+                break;
+            }
+            case SchemaActionKind.CreateVariants:
+                await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => VariantCreation.CreateAsync(ctx, id, tags, ct), ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.RewriteDrafts:
+                await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => RewriteDraftsAsync(ctx, id, ct), ct).ConfigureAwait(false);
+                break;
+        }
+    }
+
+    /// <summary>Works through a type's entries a batch at a time (the seam where a resumable run, M3, commits between batches).</summary>
+    private static async ValueTask ForEachBatchAsync(OperationContext ctx, string type, EntryScope scope, Func<Guid, ValueTask> each, CancellationToken ct)
+    {
+        for (Guid? after = null; ;)
+        {
+            var batch = await ctx.Content.GetEntryIdsAsync(type, scope, after, BatchSize, ct).ConfigureAwait(false);
+            foreach (var id in batch)
+            {
+                await each(id).ConfigureAwait(false);
+            }
+            if (batch.Count < BatchSize)
+            {
+                return;
+            }
+            after = batch[^1];
+        }
+    }
+
+    /// <summary>
+    /// Saves each draft of an entry in the current shape (<see cref="PartSchema.Upgrade"/>, with unknown keys carried):
+    /// values under earlier keys move to the current ones, embedded components get their current type key, pruned
+    /// values go. A draft that is already in shape isn't written.
+    /// </summary>
+    private static async ValueTask RewriteDraftsAsync(OperationContext ctx, Guid id, CancellationToken ct)
+    {
+        if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is not { } entry || ctx.Schema.FindType(entry.Type) is not { } type)
+        {
+            return;
+        }
+        foreach (var draft in await ctx.Content.GetDraftsAsync(id, ct).ConfigureAwait(false))
+        {
+            var part = type.Part(draft.Locale == PartRow.Invariant);
+            var data = part.Carry(part.Upgrade(draft.Data), draft.Data);
+            if (!JsonNode.DeepEquals(data, draft.Data))
+            {
+                await ctx.Content.SaveDraftAsync(draft with { Data = data }, ct).ConfigureAwait(false);
+                if (draft.ChangesetId is { } changesetId)
+                {
+                    // Its content hash changed: an approval of the changeset as it was is dropped.
+                    ctx.RecordContentChange(changesetId);
+                }
+                // A pruned nested reference (an asset in a component, say) leaves the reference index with the value.
+                await ctx.Content.ReplaceDraftReferencesAsync(id, draft.Locale, draft.ChangesetId,
+                    EntryWrites.DraftReferences(ctx.Schema, part, id, draft.Locale, draft.ChangesetId, data, draft.ChangedFields), ct).ConfigureAwait(false);
+            }
+        }
+        // The published versions keep their stored values (history), but what they reference now is what they read as.
+        var parts = await ctx.Content.GetPartsAsync(id, ct).ConfigureAwait(false);
+        var published = parts.Where(p => p.PublishedVersionId is not null).ToDictionary(p => p.PublishedVersionId!.Value, p => p.Locale);
+        foreach (var version in await ctx.Content.GetVersionsAsync(published.Keys, ct).ConfigureAwait(false))
+        {
+            var part = type.Part(version.Locale == PartRow.Invariant);
+            var data = ctx.Schema.History.DropStale(type, version.Data, version.SchemaHash);
+            var rows = EntryWrites.VersionReferences(ctx.Schema, part, id, version.Locale, version.Id, data).Select(r => r with { Published = true }).ToList();
+            await ctx.Content.ReplaceVersionReferencesAsync(version.Id, rows, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// A pattern's literals before a reference segment changed (<c>products/{category}</c> to <c>shop/{category}</c>):
+    /// each stored reference prefix of the type moves in one row, with one prefix redirect, like a category's slug change.
+    /// </summary>
+    private static async ValueTask MoveReferencePrefixesAsync(OperationContext ctx, string typeKey, List<string> tags, CancellationToken ct)
+    {
+        if (ctx.Schema.FindType(typeKey)?.Route is not { Reference: not null, AnchorKey: { } key })
+        {
+            return;
+        }
+        var state = new FutureState(ctx);
+        foreach (var site in ctx.Schema.Sites)
+        {
+            foreach (var anchor in (await ctx.Content.GetAnchorsAsync(site.Id, ct).ConfigureAwait(false)).Where(a => a.Kind == RouteRow.Anchor && a.AnchorKey == key))
+            {
+                if (anchor.AnchorEntryId is { } entry &&
+                    await Routing.ReferencePrefixAsync(ctx, state, site, anchor.Locale, key, entry, ct).ConfigureAwait(false) is { } desired && desired != anchor.Path)
+                {
+                    await ctx.Content.SetAnchorAsync(anchor with { Path = desired, CreatedAt = ctx.Now }, Routing.RedirectExpiry(ctx), ct).ConfigureAwait(false);
+                    tags.Add($"a:{anchor.Id}");
+                    tags.Add($"r:{site.Id}:{anchor.Locale}");
+                }
+            }
+        }
+    }
+
+    /// <summary>Recomputes pages' routes through the publishing pipeline: collisions are refused, old paths become redirects, events carry the tags.</summary>
+    private static async ValueTask RerouteAsync(OperationContext ctx, IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return;
+        }
+        var plans = new List<EntryPlan>();
+        foreach (var id in ids)
+        {
+            plans.Add(new EntryPlan(await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct).ConfigureAwait(false)) { Reroute = true });
+        }
+        await Publisher.RunAsync(ctx, plans, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Projects the published and draft documents of a type's entries again, a batch at a time.</summary>
+    private static async ValueTask RebuildAsync(OperationContext ctx, string type, List<string> tags, CancellationToken ct)
+    {
+        for (Guid? after = null; ;)
+        {
+            var batch = await ctx.Content.GetEntryIdsAsync(type, EntryScope.Active, after, BatchSize, ct).ConfigureAwait(false);
+            foreach (var id in batch)
+            {
+                var entry = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+                if (entry is { CreatedIn: null })
+                {
+                    // Re-projected published documents can read differently (a pruned value gone): purge the entry's pages.
+                    tags.Add($"e:{id}");
+                    await Publishing.ProjectAsync(ctx, await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                }
+                await DraftProjection.RefreshAsync(ctx, id, ct).ConfigureAwait(false);
+            }
+            if (batch.Count < BatchSize)
+            {
+                return;
+            }
+            after = batch[^1];
+        }
+    }
+}

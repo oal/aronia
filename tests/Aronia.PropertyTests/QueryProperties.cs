@@ -1,0 +1,569 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json.Nodes;
+using CsCheck;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.PropertyTests;
+
+/// <summary>
+/// The Query API's consistency properties (docs/spec/11-dx-testing.md#consistency-tests-the-project-itself-keeps):
+/// the Authoring API's view of a published entry and its published document agree field by field over random content
+/// of every field kind and two locales; and reading a preview stack returns the same data as publishing its layers in
+/// order and reading the result (listings, sorting, filters, routes and resolve included).
+/// </summary>
+public sealed class QueryProperties
+{
+    private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? Math.Max(5, n / 2) : 15;
+
+    private static string? Seed => Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED");
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Read models agree
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private static readonly Gen<string> Word = Gen.String[Gen.Char["abcdefghijklmnopqrstuvwxyzæøå"], 1, 8];
+
+    private static readonly Gen<string> SlugWord = Gen.String[Gen.Char["abcdefghijklmnopqrstuvwxyz"], 1, 8];
+
+    private static readonly Gen<string> Text = Gen.Select(Word.Array[1, 5], words => string.Join(' ', words));
+
+    private static Gen<JsonNode?> Nullable(Gen<JsonNode?> gen) => Gen.Frequency((1, Gen.Const((JsonNode?)null)), (3, gen));
+
+    private static Gen<JsonNode?> Node<T>(Gen<T> gen) => Gen.Select(gen, v => (JsonNode?)JsonValue.Create(v));
+
+    private static readonly Gen<JsonNode?> RichText = Gen.Select(Text.Array[0, 3], paragraphs => (JsonNode?)new JsonObject
+    {
+        ["type"] = "doc",
+        ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+        ["content"] = new JsonArray([.. paragraphs.Select(p => (JsonNode)new JsonObject
+        {
+            ["type"] = "paragraph",
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = p }),
+        })]),
+    });
+
+    private static readonly Gen<JsonNode?> Date = Gen.Select(Gen.Int[0, 3000], d => (JsonNode?)JsonValue.Create(new DateOnly(2025, 1, 1).AddDays(d).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+
+    /// <summary>A landing page's fields: a value of every kind it has (within its constraints), nulls where allowed.</summary>
+    private static readonly Gen<JsonObject> LandingFields = Gen.Select(
+        Gen.Select(SlugWord, Text, Nullable(Node(Text)), RichText, Gen.Int[0, 600], Gen.Long[0, 1_000_000], Nullable(Node(Gen.Int[0, 40].Select(r => r / 4.0)))),
+        Gen.Select(Gen.Bool, Date, Nullable(Node(Gen.Int[0, 1439].Select(m => $"{m / 60:D2}:{m % 60:D2}:00"))),
+            Nullable(Node(Gen.Int[0, 100_000].Select(m => new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMinutes(m * 7).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)))),
+            Gen.Int[0, 100_000].Select(c => (c / 100m).ToString(CultureInfo.InvariantCulture)), Gen.OneOfConst("draft", "inReview", "published")),
+        Gen.Select(Word.Array[0, 5], Gen.Int[0, 10].Array[0, 4], Gen.OneOfConst("draft", "inReview", "published").Array[0, 3], Nullable(Node(SlugWord.Select(w => "s-" + w))),
+            Nullable(Gen.Select(Gen.Int[-90, 90], Gen.Int[-180, 180], (lat, lon) => (JsonNode?)new JsonObject { ["lat"] = lat, ["lng"] = lon })),
+            Gen.Select(Word, Nullable(Node(Text)), (label, text) => (label, text)).Array[0, 3]),
+        (a, b, c) =>
+        {
+            var (slug, heading, summary, body, minutes, views, rating) = a;
+            var (featured, published, opens, start, price, status) = b;
+            var (keywords, scores, history, alias, location, links) = c;
+            return new JsonObject
+            {
+                ["slug"] = "p-" + slug, ["heading"] = heading.Length > 80 ? heading[..80] : heading, ["summary"] = summary, ["tagline"] = heading, ["body"] = body,
+                ["readingMinutes"] = minutes, ["views"] = views, ["rating"] = rating, ["featured"] = featured, ["publishedOn"] = published, ["opensAt"] = opens,
+                ["eventStart"] = start, ["price"] = price, ["status"] = status,
+                ["keywords"] = new JsonArray([.. keywords.Select(k => (JsonNode)k)]), ["scores"] = new JsonArray([.. scores.Select(s => (JsonNode)s)]),
+                ["history"] = new JsonArray([.. history.Select(h => (JsonNode)h)]), ["alias"] = alias, ["location"] = location,
+                ["promos"] = new JsonArray([.. links.Take(2).Select(l => (JsonNode)new JsonObject { ["type"] = "promo", ["fields"] = new JsonObject { ["text"] = l.text?.DeepClone() } })]),
+                ["teaser"] = body?.DeepClone(),
+                ["links"] = new JsonArray([.. links.Select(l => (JsonNode)new JsonObject { ["fields"] = new JsonObject { ["label"] = l.label } })]),
+            };
+        });
+
+    /// <summary>An article's fields in a locale (localized ones) and its invariant ones.</summary>
+    private static readonly Gen<(JsonObject En, JsonObject? Nb, bool Tagged)> ArticleFields = Gen.Select(SlugWord, Text, Nullable(Node(Text)), RichText, Date, Gen.Bool,
+        Gen.Select(SlugWord, Text, Nullable(Node(Text)), RichText, Gen.Bool, (slug, heading, summary, body, has) => has ? (slug, heading, summary, body) : default((string, string, JsonNode?, JsonNode?)?)),
+        (slug, heading, summary, body, published, tagged, nb) => (
+            new JsonObject { ["slug"] = "a-" + slug, ["heading"] = heading, ["summary"] = summary, ["body"] = body, ["publishedOn"] = published,
+                ["seo"] = new JsonObject { ["title"] = heading, ["noIndex"] = tagged } },
+            nb is { } n ? new JsonObject { ["slug"] = "b-" + n.Item1, ["heading"] = n.Item2, ["summary"] = n.Item3, ["body"] = n.Item4 } : null,
+            tagged));
+
+    [Fact]
+    public async Task The_authoring_view_of_a_published_entry_and_its_published_document_agree()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+        var api = new Api(host);
+        var author = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari", ["bio"] = "Writes" } });
+        var tag = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = "News" } });
+        var root = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01" } });
+        var docsRoot = await api.CreateAndPublishAsync(new JsonObject
+        {
+            ["type"] = "article", ["site"] = "docs", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["author"] = author },
+        });
+        await api.AddAndPublishLocaleAsync(docsRoot, "nb", new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" });
+        var n = 0;
+
+        await Gen.Select(LandingFields, ArticleFields).SampleAsync(async sample =>
+        {
+            var (landing, article) = sample;
+            var i = Interlocked.Increment(ref n);
+            landing["slug"] = $"{landing["slug"]}-{i}";
+            var page = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "landingPage", ["site"] = "main", ["parent"] = root, ["fields"] = landing });
+            await CompareAsync(api, page, "main", "en");
+
+            var (en, nb, tagged) = article;
+            en["slug"] = $"{en["slug"]}-{i}";
+            en["author"] = author;
+            en["tags"] = tagged ? new JsonArray(tag) : new JsonArray();
+            var id = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = "docs", ["parent"] = docsRoot, ["fields"] = en });
+            if (nb is not null)
+            {
+                nb["slug"] = $"{nb["slug"]}-{i}";
+                await api.AddAndPublishLocaleAsync(id, "nb", nb);
+                await CompareAsync(api, id, "docs", "nb");
+            }
+            await CompareAsync(api, id, "docs", "en");
+        }, seed: Seed, iter: Iterations, threads: 1, print: s => s.Item1.ToJsonString() + "\n" + s.Item2.En.ToJsonString() + "\n" + s.Item2.Nb?.ToJsonString());
+    }
+
+    /// <summary>Every field of the authoring view equals the Query API's (references compared by id, the stub's title and URL aside).</summary>
+    private static async Task CompareAsync(Api api, string id, string site, string locale)
+    {
+        var authoring = (await api.AuthoringAsync($"entries/{id}?locale={locale}"))["fields"]!.AsObject();
+        var query = await api.QueryAsync($"entries/{id}?site={site}&locale={locale}");
+        Assert.Equal(locale, (string?)query["locale"]);
+        var fields = query["fields"]!.AsObject();
+        foreach (var (key, value) in authoring)
+        {
+            Assert.True(fields.ContainsKey(key), $"{id} ({locale}): the published document has no '{key}'");
+            var expected = Normalize(value);
+            var actual = Normalize(fields[key]);
+            Assert.True(Agree(expected, actual), $"{id} ({locale}) '{key}': authoring {expected?.ToJsonString()} | query {actual?.ToJsonString()}");
+        }
+        Assert.Equal((string?)query["sys"]!["title"], (string?)(await api.AuthoringAsync($"entries/{id}?locale={locale}"))["sys"]!["title"]);
+    }
+
+    /// <summary>
+    /// Equal values, where the Query API's objects may also carry a renamed field's earlier key beside it with the same
+    /// value (a deprecated alias, docs/spec/06-api.md), which the authoring view doesn't serve.
+    /// </summary>
+    private static bool Agree(JsonNode? expected, JsonNode? actual)
+    {
+        if (expected is JsonObject e && actual is JsonObject a)
+        {
+            return e.All(p => a.ContainsKey(p.Key) && Agree(p.Value, a[p.Key]))
+                && a.Where(p => !e.ContainsKey(p.Key)).All(extra => e.Any(p => JsonNode.DeepEquals(p.Value, extra.Value)));
+        }
+        if (expected is JsonArray ea && actual is JsonArray aa)
+        {
+            return ea.Count == aa.Count && ea.Zip(aa).All(pair => Agree(pair.First, pair.Second));
+        }
+        return JsonNode.DeepEquals(expected, actual);
+    }
+
+    /// <summary>References become their ids (a stub's title and URL are read-time additions); everything else as is.</summary>
+    private static JsonNode? Normalize(JsonNode? node) => node switch
+    {
+        JsonObject obj when obj.ContainsKey("id") && obj.Count <= 4 && (obj.ContainsKey("sys") || obj.Count == 1 || obj.ContainsKey("type") && !obj.ContainsKey("fields")) => JsonValue.Create((string?)obj["id"]),
+        JsonObject obj => new JsonObject(obj.Select(p => KeyValuePair.Create(p.Key, Normalize(p.Value)))),
+        JsonArray array => new JsonArray([.. array.Select(Normalize)]),
+        _ => node?.DeepClone(),
+    };
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Preview equivalence
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>A change in a layer: the shared drafts (layer 0) or one of two changesets (layers 1 and 2, published in that order).</summary>
+    public abstract record LayerChange(int Layer);
+
+    /// <summary>Sets a page's reading minutes, summary or slug (a variant of its own, so slugs never collide).</summary>
+    public sealed record SetField(int Layer, int Page, string Field, int Value) : LayerChange(Layer);
+
+    /// <summary>
+    /// A page that exists only in the layer, under the root (-1) or under page 0; created in a changeset under the root
+    /// with <paramref name="After"/> 0, right after page 0 (which is never taken down) instead of after its siblings; with 1,
+    /// right after the last top-level page that wasn't deleted first, which records the key a page appended there gets
+    /// when it publishes: sort-key ties on purpose, which publishing moves on (finding 21).
+    /// </summary>
+    public sealed record NewPage(int Layer, int Minutes, int Parent = -1, int After = -1) : LayerChange(Layer);
+
+    /// <summary>Takes a page down in a changeset (a tombstone).</summary>
+    public sealed record Unpublish(int Layer, int Page) : LayerChange(Layer);
+
+    /// <summary>Deletes a page in a changeset.</summary>
+    public sealed record Delete(int Layer, int Page) : LayerChange(Layer);
+
+    /// <summary>Drafts a part of the localized article in the docs site: its invariant <c>publishedOn</c>, or the en or nb heading.</summary>
+    public sealed record SetArticle(int Layer, string Part, int Value) : LayerChange(Layer);
+
+    /// <summary>Unpublishes the localized article in a changeset: the whole entry (null) or its nb variant.</summary>
+    public sealed record UnpublishArticle(int Layer, string? Locale) : LayerChange(Layer);
+
+    /// <summary>
+    /// Restores in a changeset a page deleted before the layers were written (with a shared draft of its summary left over,
+    /// when <paramref name="Leftover"/>): the changeset may then draft it, its first draft copying that leftover draft.
+    /// </summary>
+    public sealed record RestorePage(int Layer, int Page, bool Leftover) : LayerChange(Layer);
+
+    private const int Pages = 5;
+
+    /// <summary>Pages 3 and 4 are children of page 0, so a slug change of page 0 in one layer moves pages another layer drafts.</summary>
+    private static int? ParentPage(int page) => page >= 3 ? 0 : null;
+
+    private static readonly Gen<LayerChange> Change = Gen.Frequency(
+        (6, Gen.Select(Gen.Int[0, 2], Gen.Int[0, Pages - 1], Gen.OneOfConst("readingMinutes", "summary", "slug"), Gen.Int[0, 60], (l, p, f, v) => (LayerChange)new SetField(l, p, f, v))),
+        (3, Gen.Select(Gen.Int[0, 2], Gen.Int[0, 60], Gen.Int[-1, 0], Gen.Int[-1, 1], (l, m, parent, after) => (LayerChange)new NewPage(l, m, parent, after))),
+        (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], (l, p) => (LayerChange)new Unpublish(l, p))),
+        (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], (l, p) => (LayerChange)new Delete(l, p))),
+        (2, Gen.Select(Gen.Int[0, 2], Gen.OneOfConst("invariant", "en", "nb"), Gen.Int[0, 60], (l, part, v) => (LayerChange)new SetArticle(l, part, v))),
+        (1, Gen.Select(Gen.Int[1, 2], Gen.OneOfConst<string?>(null, "nb"), (l, locale) => (LayerChange)new UnpublishArticle(l, locale))),
+        (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], Gen.Bool, (l, p, leftover) => (LayerChange)new RestorePage(l, p, leftover))));
+
+    /// <summary>
+    /// Changes to the shared drafts and two changesets. An entry may be drafted in several layers (the stack merges them
+    /// field by field, as publishing the layers in order does), but a field only in one: the same field changed in two
+    /// would be a conflict that blocks a publish. A page is taken down (unpublished or deleted) at most once, never in a
+    /// layer that also drafts it, and a deleted page isn't drafted in a later changeset (that publish would be refused);
+    /// an unpublished one may be (its draft puts it back). Page 0 (a parent) is never taken down. The localized article
+    /// follows the same rules per part; after a whole-entry unpublish, a higher changeset that drafts a variant also drafts
+    /// the invariant part (publishing a variant whose invariant part isn't published is refused, which would stop the
+    /// changeset's other changes too). A page a changeset restores was deleted before the layers: nothing else takes it
+    /// down, and only the restoring changeset drafts it, after the restore.
+    /// </summary>
+    private static readonly Gen<(int[] Minutes, LayerChange[] Changes)> PreviewProgram = Gen.Select(Gen.Int[0, 60].Array[Pages], Change.Array[1, 14], (minutes, changes) =>
+    {
+        var fieldOwner = new Dictionary<(int Page, string Field), int>();
+        var takenDown = new Dictionary<int, LayerChange>();
+        var drafted = new HashSet<(int Page, int Layer)>();
+        var deletedFirst = changes.OfType<RestorePage>().DistinctBy(r => r.Page).ToDictionary(r => r.Page);
+        var restored = new HashSet<int>();
+        var kept = changes.Where(c => c switch
+        {
+            RestorePage r => deletedFirst[r.Page] == r && restored.Add(r.Page),
+            SetField s when deletedFirst.TryGetValue(s.Page, out var r) => r.Layer == s.Layer && restored.Contains(s.Page)
+                && (fieldOwner.TryAdd((s.Page, s.Field), s.Layer) || fieldOwner[(s.Page, s.Field)] == s.Layer) && (drafted.Add((s.Page, s.Layer)) || true),
+            Unpublish u when deletedFirst.ContainsKey(u.Page) => false,
+            Delete d when deletedFirst.ContainsKey(d.Page) => false,
+            SetField s when takenDown.TryGetValue(s.Page, out var down) && (down.Layer == s.Layer || (down is Delete && down.Layer < s.Layer)) => false,
+            SetField s => (fieldOwner.TryAdd((s.Page, s.Field), s.Layer) || fieldOwner[(s.Page, s.Field)] == s.Layer) && (drafted.Add((s.Page, s.Layer)) || true),
+            Unpublish u when takenDown.ContainsKey(u.Page) => false,
+            Delete d when takenDown.ContainsKey(d.Page) => false,
+            Unpublish u => !drafted.Contains((u.Page, u.Layer)) && takenDown.TryAdd(u.Page, u),
+            Delete d => !drafted.Any(x => x.Page == d.Page && x.Layer >= d.Layer) && takenDown.TryAdd(d.Page, d),
+            SetArticle a when takenDown.TryGetValue(-1, out var down) && down.Layer == a.Layer => false,
+            SetArticle a => (fieldOwner.TryAdd((-1, a.Part), a.Layer) || fieldOwner[(-1, a.Part)] == a.Layer) && (drafted.Add((-1, a.Layer)) || true),
+            UnpublishArticle u => !drafted.Contains((-1, u.Layer)) && takenDown.TryAdd(-1, u),
+            _ => true,
+        }).ToList();
+        if (takenDown.GetValueOrDefault(-1) is UnpublishArticle { Locale: null } whole)
+        {
+            kept.RemoveAll(c => c is SetArticle { Part: not "invariant" } variant && variant.Layer > whole.Layer
+                && !kept.Any(i => i is SetArticle { Part: "invariant" } inv && inv.Layer > whole.Layer && inv.Layer <= variant.Layer));
+        }
+        return (minutes, kept.ToArray());
+    });
+
+    [Fact]
+    public async Task Reading_a_stack_returns_what_publishing_its_layers_in_order_returns()
+    {
+        await PreviewProgram.SampleAsync(async program =>
+        {
+            await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+            var api = new Api(host);
+            var root = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01" } });
+            var pages = new List<string>();
+            for (var p = 0; p < Pages; p++)
+            {
+                pages.Add(await api.CreateAndPublishAsync(new JsonObject
+                {
+                    ["type"] = "landingPage", ["site"] = "main", ["parent"] = ParentPage(p) is { } parentPage ? pages[parentPage] : root,
+                    ["fields"] = new JsonObject { ["slug"] = $"page-{p}", ["heading"] = $"Page {p}", ["publishedOn"] = "2027-01-01", ["readingMinutes"] = program.Minutes[p] },
+                }));
+            }
+            var docsAuthor = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari" } });
+            var docsRoot = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = "docs", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor } });
+            await api.AddAndPublishLocaleAsync(docsRoot, "nb", new JsonObject { ["heading"] = "Hjem", ["slug"] = "home" });
+            var article = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = "docs", ["parent"] = docsRoot, ["fields"] = new JsonObject { ["slug"] = "x", ["heading"] = "X", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor } });
+            await api.AddAndPublishLocaleAsync(article, "nb", new JsonObject { ["heading"] = "X nb", ["slug"] = "x" });
+            var changesets = new List<string>();
+            foreach (var title in new[] { "Lower", "Upper" })
+            {
+                changesets.Add((string)(await api.SendAsync(HttpMethod.Post, "changesets", new JsonObject { ["title"] = title }, HttpStatusCode.Created))["id"]!);
+            }
+            // Pages a changeset restores are deleted first (a shared draft of the summary left over, maybe).
+            var deletedFirst = program.Changes.OfType<RestorePage>().Select(r => r.Page).ToHashSet();
+            foreach (var restore in program.Changes.OfType<RestorePage>())
+            {
+                if (restore.Leftover)
+                {
+                    await api.SendAsync(HttpMethod.Patch, $"entries/{pages[restore.Page]}", new JsonObject { ["set"] = new JsonObject { ["summary"] = $"Left over {restore.Page}" } }, HttpStatusCode.OK);
+                }
+                await api.SendAsync(HttpMethod.Post, $"entries/{pages[restore.Page]}/delete", null, HttpStatusCode.OK);
+            }
+            var sharedDrafts = new HashSet<string>();
+            var fresh = 0;
+            foreach (var change in program.Changes)
+            {
+                switch (change)
+                {
+                    case SetField set:
+                    {
+                        var value = set.Field switch
+                        {
+                            "readingMinutes" => (JsonNode)set.Value,
+                            "summary" => set.Value % 4 == 0 ? null! : $"Summary {set.Value}",
+                            _ => $"page-{set.Page}-v{set.Value}",
+                        };
+                        var body = new JsonObject { ["set"] = new JsonObject { [set.Field] = value?.DeepClone() } };
+                        if (set.Layer > 0)
+                        {
+                            body["changeset"] = changesets[set.Layer - 1];
+                        }
+                        else
+                        {
+                            sharedDrafts.Add(pages[set.Page]);
+                        }
+                        await api.SendAsync(HttpMethod.Patch, $"entries/{pages[set.Page]}", body, HttpStatusCode.OK);
+                        break;
+                    }
+                    case NewPage added:
+                    {
+                        var body = new JsonObject
+                        {
+                            ["type"] = "landingPage", ["site"] = "main", ["parent"] = added.Parent < 0 ? root : pages[added.Parent],
+                            ["fields"] = new JsonObject { ["slug"] = $"new-{fresh}", ["heading"] = $"New {fresh}", ["publishedOn"] = "2027-02-01", ["readingMinutes"] = added.Minutes },
+                        };
+                        fresh++;
+                        if (added.Layer > 0)
+                        {
+                            body["changeset"] = changesets[added.Layer - 1];
+                            if (added.After >= 0 && added.Parent < 0)
+                            {
+                                body["after"] = pages[added.After == 0 ? 0 : new[] { 2, 1, 0 }.First(p => !deletedFirst.Contains(p))];
+                            }
+                        }
+                        var created = (string)(await api.SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
+                        if (added.Layer == 0)
+                        {
+                            sharedDrafts.Add(created);
+                        }
+                        break;
+                    }
+                    case Unpublish down:
+                        await api.SendAsync(HttpMethod.Post, $"entries/{pages[down.Page]}/unpublish", new JsonObject { ["changeset"] = changesets[down.Layer - 1] }, HttpStatusCode.OK);
+                        break;
+                    case Delete gone:
+                        await api.SendAsync(HttpMethod.Post, $"entries/{pages[gone.Page]}/delete", new JsonObject { ["changeset"] = changesets[gone.Layer - 1] }, HttpStatusCode.OK);
+                        break;
+                    case RestorePage back:
+                        await api.SendAsync(HttpMethod.Post, $"entries/{pages[back.Page]}/restore", new JsonObject { ["changeset"] = changesets[back.Layer - 1] }, HttpStatusCode.OK);
+                        break;
+                    case SetArticle set:
+                    {
+                        var body = new JsonObject
+                        {
+                            ["locale"] = set.Part == "invariant" ? "en" : set.Part,
+                            ["set"] = set.Part == "invariant"
+                                ? new JsonObject { ["publishedOn"] = new DateOnly(2027, 2, 1).AddDays(set.Value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }
+                                : new JsonObject { ["heading"] = $"X {set.Part} {set.Value}" },
+                        };
+                        if (set.Layer > 0)
+                        {
+                            body["changeset"] = changesets[set.Layer - 1];
+                        }
+                        else
+                        {
+                            sharedDrafts.Add(article);
+                        }
+                        await api.SendAsync(HttpMethod.Patch, $"entries/{article}", body, HttpStatusCode.OK);
+                        break;
+                    }
+                    case UnpublishArticle down:
+                    {
+                        var body = new JsonObject { ["changeset"] = changesets[down.Layer - 1] };
+                        if (down.Locale is not null)
+                        {
+                            body["locales"] = new JsonArray(down.Locale);
+                        }
+                        await api.SendAsync(HttpMethod.Post, $"entries/{article}/unpublish", body, HttpStatusCode.OK);
+                        break;
+                    }
+                }
+            }
+
+            var token = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens",
+                new JsonObject { ["site"] = "main", ["shared"] = true, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) }, HttpStatusCode.Created))["secret"]!;
+            var preview = await ReadSiteAsync(api, token);
+            var docsToken = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens",
+                new JsonObject { ["site"] = "docs", ["shared"] = true, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) }, HttpStatusCode.Created))["secret"]!;
+            await ReadDocsAsync(api, docsToken, preview);
+
+            foreach (var id in sharedDrafts.Order(StringComparer.Ordinal))
+            {
+                await api.SendAsync(HttpMethod.Post, $"entries/{id}/publish", null, HttpStatusCode.OK);
+            }
+            foreach (var changeset in changesets)
+            {
+                await api.SendAsync(HttpMethod.Post, $"changesets/{changeset}/publish", null, HttpStatusCode.OK);
+            }
+            var published = await ReadSiteAsync(api, null);
+            await ReadDocsAsync(api, null, published);
+            // Siblings never share a sort key (finding 21), and the tree index follows the placements, the article's
+            // second locale and the deleted and restored pages included.
+            Assert.False(await TiedSiblingsAsync(host), "Two siblings share a sort key.");
+            await using (var connection = new Npgsql.NpgsqlConnection(host.ConnectionString))
+            {
+                await connection.OpenAsync(TestContext.Current.CancellationToken);
+                await using var command = new Npgsql.NpgsqlCommand(Invariants.TreeColumnsSql, connection);
+                Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!);
+            }
+
+            Assert.True(preview.Count == published.Count, "Reads differ in number");
+            foreach (var (name, value) in preview)
+            {
+                Assert.True(JsonNode.DeepEquals(value, published[name]), $"{name}:\npreview   {value?.ToJsonString()}\npublished {published[name]?.ToJsonString()}");
+            }
+        }, seed: Seed, iter: Iterations, threads: 1, print: p => string.Join(",", p.Minutes) + " | " + string.Join("; ", p.Changes.Select(c => c.ToString())));
+    }
+
+    /// <summary>
+    /// What a front end reads of the site, minus what only a publish sets (version, status, publish times): a sorted and
+    /// a filtered listing (paged), the routes, each route resolved, and the tree.
+    /// </summary>
+    private static async Task<Dictionary<string, JsonNode?>> ReadSiteAsync(Api api, string? token)
+    {
+        var reads = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+        reads["sorted"] = await PagedAsync(api, "entries?site=main&type=landingPage&sort=readingMinutes,title&select=heading,slug,readingMinutes,summary&limit=2", token);
+        reads["filtered"] = await PagedAsync(api, "entries?site=main&type=landingPage&where[readingMinutes][gte]=30&sort=-readingMinutes&select=heading,readingMinutes&limit=3", token);
+        reads["summaries"] = await PagedAsync(api, "entries?site=main&type=landingPage&where[summary][exists]=true&sort=summary&select=summary", token);
+        var routes = await PagedAsync(api, "sites/main/routes?limit=3", token);
+        reads["routes"] = new JsonArray([.. routes.Select(r => (JsonNode)new JsonObject { ["path"] = r!["path"]!.DeepClone(), ["id"] = r["id"]!.DeepClone() })]);
+        foreach (var route in routes)
+        {
+            var resolved = await api.QueryAsync($"sites/main/resolve?path={Uri.EscapeDataString((string)route!["path"]!)}&select=heading,slug,readingMinutes,summary", token);
+            reads["resolve " + route["path"]] = Strip(resolved);
+        }
+        // The tree, two levels in one page and the whole of it three to a page (pages, depths, parents and hasChildren).
+        reads["tree"] = Strip(await api.QueryAsync("sites/main/tree?depth=2&select=heading,slug", token));
+        reads["whole tree"] = await PagedAsync(api, "sites/main/tree?select=sys&limit=3", token);
+        return reads;
+    }
+
+    /// <summary>The localized article as the docs site serves it in each locale (its status when it isn't served).</summary>
+    private static async Task ReadDocsAsync(Api api, string? token, Dictionary<string, JsonNode?> reads)
+    {
+        foreach (var path in new[] { "/en/x", "/nb/x" })
+        {
+            var (status, json) = await api.QueryStatusAsync($"sites/docs/resolve?path={Uri.EscapeDataString(path)}&select=heading,publishedOn", token);
+            reads["docs " + path] = status == HttpStatusCode.OK ? Strip(json) : JsonValue.Create((int)status);
+        }
+    }
+
+    /// <summary>Whether two published siblings share a sort key.</summary>
+    private static async Task<bool> TiedSiblingsAsync(AroniaTestHost host)
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var command = new Npgsql.NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM aronia.published_documents WHERE sort_key IS NOT NULL GROUP BY site_id, locale, parent_id, sort_key HAVING count(*) > 1)",
+            connection);
+        return (bool)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+    }
+
+    private static async Task<JsonArray> PagedAsync(Api api, string url, string? token)
+    {
+        var items = new JsonArray();
+        string? cursor = null;
+        do
+        {
+            var page = await api.QueryAsync(url + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor)), token);
+            foreach (var item in page["items"]!.AsArray())
+            {
+                items.Add(Strip(item));
+            }
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null);
+        return items;
+    }
+
+    /// <summary>Drops what a publish sets and a preview can't know (version, status, publish and update times) and the cache metadata.</summary>
+    private static JsonNode? Strip(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+            {
+                var copy = new JsonObject();
+                foreach (var (key, value) in obj)
+                {
+                    if (key is "meta" or "version" or "status" or "publishedAt" or "firstPublishedAt" or "updatedAt" or "lastModified")
+                    {
+                        continue;
+                    }
+                    copy[key] = Strip(value);
+                }
+                return copy;
+            }
+            case JsonArray array:
+                return new JsonArray([.. array.Select(Strip)]);
+            default:
+                return node?.DeepClone();
+        }
+    }
+
+    /// <summary>The two APIs over HTTP, failing loudly on an unexpected status.</summary>
+    private sealed class Api(AroniaTestHost host)
+    {
+        public async Task<JsonObject> SendAsync(HttpMethod method, string url, JsonNode? body, HttpStatusCode expected)
+        {
+            using var request = new HttpRequestMessage(method, url);
+            if (body is not null)
+            {
+                request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
+            }
+            var response = await host.Authoring.SendAsync(request);
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == expected, $"{method} {url} {body?.ToJsonString()}: {(int)response.StatusCode} {text}");
+            return text.Length == 0 ? [] : JsonNode.Parse(text)!.AsObject();
+        }
+
+        public Task<JsonObject> AuthoringAsync(string url) => SendAsync(HttpMethod.Get, url, null, HttpStatusCode.OK);
+
+        public async Task<string> CreateAndPublishAsync(JsonObject body)
+        {
+            var id = (string)(await SendAsync(HttpMethod.Post, "entries", body, HttpStatusCode.Created))["entry"]!["id"]!;
+            await SendAsync(HttpMethod.Post, $"entries/{id}/publish", null, HttpStatusCode.OK);
+            return id;
+        }
+
+        public async Task AddAndPublishLocaleAsync(string id, string locale, JsonObject fields)
+        {
+            await SendAsync(HttpMethod.Post, $"entries/{id}/locales", new JsonObject { ["locale"] = locale, ["fields"] = fields }, HttpStatusCode.Created);
+            await SendAsync(HttpMethod.Post, $"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray(locale) }, HttpStatusCode.OK);
+        }
+
+        public async Task<(HttpStatusCode Status, JsonObject Json)> QueryStatusAsync(string url, string? token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (token is not null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+            var response = await host.Query.SendAsync(request);
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound, $"GET {url}: {(int)response.StatusCode} {text}");
+            return (response.StatusCode, JsonNode.Parse(text)!.AsObject());
+        }
+
+        public async Task<JsonObject> QueryAsync(string url, string? token = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (token is not null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+            var response = await host.Query.SendAsync(request);
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"GET {url}{(token is null ? "" : " (preview)")}: {(int)response.StatusCode} {text}");
+            return JsonNode.Parse(text)!.AsObject();
+        }
+    }
+}

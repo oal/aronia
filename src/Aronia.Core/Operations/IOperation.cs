@@ -1,0 +1,29 @@
+namespace Aronia.Operations;
+
+/// <summary>An operation's input. Every operation is a record implementing this.</summary>
+public interface IOperation<TResult>;
+
+/// <summary>Runs one operation inside the executor's transaction.</summary>
+public interface IOperationHandler<TOperation, TResult> where TOperation : IOperation<TResult>
+{
+    ValueTask<TResult> Handle(TOperation operation, OperationContext context, CancellationToken cancellationToken);
+}
+
+/// <summary>Input checks that go beyond the JSON shape. Problems are returned as <c>usage</c>/<c>badInput</c>.</summary>
+public interface IValidatableOperation
+{
+    IEnumerable<Problems.ProblemError> Validate();
+}
+
+/// <summary>A result with a version an HTTP response carries as its <c>ETag</c> (an entry's draft revision, a changeset's row version).</summary>
+public interface IVersionedResult
+{
+    /// <summary>The entity tag, quoted: <c>"7"</c>.</summary>
+    string ETag { get; }
+}
+
+/// <summary>A result that is a resource a create made: a 201 response's <c>Location</c>, relative to the Authoring API base.</summary>
+public interface ICreatedResult
+{
+    string ResourcePath { get; }
+}

@@ -1,0 +1,14 @@
+# winget installer manifest: the release's win-x64 zip holds aronia.exe, installed as a portable command.
+PackageIdentifier: Aronia.Cli
+PackageVersion: {{VERSION}}
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: aronia.exe
+    PortableCommandAlias: aronia
+Installers:
+  - Architecture: x64
+    InstallerUrl: {{URL_win-x64}}
+    InstallerSha256: {{SHA256_win-x64}}
+ManifestType: installer
+ManifestVersion: 1.6.0

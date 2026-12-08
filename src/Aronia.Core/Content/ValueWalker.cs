@@ -1,0 +1,331 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Aronia.Problems;
+using Aronia.Schema;
+
+namespace Aronia.Content;
+
+/// <summary>
+/// One field in a value tree: an entry's own field, or a field inside a component or plain object.
+/// <see cref="Path"/> addresses it the way patches and the reference index do (<c>sections[k:7Hq2].headline</c>), and
+/// <see cref="Pointer"/> as a JSON Pointer into the entry (<c>/fields/sections/0/fields/headline</c>).
+/// </summary>
+public sealed record FieldSite(FieldSchema Field, JsonObject Parent, string Pointer, string Path)
+{
+    public JsonNode? Value => Parent[Field.Key];
+}
+
+/// <summary>A component in a value tree, with its pointer and path.</summary>
+public sealed record ComponentSite(JsonObject Item, FieldSchema Field, string Pointer, string Path)
+{
+    public string? Key => Item["key"] is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
+
+    public bool IsShared => Item.ContainsKey("ref") || Item["sys"]?["ref"] is JsonValue;
+}
+
+/// <summary>A reference found in a value tree.</summary>
+public sealed record ReferenceOccurrence(Guid Target, string? TargetType, string Path, string Pointer, ReferenceKind Kind, bool Required);
+
+/// <summary>
+/// Schema-driven traversal of field values: every field, including those inside components and plain objects. A
+/// field's value is read when its children are visited, so a caller may replace it while walking.
+/// </summary>
+public static class ValueWalker
+{
+    public static IEnumerable<FieldSite> Fields(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields", string path = "")
+    {
+        foreach (var field in set.Fields)
+        {
+            var fieldPointer = pointer + "/" + field.Key;
+            var fieldPath = path.Length == 0 ? field.Key : path + "." + field.Key;
+            yield return new FieldSite(field, values, fieldPointer, fieldPath);
+
+            switch (field.Kind)
+            {
+                case FieldKind.Objects when values[field.Key] is JsonArray objects && field.Object is { } itemSchema:
+                    for (var i = 0; i < objects.Count; i++)
+                    {
+                        if (objects[i] is JsonObject item && item["fields"] is JsonObject itemFields)
+                        {
+                            foreach (var site in Fields(schema, itemSchema, itemFields, $"{fieldPointer}/{i}/fields", ItemPath(fieldPath, item, i)))
+                            {
+                                yield return site;
+                            }
+                        }
+                    }
+                    break;
+                case FieldKind.Object when values[field.Key] is JsonObject obj && field.Object is { } objectSchema:
+                    foreach (var site in Fields(schema, objectSchema, obj, fieldPointer, fieldPath))
+                    {
+                        yield return site;
+                    }
+                    break;
+                case FieldKind.Component when values[field.Key] is JsonObject item:
+                    foreach (var site in ComponentFields(schema, item, fieldPointer, fieldPath))
+                    {
+                        yield return site;
+                    }
+                    break;
+                case FieldKind.Components when values[field.Key] is JsonArray items:
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (items[i] is JsonObject item)
+                        {
+                            foreach (var site in ComponentFields(schema, item, $"{fieldPointer}/{i}", ItemPath(fieldPath, item, i)))
+                            {
+                                yield return site;
+                            }
+                        }
+                    }
+                    break;
+                case FieldKind.RichText when field.Components.Count > 0 && values[field.Key] is JsonObject doc:
+                    foreach (var (attrs, at, index) in RichTextComponents(doc, fieldPointer))
+                    {
+                        foreach (var site in ComponentFields(schema, attrs, at, ItemPath(fieldPath, attrs, index)))
+                        {
+                            yield return site;
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The component nodes at the top level of a rich-text document: each node's <c>attrs</c> (<c>key</c>,
+    /// <c>componentType</c>, <c>fields</c>), its pointer, and its position.
+    /// </summary>
+    public static IEnumerable<(JsonObject Attrs, string Pointer, int Index)> RichTextComponents(JsonObject doc, string pointer)
+    {
+        if (doc["content"] is JsonArray blocks)
+        {
+            for (var i = 0; i < blocks.Count; i++)
+            {
+                if (blocks[i] is JsonObject node && (string?)node["type"] == "component" && node["attrs"] is JsonObject attrs)
+                {
+                    yield return (attrs, $"{pointer}/content/{i}/attrs", i);
+                }
+            }
+        }
+    }
+
+    /// <summary>Every component in the tree, outermost first.</summary>
+    public static IEnumerable<ComponentSite> Components(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields")
+    {
+        foreach (var site in Fields(schema, set, values, pointer))
+        {
+            switch (site.Field.Kind)
+            {
+                case FieldKind.Component when site.Value is JsonObject item:
+                    yield return new ComponentSite(item, site.Field, site.Pointer, site.Path);
+                    break;
+                case FieldKind.Components when site.Value is JsonArray items:
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (items[i] is JsonObject item)
+                        {
+                            yield return new ComponentSite(item, site.Field, $"{site.Pointer}/{i}", ItemPath(site.Path, item, i));
+                        }
+                    }
+                    break;
+                case FieldKind.RichText when site.Field.Components.Count > 0 && site.Value is JsonObject doc:
+                    foreach (var (attrs, at, index) in RichTextComponents(doc, site.Pointer))
+                    {
+                        yield return new ComponentSite(attrs, site.Field, at, ItemPath(site.Path, attrs, index));
+                    }
+                    break;
+                case FieldKind.Objects when site.Value is JsonArray objects:
+                    // Items of a list of plain objects have keys like components, so they are keyed and checked the same way.
+                    for (var i = 0; i < objects.Count; i++)
+                    {
+                        if (objects[i] is JsonObject item)
+                        {
+                            yield return new ComponentSite(item, site.Field, $"{site.Pointer}/{i}", ItemPath(site.Path, item, i));
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    /// <summary>Every reference in the tree: reference and asset fields, internal links, rich-text links and shared components.</summary>
+    public static IEnumerable<ReferenceOccurrence> References(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields")
+    {
+        foreach (var site in Fields(schema, set, values, pointer))
+        {
+            var field = site.Field;
+            switch (field.Kind)
+            {
+                case FieldKind.Ref or FieldKind.Asset when Target(site.Value) is { } target:
+                    yield return new ReferenceOccurrence(target.Id, target.Type, site.Path, site.Pointer,
+                        field.Kind == FieldKind.Asset ? ReferenceKind.Asset : ReferenceKind.Ref, field.Required);
+                    break;
+                case FieldKind.Refs when site.Value is JsonArray items:
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (Target(items[i]) is { } item)
+                        {
+                            yield return new ReferenceOccurrence(item.Id, item.Type, site.Path, $"{site.Pointer}/{i}", ReferenceKind.Ref, field.Required);
+                        }
+                    }
+                    break;
+                case FieldKind.Link when site.Value is JsonObject link && (string?)link["kind"] == "internal" && Target(link["ref"]) is { } linked:
+                    yield return new ReferenceOccurrence(linked.Id, linked.Type, site.Path, site.Pointer + "/ref", ReferenceKind.Link, field.Required);
+                    break;
+                case FieldKind.RichText when site.Value is JsonObject doc:
+                    foreach (var (node, at) in RichTextLinks(doc, site.Pointer))
+                    {
+                        if (Target(node) is { } richTarget)
+                        {
+                            yield return new ReferenceOccurrence(richTarget.Id, richTarget.Type, site.Path, at, ReferenceKind.RichTextLink, false);
+                        }
+                    }
+                    break;
+            }
+        }
+        foreach (var component in Components(schema, set, values, pointer))
+        {
+            var shared = component.Item["ref"] ?? component.Item["sys"]?["ref"];
+            if (shared is JsonValue value && value.GetValueKind() == JsonValueKind.String && Guid.TryParse(value.GetValue<string>(), out var id))
+            {
+                // A shared component is part of the entry, so it is always required.
+                yield return new ReferenceOccurrence(id, (string?)(component.Item["componentType"] ?? component.Item["type"]), component.Path, component.Pointer, ReferenceKind.Component, true);
+            }
+        }
+    }
+
+    /// <summary>Every internal link's <c>ref</c> object in a rich-text document, with its pointer.</summary>
+    public static IEnumerable<(JsonObject Ref, string Pointer)> RichTextLinks(JsonObject doc, string pointer)
+    {
+        if (doc["content"] is JsonArray content)
+        {
+            for (var i = 0; i < content.Count; i++)
+            {
+                if (content[i] is not JsonObject node)
+                {
+                    continue;
+                }
+                var nodePointer = $"{pointer}/content/{i}";
+                if (node["marks"] is JsonArray marks)
+                {
+                    for (var m = 0; m < marks.Count; m++)
+                    {
+                        if (marks[m] is JsonObject { } mark && (string?)mark["type"] == "link" &&
+                            mark["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
+                        {
+                            yield return (reference, $"{nodePointer}/marks/{m}/attrs/ref");
+                        }
+                    }
+                }
+                foreach (var inner in RichTextLinks(node, nodePointer))
+                {
+                    yield return inner;
+                }
+            }
+        }
+    }
+
+    /// <summary>The path of a list item: by key (<c>sections[k:7Hq2]</c>), or by position for a component without one yet.</summary>
+    public static string ItemPath(string listPath, JsonObject item, int index) =>
+        item["key"] is JsonValue key && key.GetValueKind() == JsonValueKind.String ? $"{listPath}[k:{key.GetValue<string>()}]" : $"{listPath}[{index}]";
+
+    /// <summary>The fields of an embedded component: one in a list (its type in <c>type</c>) or a rich-text node's attrs (<c>componentType</c>).</summary>
+    private static IEnumerable<FieldSite> ComponentFields(ContentSchema schema, JsonObject item, string pointer, string path) =>
+        item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type
+            ? Fields(schema, type, fields, pointer + "/fields", path)
+            : [];
+
+    private static (Guid Id, string? Type)? Target(JsonNode? node) =>
+        node is JsonObject obj && obj["id"] is JsonValue id && id.GetValueKind() == JsonValueKind.String && Guid.TryParse(id.GetValue<string>(), out var guid)
+            ? (guid, (string?)obj["type"])
+            : null;
+}
+
+/// <summary>
+/// Component keys: short random ids that stay the same for a component's whole life. A component saved without a key
+/// gets one; keys are unique within a part, so paths like <c>sections[k:7Hq2]</c> are unambiguous.
+/// </summary>
+public static class ComponentKeys
+{
+    private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+    /// <summary>The keys used anywhere in a part's values.</summary>
+    public static HashSet<string> Collect(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var component in ValueWalker.Components(schema, set, values))
+        {
+            if (component.Key is { } key)
+            {
+                keys.Add(key);
+            }
+        }
+        return keys;
+    }
+
+    /// <summary>
+    /// Gives a component sent without a key the key of the component of the same type at the same place in
+    /// <paramref name="previous"/> (the part's values before the write), unless the write uses that key elsewhere
+    /// (<paramref name="used"/>, which it extends). Sending the same keyless value again then changes nothing.
+    /// </summary>
+    public static void Inherit(ContentSchema schema, IFieldSet set, JsonObject values, IReadOnlyDictionary<string, JsonObject> previous, HashSet<string> used)
+    {
+        foreach (var component in ValueWalker.Components(schema, set, values))
+        {
+            if (component.Key is null && previous.TryGetValue(component.Pointer, out var before) &&
+                (string?)before["key"] is { } key && TypeOf(before) == TypeOf(component.Item) && used.Add(key))
+            {
+                component.Item["key"] = key;
+            }
+        }
+    }
+
+    /// <summary>The components in a part's values by their JSON pointer.</summary>
+    public static Dictionary<string, JsonObject> ByPointer(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        var sites = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var component in ValueWalker.Components(schema, set, values))
+        {
+            sites[component.Pointer] = component.Item;
+        }
+        return sites;
+    }
+
+    private static string? TypeOf(JsonObject item) => (string?)(item["componentType"] ?? item["type"]);
+
+    /// <summary>Gives every component without a key a new one that isn't in <paramref name="taken"/> (which it extends).</summary>
+    public static void Assign(ContentSchema schema, IFieldSet set, JsonObject values, HashSet<string> taken)
+    {
+        foreach (var component in ValueWalker.Components(schema, set, values))
+        {
+            if (component.Key is null)
+            {
+                string key;
+                do
+                {
+                    key = RandomNumberGenerator.GetString(Alphabet, 4);
+                }
+                while (!taken.Add(key));
+                component.Item["key"] = key;
+            }
+        }
+    }
+
+    /// <summary>Refuses a part whose components share a key.</summary>
+    /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second component with the key.</exception>
+    public static void CheckUnique(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var component in ValueWalker.Components(schema, set, values))
+        {
+            if (component.Key is { } key && !seen.Add(key))
+            {
+                throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
+                    $"The component key '{key}' is used more than once in this part of the entry.",
+                    "Leave out 'key' on new components to have one generated; keys stay with their component.",
+                    [new ProblemError(component.Pointer + "/key", "fieldInvalid", $"The key '{key}' is already used")]);
+            }
+        }
+    }
+}

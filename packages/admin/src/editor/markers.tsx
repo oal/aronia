@@ -1,0 +1,99 @@
+// Conflict markers on a field (docs/spec/13-admin.md#saving): a publish changed a field this draft changes too, to
+// something else. The field shows the value both started from (the base version's), what is published now (theirs)
+// and this draft's (yours), and is resolved per field with drafts.resolveConflicts: keep yours, or take the published
+// value. Editing the field first and then keeping yours is how a third value is chosen.
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useApp } from "../app.js";
+import { ProblemNotice } from "../components/Problem.js";
+import { Button, Notice, RelativeTime } from "../components/ui.js";
+import { useI18n } from "../i18n/i18n.js";
+import type { FieldDef } from "../model/form.js";
+import { useForm } from "./context.js";
+import { ValuePreview } from "./fields.js";
+import type { Marker } from "./session.js";
+
+export function MarkerBox({ marker, field, label }: { marker: Marker; field: FieldDef; label: string }) {
+  const { t } = useI18n();
+  const { api } = useApp();
+  const ctx = useForm();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const base = useQuery({
+    queryKey: ["version", ctx.session.target.entry, marker.base],
+    enabled: marker.base !== null,
+    queryFn: () => api.call("entries.getVersion", { entry: ctx.session.target.entry, version: marker.base! }),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  const resolve = (take: "mine" | "theirs") => {
+    setBusy(true);
+    setError(null);
+    ctx
+      .resolveMarker(marker.field, take)
+      .then(() => ctx.announce(take === "mine" ? t("marker.keptAnnounce", { label }) : t("marker.tookAnnounce", { label })))
+      .catch((err: unknown) => setError(err))
+      .finally(() => setBusy(false));
+  };
+  const keep = ctx.readOnly ? null : (
+    <Button size="sm" isDisabled={busy} onPress={() => resolve("mine")}>
+      {t("marker.keepMine")}
+    </Button>
+  );
+  const take = ctx.readOnly ? null : (
+    <Button size="sm" isDisabled={busy} onPress={() => resolve("theirs")}>
+      {t("marker.takeTheirs")}
+    </Button>
+  );
+  return (
+    <div className="conflict marker" role="group" aria-label={t("marker.label", { label })} data-testid="field-marker" data-field={marker.field}>
+      <p className="conflict-q">
+        <strong className="conflict-title">{t("marker.title")}</strong>
+        {marker.at ? (
+          <>
+            {" "}
+            <span className="muted">
+              (<RelativeTime value={marker.at} />)
+            </span>
+          </>
+        ) : null}{" "}
+        <span className="marker-text">{t("marker.text")}</span>
+      </p>
+      <div className="conflict-sides marker-sides">
+        <div className="conflict-side">
+          <span className={`conflict-label${ctx.changeset ? " conflict-label-cs" : ""}`}>{t("marker.mine")}</span>
+          <div className="conflict-value">
+            <ValuePreview field={field} value={ctx.valueAt(field.key) ?? marker.mine} />
+          </div>
+          {keep}
+        </div>
+        <div className="conflict-side">
+          <span className="conflict-label">{t("marker.theirs")}</span>
+          <div className="conflict-value">
+            <ValuePreview field={field} value={marker.theirs} />
+          </div>
+          {take}
+        </div>
+        {marker.base !== null ? (
+          <div className="conflict-side conflict-side-base">
+            <span className="conflict-label">{t("marker.base")}</span>
+            <div className="conflict-value">
+              {base.data ? <ValuePreview field={field} value={base.data.fields[marker.field]} /> : base.isError ? <span className="muted">{t("marker.baseGone")}</span> : <span className="muted">…</span>}
+            </div>
+          </div>
+        ) : null}
+      </div>
+      {error ? <ProblemNotice error={error} /> : null}
+    </div>
+  );
+}
+
+/** Above the form while the draft has markers: how many, and that publishing waits for them. */
+export function MarkersNotice({ count }: { count: number }) {
+  const { t } = useI18n();
+  if (count === 0) return null;
+  return (
+    <Notice tone="warning" testId="markers-notice" title={t("marker.summary", { count })}>
+      <p>{t("marker.summaryText")}</p>
+    </Notice>
+  );
+}

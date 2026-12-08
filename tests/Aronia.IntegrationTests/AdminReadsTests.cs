@@ -1,0 +1,201 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
+using Aronia.Identity;
+using Aronia.Media.NetVips;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// The admin's reads and draft operations (M11-C, docs/spec/13-admin.md#new-operations-and-model-attributes): sites.tree,
+/// entries.search, entries.duplicate, entries.diff, entries.events, drafts.list, drafts.discard, changesets.addEntry with
+/// move, and uploads.file; and the verifier's M11-B findings on the core side (names, agent changeset titles,
+/// changesets.list by publish time, editedBy as a range, the find keys' site refresh).
+/// </summary>
+public sealed partial class AdminReadsTests : IDisposable
+{
+    private const string Editor = "editor@example.com";
+    private const string Viewer = "viewer@example.com";
+
+    private readonly string _blobs = Directory.CreateTempSubdirectory("aronia-admin-reads-").FullName;
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_blobs, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            [$"Aronia:Access:Grants:{Editor}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Viewer}:Roles:0"] = "viewer",
+        };
+        foreach (var (key, value) in configuration ?? new Dictionary<string, string?>())
+        {
+            settings[key] = value;
+        }
+        return AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(_blobs).UseNetVips().AddIdentity(),
+            configuration: settings);
+    }
+
+    private static async Task<HttpClient> ClientAsync(AroniaTestHost host, string user, params string[] scopes) =>
+        host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(user, user, scopes.Length == 0 ? ["admin"] : scopes, Ct));
+
+    private static List<string?> Ids(JsonNode list) => [.. list["items"]!.AsArray().Select(i => (string?)i!["id"])];
+
+    // sites.tree
+
+    /// <summary>Every page of a walk, following next; returns (id, depth, hasChildren, moved) per page and the pages read.</summary>
+    private static async Task<(List<(string Id, int Depth, bool Children, bool Moved)> Nodes, int Pages)> WalkAsync(AroniaTestHost host, string query)
+    {
+        var nodes = new List<(string, int, bool, bool)>();
+        var pages = 0;
+        string? cursor = null;
+        do
+        {
+            var page = (await host.Authoring.GetJson($"sites/main/tree?{query}{(cursor is null ? "" : "&cursor=" + cursor)}")).Expect(HttpStatusCode.OK).Json;
+            nodes.AddRange(page["items"]!.AsArray().Select(n => ((string)n!["id"]!, (int)n["depth"]!, (bool)n["hasChildren"]!, (bool)n["moved"]!)));
+            cursor = (string?)page["next"];
+            pages++;
+            Assert.True(pages < 50, "the pages don't end");
+        }
+        while (cursor is not null);
+        return (nodes, pages);
+    }
+
+    [Fact]
+    public async Task Sites_tree_walks_the_authoring_structure_depth_first_with_unpublished_pages_at_their_draft_keys()
+    {
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var a = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", "A", site: "main", parent: home));
+        var a1 = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a1", "A1", site: "main", parent: a));
+        var b = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b", "B", site: "main", parent: home));
+        // Ids are UUIDv7: a minute apart, pages without a placement sort by when they were made.
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        var c = await Entries.CreateAsync(host, Entries.LandingPage("c", "C (never published)", site: "main", parent: home));
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        var d = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("d", "D", site: "main", parent: home));
+        (await host.Authoring.PostJson($"entries/{d}/unpublish")).Expect(HttpStatusCode.OK);
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        var c1 = await Entries.CreateAsync(host, Entries.LandingPage("c1", "C1", site: "main", parent: c));
+
+        // Depth first; c and d have no placement: c was made last, so it follows b, and d keeps its place after c when
+        // unpublished (its draft key is the key it had); c's draft child is under it.
+        var all = await WalkAsync(host, "limit=2");
+        Assert.Equal([(home, 0, true, false), (a, 1, true, false), (a1, 2, false, false), (b, 1, false, false), (c, 1, true, false), (c1, 2, false, false), (d, 1, false, false)], all.Nodes);
+        Assert.Equal(4, all.Pages);
+        Assert.Equal(all.Nodes, (await WalkAsync(host, "limit=200")).Nodes);
+
+        // Statuses and titles: c is a draft, d unpublished (a draft too), a live.
+        var page = (await host.Authoring.GetJson("sites/main/tree?limit=200")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Equal("unpublished", (string?)page.Single(n => (string?)n!["id"] == c)!["status"]);
+        Assert.Equal("unpublished", (string?)page.Single(n => (string?)n!["id"] == d)!["status"]);
+        Assert.Equal("published", (string?)page.Single(n => (string?)n!["id"] == a)!["status"]);
+        Assert.Equal("C (never published)", (string?)page.Single(n => (string?)n!["id"] == c)!["title"]);
+        Assert.Equal(home, (string?)page.Single(n => (string?)n!["id"] == c)!["parent"]);
+
+        // The top level only; below a page; depth from the root.
+        Assert.Equal([(home, 0, true, false)], (await WalkAsync(host, "depth=0")).Nodes);
+        Assert.Equal([(a, 0, true, false), (a1, 1, false, false)], (await WalkAsync(host, $"root={a}")).Nodes);
+        Assert.Equal([(home, 0, true, false), (a, 1, true, false), (b, 1, false, false), (c, 1, true, false), (d, 1, false, false)],
+            (await WalkAsync(host, $"root={home}&depth=1&limit=3")).Nodes);
+
+        // A changeset's view: b moves under a (after a1), a page made there sits under c, after c1 (a page created without
+        // a position goes after its siblings as the changeset leaves them, unpublished ones included: M14-A2).
+        var view = await Cs.CreateAsync(host, "Restructure");
+        (await host.Authoring.PostJson($"entries/{b}/move", new JsonObject { ["parent"] = a, ["changeset"] = view })).Expect(HttpStatusCode.OK);
+        var made = Entries.LandingPage("new", "New", site: "main", parent: c);
+        made["changeset"] = view;
+        var created = await Entries.CreateAsync(host, made);
+        Assert.Equal([(home, 0, true, false), (a, 1, true, false), (a1, 2, false, false), (b, 2, false, true), (c, 1, true, false), (c1, 2, false, false), (created, 2, false, true), (d, 1, false, false)],
+            (await WalkAsync(host, $"changeset={view}&limit=3")).Nodes);
+        // The shared drafts don't see the changeset's structure.
+        Assert.Equal(all.Nodes, (await WalkAsync(host, "limit=3")).Nodes);
+
+        // A cursor belongs to its walk.
+        var first = (await host.Authoring.GetJson("sites/main/tree?limit=1")).Expect(HttpStatusCode.OK).Json;
+        (await host.Authoring.GetJson($"sites/main/tree?limit=1&depth=1&cursor={first["next"]}")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        (await host.Authoring.GetJson("sites/main/tree?cursor=bm9wZQ")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        (await host.Authoring.GetJson("sites/nowhere/tree")).Problem(HttpStatusCode.NotFound, "not_found", "site");
+        (await host.Authoring.GetJson($"sites/docs/tree?root={a}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+    }
+
+    // entries.search
+
+    private static async Task IndexAsync(AroniaTestHost host) =>
+        await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RunAsync(Ct);
+
+    private static async Task<List<(string Id, bool Drafted, string Locale)>> SearchAsync(HttpClient client, string query)
+    {
+        var hits = new List<(string, bool, string)>();
+        string? cursor = null;
+        do
+        {
+            var page = (await client.GetJson($"entries/search?{query}{(cursor is null ? "" : "&cursor=" + cursor)}")).Expect(HttpStatusCode.OK).Json;
+            hits.AddRange(page["items"]!.AsArray().Select(h => ((string)h!["entry"]!["id"]!, (bool)h["drafted"]!, (string)h["matchedLocale"]!)));
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null && hits.Count < 100);
+        return hits;
+    }
+
+    [Fact]
+    public async Task Entries_search_finds_drafts_unpublished_entries_and_a_changesets_view_and_pages_by_rank()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var live = await Entries.CreateAndPublishAsync(host, Entries.Article("live", "Harbour lights", author, parent: root));
+        var drafted = await Entries.CreateAndPublishAsync(host, Entries.Article("drafted", "Quiet morning", author, parent: root));
+        (await Cs.PatchAsync(host, drafted, null, new JsonObject { ["heading"] = "Harbour at dawn" }, "en")).Expect(HttpStatusCode.OK);
+        var unpublished = await Entries.CreateAsync(host, Entries.Article("new", "A harbour guide", author, parent: root));
+        var deleted = await Entries.CreateAndPublishAsync(host, Entries.Article("gone", "Harbour history", author, parent: root));
+        (await host.Authoring.PostJson($"entries/{deleted}/delete")).Expect(HttpStatusCode.OK);
+        var norsk = await Entries.CreateAsync(host, Entries.Article("havn", "Havnen om natten", author, parent: root, locale: "nb"));
+        var view = await Cs.CreateAsync(host, "Rename");
+        (await Cs.PatchAsync(host, live, view, new JsonObject { ["heading"] = "City lights" }, "en")).Expect(HttpStatusCode.OK);
+        await IndexAsync(host);
+
+        // The shared drafts: the drafted heading (not the published one), the unpublished entry, the live one; not the deleted.
+        var shared = await SearchAsync(host.Authoring, "q=harbour&locale=en");
+        Assert.Equal(new[] { live, drafted, unpublished }.Order(), shared.Select(h => h.Id).Order());
+        Assert.True(shared.Single(h => h.Id == drafted).Drafted);
+        Assert.False(shared.Single(h => h.Id == live).Drafted);
+        Assert.Empty(await SearchAsync(host.Authoring, "q=quiet+morning&locale=en"));
+        // A page at a time, the same matches.
+        Assert.Equal(shared.Select(h => h.Id), (await SearchAsync(host.Authoring, "q=harbour&locale=en&limit=1")).Select(h => h.Id));
+
+        // The changeset's view: its rename hides the live heading; the rest is the shared drafts'... as published.
+        var inView = await SearchAsync(host.Authoring, $"q=harbour&locale=en&changeset={view}");
+        Assert.DoesNotContain(live, inView.Select(h => h.Id));
+        Assert.Contains(live, (await SearchAsync(host.Authoring, $"q=city&changeset={view}")).Select(h => h.Id));
+        Assert.Empty(await SearchAsync(host.Authoring, "q=city"));
+
+        // Locales, types, snippets.
+        Assert.Equal([(norsk, true, "nb")], await SearchAsync(host.Authoring, "q=havnen"));
+        Assert.Empty(await SearchAsync(host.Authoring, "q=harbour&type=author"));
+        var hit = (await host.Authoring.GetJson("entries/search?q=dawn")).Expect(HttpStatusCode.OK).Json["items"]![0]!;
+        Assert.Equal("Harbour at dawn", (string?)hit["entry"]!["title"]);
+        var snippet = hit["snippet"]!;
+        var match = snippet["matches"]![0]!;
+        Assert.Equal("dawn", ((string)snippet["text"]!)[(int)match["start"]!..(int)match["end"]!]);
+
+        // A viewer reads it too (content:read); the input is checked.
+        using var viewer = await ClientAsync(host, Viewer, "content:read");
+        Assert.NotEmpty(await SearchAsync(viewer, "q=harbour"));
+        (await host.Authoring.GetJson("entries/search?q=")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Authoring.GetJson("entries/search?q=x&cursor=nope")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+    }
+}

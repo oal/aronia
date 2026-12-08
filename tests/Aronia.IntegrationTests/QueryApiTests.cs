@@ -1,0 +1,464 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Aronia.Query;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>The Query API's endpoints over the query engine (docs/spec/06-api.md#query-api).</summary>
+public sealed class QueryApiTests
+{
+    private static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null) => Hosts.StartAsync(configuration);
+
+    private static JsonObject Tag(string label) => new() { ["type"] = "tag", ["fields"] = new JsonObject { ["label"] = label } };
+
+    /// <summary>A root article and children published on given dates, with tags on some.</summary>
+    private static async Task<(string Author, string Root, string[] Children, string News)> ListingAsync(AroniaTestHost host)
+    {
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var news = await Entries.CreateAndPublishAsync(host, Tag("News"));
+        var dates = new[] { "2027-01-10", "2027-02-01", "2027-02-01", "2027-02-01", "2027-03-05" };
+        var children = new string[dates.Length];
+        for (var i = 0; i < dates.Length; i++)
+        {
+            var extra = new JsonObject { ["publishedOn"] = dates[i], ["summary"] = $"Summary {i}" };
+            if (i % 2 == 0)
+            {
+                extra["tags"] = new JsonArray(news);
+            }
+            children[i] = await Entries.CreateAndPublishAsync(host, Entries.Article($"child-{i}", $"Child {i}", author, parent: root, extra: extra));
+        }
+        return (author, root, children, news);
+    }
+
+    private static List<string> Ids(JsonObject list) => [.. list["items"]!.AsArray().Select(i => (string)i!["id"]!)];
+
+    [Fact]
+    public async Task Listings_filter_sort_and_page_with_keyset_cursors_across_ties()
+    {
+        await using var host = await StartAsync();
+        var (author, root, children, news) = await ListingAsync(host);
+
+        var sorted = (await host.Query.GetJson("entries?site=docs&type=article&sort=-publishedOn&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(6, (long)sorted["total"]!);
+        var ids = Ids(sorted);
+        Assert.True(children[4] == ids[0], sorted.ToJsonString());
+        Assert.Equal(root, ids[1]);
+        // Ties on publishedOn break by id, ascending.
+        Assert.Equal(new[] { children[1], children[2], children[3] }.Order(StringComparer.Ordinal), ids.Skip(2).Take(3));
+        Assert.Null(sorted["next"]);
+
+        // Pages of two, across the three-way tie: every entry once, in the same order.
+        var paged = new List<string>();
+        string? cursor = null;
+        do
+        {
+            var page = (await host.Query.GetJson($"entries?site=docs&type=article&sort=-publishedOn&limit=2{(cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor))}"))
+                .Expect(HttpStatusCode.OK).Json;
+            Assert.True(page["items"]!.AsArray().Count <= 2);
+            paged.AddRange(Ids(page));
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null);
+        Assert.True(ids.SequenceEqual(paged), string.Join(" ", ids) + " | " + string.Join(" ", paged) + " | " + string.Join(" ", children) + " root " + root);
+
+        var range = (await host.Query.GetJson("entries?site=docs&type=article&where[publishedOn][gte]=2027-02-01&where[publishedOn][lt]=2027-03-01")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(new[] { children[1], children[2], children[3] }.Order(StringComparer.Ordinal), Ids(range).Order(StringComparer.Ordinal));
+        var tagged = (await host.Query.GetJson($"entries?site=docs&type=article&where[tags][contains]={news}&sort=publishedOn")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([children[0], children[2], children[4]], Ids(tagged));
+        var either = (await host.Query.GetJson($"entries?site=docs&type=article&where[or][0][publishedOn]=2027-01-10&where[or][1][publishedOn]=2027-03-05&sort=publishedOn"))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([children[0], children[4]], Ids(either));
+        var children0 = (await host.Query.GetJson($"entries?site=docs&type=article&where[parent]={root}&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(5, (long)children0["total"]!);
+        var below = (await host.Query.GetJson($"entries?site=docs&where[ancestor]={root}&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(5, (long)below["total"]!);
+        var authors = (await host.Query.GetJson($"entries?site=docs&type=author")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([author], Ids(authors));
+        // A sort on a system field.
+        var byTitle = (await host.Query.GetJson("entries?site=docs&type=article&sort=-title&limit=1")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Home", (string?)byTitle["items"]![0]!["sys"]!["title"]);
+    }
+
+    [Fact]
+    public async Task Invalid_where_sort_select_and_cursors_are_typed_usage_errors()
+    {
+        await using var host = await StartAsync();
+        await ListingAsync(host);
+        var notFilterable = (await host.Query.GetJson("entries?site=docs&type=article&where[heading]=x")).Problem(HttpStatusCode.BadRequest, "usage", "notFilterable");
+        Assert.Contains("publishedOn", (string?)notFilterable["hint"], StringComparison.Ordinal);
+        (await host.Query.GetJson("entries?site=docs&type=article&where[publishedOn][contains]=x")).Problem(HttpStatusCode.BadRequest, "usage", "notFilterable");
+        (await host.Query.GetJson("entries?site=docs&where[publishedOn]=2027-01-01")).Problem(HttpStatusCode.BadRequest, "usage", "notFilterable");
+        (await host.Query.GetJson("entries?site=docs&type=article&where[publishedOn]=yesterday")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Query.GetJson("entries?site=docs&type=article&sort=heading")).Problem(HttpStatusCode.BadRequest, "usage", "notSortable");
+        (await host.Query.GetJson("entries?site=docs&type=article&select=heading{x}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        (await host.Query.GetJson("entries?site=docs&type=article&select=nope")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        (await host.Query.GetJson("entries?site=docs&type=article&select=heading,")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        (await host.Query.GetJson("entries?site=docs&type=article&select=hero:nope")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        (await host.Query.GetJson("entries?site=docs&type=nope")).Problem(HttpStatusCode.BadRequest, "usage", "unknownType");
+        (await host.Query.GetJson("entries?site=docs&type=article&limit=501")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Query.GetJson("entries?site=docs&type=article&bogus=1")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Query.GetJson("entries?site=docs&type=article&cursor=abc")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        var first = (await host.Query.GetJson("entries?site=docs&type=article&limit=1")).Expect(HttpStatusCode.OK).Json;
+        var cursor = Uri.EscapeDataString((string)first["next"]!);
+        (await host.Query.GetJson($"entries?site=docs&type=article&limit=1&sort=publishedOn&cursor={cursor}")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        // One character of the signature changed (not the last, whose low bits a lenient decoder may ignore).
+        var next = (string)first["next"]!;
+        var at = next.Length - 5;
+        var tampered = Uri.EscapeDataString(next[..at] + (next[at] == 'A' ? 'B' : 'A') + next[(at + 1)..]);
+        (await host.Query.GetJson($"entries?site=docs&type=article&limit=1&cursor={tampered}")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        (await host.Query.GetJson("entries?site=nope&type=article")).Problem(HttpStatusCode.NotFound, "not_found", "site");
+    }
+
+    [Fact]
+    public async Task Select_projects_fields_expands_references_by_level_and_keeps_stubs_otherwise()
+    {
+        await using var host = await StartAsync();
+        var (author, root, children, news) = await ListingAsync(host);
+        var hero = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Shared hero" },
+        });
+        var id = await Entries.CreateAndPublishAsync(host, Entries.Article("selected", "Selected", author, parent: root, extra: new JsonObject
+        {
+            ["related"] = children[0],
+            ["sections"] = new JsonArray(
+                new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Welcome" } },
+                new JsonObject { ["type"] = "faq", ["fields"] = new JsonObject { ["items"] = new JsonArray() } },
+                new JsonObject { ["type"] = "hero", ["ref"] = hero }),
+        }));
+
+        // Default: every field, references as stubs; stubs add no tags.
+        var plain = (await host.Query.GetJson($"entries/{id}?site=docs")).Expect(HttpStatusCode.OK);
+        var fields = plain.Json["fields"]!;
+        Assert.Equal(["id", "type", "sys"], fields["author"]!.AsObject().Select(p => p.Key));
+        Assert.Equal("Kari", (string?)fields["author"]!["sys"]!["title"]);
+        Assert.DoesNotContain($"e:{author}", plain.Header("Cache-Tag")!.Split(','));
+        Assert.Contains($"e:{hero}", plain.Header("Cache-Tag")!.Split(','));
+        Assert.Equal(JsonAssert.Strings(plain.Json["meta"]!["cacheTags"]), plain.Header("Cache-Tag")!.Split(','));
+
+        var selected = (await host.Query.GetJson($"entries/{id}?site=docs&select=heading,author{{name}},related{{heading,author{{name}}}},sections{{...hero{{headline}}}},hero:card:wide"))
+            .Expect(HttpStatusCode.OK);
+        fields = selected.Json["fields"]!;
+        Assert.Equal(["heading", "author", "related", "hero", "sections"], fields.AsObject().Select(p => p.Key));
+        Assert.Equal("Kari", (string?)fields["author"]!["fields"]!["name"]);
+        Assert.Equal(["name"], fields["author"]!["fields"]!.AsObject().Select(p => p.Key));
+        Assert.Equal("author", (string?)fields["author"]!["type"]);
+        Assert.NotNull(fields["author"]!["sys"]);
+        Assert.Equal("Child 0", (string?)fields["related"]!["fields"]!["heading"]);
+        Assert.Equal("/en/child-0", (string?)fields["related"]!["sys"]!["url"]);
+        Assert.Equal("Kari", (string?)fields["related"]!["fields"]!["author"]!["fields"]!["name"]);
+        var sections = fields["sections"]!.AsArray();
+        Assert.Equal(["headline"], sections[0]!["fields"]!.AsObject().Select(p => p.Key));
+        JsonAssert.Empty(sections[1]!["fields"]);
+        Assert.Equal("Shared hero", (string?)sections[2]!["fields"]!["headline"]);
+        Assert.Null(fields["hero"]);
+        var tags = selected.Header("Cache-Tag")!.Split(',');
+        Assert.Contains($"e:{author}", tags);
+        Assert.Contains($"e:{children[0]}", tags);
+
+        // Only sys: no fields.
+        JsonAssert.Empty((await host.Query.GetJson($"entries/{id}?site=docs&select=sys")).Expect(HttpStatusCode.OK).Json["fields"]);
+        // Expansion deeper than three levels is refused.
+        (await host.Query.GetJson($"entries/{id}?site=docs&select=related{{related{{related{{related{{heading}}}}}}}}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
+        (await host.Query.GetJson($"entries/{id}?site=docs&select=related{{related{{related{{heading}}}}}}")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Asset_presets_from_the_manifest_are_added_to_selected_asset_stubs()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var image = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["alt"] = "A view" } });
+        var id = await Entries.CreateAndPublishAsync(host, Entries.Article("pictured", "Pictured", author, parent: root, extra: new JsonObject { ["hero"] = image }));
+        var hero = (await host.Query.GetJson($"entries/{id}?site=docs&select=hero:card:wide")).Expect(HttpStatusCode.OK).Json["fields"]!["hero"]!;
+        Assert.Equal("A view", (string?)hero["alt"]);
+        Assert.Equal(["card", "wide"], hero["presets"]!.AsObject().Select(p => p.Key));
+        Assert.Null(hero["presets"]!["card"]);
+        Assert.Null((await host.Query.GetJson($"entries/{id}?site=docs")).Json["fields"]!["hero"]!["presets"]);
+        var manifest = (await host.Query.GetJson("schema")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["card", "wide"], manifest["presets"]!.AsArray().Select(p => (string?)p!["name"]));
+    }
+
+    [Fact]
+    public async Task Entries_fall_back_through_the_chain_and_field_fallback_fills_empty_localized_fields_where_the_site_enables_it()
+    {
+        await using var host = await Hosts.StartWithCanonicalAsync();
+        var (author, docsRoot) = await Entries.DocsRootAsync(host);
+        var english = await Entries.CreateAndPublishAsync(host, Entries.Article("english", "English", author, parent: docsRoot, extra: new JsonObject { ["summary"] = "In English" }));
+        // In nb the docs root's child doesn't exist: entry fallback serves the en document.
+        var fallback = (await host.Query.GetJson($"entries/{english}?site=docs&locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("en", (string?)fallback["locale"]);
+        Assert.Equal("nb", (string?)fallback["sys"]!["requestedLocale"]);
+
+        // The canonical site has field fallback: an nb variant with no summary shows the en one.
+        var page = Entries.Article("home", "Home", author, extra: new JsonObject { ["summary"] = "Summary in en" });
+        page["site"] = "canonical";
+        var id = await Entries.CreateAndPublishAsync(host, page);
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject { ["locale"] = "nb", ["set"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "hjem" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        var nb = (await host.Query.GetJson($"entries/{id}?site=canonical&locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("nb", (string?)nb["locale"]);
+        Assert.Equal("Hjem", (string?)nb["fields"]!["heading"]);
+        Assert.Equal("Summary in en", (string?)nb["fields"]!["summary"]);
+        var listed = (await host.Query.GetJson("entries?site=canonical&type=article&locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("Summary in en", (string?)listed["items"]![0]!["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task Shared_entries_are_served_in_every_site_and_site_entries_only_in_theirs()
+    {
+        await using var host = await StartAsync();
+        var shared = await Entries.CreateAndPublishAsync(host, Entries.Author("Shared"));
+        var docsOnly = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "author", ["site"] = "docs", ["fields"] = new JsonObject { ["name"] = "Docs only" } });
+        var main = Ids((await host.Query.GetJson("entries?site=main&type=author")).Expect(HttpStatusCode.OK).Json);
+        var docs = Ids((await host.Query.GetJson("entries?site=docs&type=author")).Expect(HttpStatusCode.OK).Json);
+        Assert.Equal([shared], main);
+        Assert.Equal(new[] { shared, docsOnly }.Order(StringComparer.Ordinal), docs.Order(StringComparer.Ordinal));
+        (await host.Query.GetJson($"entries/{docsOnly}?site=main")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await host.Query.GetJson($"entries/{shared}?site=main")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Responses_carry_listing_tags_an_etag_answered_with_304_and_fall_back_to_the_site_tag_over_budget()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Cache:TagHeader"] = "Surrogate-Key" });
+        var (_, _, children, _) = await ListingAsync(host);
+        var reply = (await host.Query.GetJson("entries?site=docs&type=article")).Expect(HttpStatusCode.OK);
+        var tags = reply.Header("Surrogate-Key")!.Split(',');
+        Assert.Contains("l:docs:article:en", tags);
+        Assert.Contains($"e:{children[3]}", tags);
+        Assert.Null(reply.Header("Cache-Tag"));
+        Assert.StartsWith("public, max-age=0, s-maxage=60", reply.Header("Cache-Control"), StringComparison.Ordinal);
+        Assert.Equal("Authorization", reply.Header("Vary"));
+        var etag = reply.Response.Headers.ETag!.Tag;
+        var again = await host.Query.GetJson("entries?site=docs&type=article", r => r.Headers.TryAddWithoutValidation("If-None-Match", etag));
+        Assert.Equal(HttpStatusCode.NotModified, again.Status);
+        Assert.Null(again.Body);
+        Assert.Equal(etag, again.Response.Headers.ETag!.Tag);
+        var resolve = (await host.Query.GetJson("sites/docs/resolve?path=/en")).Expect(HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.NotModified, (await host.Query.GetJson("sites/docs/resolve?path=/en", r => r.Headers.TryAddWithoutValidation("If-None-Match", resolve.Response.Headers.ETag!.Tag))).Status);
+        // A publish changes the body, so the old ETag no longer matches.
+        (await host.Authoring.PatchJson($"entries/{children[3]}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Changed" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{children[3]}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(HttpStatusCode.OK, (await host.Query.GetJson("entries?site=docs&type=article", r => r.Headers.TryAddWithoutValidation("If-None-Match", etag))).Status);
+
+        await using var tight = await StartAsync(new Dictionary<string, string?> { ["Aronia:Cache:MaxTags"] = "3" });
+        await ListingAsync(tight);
+        var budget = (await tight.Query.GetJson("entries?site=docs&type=article")).Expect(HttpStatusCode.OK);
+        Assert.Equal("s:docs", budget.Header("Cache-Tag"));
+        Assert.Equal(["s:docs"], JsonAssert.Strings(budget.Json["meta"]!["cacheTags"]));
+    }
+
+    [Fact]
+    public async Task Read_tokens_unlock_private_sites_and_visibility_groups_and_other_tokens_are_refused()
+    {
+        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Query:PrivateSites:0"] = "main" });
+        var (author, root, children, _) = await ListingAsync(host);
+        (await host.Query.GetJson("entries?site=main&type=author")).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "missingToken");
+
+        var docsToken = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Docs server", ["site"] = "docs", ["groups"] = new JsonArray("members") }))
+            .Expect(HttpStatusCode.Created).Json["secret"]!;
+        var mainToken = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Main server", ["site"] = "main" }))
+            .Expect(HttpStatusCode.Created).Json["secret"]!;
+        var pat = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["name"] = "Mine" })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        void Bearer(HttpRequestMessage r, string token) => r.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+        (await host.Query.GetJson("entries?site=main&type=author", r => Bearer(r, mainToken))).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson("entries?site=docs&type=author", r => Bearer(r, mainToken))).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await host.Query.GetJson("entries?site=docs&type=author", r => Bearer(r, pat))).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
+        (await host.Query.GetJson("entries?site=docs&type=author", r => Bearer(r, "arr_nope"))).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "invalidToken");
+
+        // A members-only article: hidden without the group, null where referenced, and private when shown.
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid", children[1]);
+        var related = await Entries.CreateAndPublishAsync(host, Entries.Article("pointer", "Pointer", author, parent: root, extra: new JsonObject { ["related"] = children[1] }));
+        var anonymous = Ids((await host.Query.GetJson("entries?site=docs&type=article&count=exact")).Expect(HttpStatusCode.OK).Json);
+        Assert.DoesNotContain(children[1], anonymous);
+        (await host.Query.GetJson($"entries/{children[1]}?site=docs")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+        (await host.Query.GetJson("sites/docs/resolve?path=/en/child-1")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Null((await host.Query.GetJson($"entries/{related}?site=docs")).Expect(HttpStatusCode.OK).Json["fields"]!["related"]);
+
+        var member = (await host.Query.GetJson("entries?site=docs&type=article", r => Bearer(r, docsToken))).Expect(HttpStatusCode.OK);
+        Assert.Contains(children[1], Ids(member.Json));
+        Assert.True(member.Response.Headers.CacheControl!.Private);
+        var memberRelated = (await host.Query.GetJson($"entries/{related}?site=docs", r => Bearer(r, docsToken))).Expect(HttpStatusCode.OK);
+        Assert.Equal("Child 1", (string?)memberRelated.Json["fields"]!["related"]!["sys"]!["title"]);
+        Assert.True(memberRelated.Response.Headers.CacheControl!.Private);
+        (await host.Query.GetJson("sites/docs/resolve?path=/en/child-1", r => Bearer(r, docsToken))).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Trees_singletons_and_routes_read_the_published_tree_settings_and_routes()
+    {
+        await using var host = await StartAsync();
+        var (author, root, children, _) = await ListingAsync(host);
+        var grandchild = await Entries.CreateAndPublishAsync(host, Entries.Article("deep", "Deep", author, parent: children[0]));
+
+        var tree = (await host.Query.GetJson("sites/docs/tree?select=heading")).Expect(HttpStatusCode.OK);
+        var items = tree.Json["items"]!.AsArray();
+        Assert.Equal(root, (string?)items[0]!["id"]);
+        Assert.Equal(5, items.Count(i => (int)i!["depth"]! == 1));
+        var first = items.Select((i, n) => (Item: i!, N: n)).Single(x => (string?)x.Item["id"] == children[0]);
+        Assert.Equal(grandchild, (string?)items[first.N + 1]!["id"]);
+        Assert.Equal(2, (int)items[first.N + 1]!["depth"]!);
+        Assert.Contains("r:docs:en", tree.Header("Cache-Tag")!.Split(','));
+        var shallow = (await host.Query.GetJson($"sites/docs/tree?root={children[0]}&depth=0")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.Equal(children[0], (string?)Assert.Single(shallow)!["id"]);
+        Assert.True((bool)shallow[0]!["hasChildren"]!);
+        (await host.Query.GetJson("sites/docs/tree?locale=nb")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+
+        // Settings: a singleton of the main site.
+        var settings = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject() });
+        var singleton = (await host.Query.GetJson("sites/main/singletons/settings")).Expect(HttpStatusCode.OK);
+        Assert.Equal(settings, (string?)singleton.Json["id"]);
+        Assert.Contains("s:main", singleton.Header("Cache-Tag")!.Split(','));
+        (await host.Query.GetJson("sites/docs/singletons/settings")).Problem(HttpStatusCode.NotFound, "not_found", "singleton");
+        (await host.Query.GetJson("sites/main/singletons/article")).Problem(HttpStatusCode.BadRequest, "usage", "unknownType");
+
+        var routes = (await host.Query.GetJson("sites/docs/routes")).Expect(HttpStatusCode.OK).Json;
+        var paths = routes["items"]!.AsArray().Select(i => (string?)i!["path"]).ToList();
+        // By locale, then entry id (as Postgres orders uuids: their text's ordinal order).
+        Assert.Equal(["/en", "/en/child-0", "/en/child-0/deep", "/en/child-1", "/en/child-2", "/en/child-3", "/en/child-4"], paths.Order(StringComparer.Ordinal));
+        var ids = routes["items"]!.AsArray().Select(i => (string)i!["id"]!).ToList();
+        Assert.Equal(ids.Order(StringComparer.Ordinal), ids);
+        Assert.NotNull(routes["items"]![0]!["lastModified"]);
+        var paged = new List<string?>();
+        string? cursor = null;
+        do
+        {
+            var page = (await host.Query.GetJson($"sites/docs/routes?limit=3{(cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor))}")).Expect(HttpStatusCode.OK).Json;
+            paged.AddRange(page["items"]!.AsArray().Select(i => (string?)i!["path"]));
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null);
+        Assert.Equal(paths, paged);
+    }
+
+    [Fact]
+    public async Task The_feed_reports_upserts_and_removals_since_its_cursor()
+    {
+        await using var host = await StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var child = await Entries.CreateAndPublishAsync(host, Entries.Article("child", "Child", author, parent: root));
+
+        var seen = new List<JsonNode>();
+        string? next = null;
+        for (var attempt = 0; attempt < 50 && !seen.Any(i => (string?)i["id"] == child); attempt++)
+        {
+            var feed = (await host.Query.GetJson($"feed?site=docs{(next is null ? "" : "&since=" + Uri.EscapeDataString(next))}")).Expect(HttpStatusCode.OK);
+            Assert.Equal("no-store", feed.Header("Cache-Control"));
+            seen.AddRange(feed.Json["items"]!.AsArray().Select(i => i!.DeepClone()));
+            next = (string)feed.Json["next"]!;
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+        Assert.Contains(seen, i => (string?)i["id"] == child && (string?)i["kind"] == "upsert" && (string?)i["locale"] == "en");
+        Assert.Contains(seen, i => (string?)i["id"] == child && (string?)i["kind"] == "remove" && (string?)i["locale"] == "nb");
+
+        (await host.Authoring.PostJson($"entries/{child}/unpublish")).Expect(HttpStatusCode.OK);
+        var removed = false;
+        for (var attempt = 0; attempt < 50 && !removed; attempt++)
+        {
+            var feed = (await host.Query.GetJson($"feed?site=docs&since={Uri.EscapeDataString(next!)}")).Expect(HttpStatusCode.OK).Json;
+            removed = feed["items"]!.AsArray().Any(i => (string?)i!["id"] == child && (string?)i["kind"] == "remove" && (string?)i["locale"] == "en");
+            next = (string)feed["next"]!;
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+        Assert.True(removed);
+    }
+
+    [Fact]
+    public async Task List_queries_on_filterable_and_sortable_fields_can_use_their_expression_indexes()
+    {
+        await using var host = await StartAsync();
+        await ListingAsync(host);
+        // Enough documents for the planner to prefer an index over scanning the table.
+        await Database.ExecuteAsync(host, """
+            WITH e AS (
+                INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by)
+                SELECT uuidv7(), 'article', 'docs', 'active', now(), '{"kind":"system","id":"seed"}' FROM generate_series(1, 5000) RETURNING id)
+            INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+            SELECT 'docs', id, 'en', 'article',
+                   jsonb_build_object('fields', jsonb_build_object('tags', jsonb_build_array(jsonb_build_object('id', gen_random_uuid())),
+                       'publishedOn', '2026-' || lpad((1 + random() * 11)::int::text, 2, '0') || '-01')),
+                   'seed', now() - random() * interval '300 days', 'seed'
+            FROM e
+            """);
+        // Bulk seeds write the find keys of what they made, as the store does at commit (they have no parts, so none here).
+        await Database.ExecuteAsync(host, "SELECT aronia.refresh_entry_find_keys(ARRAY(SELECT id FROM aronia.entries WHERE created_by ->> 'id' = 'seed'), '{}')");
+        await Database.ExecuteAsync(host, "ANALYZE aronia.published_documents");
+        var engine = host.Services.GetRequiredService<QueryEngine>();
+        var article = engine.Schema.FindType("article")!;
+        var sort = QueryParser.ParseSort("-publishedOn", [article]);
+        var where = QueryParser.ParseWhere(new JsonObject { ["publishedOn"] = new JsonObject { ["gte"] = "2027-02-01" } }, [article]);
+        var tags = QueryParser.ParseWhere(new JsonObject { ["tags"] = new JsonObject { ["contains"] = Guid.NewGuid().ToString() } }, [article]);
+
+        async Task<string> PlanAsync(DocumentQuery query, bool count = false)
+        {
+            var (page, countSql, all) = Aronia.Postgres.QuerySql.Compile(query);
+            var sql = count ? countSql! : page;
+            var parameters = count ? all.Take(System.Text.RegularExpressions.Regex.Matches(sql, @"\$(\d+)").Max(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))) : all;
+            await using var connection = new NpgsqlConnection(host.ConnectionString);
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using (var setup = new NpgsqlCommand("SET search_path = aronia", connection))
+            {
+                await setup.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            }
+            await using var command = new NpgsqlCommand("EXPLAIN " + sql, connection);
+            command.Parameters.AddRange(parameters.Select(p => p.Clone()).ToArray());
+            var lines = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+            while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+            {
+                lines.Add(reader.GetString(0));
+            }
+            return string.Join("\n", lines);
+        }
+
+        var sorted = await PlanAsync(new DocumentQuery(ReadSource.Published, "docs", ["en"], ["article"], where, sort, ["public"], 50) { SiteScopedOnly = true });
+        Assert.Contains("aronia_f_article_publishedOn", sorted, StringComparison.Ordinal);
+        var contained = await PlanAsync(new DocumentQuery(ReadSource.Published, "docs", ["en"], ["article"], tags, QueryParser.ParseSort(null, [article]), ["public"], 50) { SiteScopedOnly = true, Count = true }, count: true);
+        Assert.True(contained.Contains("aronia_f_article_tags", StringComparison.Ordinal), contained);
+        var listing = await PlanAsync(new DocumentQuery(ReadSource.Published, "docs", ["en"], ["article"], null, QueryParser.ParseSort(null, [article]), ["public"], 50) { SiteScopedOnly = true });
+        Assert.Contains("published_documents_listing", listing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task While_a_plan_is_pending_the_query_api_reads_with_the_applied_manifest()
+    {
+        var host = await StartAsync();
+        try
+        {
+            var (author, root) = await Entries.DocsRootAsync(host);
+            // The database believes it applied a manifest where authors had a nickname2 field with a stored value; the code
+            // removes it, which is a destructive prune, so the restarted host starts with the schema pending.
+            var manifest = JsonNode.Parse(Aronia.TestModel.TestModel.ManifestJson)!.AsObject();
+            var authorType = (JsonObject)manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == "author")!;
+            authorType["fields"]!.AsArray().Add(JsonNode.Parse(
+                """{ "key": "nickname2", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }"""));
+            manifest["hash"] = "sha256:older";
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", manifest.ToJsonString());
+            await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = data || '{\"nickname2\": \"KK\"}'::jsonb WHERE entry_id = $1::uuid", author);
+            await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET doc = jsonb_set(doc, '{fields,nickname2}', '\"KK\"') WHERE entry_id = $1::uuid", author);
+
+            host = await host.RestartAsync();
+            Assert.True((bool)(await host.Authoring.GetJson("meta")).Expect(HttpStatusCode.OK).Json["schemaPending"]!);
+            Assert.Equal("schemaPending", (string?)(await host.Query.GetJson("health")).Expect(HttpStatusCode.OK).Json["status"]);
+            var pending = (await host.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
+            Assert.Equal("sha256:older", pending.Header("Aronia-Schema"));
+            Assert.Equal("KK", (string?)pending.Json["fields"]!["nickname2"]);
+            (await host.Query.GetJson("sites/docs/resolve?path=/en")).Expect(HttpStatusCode.OK);
+
+            (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+            Assert.False((bool)(await host.Authoring.GetJson("meta")).Json["schemaPending"]!);
+            var applied = (await host.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
+            Assert.Equal(host.Services.GetRequiredService<Aronia.Schema.SchemaRegistry>().Schema.Hash, applied.Header("Aronia-Schema"));
+            Assert.False(applied.Json["fields"]!.AsObject().ContainsKey("nickname2"));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+}

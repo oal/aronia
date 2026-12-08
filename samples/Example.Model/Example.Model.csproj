@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A content-model project: content types and sites. The build writes aronia.schema.json next to this file. -->
+  <PropertyGroup>
+    <AroniaModelProject>true</AroniaModelProject>
+  </PropertyGroup>
+</Project>

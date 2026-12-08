@@ -1,0 +1,67 @@
+using System.Text.RegularExpressions;
+using Aronia.Cli.Codegen;
+using Aronia.Cli.Manifest;
+
+namespace Aronia.Cli.Tests;
+
+/// <summary>The generated TypeScript for the sample site's and the test model's committed manifests.</summary>
+public sealed partial class CodegenTests
+{
+    public static TheoryData<string, string> Manifests => new()
+    {
+        { "Sample", "samples/Example.Model/aronia.schema.json" },
+        { "TestModel", "tests/Aronia.TestModel/aronia.schema.json" },
+    };
+
+    private static string Generate(string relativePath)
+    {
+        var text = File.ReadAllText(Repo.PathOf(relativePath.Split('/')));
+        return TypeScriptGenerator.Generate(ManifestLoader.Parse(text, relativePath));
+    }
+
+    [Theory]
+    [MemberData(nameof(Manifests))]
+    public void Matches_the_snapshot(string name, string manifest) =>
+        Snapshot.Match($"Codegen.{name}", Generate(manifest));
+
+    /// <summary>The quality bar from M1 on: no loose types anywhere in the generated module.</summary>
+    [Theory]
+    [MemberData(nameof(Manifests))]
+    public void Has_no_any_or_unknown(string name, string manifest)
+    {
+        var code = Generate(manifest);
+        var loose = LooseType().Matches(code).Select(m => m.Value).ToList();
+        Assert.True(loose.Count == 0, $"{name}: the generated module contains {string.Join(", ", loose)}.");
+    }
+
+    /// <summary>
+    /// The sample front end's committed aronia.gen.ts is what codegen writes from the committed manifest, so a change to
+    /// the C# model that isn't regenerated fails here (and aronia codegen --check fails in CI).
+    /// </summary>
+    [Fact]
+    public void The_sample_front_ends_module_is_current()
+    {
+        var committed = File.ReadAllText(Repo.PathOf("samples", "web", "src", "aronia.gen.ts")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.True(committed == Generate("samples/Example.Model/aronia.schema.json"),
+            "samples/web/src/aronia.gen.ts is stale. Run: dotnet run --project src/Aronia.Cli -- codegen (in samples/).");
+    }
+
+    /// <summary>
+    /// The starter's committed aronia.gen.ts (dotnet new aronia) is what codegen writes from the starter's committed
+    /// manifest. scripts/e2e-template.sh builds the starter and checks the manifest itself is current.
+    /// </summary>
+    [Theory]
+    [InlineData("web")]
+    [InlineData("web-astro")]
+    public void The_templates_front_end_module_is_current(string frontEnd)
+    {
+        var root = "templates/Aronia.Templates/content/aronia";
+        var committed = File.ReadAllText(Repo.PathOf(root, frontEnd, "src", "aronia.gen.ts")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.True(committed == Generate($"{root}/AroniaStarter.Model/aronia.schema.json"),
+            $"{root}/{frontEnd}/src/aronia.gen.ts is stale: regenerate it from AroniaStarter.Model/aronia.schema.json (aronia codegen --manifest … --out …).");
+        Assert.DoesNotMatch(LooseType(), committed);
+    }
+
+    [GeneratedRegex(@"\b(any|unknown)\b")]
+    private static partial Regex LooseType();
+}

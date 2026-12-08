@@ -1,0 +1,142 @@
+using System.Text.Json.Nodes;
+using Aronia.Operations;
+
+namespace Aronia.Storage;
+
+/// <summary>A token in <c>api_tokens</c>: only the hash of its secret is stored.</summary>
+public sealed record TokenRow(
+    Guid Id,
+    string Kind,
+    byte[] TokenHash,
+    string Display,
+    string Name,
+    string? UserId,
+    string? Client,
+    bool Agent,
+    IReadOnlyList<string> Scopes,
+    IReadOnlyList<string> Roles,
+    string? SiteId,
+    JsonObject Details,
+    DateTimeOffset CreatedAt,
+    ActorRef CreatedBy,
+    DateTimeOffset? ExpiresAt,
+    DateTimeOffset? LastUsedAt,
+    DateTimeOffset? RevokedAt);
+
+/// <summary>A stored result under an idempotency key.</summary>
+public sealed record IdempotencyRow(string Actor, string Key, string Operation, string RequestHash, string ResultJson, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
+
+/// <summary>A confirm token from a dry run.</summary>
+public sealed record ConfirmTokenRow(
+    byte[] TokenHash,
+    string Actor,
+    string Operation,
+    string InputHash,
+    string StateHash,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ExpiresAt,
+    DateTimeOffset? UsedAt,
+    string? ResultJson);
+
+/// <summary>A run: a long-running operation, applied in chunks from its checkpoint.</summary>
+public sealed record RunRow(
+    Guid Id,
+    string Operation,
+    Actor Actor,
+    string State,
+    JsonObject Input,
+    JsonObject Checkpoint,
+    JsonObject Progress,
+    JsonNode? Result,
+    JsonObject? Problem,
+    bool CancelRequested,
+    int Attempts,
+    DateTimeOffset? LeaseUntil,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt,
+    DateTimeOffset? FinishedAt);
+
+/// <summary>Run states.</summary>
+public static class RunStates
+{
+    public const string Queued = "queued";
+    public const string Running = "running";
+    public const string Succeeded = "succeeded";
+    public const string Failed = "failed";
+    public const string Cancelled = "cancelled";
+
+    public static bool IsFinished(string state) => state is Succeeded or Failed or Cancelled;
+}
+
+/// <summary>What the operation executor keeps: tokens, idempotency keys, confirm tokens and runs.</summary>
+public interface IOperationStore
+{
+    ValueTask InsertTokenAsync(TokenRow token, CancellationToken cancellationToken);
+
+    ValueTask<TokenRow?> FindTokenAsync(byte[] tokenHash, CancellationToken cancellationToken);
+
+    ValueTask<TokenRow?> GetTokenAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>Tokens, newest first: a user's (or every one when <paramref name="userId"/> is null).</summary>
+    ValueTask<IReadOnlyList<TokenRow>> ListTokensAsync(string? userId, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Revokes a token and the preview tokens it created (<c>details.parent</c>), which never outlive it; returns the
+    /// hashes of the tokens revoked, the token's own included.
+    /// </summary>
+    ValueTask<IReadOnlyList<byte[]>> RevokeTokenAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken);
+
+    ValueTask TouchTokenAsync(Guid id, DateTimeOffset at, CancellationToken cancellationToken);
+
+    /// <summary>The stored result under a key, unless it has expired.</summary>
+    ValueTask<IdempotencyRow?> GetIdempotencyAsync(string actor, string key, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Stores a result under a key (replacing an expired one); false when another request holds the key.</summary>
+    ValueTask<bool> InsertIdempotencyAsync(IdempotencyRow row, CancellationToken cancellationToken);
+
+    ValueTask InsertConfirmTokenAsync(ConfirmTokenRow token, CancellationToken cancellationToken);
+
+    ValueTask<ConfirmTokenRow?> GetConfirmTokenAsync(byte[] tokenHash, CancellationToken cancellationToken);
+
+    /// <summary>Claims an unused, unexpired token with the call's result; false when it was used (or has expired) meanwhile.</summary>
+    ValueTask<bool> ClaimConfirmTokenAsync(byte[] tokenHash, DateTimeOffset now, string resultJson, CancellationToken cancellationToken);
+
+    ValueTask InsertRunAsync(RunRow run, CancellationToken cancellationToken);
+
+    ValueTask<RunRow?> GetRunAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>Locks a run for an update (FOR UPDATE).</summary>
+    ValueTask<RunRow?> LockRunAsync(Guid id, CancellationToken cancellationToken);
+
+    ValueTask UpdateRunAsync(RunRow run, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Claims the oldest queued or running run whose lease has expired (FOR UPDATE SKIP LOCKED), leasing it until
+    /// <paramref name="leaseUntil"/>; null when there is none.
+    /// </summary>
+    ValueTask<RunRow?> ClaimRunAsync(DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes a run's progress or end (state, checkpoint, progress, result, problem, lease, timestamps; never
+    /// <c>cancel_requested</c>, which only <c>runs.cancel</c> sets) if it is still running under the claim with
+    /// <paramref name="attempts"/>, the fencing token. Returns false when another worker has taken it over, or it ended.
+    /// </summary>
+    ValueTask<bool> UpdateOwnedRunAsync(RunRow run, int attempts, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Extends a run's lease to <paramref name="leaseUntil"/> while it is still running under the claim with
+    /// <paramref name="attempts"/> (the worker's heartbeat). Returns false when another worker has taken it over, or it ended.
+    /// </summary>
+    ValueTask<bool> HeartbeatRunAsync(Guid id, int attempts, DateTimeOffset leaseUntil, CancellationToken cancellationToken);
+
+    /// <summary>Deletes expired idempotency keys and expired confirm tokens (used or not); returns how many rows went.</summary>
+    ValueTask<int> PruneExpiredAsync(DateTimeOffset now, CancellationToken cancellationToken);
+
+    ValueTask<IReadOnlyList<RunRow>> ListRunsAsync(string? actorId, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Cancels the runs a user started that haven't ended (a user deleted or disabled): queued ones end as cancelled at
+    /// once, running ones are asked to stop (their next chunk sees it). Returns how many.
+    /// </summary>
+    ValueTask<int> CancelRunsOfAsync(string actorId, DateTimeOffset now, CancellationToken cancellationToken);
+}

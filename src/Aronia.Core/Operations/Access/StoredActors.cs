@@ -1,0 +1,93 @@
+using Aronia.Operations.Tokens;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Access;
+
+/// <summary>
+/// Work stored to run later as an actor (a run's chunks, a scheduled changeset, an approval counted at publish time)
+/// never acts through the stored snapshot alone (docs/spec/09-security.md#identity): the actor is checked again, in the
+/// transaction that acts, and their rights read again.
+/// </summary>
+public static class StoredActors
+{
+    /// <summary>
+    /// The actor as they are now, or an <c>unauthenticated</c> problem (<c>tokenRevoked</c>) when they can't act any more.
+    /// A user: their access lock taken shared first (the exclusion <c>users.delete</c> and <c>users.disable</c> wait for),
+    /// then their row must be the one the actor was stored with (not deleted, nor deleted and invited again), not
+    /// disabled, and the token they acted with must not have been revoked (one that merely expired, or was purged after
+    /// expiring, still counts: scheduling is meant to outlive a sign-in; a revoked token's row is never purged while stored
+    /// work names it, and approvals given with it are voided when it is revoked, so a missing row is never a revoked
+    /// token); their permissions are read again (grants,
+    /// narrowed by the stored scopes). A service: its token not revoked, or its service client still registered; its
+    /// roles read again. Aronia itself acts as stored, and so does the local developer, on a development host only: anywhere
+    /// else the local developer, and anyone acting through a credential it made, can't act
+    /// (<see cref="LocalDeveloperCredentials"/>; its scheduled changesets fail, its approvals don't count). Signing out, and a session's end, expire the
+    /// session's tokens (they never revoke them): what a person did in a session they left still stands; a revoke (an
+    /// explicit one, recovery signing the others out, a connection's revoke) is what says a credential was compromised.
+    /// A view that only shows whether stored work would count passes <paramref name="lockAccess"/> false.
+    /// </summary>
+    public static async ValueTask<Actor> RecheckAsync(IStorageSession session, AccessOptions access, Actor actor, CancellationToken cancellationToken, bool lockAccess = true)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(access);
+        ArgumentNullException.ThrowIfNull(actor);
+        if (actor.Kind == ActorKind.System)
+        {
+            return actor;
+        }
+        if (actor.Id == Actor.LocalDeveloperId)
+        {
+            return access.LocalDeveloperAllowed ? actor : throw Gone(actor, LocalDeveloperOnly);
+        }
+        var token = actor.TokenId is { } tokenId ? await session.Operations.GetTokenAsync(tokenId, cancellationToken).ConfigureAwait(false) : null;
+        if (token?.RevokedAt is not null)
+        {
+            throw Gone(actor, "the token it acted with was revoked");
+        }
+        if (token is not null && !access.LocalDeveloperAllowed && LocalDeveloperCredentials.Made(token))
+        {
+            throw Gone(actor, "it acted with a credential of the local developer, an identity of development only, and this isn't a development host");
+        }
+        if (actor.Kind == ActorKind.Service)
+        {
+            var clientId = actor.Id.StartsWith("service:", StringComparison.Ordinal) ? actor.Id["service:".Length..] : null;
+            var client = clientId is not null && clientId.StartsWith(OAuthClients.ServicePrefix, StringComparison.Ordinal)
+                ? await session.Identity.GetClientAsync(clientId, cancellationToken).ConfigureAwait(false)
+                : null;
+            if (client is null && (token is null || token.Kind != TokenKinds.Service))
+            {
+                throw Gone(actor, "its service client was deleted or its token is gone");
+            }
+            if (client is not null && !access.LocalDeveloperAllowed && LocalDeveloperCredentials.Made(client))
+            {
+                throw Gone(actor, "its service client was registered by the local developer, an identity of development only, and this isn't a development host");
+            }
+            var roles = token is { Kind: TokenKinds.Service } ? token.Roles : client!.Roles;
+            return actor with { Permissions = AccessRules.Effective(AccessRules.Granted(roles, access.AllRoles), actor.Scopes) };
+        }
+
+        if (lockAccess)
+        {
+            await session.Identity.LockUserAccessAsync(actor.Id, exclusive: false, cancellationToken).ConfigureAwait(false);
+        }
+        var user = await session.Identity.GetUserAsync(actor.Id, cancellationToken).ConfigureAwait(false);
+        if (actor.UserSince is { } since && user?.CreatedAt != since)
+        {
+            throw Gone(actor, "the user was deleted");
+        }
+        if (user?.DisabledAt is not null)
+        {
+            throw Gone(actor, "the user is disabled");
+        }
+        var userAccess = await AccessGrants.LoadAsync(session.Identity, access, actor.Id, cancellationToken).ConfigureAwait(false);
+        return actor with { Permissions = AccessRules.Effective(userAccess.Permissions, actor.Scopes) };
+    }
+
+    /// <summary>Why the local developer's stored work is refused outside development.</summary>
+    public const string LocalDeveloperOnly = "the local developer is an identity of development only, and this isn't a development host";
+
+    private static ProblemException Gone(Actor actor, string why) =>
+        Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, $"{actor.Name ?? actor.Id} can't act any more: {why}.",
+            "Someone who can act now has to do it again (apply the plan again, or schedule the changeset again).");
+}

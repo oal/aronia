@@ -1,0 +1,20 @@
+{
+  "description": "Embedded components arrive with M2.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "component",
+        "attrs": {
+          "key": "Q81m",
+          "componentType": "hero",
+          "fields": {}
+        }
+      }
+    ]
+  },
+  "pointer": "/fields/body/content/0"
+}

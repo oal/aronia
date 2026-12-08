@@ -1,0 +1,4 @@
+a: "\x41\u00e9\U0001F600"
+b: "\b\f\a\e\v\0\N\_\L\P"
+c: "tab\there\ \/\\\""
+d: "\uD83D\uDE00"

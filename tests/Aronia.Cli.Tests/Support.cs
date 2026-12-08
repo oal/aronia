@@ -1,0 +1,180 @@
+using System.Collections.Immutable;
+using System.Net;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Aronia.Generators;
+
+namespace Aronia.Cli.Tests;
+
+internal static class Repo
+{
+    public static string Root { get; } = FindRoot();
+
+    public static string PathOf(params string[] parts) => Path.Combine([Root, .. parts]);
+
+    private static string FindRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Aronia.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+        throw new InvalidOperationException("Can't find the repository root (Aronia.slnx).");
+    }
+}
+
+/// <summary>
+/// Snapshot assertions against files in Snapshots/. A mismatch writes a <c>.received</c> file next to the
+/// snapshot. Set <c>ARONIA_UPDATE_SNAPSHOTS=1</c> to accept new output.
+/// </summary>
+internal static class Snapshot
+{
+    public static void Match(string name, string actual)
+    {
+        var directory = Repo.PathOf("tests", "Aronia.Cli.Tests", "Snapshots");
+        var verified = Path.Combine(directory, name + ".verified.txt");
+        var received = Path.Combine(directory, name + ".received.txt");
+        actual = actual.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var update = Environment.GetEnvironmentVariable("ARONIA_UPDATE_SNAPSHOTS") == "1";
+
+        if (update || !File.Exists(verified))
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(verified, actual);
+            File.Delete(received);
+            Assert.True(update, $"A new snapshot was written to {verified}. Review it and run the tests again.");
+            return;
+        }
+
+        var expected = File.ReadAllText(verified).Replace("\r\n", "\n", StringComparison.Ordinal);
+        if (expected == actual)
+        {
+            File.Delete(received);
+            return;
+        }
+        File.WriteAllText(received, actual);
+        Assert.Fail($"Generated output differs from {verified}. See {received}; set ARONIA_UPDATE_SNAPSHOTS=1 to accept it.");
+    }
+}
+
+/// <summary>Runs the model source generator over C# source and returns the manifest it emits.</summary>
+internal static class ModelCompiler
+{
+    private static readonly ImmutableArray<MetadataReference> References = LoadReferences();
+
+    public static string Manifest(params string[] sources) => Manifest([], sources);
+
+    /// <summary>The manifest of a model with additional files (its <c>Labels.{language}.resx</c>), each a path and its text.</summary>
+    public static string Manifest(IReadOnlyList<(string Path, string Text)> additionalFiles, params string[] sources)
+    {
+        var parse = new CSharpParseOptions(LanguageVersion.Preview);
+        var compilation = CSharpCompilation.Create(
+            "Sample.Model",
+            [.. sources.Select(source => CSharpSyntaxTree.ParseText(source, parse))],
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelGenerator().AsSourceGenerator()],
+            additionalTexts: [.. additionalFiles.Select(f => (AdditionalText)new InMemoryText(f.Path, f.Text))], parseOptions: parse);
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        var result = driver.GetRunResult();
+        Assert.Empty(result.Diagnostics);
+        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var generated = result.Results.SelectMany(r => r.GeneratedSources).Single(s => s.HintName == "aronia.schema.g.cs").SourceText.ToString();
+        return ExtractManifest(generated);
+    }
+
+    private sealed class InMemoryText(string path, string text) : AdditionalText
+    {
+        public override string Path => path;
+
+        public override Microsoft.CodeAnalysis.Text.SourceText GetText(CancellationToken cancellationToken = default) =>
+            Microsoft.CodeAnalysis.Text.SourceText.From(text);
+    }
+
+    /// <summary>The manifest constant, read the way the build target reads it into aronia.schema.json.</summary>
+    private static string ExtractManifest(string generated)
+    {
+        var lines = generated.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var start = Array.FindIndex(lines, l => l.TrimEnd().EndsWith("ManifestJson = \"\"\"\"", StringComparison.Ordinal)) + 1;
+        var stop = Array.FindIndex(lines, start, l => l.Trim() == "\"\"\"\";");
+        Assert.True(start > 0 && stop > start, "The generated source has no manifest constant.");
+        return string.Join("\n", lines[start..stop]) + "\n";
+    }
+
+    private static ImmutableArray<MetadataReference> LoadReferences()
+    {
+        var paths = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal) || Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll")
+            .ToList();
+        paths.Add(typeof(Aronia.RichText).Assembly.Location);
+        return [.. paths.Distinct().Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))];
+    }
+}
+
+/// <summary>Runs the CLI in process against a temporary working directory.</summary>
+internal sealed class CliHarness : IDisposable
+{
+    public string Directory { get; } = System.IO.Directory.CreateTempSubdirectory("aronia-cli-").FullName;
+
+    public Func<HttpRequestMessage, HttpResponseMessage> Http { get; set; } =
+        _ => throw new HttpRequestException("Connection refused");
+
+    public sealed record Result(int ExitCode, string Out, string Error)
+    {
+        public System.Text.Json.Nodes.JsonObject Json => (System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse(Out)!;
+    }
+
+    public string Write(string relativePath, string content)
+    {
+        var path = Path.Combine(Directory, relativePath);
+        System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    public string Read(string relativePath) => File.ReadAllText(Path.Combine(Directory, relativePath));
+
+    public bool Exists(string relativePath) => File.Exists(Path.Combine(Directory, relativePath));
+
+    public CliContext Context(TextWriter output, TextWriter error, bool terminal = false) => new()
+    {
+        Out = output,
+        Error = error,
+        IsTerminal = terminal,
+        WorkingDirectory = Directory,
+        CreateHttpHandler = () => new StubHandler(Http),
+        WatchDebounce = TimeSpan.FromMilliseconds(50),
+    };
+
+    public async Task<Result> RunAsync(params string[] args) => await RunAsync(terminal: false, args);
+
+    public async Task<Result> RunAsync(bool terminal, params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await AroniaCli.RunAsync(args, Context(output, error, terminal), TestContext.Current.CancellationToken);
+        return new Result(exit, output.ToString(), error.ToString());
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            System.IO.Directory.Delete(Directory, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
+    public static HttpResponseMessage Json(HttpStatusCode status, string body, string mediaType = "application/json") =>
+        new(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, mediaType) };
+}

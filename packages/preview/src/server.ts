@@ -1,0 +1,462 @@
+// The server half of preview (docs/spec/07-frontend.md#preview), framework-free: Request in, Response out.
+//
+//   GET  {base}?path=/en/news/hello#token=arp_…  the bootstrap page: a tiny script posts the fragment's token
+//   POST {base}                                  checks the token with the CMS (GET /api/query/v1/preview), sets an
+//                                                HttpOnly, Secure, SameSite=None, Partitioned cookie that expires
+//                                                with the token (and the admin's origin, when the link named it and
+//                                                the CMS confirms it), and redirects to the same-origin relative path
+//   GET  {base}/exit?path=/…[&slot=…]            clears the cookie and redirects
+//   GET  {base}/stream[?slot=…]                  proxies the CMS's preview event stream with the cookie's token
+//
+// The token travels in the fragment (never sent to servers or logged), then only in the HttpOnly cookie. Every
+// response is `private, no-store`.
+//
+// Slots (M14-A): cookies are per browser partition, not per frame, so two admin tabs previewing different layers on the
+// same site would overwrite one cookie. The admin's pane names a slot (`&slot=` in the fragment, random per pane): its
+// token and admin origin go into that slot's cookies (`aronia_preview_s_{slot}`, `aronia_preview_admin_s_{slot}`), and
+// every request the frame makes names its slot (M14-A2): the first load's redirect and full-page loads with the
+// `aronia_slot` query parameter, fetches with the `aronia-preview-slot` header, the stream with `?slot=` (the overlay and
+// the bridge add them, from the slot the bootstrap left in the frame's sessionStorage, which is per tab). A readable
+// selector cookie (`aronia_preview_slot`) is only the fallback for a load nothing named. Entering a slot expires the
+// oldest slots' cookies beyond eight. A link without a slot (a new tab, a shared link) gets a random slot from the
+// bootstrap, so its preview is that tab's only; the plain cookies are for a client that posts none.
+
+import { AroniaError, QUERY_API_PATH, toProblem } from "@aronia-cms/client";
+import {
+  PREVIEW_ADMIN_COOKIE,
+  PREVIEW_COOKIE,
+  PREVIEW_SLOT_COOKIE,
+  PREVIEW_SLOT_HEADER,
+  PREVIEW_SLOT_PARAM,
+  PREVIEW_SLOT_STORAGE,
+  isPreviewSlot,
+  slotAdminCookieName,
+  slotCookieName,
+} from "./slot.js";
+
+export { PREVIEW_ADMIN_COOKIE, PREVIEW_COOKIE, PREVIEW_SLOT_COOKIE, PREVIEW_SLOT_HEADER, PREVIEW_SLOT_PARAM, PREVIEW_SLOT_STORAGE, isPreviewSlot, slotAdminCookieName, slotCookieName };
+
+/** Where the adapter mounts preview's routes. */
+export const PREVIEW_PATH = "/__aronia/preview";
+
+/**
+ * What a preview token shows: its site, its stack (shared drafts, then changesets), when it expires, and the admin's
+ * origin when the page runs in the admin's preview pane.
+ */
+export interface PreviewSession {
+  kind: "preview";
+  site: string;
+  changesets: string[];
+  shared: boolean;
+  expiresAt: string | null;
+  /**
+   * The admin's origin (`https://cms.example.com`): from `checkPreviewToken`, the one the CMS serves its admin at (its
+   * configuration); from `previewSessionOf`, that origin only when the preview link named it too (the admin's pane
+   * does), else null. The overlay talks to this origin only.
+   */
+  adminOrigin?: string | null;
+}
+
+export interface PreviewOptions {
+  /** The CMS host's base URL (`ARONIA_URL`). */
+  baseUrl: string;
+  /** Where preview's routes are mounted. Default `/__aronia/preview`. */
+  basePath?: string;
+  /** Mark the cookie Secure (and SameSite=None, Partitioned). Default true; browsers treat http://localhost as secure. */
+  secureCookie?: boolean;
+  /** A fetch implementation. Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+}
+
+const NO_STORE = "private, no-store";
+
+function cookieValue(cookieHeader: string | null | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0 && part.slice(0, eq).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The slot a request reads: `slot` when given (the slot the request named), else the selector cookie's (unless
+ * `selector` is false: a request that isn't a frame's), when that slot has a token; else null (the plain cookies).
+ */
+export function previewSlotFrom(cookieHeader: string | null | undefined, slot?: string | null, selector = true): string | null {
+  const named = slot ?? (selector ? cookieValue(cookieHeader, PREVIEW_SLOT_COOKIE) : null);
+  return isPreviewSlot(named) && isPreviewToken(cookieValue(cookieHeader, slotCookieName(named))) ? named : null;
+}
+
+/**
+ * The preview token in a `Cookie` header, or null: the selected slot's (or `slot`'s, when given) when it has one, else
+ * the plain cookie's.
+ */
+export function previewTokenFrom(cookieHeader: string | null | undefined, slot?: string | null, selector = true): string | null {
+  const selected = previewSlotFrom(cookieHeader, slot, selector);
+  const value = cookieValue(cookieHeader, selected !== null ? slotCookieName(selected) : PREVIEW_COOKIE);
+  return isPreviewToken(value) ? value : null;
+}
+
+/** An origin (`https://cms.example.com`, `http://localhost:5180`) as the browser writes it, or null for anything else. */
+export function normalizeOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 512) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin === "null") return null;
+  // An origin only: no path, query, fragment or user info.
+  return value.replace(/\/$/, "") === url.origin ? url.origin : null;
+}
+
+/** Whether a value looks like a preview token (`arp_` and URL-safe characters). */
+export function isPreviewToken(value: unknown): value is string {
+  return typeof value === "string" && /^arp_[A-Za-z0-9_-]{8,200}$/.test(value);
+}
+
+/** A same-origin relative path to redirect to: starts with one `/`, no scheme, host, backslash or control character. */
+export function safeRedirectPath(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 2048) return "/";
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "/";
+  if (/[\\\u0000-\u001f\u007f]/.test(value)) return "/";
+  return value;
+}
+
+/** Asks the CMS what a preview token shows. Throws `AroniaError` (`unauthenticated`) for an unknown, expired or revoked token. */
+export async function checkPreviewToken(token: string, options: Pick<PreviewOptions, "baseUrl" | "fetch">): Promise<PreviewSession> {
+  const fetcher = options.fetch ?? fetch;
+  const response = await fetcher(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    cache: "no-store",
+  });
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = text.length > 0 ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  if (!response.ok) throw new AroniaError(toProblem(response.status, body));
+  const session = body as Partial<PreviewSession> | null;
+  if (session?.kind !== "preview" || typeof session.site !== "string") {
+    throw new AroniaError(toProblem(502, { code: "internal", reason: "badResponse", title: "The preview check returned something else." }));
+  }
+  return {
+    kind: "preview",
+    site: session.site,
+    changesets: session.changesets ?? [],
+    shared: session.shared === true,
+    expiresAt: session.expiresAt ?? null,
+    adminOrigin: normalizeOrigin(session.adminOrigin),
+  };
+}
+
+function cookie(name: string, value: string, expiresAt: string | null, options: Pick<PreviewOptions, "secureCookie">, httpOnly = true): string {
+  const parts = [`${name}=${encodeURIComponent(value)}`, "Path=/", ...(httpOnly ? ["HttpOnly"] : [])];
+  if (options.secureCookie ?? true) parts.push("Secure", "SameSite=None", "Partitioned");
+  else parts.push("SameSite=Lax");
+  if (expiresAt) parts.push(`Expires=${new Date(expiresAt).toUTCString()}`);
+  return parts.join("; ");
+}
+
+function clearCookie(name: string, options: Pick<PreviewOptions, "secureCookie">, httpOnly = true): string {
+  const secure = options.secureCookie ?? true;
+  return [`${name}=`, "Path=/", ...(httpOnly ? ["HttpOnly"] : []), ...(secure ? ["Secure", "SameSite=None", "Partitioned"] : ["SameSite=Lax"]), "Max-Age=0"].join("; ");
+}
+
+/** The `Set-Cookie` value that stores the token until it expires (never longer). */
+export function previewCookie(token: string, expiresAt: string | null, options: Pick<PreviewOptions, "secureCookie"> = {}): string {
+  return cookie(PREVIEW_COOKIE, token, expiresAt, options);
+}
+
+/** The `Set-Cookie` value that removes the token. */
+export function clearPreviewCookie(options: Pick<PreviewOptions, "secureCookie"> = {}): string {
+  return clearCookie(PREVIEW_COOKIE, options);
+}
+
+/**
+ * The bootstrap page's script: posts the fragment's token, the admin's origin when the link names one (`&admin=`, the
+ * admin's preview pane), the pane's slot (`&slot=`) and the path to go to, to the adapter route as a form. A link
+ * without a slot (Open in a new tab, a shared link) gets a random one, so the preview is that tab's only: the site in
+ * any other tab shows what is published. It leaves the slot and the cookie flavour in the tab's sessionStorage for the
+ * overlay and the bridge.
+ */
+export function bootstrapScript(basePath: string = PREVIEW_PATH, secureCookie = true): string {
+  return `(function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h);history.replaceState(null,"",location.pathname+location.search);` +
+    `var id=s?s[1]:"";if(!id){var c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}` +
+    `if(!m){document.body.textContent="This preview link has no token.";return;}` +
+    `try{sessionStorage.setItem(${JSON.stringify(PREVIEW_SLOT_STORAGE)},JSON.stringify({slot:id,secure:${secureCookie ? "true" : "false"}}));}catch(e){}` +
+    `var f=document.createElement("form");f.method="post";f.action=${JSON.stringify(basePath)};` +
+    `var o="";try{o=a?decodeURIComponent(a[1]):"";}catch(e){}` +
+    `[["token",m[1]],["admin",o],["slot",id],["path",new URLSearchParams(location.search).get("path")||"/"]].forEach(function(p){var i=document.createElement("input");i.type="hidden";i.name=p[0];i.value=p[1];f.appendChild(i);});` +
+    `document.body.appendChild(f);f.submit();})();`;
+}
+
+async function sha256Base64(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  let binary = "";
+  for (const b of new Uint8Array(digest)) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
+/** The bootstrap page, with a Content-Security-Policy that allows exactly its script. */
+export async function bootstrapPage(basePath: string = PREVIEW_PATH, secureCookie = true): Promise<Response> {
+  const script = bootstrapScript(basePath, secureCookie);
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Opening preview…</title></head><body><p>Opening preview…</p><script>${script}</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": NO_STORE,
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": `default-src 'none'; script-src 'sha256-${await sha256Base64(script)}'; form-action 'self'`,
+    },
+  });
+}
+
+function problemResponse(status: number, detail: string): Response {
+  return new Response(JSON.stringify({ title: "Preview refused", status, detail }), {
+    status,
+    headers: { "Content-Type": "application/problem+json", "Cache-Control": NO_STORE },
+  });
+}
+
+function redirect(location: string, cookies: readonly string[]): Response {
+  const headers = new Headers({ Location: location, "Cache-Control": NO_STORE });
+  for (const c of cookies) headers.append("Set-Cookie", c);
+  return new Response(null, { status: 303, headers });
+}
+
+interface Entry {
+  token: unknown;
+  path: unknown;
+  admin: unknown;
+  slot: unknown;
+}
+
+async function readEntry(request: Request): Promise<Entry> {
+  const type = request.headers.get("content-type") ?? "";
+  if (type.includes("application/json")) {
+    let body: Partial<Entry> | null = null;
+    try {
+      body = (await request.json()) as Partial<Entry> | null;
+    } catch {
+      body = null;
+    }
+    return { token: body?.token, path: body?.path, admin: body?.admin, slot: body?.slot };
+  }
+  const form = new URLSearchParams(await request.text());
+  return { token: form.get("token"), path: form.get("path"), admin: form.get("admin"), slot: form.get("slot") };
+}
+
+/**
+ * Whether a POST comes from this site (a login-CSRF guard: another site must not be able to put a browser into a
+ * preview of its choosing). `Sec-Fetch-Site` must be `same-origin` when the browser sends it; otherwise a sent `Origin`
+ * must name this host (the request's, or `X-Forwarded-Host` behind a proxy). Requests with neither (no browser) pass.
+ */
+export function isSameOriginPost(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null) return site === "same-origin";
+  const origin = request.headers.get("origin");
+  if (origin === null) return true;
+  let host: string;
+  try {
+    host = new URL(origin).host;
+  } catch {
+    return false;
+  }
+  const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  return host === new URL(request.url).host || (forwarded !== undefined && host === forwarded);
+}
+
+/**
+ * Enters preview: checks the posted token, sets the cookie (expiring with the token) and redirects to the path. When
+ * the link named the admin's origin (`admin`) and it is the origin the CMS says its admin is at, a second cookie keeps
+ * that origin for the overlay; any other origin is dropped (the preview works, without the admin's focus link). With a
+ * `slot` (the admin's pane), both go into that slot's cookies and the selector names it; the plain cookies (a client
+ * that posts no slot; the bootstrap always names one) are left alone. Without one, the plain cookies are set and the selector is cleared.
+ */
+export async function enterPreview(request: Request, options: PreviewOptions): Promise<Response> {
+  if (!isSameOriginPost(request)) return problemResponse(403, "Preview is entered from this site's own preview link only.");
+  const { token, path, admin, slot } = await readEntry(request);
+  if (!isPreviewToken(token)) return problemResponse(400, "Post a preview token (arp_…) as 'token'.");
+  try {
+    const session = await checkPreviewToken(token, options);
+    const named = normalizeOrigin(admin);
+    const trusted = named !== null && named === session.adminOrigin;
+    const slotted = isPreviewSlot(slot) ? slot : null;
+    const tokenName = slotted !== null ? slotCookieName(slotted) : PREVIEW_COOKIE;
+    const adminName = slotted !== null ? slotAdminCookieName(slotted) : PREVIEW_ADMIN_COOKIE;
+    const target = safeRedirectPath(path);
+    // The pane's first load names its slot in the URL, as its later loads do.
+    return redirect(slotted !== null ? pathWithSlot(target, slotted) : target, [
+      cookie(tokenName, token, session.expiresAt, options),
+      trusted ? cookie(adminName, named, session.expiresAt, options) : clearCookie(adminName, options),
+      slotted !== null ? cookie(PREVIEW_SLOT_COOKIE, slotted, session.expiresAt, options, false) : clearCookie(PREVIEW_SLOT_COOKIE, options, false),
+      ...(slotted !== null ? expiredSlots(request.headers.get("cookie"), slotted).flatMap((old) => [clearCookie(slotCookieName(old), options), clearCookie(slotAdminCookieName(old), options)]) : []),
+    ]);
+  } catch (error) {
+    if (error instanceof AroniaError && error.code === "unauthenticated") {
+      return problemResponse(401, `The preview link isn't valid: ${error.detail ?? error.message}`);
+    }
+    throw error;
+  }
+}
+
+/** How many slots' cookies a browser keeps on the site: entering one more expires the oldest. */
+export const MAX_PREVIEW_SLOTS = 8;
+
+/** A same-origin path with `aronia_slot` set. */
+function pathWithSlot(path: string, slot: string): string {
+  const url = new URL(path, "http://aronia.invalid");
+  url.searchParams.set(PREVIEW_SLOT_PARAM, slot);
+  return url.pathname + url.search + url.hash;
+}
+
+/**
+ * The slots whose cookies go when `slot` is entered: beyond the newest `MAX_PREVIEW_SLOTS - 1` others, oldest first.
+ * Browsers send cookies of one path oldest first (RFC 6265 5.4), so the header's order is their age.
+ */
+function expiredSlots(cookieHeader: string | null, slot: string): string[] {
+  const prefix = slotCookieName("");
+  const others: string[] = [];
+  for (const part of (cookieHeader ?? "").split(";")) {
+    const eq = part.indexOf("=");
+    const name = eq > 0 ? part.slice(0, eq).trim() : "";
+    if (!name.startsWith(prefix)) continue;
+    const named = name.slice(prefix.length);
+    if (isPreviewSlot(named) && named !== slot && !others.includes(named)) others.push(named);
+  }
+  return others.slice(0, Math.max(0, others.length - (MAX_PREVIEW_SLOTS - 1)));
+}
+
+/**
+ * Leaves preview: clears the cookies and redirects to `?path` (same-origin) or `/`. With `?slot=` (the overlay's exit
+ * link in the admin's pane), that slot's cookies and the selector; otherwise the plain cookies.
+ */
+export function exitPreview(request: Request, options: Pick<PreviewOptions, "secureCookie"> = {}): Response {
+  const query = new URL(request.url).searchParams;
+  const slot = query.get("slot");
+  const cookies = isPreviewSlot(slot)
+    ? [clearCookie(slotCookieName(slot), options), clearCookie(slotAdminCookieName(slot), options), clearCookie(PREVIEW_SLOT_COOKIE, options, false)]
+    : [clearPreviewCookie(options), clearCookie(PREVIEW_ADMIN_COOKIE, options)];
+  return redirect(safeRedirectPath(query.get("path")), cookies);
+}
+
+/** Proxies the CMS's preview event stream with the cookie's token (EventSource can't send it, and must not read it). */
+export async function previewStream(request: Request, options: PreviewOptions): Promise<Response> {
+  // The bridge names its slot in the URL, so a stream (and its reconnects) keeps reading its own frame's token.
+  const slot = new URL(request.url).searchParams.get("slot");
+  const token = previewTokenFrom(request.headers.get("cookie"), isPreviewSlot(slot) ? slot : null);
+  if (!token) return problemResponse(401, "Not in preview.");
+  const upstream = await (options.fetch ?? fetch)(`${options.baseUrl.replace(/\/+$/, "")}${QUERY_API_PATH}/preview/stream`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+    signal: request.signal,
+  });
+  if (!upstream.ok || !upstream.body) return problemResponse(upstream.status === 401 ? 401 : 502, "The preview stream isn't available.");
+  return new Response(upstream.body, {
+    headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": NO_STORE, "X-Accel-Buffering": "no" },
+  });
+}
+
+/**
+ * Routes a request to preview's handlers when its path is under the base path; `null` otherwise, so an adapter can
+ * call it first and fall through to the app.
+ */
+export async function handlePreviewRequest(request: Request, options: PreviewOptions): Promise<Response | null> {
+  const base = options.basePath ?? PREVIEW_PATH;
+  const { pathname } = new URL(request.url);
+  if (pathname === base) {
+    if (request.method === "POST") return enterPreview(request, options);
+    if (request.method === "GET") return bootstrapPage(base, options.secureCookie ?? true);
+    return new Response(null, { status: 405, headers: { Allow: "GET, POST" } });
+  }
+  if (pathname === `${base}/exit`) return exitPreview(request, options);
+  if (pathname === `${base}/stream`) return previewStream(request, options);
+  return null;
+}
+
+/**
+ * The preview session of a request: the cookie's token, checked with the CMS. `null` outside preview or when the token
+ * stopped working (the slot's: `options.slot`, the one the request named, else the selector cookie's; else the plain
+ * cookie's). Its `adminOrigin` is the admin cookie's origin (the same slot's) while the CMS still names it, else null.
+ * An adapter with the request at hand calls `previewSessionOfRequest`.
+ */
+export async function previewSessionOf(
+  cookieHeader: string | null | undefined,
+  options: Pick<PreviewOptions, "baseUrl" | "fetch"> & { slot?: string | null; selector?: boolean },
+): Promise<{ token: string; session: PreviewSession } | null> {
+  const named = isPreviewSlot(options.slot) ? options.slot : null;
+  const selector = options.selector ?? true;
+  const slot = previewSlotFrom(cookieHeader, named, selector);
+  const token = previewTokenFrom(cookieHeader, named, selector);
+  if (!token) return null;
+  try {
+    const session = await checkPreviewToken(token, options);
+    const origin = normalizeOrigin(cookieValue(cookieHeader, slot !== null ? slotAdminCookieName(slot) : PREVIEW_ADMIN_COOKIE));
+    return { token, session: { ...session, adminOrigin: origin !== null && origin === session.adminOrigin ? origin : null } };
+  } catch (error) {
+    if (error instanceof AroniaError && error.code === "unauthenticated") return null;
+    throw error;
+  }
+}
+
+/**
+ * The slot a request names itself (docs/spec/07-frontend.md#the-admin-preview-pane): the `aronia-preview-slot` header (a
+ * frame's fetches), else the `aronia_slot` query parameter (its full-page loads), else that parameter on a same-origin
+ * `Referer` (a server function called from a page loaded with it). Null when it names none.
+ */
+export function requestedPreviewSlot(request: { url: string; headers: { get(name: string): string | null } }): string | null {
+  const header = request.headers.get(PREVIEW_SLOT_HEADER);
+  if (isPreviewSlot(header)) return header;
+  let url: URL;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return null;
+  }
+  const param = url.searchParams.get(PREVIEW_SLOT_PARAM);
+  if (isPreviewSlot(param)) return param;
+  const referer = request.headers.get("referer");
+  if (referer === null) return null;
+  try {
+    const from = new URL(referer);
+    const named = from.searchParams.get(PREVIEW_SLOT_PARAM);
+    return from.origin === url.origin && isPreviewSlot(named) ? named : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `previewSessionOf` for a request: its cookies, and the slot it names (`requestedPreviewSlot`). */
+export function previewSessionOfRequest(
+  request: Request,
+  options: Pick<PreviewOptions, "baseUrl" | "fetch">,
+): Promise<{ token: string; session: PreviewSession } | null> {
+  return previewSessionOf(request.headers.get("cookie"), { ...options, slot: requestedPreviewSlot(request), selector: readsPreviewSelector(request) });
+}
+
+/** `previewTokenFrom` for a request (whether it is in preview, unchecked): its cookies, and the slot it names. */
+export function previewTokenOfRequest(request: Request): string | null {
+  return previewTokenFrom(request.headers.get("cookie"), requestedPreviewSlot(request), readsPreviewSelector(request));
+}
+
+/**
+ * Whether a request may fall back to the selector cookie: a load into a frame (`Sec-Fetch-Dest: iframe`: a redirect's
+ * target or a history entry in the admin's pane), or a browser that doesn't say. A frame's own fetches and links name
+ * their slot, so anything else is the site opened in a tab of its own, which the admin's frames sharing its site (the
+ * same host name, or the same registrable domain: ports and subdomains don't partition cookies) must not put in
+ * preview. A tab of its own is in preview only through the slot it names (Open in a new tab gets one), with the badge and Exit.
+ */
+export function readsPreviewSelector(request: { headers: { get(name: string): string | null } }): boolean {
+  const dest = request.headers.get("sec-fetch-dest");
+  return dest === null || dest === "iframe" || dest === "frame";
+}

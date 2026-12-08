@@ -1,0 +1,26 @@
+{
+  "name": "aroniastarter-web",
+  "private": true,
+  "type": "module",
+  "description": "The front end: Astro with one catch-all page over the Aronia Query API, preview and revalidation.",
+  "scripts": {
+    "dev": "astro dev --ignore-lock",
+    "build": "astro build",
+    "start": "node ./dist/server/entry.mjs",
+    "typecheck": "astro check",
+    "codegen": "dotnet aronia codegen"
+  },
+  "dependencies": {
+    "@astrojs/node": "11.1.14",
+    "@aronia-cms/astro": "0.0.0-aronia",
+    "@aronia-cms/client": "0.0.0-aronia",
+    "@aronia-cms/preview": "0.0.0-aronia",
+    "@aronia-cms/richtext": "0.0.0-aronia",
+    "astro": "7.4.13"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,59 @@
+// The field editor registry (docs/spec/13-admin.md#field-editors): every editor, built in or later a plugin's, is one
+// entry `{ kind, format?, component }`, and the form looks each field up here. A field whose kind (and format) has no
+// editor shows as read-only JSON, as a module's custom field type does until it registers one.
+import type { ComponentType } from "react";
+import type { JsonValue } from "@aronia-cms/client";
+import type { FieldDef, FieldOwner } from "../model/form.js";
+
+/** What an editor gets for its field. */
+export interface FieldEditorProps {
+  field: FieldDef;
+  /** Where the field is declared, for its labels and its children's (an entry or component type, or a plain object). */
+  owner: FieldOwner;
+  /** The field's path in the entry (`heading`, `seo.title`, `sections[k:7Hq2].headline`). */
+  path: string;
+  value: JsonValue | undefined;
+  /** The id of the editor's own control (its label points at it). */
+  id: string;
+  /** The ids of the description, hints and problems that describe the control. */
+  describedBy: string | undefined;
+  label: string;
+  readOnly: boolean;
+  /** The core reported a problem with the value. */
+  invalid: boolean;
+  /** Sets the field's value (written about a second later). */
+  onChange: (value: JsonValue) => void;
+  /** The control lost focus: written now. */
+  onBlur: () => void;
+}
+
+export interface FieldEditor {
+  kind: string;
+  /** A text format (`email`, `url`, `color`) or a number format: looked up before the kind alone. */
+  format?: string;
+  component: ComponentType<FieldEditorProps>;
+  /**
+   * How the editor is labelled: `input` (one control, the label points at `id`) or `group` (several controls, labelled
+   * as a group by the field's label).
+   */
+  labelling?: "input" | "group";
+}
+
+/** Editors by `kind` and `kind:format`. */
+export class EditorRegistry {
+  private readonly entries = new Map<string, FieldEditor>();
+
+  register(editor: FieldEditor): this {
+    this.entries.set(editor.format ? `${editor.kind}:${editor.format}` : editor.kind, editor);
+    return this;
+  }
+
+  /** The editor for a field: its kind and format, else its kind, else none. */
+  find(field: Pick<FieldDef, "kind" | "format">): FieldEditor | undefined {
+    return (field.format ? this.entries.get(`${field.kind}:${field.format}`) : undefined) ?? this.entries.get(field.kind);
+  }
+
+  kinds(): string[] {
+    return [...this.entries.keys()];
+  }
+}

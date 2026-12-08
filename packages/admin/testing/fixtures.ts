@@ -1,0 +1,1066 @@
+// Realistic content for the page-level stories (and any test that wants it): a public library's site in English and
+// Norwegian, its page tree with drafts, a lease and a deleted page, changesets in every state (an agent's among them),
+// and the people who work on it. Everything answers through the shared fake host (fakeHost.tsx): `libraryHost` is a
+// Handler, with options for where the tab's edits go. Never imported by the app.
+import { accessOf, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
+
+const BASE = "/api/authoring/v1";
+
+/** A time `minutes` ago (relative times in the stories read as they would on a working day). */
+export function ago(minutes: number): string {
+  return new Date(Date.now() - minutes * 60_000).toISOString();
+}
+
+/** In `hours` from now. */
+export function inHours(hours: number): string {
+  return new Date(Date.now() + hours * 3_600_000).toISOString();
+}
+
+export const people = {
+  ola: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" },
+  nora: { kind: "user", id: "nora@example.com", client: null, name: "Nora Berg" },
+  kari: { kind: "user", id: "kari@example.com", client: null, name: "Kari Nilsen" },
+  /** Claude, working for Kari: an agent is always named, by its client. */
+  claude: { kind: "user", id: "kari@example.com", client: "Claude", name: "Kari Nilsen" },
+} as const satisfies { [key: string]: Json };
+
+export const ids = {
+  home: "0195f3b0-0000-7000-8000-000000000001",
+  about: "0195f3b0-0000-7000-8000-000000000002",
+  hours: "0195f3b0-0000-7000-8000-000000000003",
+  gardenTalk: "0195f3b0-0000-7000-8000-000000000004",
+  volunteer: "0195f3b0-0000-7000-8000-000000000005",
+  news: "0195f3b0-0000-7000-8000-000000000006",
+  springHours: "0195f3b0-0000-7000-8000-000000000007",
+  readingRoom: "0195f3b0-0000-7000-8000-000000000008",
+  board: "0195f3b0-0000-7000-8000-000000000009",
+  contact: "0195f3b0-0000-7000-8000-00000000000a",
+  oldExhibition: "0195f3b0-0000-7000-8000-00000000000b",
+  mainMenu: "0195f3b0-0000-7000-8000-00000000000c",
+  footerMenu: "0195f3b0-0000-7000-8000-00000000000d",
+} as const;
+
+export const changesets = {
+  april: "0195f3b0-1a2b-7c3d-8e4f-00000000c001",
+  claude: "0195f3b0-1a2b-7c3d-8e4f-00000000c002",
+  newsletter: "0195f3b0-1a2b-7c3d-8e4f-00000000c003",
+  summer: "0195f3b0-1a2b-7c3d-8e4f-00000000c004",
+  published: "0195f3b0-1a2b-7c3d-8e4f-00000000c005",
+} as const;
+
+const page = (key: string, label: string, extra: { [key: string]: Json } = {}): Json => ({
+  key,
+  kind: "page",
+  name: label,
+  label,
+  localized: true,
+  titleField: "title",
+  route: { pattern: "{parent}/{slug}", tree: true },
+  fields: [
+    { key: "slug", kind: "slug", builtIn: true, required: true, nullable: false, localized: true },
+    { key: "title", kind: "text", label: "Title", required: true, localized: true },
+  ],
+  ...extra,
+});
+
+/** The library's model: pages in a tree (landing pages, events, a news list and its stories), articles, authors, tags, the site's settings, menus, images. */
+export const manifest: Json = {
+  types: [
+    page("landingPage", "Landing page", { description: "A page with sections, for the front page and the big topics" }),
+    page("eventPage", "Event", {
+      description: "A talk, a course or an opening, with its time and place",
+      fields: [
+        { key: "slug", kind: "slug", builtIn: true, required: true, nullable: false, localized: true },
+        { key: "title", kind: "text", label: "Title", required: true, localized: true, constraints: { maxLength: 120 } },
+        { key: "summary", kind: "text", label: "Summary", description: "One or two sentences for lists and search results.", multiLine: true, nullable: true, localized: true, constraints: { maxLength: 300 } },
+        { key: "image", kind: "asset", targets: ["image"], label: "Image", nullable: true },
+        { key: "body", kind: "richText", label: "Text", localized: true, components: ["quote"] },
+        { key: "starts", kind: "instant", label: "Starts", required: true, group: "When and where" },
+        { key: "place", kind: "text", label: "Place", nullable: true, group: "When and where", localized: true },
+        { key: "speaker", kind: "ref", targets: ["author"], label: "Speaker", nullable: true, group: "When and where" },
+        { key: "seats", kind: "number", label: "Seats", nullable: true, group: "Sign-up", constraints: { min: 1, max: 200 } },
+        { key: "signUp", kind: "link", label: "Sign-up link", nullable: true, group: "Sign-up" },
+      ],
+    }),
+    page("newsList", "News list", { childTypes: ["newsStory"] }),
+    page("newsStory", "News story", { parentTypes: ["newsList"], leaf: true }),
+    { key: "article", kind: "entry", name: "Article", label: "Article", localized: true, titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", required: true }] },
+    { key: "author", kind: "entry", name: "Author", label: "Author", titleField: "name", fields: [{ key: "name", kind: "text", label: "Name", required: true }] },
+    { key: "tag", kind: "entry", name: "Tag", label: "Tag", localized: true, titleField: "label", fields: [{ key: "label", kind: "text", label: "Label", required: true }] },
+    { key: "siteSettings", kind: "entry", name: "Site settings", label: "Site settings", singleton: true, fields: [{ key: "name", kind: "text", label: "Name" }] },
+    { key: "menu", kind: "entry", name: "Menu", label: "Menu", singleton: true, singletonKey: "key", localized: true, titleField: "key", fields: [{ key: "key", kind: "text", label: "Key", required: true }] },
+    { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text" }] },
+    { key: "hero", kind: "component", name: "Hero", label: "Hero", fields: [] },
+    { key: "quote", kind: "component", name: "Quote", label: "Quote", titleField: "text", fields: [{ key: "text", kind: "text", label: "Quotation", multiLine: true }, { key: "by", kind: "text", label: "Said by", nullable: true }] },
+  ],
+  objects: [],
+  enums: [],
+  labels: {
+    nb: {
+      landingPage: "Landingsside",
+      eventPage: "Arrangement",
+      newsList: "Nyhetsliste",
+      newsStory: "Nyhetssak",
+      article: "Artikkel",
+      author: "Forfatter",
+      tag: "Stikkord",
+      siteSettings: "Nettstedsinnstillinger",
+      menu: "Meny",
+      image: "Bilde",
+      quote: "Sitat",
+      "eventPage.title": "Tittel",
+      "eventPage.summary": "Ingress",
+      "eventPage.summary:description": "En setning eller to til lister og søkeresultater.",
+      "eventPage.image": "Bilde",
+      "eventPage.body": "Tekst",
+      "eventPage.starts": "Starter",
+      "eventPage.place": "Sted",
+      "eventPage.speaker": "Foredragsholder",
+      "eventPage.seats": "Plasser",
+      "eventPage.signUp": "Påmeldingslenke",
+      "group:When and where": "Tid og sted",
+      "group:Sign-up": "Påmelding",
+    },
+  },
+};
+
+type Status = "unpublished" | "published" | "changed";
+
+/** A page as sites.tree has it; `en`/`nb` are each locale's status (null: no variant). */
+function node(id: string, type: string, title: string, depth: number, parent: string | null, en: Status, nb: Status | null, extra: { [key: string]: Json } = {}): { [key: string]: Json } {
+  const statuses: Json[] = [{ locale: "en", status: en }, ...(nb ? [{ locale: "nb", status: nb }] : [])];
+  return {
+    id,
+    type,
+    locale: "en",
+    title,
+    status: en,
+    statuses,
+    locales: nb ? ["en", "nb"] : ["en"],
+    parent,
+    url: null,
+    updatedAt: ago(90),
+    depth,
+    hasChildren: false,
+    moved: false,
+    leases: [],
+    ...extra,
+  };
+}
+
+/** Nora has Opening hours open in a form. */
+const noraLease: Json = { locale: "en", layer: null, actor: { kind: "user", id: people.nora.id, client: null }, name: people.nora.name, since: ago(4), expiresAt: inHours(0.1) };
+/** Claude has About us open in its changeset. */
+const claudeLease: Json = { locale: "nb", layer: changesets.claude, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(2), expiresAt: inHours(0.1) };
+
+/** The site's pages: Home at the top with its pages under it, and News with its stories. */
+export function treeLevel(root: string | null, changeset: string | null): Json[] {
+  const inApril = changeset === changesets.april;
+  if (root === null) return [node(ids.home, "landingPage", "Home", 0, null, "published", "published", { hasChildren: true })];
+  if (root === ids.home)
+    return [
+      node(ids.about, "landingPage", "About us", 1, ids.home, "published", "published", { leases: [claudeLease] }),
+      node(ids.hours, "landingPage", "Opening hours", 1, ids.home, "published", "published", { leases: [noraLease] }),
+      node(ids.gardenTalk, "eventPage", "Garden talk in April", 1, ids.home, inApril ? "changed" : "published", "published"),
+      node(ids.volunteer, "landingPage", "Volunteer with us", 1, ids.home, "changed", "published"),
+      node(ids.news, "newsList", "News", 1, ids.home, "published", "published", { hasChildren: true }),
+      node(ids.board, "landingPage", "Board members", 1, ids.home, "unpublished", null, { moved: inApril }),
+      node(ids.contact, "landingPage", "Contact", 1, ids.home, "published", "changed"),
+    ];
+  if (root === ids.news)
+    return [
+      ...(inApril ? [node(ids.springHours, "newsStory", "Spring opening hours", 2, ids.news, "unpublished", null)] : []),
+      node(ids.readingRoom, "newsStory", "New reading room opens", 2, ids.news, "published", "published"),
+    ];
+  return [];
+}
+
+function changeset(id: string, title: string, owner: Json, state: string, extra: { [key: string]: Json } = {}): { [key: string]: Json } {
+  return {
+    id,
+    title,
+    description: null,
+    kind: "named",
+    state,
+    owner,
+    publishAt: null,
+    version: 3,
+    contentHash: "c0ffee",
+    createdAt: ago(60 * 24 * 3),
+    updatedAt: ago(35),
+    publishedAt: null,
+    reviewRequestedAt: null,
+    authors: [{ ...(owner as { [key: string]: Json }), agent: false, firstAt: ago(60 * 24 * 3) }],
+    entries: [],
+    ...extra,
+  };
+}
+
+/** Every changeset the stories know, by id. */
+export const changesetRecords: { [id: string]: { [key: string]: Json } } = {
+  [changesets.april]: changeset(changesets.april, "April programme", people.ola, "open", { description: "The talks and courses for April, and the spring opening hours." }),
+  [changesets.claude]: changeset(changesets.claude, "", people.claude, "open", { kind: "agent", authors: [{ ...people.claude, agent: true, firstAt: ago(40) }] }),
+  [changesets.newsletter]: changeset(changesets.newsletter, "Autumn newsletter", people.nora, "in_review", { reviewRequestedAt: ago(50) }),
+  [changesets.summer]: changeset(changesets.summer, "Summer reading", people.ola, "scheduled", { publishAt: inHours(50) }),
+  [changesets.published]: changeset(changesets.published, "Holiday closing", people.kari, "published", { publishedAt: ago(20) }),
+};
+
+/** The entries Ola edited last (Home's Recently edited). */
+function recent(changeset: string | null): Json[] {
+  const entry = (id: string, type: string, title: string, status: Status, minutes: number): Json => ({
+    id,
+    type,
+    locale: "en",
+    title,
+    status,
+    site: "main",
+    url: null,
+    locales: ["en", "nb"],
+    parent: ids.home,
+    updatedAt: ago(minutes),
+    statuses: [{ locale: "en", status }],
+    lastEdit: { at: ago(minutes), by: people.ola },
+    leases: [],
+  });
+  return [
+    entry(ids.gardenTalk, "eventPage", "Garden talk in April", changeset ? "changed" : "published", 12),
+    entry(ids.volunteer, "landingPage", "Volunteer with us", "changed", 45),
+    entry(ids.board, "landingPage", "Board members", "unpublished", 60 * 5),
+    entry("0195f3b0-0000-7000-8000-0000000000a1", "article", "Five books for a rainy weekend", "published", 60 * 26),
+    entry("0195f3b0-0000-7000-8000-0000000000a2", "author", "Ingrid Berg", "published", 60 * 49),
+  ];
+}
+
+/** A type's list (articles, or anything else: the same few, typed as asked). */
+function typeList(type: string): Json[] {
+  const titles: { [type: string]: [string, Status, Status | null][] } = {
+    article: [
+      ["Five books for a rainy weekend", "published", "published"],
+      ["How to borrow e-books", "changed", "published"],
+      ["Reading circles for beginners", "unpublished", null],
+      ["Our favourite picture books", "published", "changed"],
+    ],
+    author: [
+      ["Ingrid Berg", "published", null],
+      ["Per Hansen", "changed", null],
+    ],
+    image: [
+      ["Apple trees in bloom", "published", null],
+      ["The reading room at dusk", "published", null],
+      ["Children's corner", "changed", null],
+    ],
+  };
+  const rows = titles[type] ?? [["Garden talk in April", "published", "published"]];
+  return rows.map(([title, en, nb], i) => ({
+    id: `0195f3b0-0000-7000-8000-0000000001${String(i).padStart(2, "0")}`,
+    type,
+    locale: "en",
+    title,
+    status: en,
+    site: "main",
+    url: null,
+    locales: nb ? ["en", "nb"] : ["en"],
+    parent: null,
+    updatedAt: ago(30 + i * 200),
+    statuses: [{ locale: "en", status: en }, ...(nb ? [{ locale: "nb", status: nb }] : [])],
+    lastEdit: { at: ago(30 + i * 200), by: [people.ola, people.nora, people.kari, people.claude][i % 4]! },
+    leases: i === 1 ? [noraLease] : [],
+  }));
+}
+
+export interface LibraryOptions {
+  /** The second site (events.example.org) beside the library's: the site switcher shows. */
+  twoSites?: boolean;
+  /** Ola may approve (Home's Waiting for your review). Default true. */
+  approve?: boolean;
+  /** Nothing in any list (Home's empty states). */
+  empty?: boolean;
+}
+
+const operations = [
+  "access.mine",
+  "schema.get",
+  "sites.list",
+  "sites.tree",
+  "entries.find",
+  "entries.search",
+  "entries.get",
+  "entries.create",
+  "entries.update",
+  "entries.move",
+  "entries.unpublish",
+  "entries.delete",
+  "entries.restore",
+  "entries.duplicate",
+  "entries.singleton",
+  "changesets.list",
+  "changesets.get",
+  "changesets.create",
+  "changesets.addEntry",
+  "changesets.approve",
+];
+
+const ok = (body: Json): Answer => ({ status: 200, body });
+
+/** The library as the fake host answers it. */
+export function libraryHost(options: LibraryOptions = {}): Handler {
+  return (call: Call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    const q = url.searchParams;
+    const layer = q.get("changeset");
+    if (path === `${BASE}/access`) return ok(accessOf({ operations, approve: options.approve ?? true }));
+    if (path === `${BASE}/sites`)
+      return ok({
+        items: [
+          { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", hosts: ["library.example.com"] },
+          ...(options.twoSites ? [{ id: "events", locales: ["en"], defaultLocale: "en", urlStrategy: "prefix", hosts: ["events.example.org"] }] : []),
+        ],
+      });
+    if (path === `${BASE}/schema`) return ok({ hash: "h", applied: true, appliedHash: "h", manifest });
+    if (path === `${BASE}/sites/main/tree`) {
+      const root = q.get("root");
+      const level = treeLevel(root, layer);
+      const items = root ? [node(root, "landingPage", "", 0, null, "published", null, { hasChildren: true }), ...level] : level;
+      return ok({ site: "main", changeset: layer, items, next: null });
+    }
+    if (path.startsWith(`${BASE}/changesets/`) && call.method === "GET") {
+      const record = changesetRecords[path.split("/")[5] ?? ""];
+      return record ? ok(record) : undefined;
+    }
+    if (path === `${BASE}/changesets`) {
+      if (options.empty) return ok({ items: [], next: null });
+      const all = Object.values(changesetRecords);
+      const pick = (keep: (c: { [key: string]: Json }) => boolean) => ok({ items: all.filter(keep), next: null });
+      if (q.get("awaitingMyReview")) return pick((c) => c["state"] === "in_review");
+      if (q.get("kind") === "agent") return pick((c) => c["kind"] === "agent" && (q.get("state") === null || c["state"] === q.get("state")));
+      if (q.get("owner") === "me") return pick((c) => (c["owner"] as { id: string }).id === people.ola.id && c["state"] === q.get("state"));
+      if (q.get("state")) return pick((c) => c["state"] === q.get("state"));
+      return pick(() => true);
+    }
+    if (path === `${BASE}/entries`) {
+      if (options.empty) return ok({ items: [], next: null });
+      if (q.get("editedBy") === "me") return ok({ items: recent(layer), next: null });
+      const types = q.getAll("type");
+      if (types.includes("menu"))
+        return ok({
+          items: [
+            { id: ids.mainMenu, type: "menu", locale: "en", title: "main", status: "published", site: "main", url: null, locales: ["en", "nb"], parent: null, updatedAt: ago(600) },
+            { id: ids.footerMenu, type: "menu", locale: "en", title: "footer", status: "published", site: "main", url: null, locales: ["en", "nb"], parent: null, updatedAt: ago(900) },
+          ],
+          next: null,
+        });
+      if (q.get("deleted"))
+        return ok({
+          items: [{ id: ids.oldExhibition, type: "landingPage", locale: "en", title: "Winter exhibition", status: "published", site: "main", url: null, locales: ["en"], parent: ids.home, updatedAt: ago(60 * 30), deleted: true, unplacedChildren: 2, lastEdit: { at: ago(60 * 30), by: people.nora } }],
+          next: null,
+        });
+      return ok({ items: typeList(types[0] ?? "article"), next: null });
+    }
+    if (path === `${BASE}/entries/search`) {
+      const text = (q.get("q") ?? "").toLowerCase();
+      const hits = [
+        { id: ids.gardenTalk, type: "eventPage", title: "Garden talk in April", url: "https://library.example.com/garden-talk-in-april" },
+        { id: ids.hours, type: "landingPage", title: "Opening hours", url: "https://library.example.com/opening-hours" },
+        { id: ids.springHours, type: "newsStory", title: "Spring opening hours", url: null },
+        { id: "0195f3b0-0000-7000-8000-0000000000a3", type: "article", title: "Gardening books for spring", url: "https://library.example.com/articles/gardening-books" },
+      ].filter((h) => text.length === 0 || h.title.toLowerCase().includes(text.split(" ")[0] ?? ""));
+      return ok({
+        items: hits.map((h) => ({
+          entry: { id: h.id, type: h.type, locale: "en", title: h.title, status: "published", site: "main", url: h.url, locales: ["en", "nb"], parent: ids.home, updatedAt: ago(60) },
+          score: 1,
+          highlights: [],
+        })),
+        next: null,
+      });
+    }
+    return undefined;
+  };
+}
+
+// The entry editor's story: Garden talk in April, an event page with every kind of field the library uses, in English
+// and Norwegian, with its history, the pages it links to and a preview token.
+
+const doc = (...content: Json[]): Json => ({ type: "doc", attrs: { schemaVersion: 1 }, content });
+const para = (...content: Json[]): Json => ({ type: "paragraph", content });
+const txt = (value: string, marks?: Json[]): Json => (marks ? { type: "text", text: value, marks } : { type: "text", text: value });
+
+const ingrid: Json = { id: "0195f3b0-0000-7000-8000-0000000000a2", type: "author", sys: { title: "Ingrid Berg" } };
+
+/** Garden talk in April's fields in a locale (the shared ones the same in both). */
+export function gardenTalkFields(locale: "en" | "nb", changeset: string | null): { [key: string]: Json } {
+  const en = locale === "en";
+  return {
+    slug: en ? "garden-talk-in-april" : "hagekveld-i-april",
+    title: en ? "Garden talk in April" : "Hagekveld i april",
+    summary: en
+      ? changeset
+        ? "Bring your questions about spring planting: our gardener answers them over coffee in the courtyard."
+        : "Bring your questions about spring planting: our gardener answers them over coffee."
+      : "Ta med spørsmålene dine om våronna: gartneren vår svarer over en kopp kaffe.",
+    image: { id: "0195f3b0-0000-7000-8000-0000000003a1", type: "image", sys: { title: en ? "Apple trees in bloom" : "Epletrær i blomst" } },
+    body: en
+      ? doc(
+          { type: "heading", attrs: { level: 2 }, content: [txt("What to bring")] },
+          para(txt("Bring your "), txt("questions", [{ type: "bold" }]), txt(" and a cutting or two. The talk is free, and there is coffee from half past five.")),
+          { type: "component", attrs: { key: "q1", componentType: "quote", fields: { text: "Plant in April, and the courtyard is green by June.", by: "Ingrid Berg" } } },
+          para(txt("Read about our "), txt("opening hours", [{ type: "link", attrs: { kind: "internal", ref: { id: ids.hours, type: "landingPage", sys: { title: "Opening hours" } } } }]), txt(" before you come.")),
+        )
+      : doc(para(txt("Ta med spørsmål og gjerne et stikling eller to. Foredraget er gratis, og det er kaffe fra halv seks."))),
+    starts: changeset ? "2027-04-21T16:00:00Z" : "2027-04-14T16:00:00Z",
+    place: en ? "The courtyard, by the reading room" : "Bakgården, ved lesesalen",
+    speaker: ingrid,
+    seats: 40,
+    signUp: { kind: "external", href: "https://events.example.org/garden-talk" },
+  };
+}
+
+export interface EditorOptions {
+  /** The tab works in this changeset (the entry's draft there; fields it changes are marked). */
+  changeset?: string | null;
+  /** A publish left a conflict marker on the summary. */
+  conflict?: boolean;
+  /** Claude (for Kari) has the form open: the lease is its, and the form read-only until taken over. */
+  agentLease?: boolean;
+  /** Check for problems finds two. */
+  problems?: boolean;
+}
+
+/** Claude's lease on the English form. */
+const agentLeaseOf = (): Json => ({ locale: "en", layer: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) });
+
+function gardenTalk(locale: "en" | "nb", options: EditorOptions): Json {
+  const changeset = options.changeset ?? null;
+  return {
+    id: ids.gardenTalk,
+    type: "eventPage",
+    locale,
+    sys: {
+      site: "main",
+      version: null,
+      revision: 7,
+      status: "changed",
+      title: locale === "en" ? "Garden talk in April" : "Hagekveld i april",
+      url: locale === "en" ? "/garden-talk-in-april" : "/nb/hagekveld-i-april",
+      locales: ["en", "nb"],
+      createdAt: ago(60 * 24 * 20),
+      updatedAt: ago(12),
+      publishedAt: ago(60 * 24 * 6),
+      firstPublishedAt: ago(60 * 24 * 19),
+      parent: ids.home,
+      leases: options.agentLease && locale === "en" ? [agentLeaseOf()] : [],
+      ...(options.conflict && locale === "en"
+        ? {
+            conflicts: [
+              {
+                field: "summary",
+                base: "0195f3b0-0000-7000-8000-0000000007b1",
+                published: "0195f3b0-0000-7000-8000-0000000007b2",
+                theirs: "Questions about spring planting? Our gardener answers them over coffee, free for everyone.",
+                mine: "Bring your questions about spring planting: our gardener answers them over coffee.",
+                at: ago(25),
+                locale: "en",
+              },
+            ],
+          }
+        : {}),
+    },
+    fields: gardenTalkFields(locale, changeset),
+  };
+}
+
+const versions = (): Json => ({
+  items: [
+    { id: "0195f3b0-0000-7000-8000-0000000007b4", number: 9, locale: "en", kind: "checkpoint", reason: "autosave", note: null, changeset: null, actor: people.ola, createdAt: ago(40), parents: [], current: false },
+    { id: "0195f3b0-0000-7000-8000-0000000007b3", number: 8, locale: "en", kind: "checkpoint", reason: "manual", note: "Before the new summary", changeset: null, actor: people.nora, createdAt: ago(60 * 26), parents: [], current: false },
+    { id: "0195f3b0-0000-7000-8000-0000000007b2", number: 7, locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: people.nora, createdAt: ago(60 * 24 * 6), parents: [], current: true },
+    { id: "0195f3b0-0000-7000-8000-0000000007b1", number: 4, locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: people.ola, createdAt: ago(60 * 24 * 19), parents: [], current: false },
+  ],
+  next: null,
+});
+
+const previewToken = (): Json => ({
+  token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: ago(1), expiresAt: inHours(0.25), lastUsedAt: null, revokedAt: null },
+  secret: "arp_storybookpreviewtoken",
+});
+
+const editorOperations = [
+  ...operations,
+  "entries.update",
+  "entries.publish",
+  "entries.diff",
+  "entries.versions",
+  "entries.events",
+  "entries.whereUsed",
+  "entries.addLocale",
+  "entries.restoreVersion",
+  "drafts.lease",
+  "drafts.discard",
+  "drafts.checkpoint",
+  "drafts.resolveConflicts",
+  "preview.createToken",
+  "changesets.validate",
+  "changesets.requestReview",
+  "changesets.publish",
+];
+
+/** The library's host with Garden talk in April open in the entry editor. */
+export function editorHost(options: EditorOptions = {}): Handler {
+  const library = libraryHost();
+  return (call: Call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    const locale = url.searchParams.get("locale") === "nb" ? "nb" : "en";
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: editorOperations }));
+    if (path === `${BASE}/entries/${ids.gardenTalk}` && call.method === "GET") return ok(gardenTalk(locale, options));
+    if (path === `${BASE}/entries/${ids.gardenTalk}/leases`) {
+      if (options.agentLease && locale === "en") return ok({ entry: ids.gardenTalk, locale, changeset: null, held: false, lease: agentLeaseOf(), takenOver: false, renewAfter: 30 });
+      return ok({ entry: ids.gardenTalk, locale, changeset: options.changeset ?? null, held: true, lease: null, takenOver: false, renewAfter: 30 });
+    }
+    if (path.endsWith("/leases/release")) return ok({ released: true });
+    if (path === `${BASE}/entries/${ids.gardenTalk}/events`) return ok({ items: [], next: null });
+    if (path === `${BASE}/entries/${ids.gardenTalk}/versions`) return ok(versions());
+    if (path === `${BASE}/entries/${ids.gardenTalk}/diff`)
+      return ok({
+        entry: ids.gardenTalk,
+        type: "eventPage",
+        from: "published",
+        to: "draft",
+        parts: [
+          {
+            locale: "en",
+            before: true,
+            after: true,
+            changes: [
+              { path: "summary", before: gardenTalkFields("en", null)["summary"] ?? null, after: gardenTalkFields("en", changesets.april)["summary"] ?? null },
+              { path: "starts", before: "2027-04-14T16:00:00Z", after: "2027-04-21T16:00:00Z" },
+            ],
+          },
+        ],
+      });
+    if (path === `${BASE}/entries/${ids.gardenTalk}/publish`) {
+      if (options.problems)
+        return {
+          status: 422,
+          body: {
+            type: "about:blank",
+            title: "Not valid",
+            status: 422,
+            code: "validation",
+            reason: "invalidContent",
+            detail: "The entry can't be published as it is.",
+            errors: [
+              { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: ids.gardenTalk, locale: "en" },
+              { pointer: "/fields/place", code: "requiredMissing", message: "Place is required to publish.", entry: ids.gardenTalk, locale: "nb" },
+            ],
+          },
+        };
+      return {
+        status: 200,
+        headers: { "aronia-confirm-token": "ct_publish" },
+        body: {
+          entry: gardenTalk("en", options),
+          draft: null,
+          changes: [{ path: "summary", before: "Bring your questions about spring planting.", after: gardenTalkFields("en", null)["summary"] ?? null }],
+          sideEffects: [],
+          warnings: [],
+          links: { preview: null, admin: null, live: null },
+          undo: null,
+        },
+      };
+    }
+    if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
+    if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
+    if (path.startsWith(`${BASE}/entries/`) && call.method === "GET" && path.split("/").length === 6) {
+      const id = path.split("/")[5]!;
+      const titles: { [id: string]: [string, string] } = { "0195f3b0-0000-7000-8000-0000000000a2": ["author", "Ingrid Berg"], "0195f3b0-0000-7000-8000-0000000003a1": ["image", "Apple trees in bloom"], [ids.hours]: ["landingPage", "Opening hours"] };
+      const known = titles[id];
+      if (known)
+        return ok({
+          id,
+          type: known[0],
+          locale: known[0] === "landingPage" ? "en" : null,
+          sys: { site: "main", version: null, revision: 1, status: "published", title: known[1], url: null, locales: [], createdAt: ago(9000), updatedAt: ago(9000), publishedAt: ago(9000), firstPublishedAt: ago(9000), parent: null, leases: [] },
+          fields: known[0] === "author" ? { name: known[1] } : { alt: known[1] },
+        });
+    }
+    return library(call);
+  };
+}
+
+// The rest of the admin's pages (M16-D): a changeset's page and its review (entries with their changed fields, a
+// conflict, the rendered diff, review steps), publishing and scheduling, the media library and an image's form, People,
+// Settings with passkeys and connections, and a schema plan.
+
+const by = (who: { kind: string; id: string; client: string | null; name: string }): Json => ({ kind: who.kind, id: who.id, client: who.client, name: who.name });
+
+/** A changeset's review state; `requested` by Nora (or the owner) with a comment. */
+function reviewOf(id: string, state: string, owner: Json, options: { approved?: boolean; stale?: boolean; rejected?: boolean } = {}): { [key: string]: Json } {
+  const requested = state === "in_review" || state === "approved" || state === "scheduled" || options.rejected;
+  const requester = owner as { kind: string; id: string; client: string | null; name: string };
+  const history: Json[] = [];
+  if (requested) history.push({ kind: "requested", by: by(requester), at: ago(50), contentHash: "c0ffee", method: null, comment: "Ready for a look before the newsletter goes out on Friday." });
+  if (options.approved) history.push({ kind: "approved", by: by(people.ola), at: ago(20), contentHash: "c0ffee", method: "passkey", comment: "Looks good. The April date is right." });
+  if (options.rejected) history.push({ kind: "rejected", by: by(people.ola), at: ago(15), contentHash: "c0ffee", method: null, comment: "The opening hours for Easter are missing." });
+  return {
+    requested: requested ? { by: by(requester), at: ago(50), contentHash: "c0ffee", comment: "Ready for a look before the newsletter goes out on Friday." } : null,
+    approvals: options.approved ? [{ by: by(people.ola), at: ago(20), method: "passkey", contentHash: "c0ffee", current: !options.stale, comment: "Looks good. The April date is right." }] : [],
+    rejected: options.rejected ? { by: by(people.ola), at: ago(15), contentHash: "c0ffee", comment: "The opening hours for Easter are missing." } : null,
+    approved: (options.approved ?? false) && !options.stale,
+    approvalStale: options.stale ?? false,
+    approvalPath: `/admin/changesets/${id}`,
+    history,
+    authors: [{ ...(owner as { [key: string]: Json }), agent: requester.client !== null, firstAt: ago(60 * 24) }, ...(id === changesets.newsletter ? [{ ...people.kari, agent: false, firstAt: ago(60 * 5) }] : [])],
+  };
+}
+
+/** The entries a changeset holds, as changesets.get lists them. */
+function changesetEntries(id: string): Json[] {
+  if (id === changesets.claude)
+    return [{ id: ids.about, type: "landingPage", title: "About us", created: false, parts: [{ locale: "nb", revision: 4, changedFields: ["title"], conflicts: [] }], changes: [] }];
+  return [
+    {
+      id: ids.gardenTalk,
+      type: "eventPage",
+      title: "Garden talk in April",
+      created: false,
+      parts: [
+        { locale: "en", revision: 9, changedFields: ["summary", "starts", "body"], conflicts: id === changesets.april ? [{ path: "summary" }] : [] },
+        { locale: "nb", revision: 5, changedFields: ["summary"], conflicts: [] },
+      ],
+      changes: [],
+    },
+    { id: ids.springHours, type: "newsStory", title: "Spring opening hours", created: true, parts: [{ locale: "en", revision: 2, changedFields: ["slug", "title"], conflicts: [] }], changes: [{ kind: "create", locale: null }] },
+    { id: ids.board, type: "landingPage", title: "Board members", created: false, parts: [], changes: [{ kind: "move", locale: null }] },
+  ];
+}
+
+export interface ChangesetOptions {
+  /** The changeset's state (default: the record's). */
+  state?: string;
+  /** Approved as it is; or approved, then changed (stale). */
+  approved?: boolean;
+  stale?: boolean;
+  rejected?: boolean;
+  /** Validation finds problems. */
+  invalid?: boolean;
+  /** The diff is still loading (it never answers). */
+  loading?: boolean;
+  /** The changeset can't be read. */
+  missing?: boolean;
+  /** Publishing is refused for want of approval. */
+  needsApproval?: boolean;
+}
+
+/** A changeset as changesets.get answers, with its entries, review and conflicts. */
+export function changesetView(id: string, options: ChangesetOptions = {}): { [key: string]: Json } {
+  const record = changesetRecords[id] ?? changesetRecords[changesets.newsletter]!;
+  const state = options.state ?? (record["state"] as string);
+  const entries = changesetEntries(id);
+  return {
+    ...record,
+    state,
+    failure: state === "failed" ? { code: "validation", detail: "Spring opening hours has no slug in Norwegian." } : null,
+    entries,
+    conflicts: id === changesets.april ? 1 : 0,
+    review: reviewOf(id, state, record["owner"] ?? people.nora, options),
+  };
+}
+
+const rich = (...paragraphs: string[]): Json => doc(...paragraphs.map((p) => para(txt(p))));
+
+/** What publishing a changeset changes, by entry and locale (changesets.diff). */
+export function changesetDiff(id: string, options: ChangesetOptions = {}): Json {
+  const view = changesetView(id, options);
+  const items: Json[] =
+    id === changesets.claude
+      ? [{ entry: ids.about, type: "landingPage", title: "About us", created: false, parts: [{ locale: "nb", changes: [{ path: "title", before: "Om oss", after: "Om biblioteket" }], conflicts: [] }], changes: [] }]
+      : [
+          {
+            entry: ids.gardenTalk,
+            type: "eventPage",
+            title: "Garden talk in April",
+            created: false,
+            parts: [
+              {
+                locale: "en",
+                changes: [
+                  { path: "summary", before: gardenTalkFields("en", null)["summary"] ?? null, after: gardenTalkFields("en", changesets.april)["summary"] ?? null },
+                  { path: "starts", before: "2027-04-14T16:00:00Z", after: "2027-04-21T16:00:00Z" },
+                  {
+                    path: "body",
+                    before: rich("Bring your questions and a cutting or two. The talk is free.", "Read about our opening hours before you come."),
+                    after: rich("Bring your questions and a cutting or two. The talk is free, and there is coffee from half past five.", "Read about our opening hours before you come.", "The courtyard is step-free; ask at the desk for a chair."),
+                  },
+                ],
+                conflicts: id === changesets.april ? [{ path: "summary" }] : [],
+              },
+              { locale: "nb", changes: [{ path: "summary", before: "Ta med spørsmålene dine om våronna.", after: gardenTalkFields("nb", null)["summary"] ?? null }], conflicts: [] },
+            ],
+            changes: [],
+          },
+          {
+            entry: ids.springHours,
+            type: "newsStory",
+            title: "Spring opening hours",
+            created: true,
+            parts: [{ locale: "en", changes: [{ path: "slug", before: null, after: "spring-opening-hours" }, { path: "title", before: null, after: "Spring opening hours" }], conflicts: [] }],
+            changes: [{ kind: "create", locale: null }],
+          },
+          { entry: ids.board, type: "landingPage", title: "Board members", created: false, parts: [], changes: [{ kind: "move", locale: null }] },
+        ];
+  return { changeset: id, contentHash: "c0ffee", state: view["state"] ?? "open", review: view["review"] ?? null, total: items.length, next: null, entries: items };
+}
+
+/** changesets.validate: valid, or the problems publishing would hit. */
+function validationOf(options: ChangesetOptions): Json {
+  if (!options.invalid) return { valid: true, problem: null, contentHash: "c0ffee" };
+  return {
+    valid: false,
+    contentHash: "c0ffee",
+    problem: {
+      type: "about:blank",
+      title: "Not valid",
+      status: 422,
+      code: "validation",
+      reason: "invalidContent",
+      detail: "Two entries can't be published as they are.",
+      hint: "Fix the fields named below, then check again.",
+      errors: [
+        { pointer: "/fields/slug", code: "requiredMissing", message: "Slug is required to publish.", entry: ids.springHours, locale: "nb" },
+        { pointer: "/fields/summary", code: "maxLength", message: "Summary is longer than 300 characters.", entry: ids.gardenTalk, locale: "en" },
+      ],
+    },
+  };
+}
+
+/** changesets.publish as a dry run: each entry it publishes, with its languages and addresses. */
+function publishPlan(id: string): Json {
+  const view = changesetView(id);
+  return {
+    changeset: view,
+    entries: [
+      { entry: ids.gardenTalk, type: "eventPage", published: [{ locale: "en", version: "v1", number: 10 }, { locale: "nb", version: "v2", number: 6 }], unpublished: [], lifecycle: "update", routes: [{ site: "main", locale: "en", path: "/garden-talk-in-april" }, { site: "main", locale: "nb", path: "/nb/hagekveld-i-april" }] },
+      { entry: ids.springHours, type: "newsStory", published: [{ locale: "en", version: "v3", number: 1 }], unpublished: [], lifecycle: "create", routes: [{ site: "main", locale: "en", path: "/news/spring-opening-hours" }] },
+      { entry: ids.board, type: "landingPage", published: [], unpublished: [], lifecycle: "move", routes: [{ site: "main", locale: "en", path: "/about-us/board-members" }] },
+    ],
+    dryRun: true,
+    warnings: [],
+  };
+}
+
+const problemOf = (status: number, code: string, reason: string, detail: string, hint: string, extra: { [key: string]: Json } = {}): Answer => ({ status, body: { type: "about:blank", title: "Refused", status, code, reason, detail, hint, ...extra } });
+
+const changesetOperations = [
+  ...operations,
+  "changesets.diff",
+  "changesets.validate",
+  "changesets.update",
+  "changesets.removeEntry",
+  "changesets.requestReview",
+  "changesets.schedule",
+  "changesets.unschedule",
+  "changesets.publish",
+  "changesets.abandon",
+  "changesets.reject",
+  "entries.update",
+  "preview.createToken",
+];
+
+/** The library's host with a changeset's page open: changesets.get, diff, validate, and the publish, schedule and abandon dry runs. */
+export function changesetHost(id: string, options: ChangesetOptions & LibraryOptions = {}): Handler {
+  const library = libraryHost(options);
+  return (call: Call) => {
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    const dry = new URL(call.path, "https://cms.example.com").searchParams.get("dryRun") === "true";
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: changesetOperations, approve: options.approve ?? true }));
+    if (path === `${BASE}/changesets/${id}` && call.method === "GET") return options.missing ? problemOf(404, "not_found", "changesetNotFound", "No changeset has that id.", "Check the link.") : ok(changesetView(id, options));
+    if (path === `${BASE}/changesets/${id}/diff`) return options.loading ? new Promise<Answer>(() => undefined) : ok(changesetDiff(id, options));
+    if (path === `${BASE}/changesets/${id}/validate`) return ok(validationOf(options));
+    if (path === `${BASE}/changesets/${id}/publish`) {
+      if (options.needsApproval) return problemOf(409, "refused", "approvalRequired", "This changeset needs a person's approval before it is published.", "Request a review.");
+      if (options.invalid) return { status: 422, body: (validationOf(options) as { problem: Json }).problem };
+      return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_publish" }, body: publishPlan(id) } : ok({ ...(publishPlan(id) as { [key: string]: Json }), dryRun: false });
+    }
+    if (path === `${BASE}/changesets/${id}/schedule`) return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_schedule" }, body: { ...changesetView(id), state: "scheduled" } } : ok(changesetView(id, { state: "scheduled" }));
+    if (path === `${BASE}/changesets/${id}/abandon`) return { status: 200, headers: { "aronia-confirm-token": "ct_abandon" }, body: { ...changesetView(id), state: "abandoned" } };
+    return library(call);
+  };
+}
+
+// The media library: the library's images and a PDF, with thumbnails drawn as SVG (no files needed).
+
+const svg = (sky: string, ground: string, shapes: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1067" viewBox="0 0 640 427"><rect width="640" height="427" fill="${sky}"/><rect y="280" width="640" height="147" fill="${ground}"/>${shapes}</svg>`;
+
+/** Thumbnails by file fingerprint. */
+export const pictures: { [sha: string]: string } = {
+  ["a1".repeat(32)]: svg("#cfe6f2", "#8fbf98", '<g fill="#6d5443"><rect x="128" y="220" width="14" height="80"/><rect x="318" y="210" width="16" height="90"/></g><g fill="#f2c9d0"><circle cx="135" cy="190" r="70"/><circle cx="326" cy="170" r="84"/></g>'),
+  ["a2".repeat(32)]: svg("#3b3f5c", "#5a4b3f", '<rect x="80" y="120" width="480" height="200" fill="#c99a5b"/><g fill="#f6e3b0"><rect x="120" y="150" width="90" height="120"/><rect x="275" y="150" width="90" height="120"/><rect x="430" y="150" width="90" height="120"/></g>'),
+  ["a3".repeat(32)]: svg("#fde8c8", "#e9b872", '<g fill="#e46f4f"><rect x="90" y="190" width="120" height="90" rx="10"/></g><g fill="#5a8fc9"><rect x="260" y="160" width="100" height="120" rx="10"/></g><g fill="#7fb069"><circle cx="480" cy="230" r="50"/></g>'),
+  ["a4".repeat(32)]: svg("#dfe9e3", "#a7c4a0", '<g fill="#7a5c3e"><rect x="300" y="160" width="40" height="130"/></g><g fill="#4f8a4b"><circle cx="320" cy="140" r="90"/></g>'),
+};
+
+const assetFile = (sha: string, name: string, mediaType: string, extra: { [key: string]: Json } = {}): Json => ({ sha256: sha, name, mediaType, size: 245_760, width: 1600, height: 1067, focalPoint: null, ...extra });
+
+const assetRow = (id: string, title: string | null, type: string, asset: Json, minutes: number, extra: { [key: string]: Json } = {}): Json => ({
+  id,
+  type,
+  locale: null,
+  title,
+  status: "published",
+  site: null,
+  url: null,
+  locales: [],
+  parent: null,
+  updatedAt: ago(minutes),
+  lastEdit: { by: people.nora, at: ago(minutes) },
+  asset,
+  ...extra,
+});
+
+export const assetIds = {
+  blossom: "0195f3b0-0000-7000-8000-0000000003a1",
+  readingRoom: "0195f3b0-0000-7000-8000-0000000003a2",
+  childrensCorner: "0195f3b0-0000-7000-8000-0000000003a3",
+  courtyard: "0195f3b0-0000-7000-8000-0000000003a4",
+  programme: "0195f3b0-0000-7000-8000-0000000003a5",
+  oldBanner: "0195f3b0-0000-7000-8000-0000000003a9",
+} as const;
+
+/** The library's assets as entries.find lists them. */
+export function assetRows(): Json[] {
+  return [
+    assetRow(assetIds.blossom, "Apple trees in bloom", "image", assetFile("a1".repeat(32), "apple-trees.jpg", "image/jpeg", { focalPoint: { x: 0.35, y: 0.45 } }), 12),
+    assetRow(assetIds.readingRoom, "The reading room at dusk", "image", assetFile("a2".repeat(32), "reading-room.jpg", "image/jpeg", { width: 2400, height: 1600, size: 612_352 }), 90),
+    assetRow(assetIds.childrensCorner, "Children's corner with the new shelves", "image", assetFile("a3".repeat(32), "childrens-corner.png", "image/png"), 60 * 5, { status: "changed" }),
+    assetRow(assetIds.courtyard, null, "image", assetFile("a4".repeat(32), "courtyard-oak.jpg", "image/jpeg"), 30, { status: "unpublished", lastEdit: { by: people.claude, at: ago(30) } }),
+    assetRow(assetIds.programme, "Spring programme", "document", assetFile("a5".repeat(32), "spring-programme.pdf", "application/pdf", { width: null, height: null, size: 1_204_224 }), 60 * 30),
+  ];
+}
+
+/** The library's manifest with a document type beside the image (the asset type filter shows). */
+export const assetManifest: Json = {
+  ...(manifest as { [key: string]: Json }),
+  types: [
+    ...((manifest as { types: Json[] }).types.filter((t) => (t as { key: string }).key !== "image")),
+    { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text", nullable: true }, { key: "blob", kind: "blob", required: true }] },
+    { key: "document", kind: "asset", name: "Document", label: "Document", assetKind: "file", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
+  ],
+  labels: { nb: { ...((manifest as { labels: { nb: { [key: string]: Json } } }).labels.nb), document: "Dokument", "image.alt": "Alternativ tekst" } },
+};
+
+export interface AssetOptions {
+  /** No assets yet. */
+  empty?: boolean;
+  /** The deleted filter's answer. */
+  deleted?: boolean;
+}
+
+const assetOperations = [...operations, "preview.createToken", "entries.update", "entries.whereUsed", "uploads.create", "uploads.file", "drafts.lease", "drafts.checkpoint", "entries.versions", "entries.events"];
+
+/** The library's host with its media library, an image's form (Apple trees in bloom) and where it is used. */
+export function assetHost(options: AssetOptions = {}): Handler {
+  const library = libraryHost();
+  return (call: Call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: assetOperations }));
+    if (path === `${BASE}/schema`) return ok({ hash: "h", applied: true, appliedHash: "h", manifest: assetManifest });
+    if (path === `${BASE}/entries` && call.method === "GET") {
+      if (options.empty) return ok({ items: [], next: null });
+      if (url.searchParams.get("deleted") === "true" || options.deleted)
+        return ok({ items: [assetRow(assetIds.oldBanner, "Winter exhibition banner", "image", assetFile("a2".repeat(32), "winter-banner.jpg", "image/jpeg"), 60 * 24 * 9, { deleted: true, status: "unpublished" })], next: null });
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      return ok({ items: assetRows().filter((r) => q === "" || ((r as { title: string | null }).title ?? "").toLowerCase().includes(q)), next: "cursor-2" });
+    }
+    if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/file")) {
+      const picture = pictures[path.split("/")[5] ?? ""];
+      return picture ? { status: 200, headers: { "content-type": "image/svg+xml" }, body: picture } : { status: 404, body: { code: "not_found", status: 404, title: "Not found", reason: "blob" } };
+    }
+    if (path === `${BASE}/entries/${assetIds.blossom}` && call.method === "GET")
+      return ok({
+        id: assetIds.blossom,
+        type: "image",
+        locale: null,
+        sys: { site: null, version: null, revision: 3, status: "published", title: "Apple trees in bloom", url: null, locales: [], createdAt: ago(60 * 24 * 40), updatedAt: ago(12), publishedAt: ago(60 * 24 * 2), firstPublishedAt: ago(60 * 24 * 40), parent: null, leases: [] },
+        fields: { alt: "Apple trees in bloom", blob: assetFile("a1".repeat(32), "apple-trees.jpg", "image/jpeg", { focalPoint: { x: 0.35, y: 0.45 } }) },
+      });
+    if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
+    if (path === `${BASE}/entries/${assetIds.blossom}/leases`) return ok({ entry: assetIds.blossom, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 });
+    if (path.endsWith("/leases/release")) return ok({ released: true });
+    if (path === `${BASE}/entries/${assetIds.blossom}/versions` || path === `${BASE}/entries/${assetIds.blossom}/events`) return ok({ items: [], next: null });
+    if (path === `${BASE}/entries/${assetIds.blossom}/references`) {
+      const use = (from: string, type: string, title: string, fieldPath: string, status: Status): Json => ({
+        from: { id: from, type, sys: { title, url: null } },
+        to: { id: assetIds.blossom, type: "image", sys: { title: "Apple trees in bloom", url: null } },
+        locale: "en",
+        path: fieldPath,
+        kind: "asset",
+        required: false,
+        published: status !== "unpublished",
+        draft: status !== "published",
+        summary: { id: from, type, locale: "en", title, status, site: "main", url: `https://library.example.com/${title.toLowerCase().replace(/[^a-z]+/g, "-")}`, locales: ["en", "nb"], parent: ids.home, updatedAt: ago(60) },
+      });
+      return ok({ items: [use(ids.gardenTalk, "eventPage", "Garden talk in April", "image", "changed"), use(ids.home, "landingPage", "Home", "hero.image", "published")], next: null });
+    }
+    return library(call);
+  };
+}
+
+// People: the library's staff, one invited, one disabled; the roles configuration defines.
+
+const person = (id: string, name: string | null, extra: { [key: string]: Json } = {}): Json => ({
+  id,
+  email: id,
+  name,
+  state: "active",
+  roles: [],
+  signIn: { passkeys: 1, password: false, providers: [] },
+  createdAt: ago(60 * 24 * 90),
+  lastSignInAt: ago(60 * 3),
+  invitedAt: ago(60 * 24 * 90),
+  disabledAt: null,
+  ...extra,
+});
+
+export function peopleRows(): Json[] {
+  return [
+    person(people.ola.id, people.ola.name, { roles: [{ role: "admin", source: "configuration" }], signIn: { passkeys: 2, password: false, providers: [] }, lastSignInAt: ago(5) }),
+    person(people.nora.id, people.nora.name, { roles: [{ role: "editor", source: "assigned" }, { role: "reviewer", source: "assigned" }], signIn: { passkeys: 1, password: false, providers: ["https://login.example.com"], providerNames: ["login.example.com"] } }),
+    person(people.kari.id, people.kari.name, { roles: [{ role: "editor", source: "provider:corp", sourceName: "login.example.com" }], signIn: { passkeys: 0, password: false, providers: ["https://login.example.com"], providerNames: ["login.example.com"] }, lastSignInAt: ago(60 * 26) }),
+    person("ingrid.berg@example.com", "Ingrid Berg", { state: "invited", roles: [{ role: "author", source: "assigned" }], signIn: { passkeys: 0, password: false, providers: [] }, lastSignInAt: null, invitationExpiresAt: inHours(24 * 6) }),
+    person("per.hansen@example.com", "Per Hansen", { state: "disabled", roles: [{ role: "author", source: "assigned" }], disabledAt: ago(60 * 24 * 12), lastSignInAt: ago(60 * 24 * 30) }),
+  ];
+}
+
+const roleList: Json = {
+  items: [
+    { name: "admin", permissions: ["*"], source: "builtIn" },
+    { name: "editor", permissions: ["content.read", "content.write", "content.publish"], source: "builtIn" },
+    { name: "reviewer", permissions: ["content.read", "changesets.approve"], source: "configuration" },
+    { name: "author", permissions: ["content.read", "content.write"], source: "builtIn" },
+    { name: "viewer", permissions: ["content.read"], source: "builtIn" },
+  ],
+};
+
+export interface PeopleOptions {
+  empty?: boolean;
+  /** Setting roles is refused: Ola would take roles.manage from himself. */
+  refuseOwn?: boolean;
+}
+
+const peopleOperations = [...operations, "users.list", "users.invite", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
+
+export function peopleHost(options: PeopleOptions = {}): Handler {
+  const library = libraryHost();
+  return (call: Call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    const dry = url.searchParams.get("dryRun") === "true";
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: peopleOperations, permissions: ["content.read", "content.write", "users.manage", "roles.manage", "changesets.approve"] }));
+    if (path === `${BASE}/roles`) return ok(roleList);
+    if (path === `${BASE}/users` && call.method === "GET") {
+      if (options.empty) return ok({ items: [], next: null });
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const state = url.searchParams.get("state");
+      return ok({ items: peopleRows().filter((p) => (q === "" || JSON.stringify(p).toLowerCase().includes(q)) && (state === null || (p as { state: string }).state === state)), next: null });
+    }
+    if (path.endsWith("/roles") && path.startsWith(`${BASE}/users/`) && options.refuseOwn)
+      return problemOf(409, "refused", "ownUser", "You can't take roles.manage from yourself.", "Ask another administrator.");
+    if (path.endsWith("/disable")) return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_disable" }, body: { user: peopleRows()[1] ?? null, sessions: 2, tokens: 1, connections: 1 } } : ok({ user: peopleRows()[1] ?? null, sessions: 2, tokens: 1, connections: 1 });
+    if (path.endsWith("/delete")) return { status: 200, headers: { "aronia-confirm-token": "ct_delete" }, body: { user: peopleRows()[4] ?? null } };
+    return library(call);
+  };
+}
+
+// Settings: Ola's passkeys and his connections (Claude, the CLI).
+
+export function passkeyList(count = 2): Json {
+  const items: Json[] = [
+    { id: "q83vEjRWeJA", name: "Work laptop", createdAt: ago(60 * 24 * 60), lastUsedAt: ago(5), backedUp: true, transports: ["internal", "hybrid"] },
+    { id: "Zm9vYmFyMTI", name: "Phone", createdAt: ago(60 * 24 * 20), lastUsedAt: ago(60 * 24 * 3), backedUp: true, transports: ["hybrid"] },
+    { id: "a2V5MzQ1Njc", name: "Security key", createdAt: ago(60 * 24 * 10), lastUsedAt: null, backedUp: false, transports: ["usb"] },
+  ];
+  return { items: items.slice(0, count), signIn: { passkeys: count, password: false, providers: [] } };
+}
+
+export function connectionList(): Json {
+  const c = (id: string, clientId: string, client: string, kind: string, scopes: string[], audience: string | null, lastUsed: number | null, user = people.ola.id): Json => ({
+    id,
+    user,
+    clientId,
+    client,
+    kind,
+    scopes,
+    audience,
+    createdAt: ago(60 * 24 * 14),
+    expiresAt: inHours(24 * 16),
+    revokedAt: null,
+    lastUsedAt: lastUsed === null ? null : ago(lastUsed),
+  });
+  return {
+    items: [
+      c("c1", "https://claude.example.com/oauth/client.json", "Claude", "metadata", ["content:read", "content:write"], "mcp", 12),
+      c("c2", "aronia-cli", "Aronia CLI", "cli", ["content:read", "content:write", "content:publish", "admin"], null, 60 * 24),
+      c("c3", "dcr_7f3a", "Newsletter importer", "dynamic", ["content:read"], null, null),
+    ],
+    next: null,
+  };
+}
+
+export interface SettingsOptions {
+  /** Ola has chosen Norwegian. */
+  language?: "en" | "nb" | null;
+  /** An actor without a stored user (the local developer): the language can't be saved. */
+  noUser?: boolean;
+  passkeys?: number;
+  noConnections?: boolean;
+}
+
+export function settingsHost(options: SettingsOptions = {}): Handler {
+  const library = libraryHost();
+  return (call: Call) => {
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    if (path === `${BASE}/access`)
+      return ok(accessOf({ operations: [...operations, "users.setPreferences", "passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke"], preferences: options.noUser ? null : { language: options.language ?? null } }));
+    if (path === `${BASE}/passkeys`) return ok(passkeyList(options.passkeys ?? 2));
+    if (path === `${BASE}/connections`) return ok(options.noConnections ? { items: [], next: null } : connectionList());
+    return library(call);
+  };
+}
+
+// A schema plan waiting for approval: a field added, one renamed, an old one pruned (destructive).
+
+export const planHash = "9f2c4e1ab37d5c08e6f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7";
+
+export function schemaHost(options: { approved?: boolean; upToDate?: boolean } = {}): Handler {
+  const library = libraryHost();
+  return (call: Call) => {
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: [...operations, "schema.plan", "schema.approve"] }));
+    if (path === `${BASE}/schema/plan`)
+      return ok({
+        upToDate: options.upToDate ?? false,
+        planHash,
+        approved: options.approved ?? false,
+        approvalPath: `/admin/schema/plans/${planHash}`,
+        plan: {
+          fromHash: "41d0aa",
+          toHash: "7be912",
+          canApply: true,
+          hasDestructive: true,
+          consumerSafe: false,
+          steps: options.upToDate
+            ? []
+            : [
+                { kind: "addField", type: "eventPage", field: "audience", description: "Add the field audience to Event (optional, no default).", consumerSafe: true, expandCompatible: true, affectedCount: 0 },
+                { kind: "rename", type: "eventPage", field: "place", from: "venue", description: "Rename Event's field venue to place.", consumerSafe: false, actions: [{ kind: "rebuildDocuments", type: "eventPage", perEntry: true }], affected: [ids.gardenTalk], affectedCount: 14 },
+                { kind: "prune", type: "newsStory", field: "legacyTeaser", description: "Remove the field legacyTeaser from News story and its stored values.", consumerSafe: true, destructive: true, actions: [{ kind: "pruneField", type: "newsStory", field: "legacyTeaser" }], affectedCount: 37 },
+              ],
+        },
+      });
+    if (path === `${BASE}/schema/approve`) return ok({ planHash, approved: true });
+    return library(call);
+  };
+}

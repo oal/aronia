@@ -1,0 +1,122 @@
+using System.CommandLine;
+using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.Cli.Output;
+
+namespace Aronia.Cli.Commands;
+
+/// <summary>An entry's history (docs/spec/08-agents.md#commands-outline): list and read versions, save a checkpoint, restore a version into a draft.</summary>
+internal static class HistoryCommands
+{
+    public static IEnumerable<Command> Create(CliContext context, Func<CliOutput> output)
+    {
+        yield return History(context, output);
+        yield return Checkpoint(context, output);
+        yield return RestoreVersion(context, output);
+    }
+
+    private static Command History(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref("The entry's id.");
+        var version = new Argument<string?>("version") { Description = "Read this version (published or a checkpoint) with its fields (entries.getVersion).", Arity = ArgumentArity.ZeroOrOne };
+        var locale = new Option<string?>("--locale", "-l") { Description = "Only one part's versions: invariant, or a locale.", HelpName = "locale" };
+        var kind = new Option<string?>("--kind") { Description = "published or checkpoint (both when left out).", HelpName = "kind" };
+        var changeset = new Option<string?>("--changeset", "-c") { Description = "Only the checkpoints of this changeset's drafts.", HelpName = "id" };
+        var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 100, default 20).", HelpName = "n" };
+        var cursor = new Option<string?>("--cursor") { Description = "The next page: meta.next of the previous one.", HelpName = "cursor" };
+        var command = new Command("history", "An entry's history (entries.versions), newest first: published versions and draft checkpoints (saves, the autosave history) with who and when. With a version, read that one (entries.getVersion).")
+        {
+            reference, version, locale, kind, changeset, limit, cursor,
+        };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var entry = parse.GetValue(reference)!;
+            if (parse.GetValue(version) is { } id)
+            {
+                var read = await Exec.RunAsync(connection, "entries.getVersion", new JsonObject { ["entry"] = entry, ["version"] = id }, new ExecOptions(), ct).ConfigureAwait(false);
+                return Exec.Print(output(), read.Data);
+            }
+            var input = new JsonObject { ["entry"] = entry };
+            ContentCommands.Put(input, "locale", parse.GetValue(locale));
+            ContentCommands.Put(input, "kind", parse.GetValue(kind));
+            ContentCommands.Put(input, "changeset", parse.GetValue(changeset));
+            if (parse.GetValue(limit) is { } n)
+            {
+                input["limit"] = n;
+            }
+            ContentCommands.Put(input, "cursor", parse.GetValue(cursor));
+            var result = await Exec.RunAsync(connection, "entries.versions", input, new ExecOptions(), ct).ConfigureAwait(false);
+            var text = new StringBuilder();
+            foreach (var item in result.Data?["items"]?.AsArray() ?? [])
+            {
+                var what = (string?)item!["kind"] == "published" ? "published" : $"{item["reason"]}";
+                var part = (string?)item["locale"] ?? "invariant";
+                var layer = item["changeset"] is { } cs ? $"  changeset {cs}" : "";
+                var current = (bool?)item["current"] == true ? "  (current)" : "";
+                var note = item["note"] is { } n2 ? $"  \"{n2}\"" : "";
+                text.Append($"{item["id"]}  #{item["number"]} {part}  {what}{current}  {item["createdAt"]}  {item["actor"]?["id"]}{layer}{note}\n");
+            }
+            if (result.Data?["next"] is { } next)
+            {
+                text.Append($"(more: --cursor {next})\n");
+            }
+            return Exec.Print(output(), result.Data, text: text.Length == 0 ? "(no versions)" : text.ToString().TrimEnd());
+        });
+        return command;
+    }
+
+    private static Command Checkpoint(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref("The entry's id.");
+        var note = new Option<string?>("--note", "-m") { Description = "A note for the history.", HelpName = "text" };
+        var locale = Common.Locale();
+        var changeset = Common.Changeset();
+        var shared = Common.Shared();
+        var command = new Command("checkpoint", "Save a checkpoint of an entry's draft in the current write target (drafts.checkpoint): a copy in its history that restore-version can bring back.")
+        {
+            reference, note, locale, changeset, shared,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["entry"] = parse.GetValue(reference) };
+            ContentCommands.Put(input, "note", parse.GetValue(note));
+            ContentCommands.Put(input, "locale", parse.GetValue(locale));
+            Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+            var result = await Exec.RunAsync(connection, "drafts.checkpoint", input, write.From(parse), ct).ConfigureAwait(false);
+            var text = new StringBuilder();
+            foreach (var item in result.Data?["versions"]?.AsArray() ?? [])
+            {
+                text.Append($"{item!["id"]}  #{item["number"]} {(string?)item["locale"] ?? "invariant"}  saved\n");
+            }
+            return Exec.Print(output(), result.Data, text: text.ToString().TrimEnd());
+        });
+        return command;
+    }
+
+    private static Command RestoreVersion(CliContext context, Func<CliOutput> output)
+    {
+        var reference = Verb.Ref("The entry's id.");
+        var version = new Argument<string>("version") { Description = "The version to restore (from aronia history)." };
+        var fields = new Option<string[]>("--field", "-f") { Description = "Only these fields (repeat it for several).", HelpName = "field", AllowMultipleArgumentsPerToken = true };
+        var changeset = Common.Changeset();
+        var shared = Common.Shared();
+        var command = new Command("restore-version", "Write an earlier version's values into a draft in the current write target (entries.restoreVersion). Nothing is published or changed in place.")
+        {
+            reference, version, fields, changeset, shared,
+        };
+        var write = Common.WriteOptions.Add(command);
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["entry"] = parse.GetValue(reference), ["version"] = parse.GetValue(version) };
+            if (parse.GetValue(fields) is { Length: > 0 } list)
+            {
+                input["fields"] = new JsonArray([.. list.Select(f => (JsonNode)f)]);
+            }
+            Verb.Target(input, connection, parse.GetValue(changeset), parse.GetValue(shared));
+            var result = await Exec.RunAsync(connection, "entries.restoreVersion", input, write.From(parse), ct).ConfigureAwait(false);
+            return Exec.Print(output(), result.Data, text: ContentCommands.WriteText(result.Data));
+        });
+        return command;
+    }
+}

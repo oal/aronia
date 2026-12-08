@@ -1,0 +1,187 @@
+// What the review page offers for a changeset, from its state and review as the host reports them now (never from a
+// cached "approved": an edit, a rebase or a schema rewrite drops an approval, so the page reads the changeset again).
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import type { I18n } from "../i18n/i18n.js";
+import type { PlainKey } from "../i18n/types.js";
+
+export type Review = NonNullable<AuthoringResult<"changesets.diff">["review"]>;
+
+/** What can be done on the page now. */
+export interface ReviewActions {
+  canApprove: boolean;
+  canReject: boolean;
+  /** Why approving isn't offered (or what to know first), when it isn't. */
+  why: PlainKey | null;
+}
+
+export function reviewActions(state: string | null | undefined, review: Review | null | undefined): ReviewActions {
+  switch (state) {
+    case "in_review":
+      return { canApprove: true, canReject: true, why: null };
+    case "approved":
+      return review?.approved ? { canApprove: true, canReject: true, why: null } : { canApprove: true, canReject: true, why: "review.why.approvalMismatch" };
+    case "open":
+      return { canApprove: false, canReject: false, why: "review.why.open" };
+    case "scheduled":
+      return { canApprove: false, canReject: false, why: "review.why.scheduled" };
+    case "published":
+      return { canApprove: false, canReject: false, why: "review.why.published" };
+    case "abandoned":
+      return { canApprove: false, canReject: false, why: "review.why.abandoned" };
+    default:
+      return { canApprove: false, canReject: false, why: "review.why.other" };
+  }
+}
+
+const STEP_KEYS: { readonly [kind: string]: PlainKey } = {
+  requested: "step.requested",
+  approved: "step.approved",
+  rejected: "step.rejected",
+  dropped: "step.dropped",
+  voided: "step.voided",
+};
+
+/** A review step in words. */
+export function stepLabel(kind: string, { t }: Pick<I18n, "t">): string {
+  const key = STEP_KEYS[kind];
+  return key ? t(key) : kind;
+}
+
+/** How someone stepped up, in words ("" for none). */
+export function methodLabel(method: string | null | undefined, { t }: Pick<I18n, "t">): string {
+  if (!method) return "";
+  if (method === "passkey") return t("method.passkey");
+  if (method === "local") return t("method.local");
+  if (method.startsWith("oidc:")) return t("method.oidc", { provider: method.slice(5) });
+  return method;
+}
+
+/** A connection's kind in words (CIMD, dynamic registration, or the aronia CLI's browser or device sign-in). */
+export function connectionKindLabel(kind: string, { t }: Pick<I18n, "t">): string {
+  switch (kind) {
+    case "metadata":
+      return t("connections.kind.metadata");
+    case "dynamic":
+      return t("connections.kind.dynamic");
+    case "cli":
+      return t("connections.kind.cli");
+    default:
+      return kind;
+  }
+}
+
+/** The host part of a client id that is a URL (a metadata document), else null. */
+export function clientHost(clientId: string): string | null {
+  try {
+    const url = new URL(clientId);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An actor as views carry it: its kind, id, the client it acted through, and its display name when Aronia knows one. */
+export interface ActorLike {
+  kind?: string;
+  id: string;
+  client?: string | null;
+  name?: string | null;
+}
+
+/** The id of the local developer, the identity of development only (the core's `Actor.LocalDeveloperId`). */
+export const LOCAL_DEVELOPER = "local-developer";
+
+/**
+ * The name of an actor Aronia itself defines, in the admin's language (the core names them in English): the local
+ * developer, and Aronia itself (startup work, a scheduled publish without a person behind it).
+ */
+export function wellKnownName(actor: { id: string; kind?: string }, { t }: Pick<I18n, "t">): string | null {
+  if (actor.id === LOCAL_DEVELOPER) return t("people.localDeveloper");
+  if (actor.kind === "system" || actor.id === "system") return t("people.system");
+  return null;
+}
+
+/**
+ * An actor's name for people: a well-known actor's from the catalog, else their display name, a service by its client (its
+ * id is an opaque `service:…`), else the id.
+ */
+export function actorName(actor: ActorLike, i18n: Pick<I18n, "t">): string {
+  const known = wellKnownName(actor, i18n);
+  if (known) return known;
+  if (actor.name) return actor.name;
+  if (actor.id.startsWith("service:") && actor.client) return actor.client;
+  return actor.id;
+}
+
+/** An actor and the client it acted through, when that adds something: "Kari (Claude Code)". */
+export function actorWithClient(actor: ActorLike, { t }: Pick<I18n, "t">): string {
+  const name = actorName(actor, { t });
+  return actor.client && actor.client !== name ? t("people.withClient", { who: name, client: actor.client }) : name;
+}
+
+/**
+ * A changeset's name: its title, or for an agent's changeset (which has none) its client's and owner's, translated:
+ * "Claude Code's changes for Kari Nordmann", once for a service acting for itself.
+ */
+export function changesetTitle(changeset: { title: string; kind: string; owner: ActorLike }, { t }: Pick<I18n, "t">): string {
+  if (changeset.title.length > 0) return changeset.title;
+  const owner = changeset.owner;
+  const client = owner.client ?? t("people.someAgent");
+  return owner.kind === "service" || owner.id.startsWith("service:") ? t("changeset.agentTitleOwn", { client }) : t("changeset.agentTitle", { client, who: actorName(owner, { t }) });
+}
+
+/**
+ * An author in words: a person who wrote through an agent is marked; a service is the agent itself (its client), so it
+ * is named as it is.
+ */
+export function authorText(author: ActorLike & { agent: boolean }, name: string, { t }: Pick<I18n, "t">): string {
+  const service = author.kind === "service" || author.id.startsWith("service:");
+  return author.agent && !service ? t("people.throughAgent", { who: name }) : name;
+}
+
+/** Who wrote to a changeset, in words: its authors by name (a person's writes through an agent marked), else its owner. */
+export function authorsText(
+  item: { owner: ActorLike; authors?: readonly (ActorLike & { agent: boolean })[] | null },
+  i18n: Pick<I18n, "t" | "list">,
+): string {
+  const authors = item.authors ?? [];
+  if (authors.length === 0) return actorWithClient(item.owner, i18n);
+  // A service writing to its own changeset is named by its client (a service's id is an opaque `service:…`).
+  const name = (a: ActorLike) => (a.id === item.owner.id && !a.name ? actorName({ ...a, client: a.client ?? item.owner.client ?? null }, i18n) : actorName(a, i18n));
+  return i18n.list(authors.map((a) => authorText(a, name(a), i18n)));
+}
+
+/** The states in which a changeset still takes edits (its entries, title and description). */
+export const WRITABLE_STATES: readonly string[] = ["open", "in_review", "approved"];
+
+/** What a changeset's page offers for a changeset in a state, given what the actor may run (access.mine). */
+export interface ChangesetOffers {
+  edit: boolean;
+  workIn: boolean;
+  addEntry: boolean;
+  removeEntry: boolean;
+  requestReview: boolean;
+  schedule: boolean;
+  unschedule: boolean;
+  publish: boolean;
+  abandon: boolean;
+}
+
+/**
+ * The page's actions for a state: hints from access.mine and the lifecycle (docs/spec/03-content-model.md#changeset-lifecycle),
+ * never rules; the core answers every call, and a refusal shows as it comes.
+ */
+export function changesetOffers(state: string | null | undefined, may: (operation: string) => boolean): ChangesetOffers {
+  const writable = state !== null && state !== undefined && WRITABLE_STATES.includes(state);
+  return {
+    edit: writable && may("changesets.update"),
+    workIn: writable && may("entries.update"),
+    addEntry: writable && may("changesets.addEntry"),
+    removeEntry: writable && may("changesets.removeEntry"),
+    requestReview: state === "open" && may("changesets.requestReview"),
+    schedule: writable && may("changesets.schedule"),
+    unschedule: (state === "scheduled" || state === "failed") && may("changesets.unschedule"),
+    publish: writable && may("changesets.publish"),
+    abandon: writable && may("changesets.abandon"),
+  };
+}

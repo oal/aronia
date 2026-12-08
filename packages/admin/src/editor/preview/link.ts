@@ -1,0 +1,300 @@
+// The preview pane's side of the preview protocol (docs/spec/13-admin.md#preview, 07-frontend.md#visual-editing): the
+// preview link (the configured route with a preview token, the page's path and the admin's origin in the fragment, so
+// the front end's overlay learns whom to talk to once the CMS confirms it), and the messages with the site in the
+// pane's iframe: `aronia:ready` and `aronia:focus` from it, `aronia:highlight` to it, each with the protocol's version.
+// Paths are the form's own (`sections[k:7Hq2].headline`), the addresses `editable()` emits. Holds no rule.
+
+/** The preview protocol's version, on every message. */
+export const PROTOCOL_VERSION = 1;
+
+/** The devices the pane shows the site as: a desktop, a tablet or a phone. */
+export type DeviceWidth = "desktop" | "tablet" | "phone";
+
+/** The widths the preview renders the site at (it is scaled down to fit, never shown at an in-between width). */
+export const DEVICE_PIXELS: Readonly<Record<DeviceWidth, number>> = { desktop: 1280, tablet: 768, phone: 390 };
+
+/** The preview route's origin (the one origin the admin's CSP lets it frame), or null for a template that isn't a URL. */
+export function previewOrigin(template: string): string | null {
+  try {
+    return new URL(template.replace("{token}", "t")).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The preview link for a token, opening `path`: the template's `{token}` filled in and its `path` set; with
+ * `adminOrigin`, `&admin=` in the fragment, and with `slot`, `&slot=` (the pane's link; a link for a new tab names
+ * neither, so it never touches the pane's cookies).
+ */
+export function previewLink(template: string, token: string, path: string, adminOrigin: string | null, slot: string | null = null): string | null {
+  let url: URL;
+  try {
+    url = new URL(template.replace("{token}", encodeURIComponent(token)));
+  } catch {
+    return null;
+  }
+  url.searchParams.set("path", path.startsWith("/") ? path : `/${path}`);
+  const extra = [...(adminOrigin !== null ? [`admin=${encodeURIComponent(adminOrigin)}`] : []), ...(slot !== null ? [`slot=${slot}`] : [])];
+  if (extra.length > 0) {
+    const hash = url.hash.replace(/^#/, "");
+    url.hash = [...(hash.length > 0 ? [hash] : []), ...extra].join("&");
+  }
+  return url.toString();
+}
+
+/** Where the admin keeps its tab's preview slot (sessionStorage: per tab, kept across reloads). */
+export const SLOT_STORAGE_KEY = "aronia:admin:previewSlot";
+
+function randomSlot(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[b % 62]).join("");
+}
+
+/**
+ * The tab's preview slot from its storage, or a new one stored there (a fresh slot when storage is blocked). Kept per tab
+ * across reloads, so reloading the admin reuses its slot's cookies on the site instead of leaving them behind.
+ */
+export function tabSlot(storage: Pick<Storage, "getItem" | "setItem"> | null): string {
+  try {
+    const kept = storage?.getItem(SLOT_STORAGE_KEY) ?? null;
+    if (kept !== null && /^[A-Za-z0-9]{8,32}$/.test(kept)) return kept;
+  } catch {
+    // Storage that throws: a slot for this page load.
+  }
+  const slot = randomSlot();
+  try {
+    storage?.setItem(SLOT_STORAGE_KEY, slot);
+  } catch {
+    // As above.
+  }
+  return slot;
+}
+
+/** The channel admin tabs of one browser claim their preview slots on. */
+export const SLOT_CHANNEL = "aronia:admin:preview-slots";
+
+/** How long a tab that just took a slot listens for another live tab answering that it holds it. */
+export const SLOT_CLAIM_MS = 2000;
+
+/**
+ * How long a tab waits for an answer before its pane first loads a frame with its slot: a duplicated tab must not load
+ * the site with the copied slot (and overwrite the original's cookies) before the original had a chance to answer.
+ */
+export const SLOT_SETTLE_MS = 150;
+
+/** The page, as far as the slot claim watches it: a tab coming back into view claims its slot again. */
+export interface SlotPage {
+  readonly visibilityState: DocumentVisibilityState;
+  addEventListener(type: "visibilitychange", listener: () => void): void;
+}
+
+/** A BroadcastChannel, as far as the slot claim uses it. */
+export interface SlotChannel {
+  postMessage(message: unknown): void;
+  addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
+}
+
+/**
+ * This tab's preview slot (docs/spec/07-frontend.md#the-admin-preview-pane), so two admin tabs previewing different
+ * layers on the same site each keep their own token in the site's cookies. It starts as the one in the tab's
+ * sessionStorage, which Duplicate tab and `window.open` without `noopener` copy: so the tab asks the others on the
+ * channel who has it ("aronia:slot?"), every tab answers for the slot it holds ("aronia:slot!"), and a tab that hears
+ * its new slot is taken (within {@link SLOT_CLAIM_MS}) picks another, stores it and asks again. The pane loads its
+ * first frame only once the claim settled ({@link TabSlot.settled}: no answer within {@link SLOT_SETTLE_MS}, or a fresh
+ * slot), and re-renders when the slot changes. A tab coming back into view asks again: a frozen background tab answers
+ * nobody, so the duplicate kept the slot, and the one that comes back moves on instead.
+ */
+export class TabSlot {
+  private slot: string;
+  private claiming = false;
+  private isSettled: boolean;
+  private readonly tab = randomSlot();
+  private readonly listeners = new Set<() => void>();
+
+  constructor(
+    private readonly storage: Pick<Storage, "getItem" | "setItem"> | null,
+    private readonly channel: SlotChannel | null,
+    private readonly timers: { setTimeout: (callback: () => void, ms: number) => unknown } = globalThis,
+    page: SlotPage | null = null,
+  ) {
+    this.slot = tabSlot(storage);
+    this.isSettled = channel === null;
+    if (channel === null) return;
+    channel.addEventListener("message", (event) => this.receive(event.data));
+    page?.addEventListener("visibilitychange", () => {
+      if (page.visibilityState === "visible") this.claim();
+    });
+    this.claim();
+  }
+
+  get current(): string {
+    return this.slot;
+  }
+
+  /** The slot once the first claim settled, else null (the pane holds its first frame load until then). */
+  get settled(): string | null {
+    return this.isSettled ? this.slot : null;
+  }
+
+  /** Calls `listener` when the slot changes; returns the unsubscribe. */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  private claim(): void {
+    this.claiming = true;
+    const slot = this.slot;
+    if (!this.isSettled) {
+      this.timers.setTimeout(() => {
+        if (this.slot !== slot || this.isSettled) return;
+        this.isSettled = true;
+        this.notify();
+      }, SLOT_SETTLE_MS);
+    }
+    this.timers.setTimeout(() => {
+      if (this.slot === slot) this.claiming = false;
+    }, SLOT_CLAIM_MS);
+    this.channel?.postMessage({ type: "aronia:slot?", slot, tab: this.tab });
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
+  }
+
+  private receive(data: unknown): void {
+    if (typeof data !== "object" || data === null) return;
+    const m = data as { type?: unknown; slot?: unknown; tab?: unknown };
+    if (typeof m.slot !== "string" || typeof m.tab !== "string" || m.tab === this.tab || m.slot !== this.slot) return;
+    if (m.type === "aronia:slot?") {
+      this.channel?.postMessage({ type: "aronia:slot!", slot: this.slot, tab: this.tab });
+    } else if (m.type === "aronia:slot!" && this.claiming) {
+      // A fresh random slot is nobody's: settled at once.
+      this.slot = randomSlot();
+      this.isSettled = true;
+      try {
+        this.storage?.setItem(SLOT_STORAGE_KEY, this.slot);
+      } catch {
+        // Storage that throws: the new slot lasts for this page load.
+      }
+      this.claim();
+      this.notify();
+    }
+  }
+}
+
+/** The tab's slot, claimed on {@link SLOT_CHANNEL} where the browser has BroadcastChannel. */
+export const TAB_SLOT: TabSlot = new TabSlot(
+  (() => {
+    try {
+      return typeof sessionStorage === "undefined" ? null : sessionStorage;
+    } catch {
+      return null;
+    }
+  })(),
+  (() => {
+    try {
+      return typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(SLOT_CHANNEL);
+    } catch {
+      return null;
+    }
+  })(),
+  globalThis,
+  typeof document === "undefined" ? null : document,
+);
+
+/** An address's path on the site (`/en/about`), from a page's URL (a path, or a whole URL when the site has hosts). */
+export function sitePath(url: string): string {
+  if (url.startsWith("/")) return url;
+  try {
+    const parsed = new URL(url);
+    return parsed.pathname + parsed.search;
+  } catch {
+    return `/${url}`;
+  }
+}
+
+/** Whether two paths on the site name the same page (a trailing slash aside). */
+export function samePath(a: string, b: string): boolean {
+  const trim = (path: string) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
+  return trim(a) === trim(b);
+}
+
+/** The path a form path sits in (`sections[k:a].headline` → `sections[k:a]` → `sections`), or null at a top field. */
+export function parentPath(path: string): string | null {
+  const at = Math.max(path.lastIndexOf("."), path.lastIndexOf("["));
+  return at > 0 ? path.slice(0, at) : null;
+}
+
+/** A region clicked in the preview: the entry, locale and path its `editable()` attribute names. */
+export interface FocusRequest {
+  entry: string;
+  locale: string;
+  path: string;
+}
+
+/** Reads a message from the preview: `aronia:ready` (with the page's path) or `aronia:focus`; null for anything else. */
+export function readPreviewMessage(data: unknown): { kind: "ready"; path: string } | { kind: "focus"; focus: FocusRequest } | null {
+  if (typeof data !== "object" || data === null) return null;
+  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; path?: unknown };
+  if (m.version !== PROTOCOL_VERSION) return null;
+  if (m.type === "aronia:ready") return { kind: "ready", path: typeof m.path === "string" && m.path.startsWith("/") ? m.path : "/" };
+  if (m.type === "aronia:focus" && typeof m.entry === "string" && typeof m.locale === "string" && typeof m.path === "string" && m.entry.length > 0 && m.path.length > 0) {
+    return { kind: "focus", focus: { entry: m.entry, locale: m.locale, path: m.path } };
+  }
+  return null;
+}
+
+/** What the pane asks the site to outline: a field of an entry, the whole entry, or nothing (`entry: null`). */
+export interface Highlight {
+  entry: string | null;
+  path?: string;
+}
+
+/**
+ * The channel to the site in the pane's iframe: messages go to the preview route's origin only (a page elsewhere in the
+ * frame never gets them), and the last highlight goes again when the overlay says it is listening (after every load).
+ */
+export class PreviewChannel {
+  private frame: HTMLIFrameElement | null = null;
+  private last: Highlight | null = null;
+
+  constructor(readonly origin: string) {}
+
+  /** The iframe the site loads in, or null. */
+  get element(): HTMLIFrameElement | null {
+    return this.frame;
+  }
+
+  /** The iframe the site loads in (null when it goes). */
+  attach(frame: HTMLIFrameElement | null): void {
+    this.frame = frame;
+  }
+
+  /** Whether a message came from the site in the pane (its window and origin). */
+  owns(event: MessageEvent): boolean {
+    const window = this.frame?.contentWindow ?? null;
+    return window !== null && event.source === window && event.origin === this.origin;
+  }
+
+  /** The overlay is listening (a page loaded): the last highlight goes again. */
+  ready(): void {
+    if (this.last !== null) this.post(this.last);
+  }
+
+  highlight(highlight: Highlight): void {
+    this.last = highlight;
+    this.post(highlight);
+  }
+
+  private post(highlight: Highlight): void {
+    const message = { type: "aronia:highlight", version: PROTOCOL_VERSION, entry: highlight.entry, ...(highlight.path !== undefined ? { path: highlight.path } : {}) };
+    try {
+      this.frame?.contentWindow?.postMessage(message, this.origin);
+    } catch {
+      // A frame between pages: the next ready sends it again.
+    }
+  }
+}

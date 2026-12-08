@@ -1,0 +1,84 @@
+{
+  "description": "Relative paths, fragments, mailto and tel are safe link targets.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "a",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "/guide"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "b",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "#top"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "c",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "mailto:editor@example.com"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "d",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "tel:+4712345678"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "e",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "external",
+                  "href": "guide/intro"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "html": "<p><a href=\"/guide\">a</a><a href=\"#top\">b</a><a href=\"mailto:editor@example.com\">c</a><a href=\"tel:+4712345678\">d</a><a href=\"guide/intro\">e</a></p>",
+  "text": "abcde",
+  "markdown": "[a](/guide)[b](#top)[c](mailto:editor@example.com)[d](tel:+4712345678)[e](guide/intro)"
+}

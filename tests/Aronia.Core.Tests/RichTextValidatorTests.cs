@@ -1,0 +1,76 @@
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Problems;
+
+namespace Aronia.Core.Tests;
+
+public sealed class RichTextValidatorTests
+{
+    private const string Valid = """
+        { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [
+          { "type": "heading", "attrs": { "level": 2, "id": "intro" }, "content": [ { "type": "text", "text": "Intro" } ] },
+          { "type": "paragraph", "content": [
+            { "type": "text", "text": "Read " },
+            { "type": "text", "text": "the guide", "marks": [ { "type": "bold" }, { "type": "link", "attrs": { "kind": "external", "href": "https://example.com/guide" } } ] },
+            { "type": "hardBreak" }
+          ] },
+          { "type": "bulletList", "content": [ { "type": "listItem", "content": [ { "type": "paragraph" } ] } ] },
+          { "type": "orderedList", "attrs": { "start": 3 }, "content": [ { "type": "listItem", "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x" } ] } ] } ] },
+          { "type": "blockquote", "content": [ { "type": "paragraph" } ] },
+          { "type": "codeBlock", "attrs": { "language": "csharp" }, "content": [ { "type": "text", "text": "var x = 1;" } ] },
+          { "type": "horizontalRule" },
+          { "type": "table", "content": [ { "type": "tableRow", "content": [
+            { "type": "tableHeader", "attrs": { "colspan": 1 }, "content": [ { "type": "paragraph" } ] },
+            { "type": "tableCell", "content": [ { "type": "paragraph" } ] } ] } ] }
+        ] }
+        """;
+
+    [Fact]
+    public void Accepts_the_standard_nodes_and_marks()
+    {
+        var result = RichTextValidator.Validate("body", JsonNode.Parse(Valid)!);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(Valid), result));
+    }
+
+    [Fact]
+    public void Accepts_the_empty_document() =>
+        RichTextValidator.Validate("body", RichText.CreateEmptyDocument());
+
+    [Theory]
+    [InlineData("""{ "type": "paragraph" }""", "/fields/body/type")]
+    [InlineData("""{ "type": "doc", "content": [] }""", "/fields/body/attrs")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 2 }, "content": [] }""", "/fields/body/attrs")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "html", "text": "<script>" } ] }""", "/fields/body/content/0")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "text", "text": "loose" } ] }""", "/fields/body/content/0")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "heading", "content": [] } ] }""", "/fields/body/content/0/attrs")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "heading", "attrs": { "level": 7 } } ] }""", "/fields/body/content/0/attrs/level")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "attrs": { "style": "color:red" } } ] }""", "/fields/body/content/0/attrs/style")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "" } ] } ] }""", "/fields/body/content/0/content/0/text")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "highlight" } ] } ] } ] }""", "/fields/body/content/0/content/0/marks/0")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "javascript:alert(1)" } } ] } ] } ] }""", "/fields/body/content/0/content/0/marks/0/attrs/href")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "x" } } } ] } ] } ] }""", "/fields/body/content/0/content/0/marks/0/attrs/ref")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "bulletList", "content": [] } ] }""", "/fields/body/content/0/content")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "bulletList", "content": [ { "type": "paragraph" } ] } ] }""", "/fields/body/content/0/content/0")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "component", "attrs": { "key": "Q81m" } } ] }""", "/fields/body/content/0")]
+    [InlineData("""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "codeBlock", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "bold" } ] } ] } ] }""", "/fields/body/content/0/content/0/marks")]
+    [InlineData("""{ "$markdown": "## Intro" }""", "/fields/body")]
+    public void Rejects_what_the_schema_does_not_allow(string json, string pointer)
+    {
+        var ex = Assert.Throws<ProblemException>(() => RichTextValidator.Validate("body", JsonNode.Parse(json)!));
+        Assert.Equal("fieldInvalid", ex.Problem.Reason);
+        Assert.Equal(pointer, ex.Problem.Errors[0].Pointer);
+    }
+
+    [Theory]
+    [InlineData("https://example.com")]
+    [InlineData("mailto:editor@example.com")]
+    [InlineData("tel:+4712345678")]
+    [InlineData("/en/news")]
+    [InlineData("#section")]
+    [InlineData("guide/intro")]
+    public void Accepts_safe_link_targets(string href)
+    {
+        var doc = JsonNode.Parse($$"""{ "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "x", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "{{href}}" } } ] } ] } ] }""")!;
+        RichTextValidator.Validate("body", doc);
+    }
+}

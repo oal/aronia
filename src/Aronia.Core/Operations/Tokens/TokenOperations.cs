@@ -1,0 +1,755 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Events;
+using Aronia.Json;
+using Aronia.Operations.Access;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Operations.Tokens;
+
+/// <summary>Token kinds and their typed prefixes (docs/spec/09-security.md#identity), recognisable to secret scanners.</summary>
+public static class TokenKinds
+{
+    public const string Personal = "personal";
+    public const string Service = "service";
+    public const string Read = "read";
+    public const string Preview = "preview";
+
+    /// <summary>An OAuth access token (<c>aro_</c>), issued by the authorization server to a client for a user, bound to one resource.</summary>
+    public const string OAuth = "oauth";
+
+    public static string PrefixOf(string kind) => kind switch
+    {
+        Personal => "aru_",
+        Service => "ars_",
+        Read => "arr_",
+        Preview => "arp_",
+        OAuth => "aro_",
+        _ => throw new ArgumentException($"'{kind}' isn't a token kind.", nameof(kind)),
+    };
+
+    /// <summary>Whether a token authenticates on the Authoring API (read and preview tokens are for the Query API only).</summary>
+    public static bool IsAuthoring(string kind) => kind is Personal or Service or OAuth;
+}
+
+/// <summary>
+/// The resources an OAuth access token can be bound to (RFC 8707): the remote MCP server or the Authoring API. A token
+/// works on its own resource only (<c>details.audience</c>).
+/// </summary>
+public static class TokenAudiences
+{
+    public const string Mcp = "mcp";
+    public const string Authoring = "authoring";
+}
+
+[Operation("tokens.create", Effect = Effect.Write, Scope = Operations.Scopes.ContentRead,
+    Summary = "Create a token: a personal access token (aru_) for yourself, or, with tokens.manage, a service token (ars_) or a Query API read token (arr_). The secret is returned once; only its hash is stored. A token's scopes can't exceed the creating token's.")]
+[HttpEndpoint("POST", "tokens", SuccessStatus = 201)]
+[OperationExample("A personal access token for a script", """{ "name": "Import script", "scopes": ["content:read", "content:write"], "expiresAt": "2027-06-01T00:00:00Z" }""")]
+[OperationExample("A read token for a front end's server", """{ "kind": "read", "name": "Site server", "site": "main" }""")]
+[OperationReasons(RefusedReason.MissingPermission, RefusedReason.MissingScope, RefusedReason.ServiceClient)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateToken : IOperation<CreatedToken>, IValidatableOperation
+{
+    /// <summary><c>personal</c> (the default), <c>service</c> or <c>read</c>. Preview tokens come from <c>preview.createToken</c>.</summary>
+    public string? Kind { get; init; }
+
+    internal string KindOrDefault => Kind ?? TokenKinds.Personal;
+
+    public required string Name { get; init; }
+
+    /// <summary>The scopes (personal and service tokens). Left out: the creating token's own.</summary>
+    public IReadOnlyList<string>? Scopes { get; init; }
+
+    /// <summary>A service token's roles (its grants).</summary>
+    public IReadOnlyList<string>? Roles { get; init; }
+
+    /// <summary>The client the token signs in as (its name, shown in the audit and on per-client changesets).</summary>
+    public string? Client { get; init; }
+
+    /// <summary>The client is an agent: its untargeted writes go to its per-client changeset.</summary>
+    public bool Agent { get; init; }
+
+    /// <summary>A read token's site.</summary>
+    public string? Site { get; init; }
+
+    /// <summary>The visibility groups a read token unlocks (besides <c>public</c> and <c>signedIn</c>, which every read token sees).</summary>
+    public IReadOnlyList<string>? Groups { get; init; }
+
+    /// <summary>When it stops working. Personal tokens default to 90 days and last at most a year.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (KindOrDefault is not (TokenKinds.Personal or TokenKinds.Service or TokenKinds.Read))
+        {
+            yield return new ProblemError("/kind", "badInput", "kind must be personal, service or read (preview tokens come from preview.createToken)");
+        }
+        if (string.IsNullOrWhiteSpace(Name) || Name.Length > 100)
+        {
+            yield return new ProblemError("/name", "badInput", "name must be 1 to 100 characters");
+        }
+        foreach (var scope in Scopes ?? [])
+        {
+            if (!Operations.Scopes.All.Contains(scope))
+            {
+                yield return new ProblemError("/scopes", "badInput", $"'{scope}' isn't a scope ({string.Join(", ", Operations.Scopes.All)})");
+            }
+        }
+        if (KindOrDefault == TokenKinds.Read && Site is null)
+        {
+            yield return new ProblemError("/site", "badInput", "a read token is for one site");
+        }
+        if (Client is { Length: > 64 })
+        {
+            yield return new ProblemError("/client", "badInput", "client must be at most 64 characters");
+        }
+        if (Groups is { Count: > 0 } && KindOrDefault != TokenKinds.Read)
+        {
+            yield return new ProblemError("/groups", "badInput", "only a read token unlocks visibility groups");
+        }
+        foreach (var group in Groups ?? [])
+        {
+            if (group is not { Length: > 0 and <= 64 } || group is "public" or "signedIn")
+            {
+                yield return new ProblemError("/groups", "badInput", $"'{group}' isn't a group name (1 to 64 characters; public and signedIn are implied)");
+            }
+        }
+    }
+}
+
+/// <summary>A token as listed: never its secret.</summary>
+public sealed record TokenView(
+    Guid Id,
+    string Kind,
+    string Name,
+    string Display,
+    string? User,
+    string? Client,
+    bool Agent,
+    IReadOnlyList<string> Scopes,
+    IReadOnlyList<string> Roles,
+    string? Site,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? ExpiresAt,
+    DateTimeOffset? LastUsedAt,
+    DateTimeOffset? RevokedAt)
+{
+    internal static TokenView From(TokenRow t) => new(t.Id, t.Kind, t.Name, t.Display, t.UserId, t.Client, t.Agent, t.Scopes, t.Roles, t.SiteId, t.CreatedAt,
+        t.ExpiresAt, t.LastUsedAt, t.RevokedAt);
+}
+
+/// <summary>A new token: its view and its secret, shown this once.</summary>
+public sealed record CreatedToken(TokenView Token, string Secret);
+
+public sealed record TokenList(IReadOnlyList<TokenView> Items, string? Next);
+
+[Operation("tokens.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
+    Summary = "List your tokens (with tokens.manage and all=true, everyone's), newest first. Secrets are never returned.")]
+[HttpEndpoint("GET", "tokens")]
+[OperationExample("Your tokens", "{}")]
+[OperationReasons(RefusedReason.MissingPermission)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ListTokens : IOperation<TokenList>
+{
+    public bool All { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Range(1, 500)]
+    public int? Limit { get; init; }
+}
+
+[Operation("tokens.revoke", Effect = Effect.Write, Scope = Scopes.ContentRead, Idempotent = true,
+    Summary = "Revoke a token: it stops working within seconds. Your own, or anyone's with tokens.manage (another user's only when you have every permission they have).")]
+[HttpEndpoint("POST", "tokens/{token}/revoke")]
+[OperationExample("Revoke a token", """{ "token": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationReasons(NotFoundReason.Token, RefusedReason.MissingPermission)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RevokeToken : IOperation<TokenView>
+{
+    public required Guid Token { get; init; }
+}
+
+[Operation("preview.createToken", Effect = Effect.Write, Scope = Scopes.ContentRead,
+    Summary = "Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), for one site, short-lived (default 1 hour, at most 24).")]
+[HttpEndpoint("POST", "preview-tokens", SuccessStatus = 201)]
+[OperationExample("Preview a changeset over the shared drafts", """{ "site": "main", "changesets": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"], "shared": true }""")]
+[OperationReasons(NotFoundReason.Changeset, NotFoundReason.Site, ConflictReason.ChangesetNotOpen, RefusedReason.MissingPermission)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreatePreviewToken : IOperation<CreatedToken>
+{
+    public required string Site { get; init; }
+
+    /// <summary>The changesets of the stack, bottom first.</summary>
+    public IReadOnlyList<Guid>? Changesets { get; init; }
+
+    /// <summary>Include the shared drafts under the changesets.</summary>
+    public bool Shared { get; init; }
+
+    public DateTimeOffset? ExpiresAt { get; init; }
+}
+
+internal static class TokenSecrets
+{
+    public static string New(string kind) => TokenKinds.PrefixOf(kind) + OperationExecutor.Base64Url(RandomNumberGenerator.GetBytes(24));
+
+    /// <summary>What lists show: the prefix and the first characters.</summary>
+    public static string Display(string secret) => secret[..Math.Min(secret.Length, 10)] + "…";
+}
+
+internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandler<CreateToken, CreatedToken>
+{
+    public static readonly TimeSpan DefaultLifetime = TimeSpan.FromDays(90);
+
+    public static readonly TimeSpan MaxLifetime = TimeSpan.FromDays(366);
+
+    public async ValueTask<CreatedToken> Handle(CreateToken op, OperationContext ctx, CancellationToken ct)
+    {
+        var actor = ctx.Actor;
+        var kind = op.KindOrDefault;
+        OAuthClients.RefuseClientActor(actor, "create tokens");
+        if (kind != TokenKinds.Personal && !actor.HasPermission(Permissions.TokensManage))
+        {
+            throw Fail.Refused(RefusedReason.MissingPermission, $"Creating a {kind} token needs the permission 'tokens.manage'.",
+                "Create a personal access token instead, or ask an administrator.");
+        }
+        if (kind == TokenKinds.Personal && actor.Kind != ActorKind.User)
+        {
+            throw Fail.Refused(RefusedReason.MissingPermission, "Only a user has personal access tokens.", "Create a service token (kind: service) with tokens.manage.");
+        }
+        var creator = actor.TokenId is { } tokenId ? await ctx.Session.Operations.GetTokenAsync(tokenId, ct).ConfigureAwait(false) : null;
+        TokenRow? signIn = null;
+        if (creator is not null && !actor.HasPermission(Permissions.TokensManage))
+        {
+            // A token can't mint tokens (it could renew itself forever); a person signs in for that (the local identity,
+            // OIDC in M7), or a token with tokens.manage does it. The one exception is the person's own CLI sign-in
+            // (an OAuth access token of the first-party CLI client): it may mint the agent token coding agents use on
+            // that machine, which goes with the sign-in's connection (revoked with it, never outliving it).
+            signIn = creator;
+            if (!(signIn is { Kind: TokenKinds.OAuth, Agent: false } && (bool?)signIn.Details["firstParty"] == true && op.Agent && kind == TokenKinds.Personal))
+            {
+                throw Fail.Refused(RefusedReason.MissingPermission, "Creating a token with a token needs the permission 'tokens.manage'.",
+                    "Sign in to create a personal access token (in development: POST /api/authoring/v1/auth/local), or ask an administrator.");
+            }
+        }
+        var scopes = kind == TokenKinds.Read ? [] : (op.Scopes ?? (actor.Scopes.Contains("*") ? Operations.Scopes.All : actor.Scopes)).Distinct(StringComparer.Ordinal).ToList();
+        if (scopes.FirstOrDefault(s => !actor.HasScope(s)) is { } wider)
+        {
+            throw Fail.Refused(RefusedReason.MissingScope, $"A token can't have the scope '{wider}', which the token creating it doesn't carry.",
+                "Ask for fewer scopes, or create it with a token that has them.");
+        }
+        var roles = kind == TokenKinds.Service ? (op.Roles ?? []).ToList() : [];
+        if (roles.FirstOrDefault(r => access.AllRoles.All(k => k.Name != r)) is { } unknown)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"There is no role '{unknown}'.", $"Roles: {string.Join(", ", access.AllRoles.Select(r => r.Name))}.");
+        }
+        if (AccessRules.Granted(roles, access.AllRoles).FirstOrDefault(p => !actor.HasPermission(p)) is { } beyond)
+        {
+            // tokens.manage issues tokens; it doesn't make its holder an administrator through a service token's roles.
+            throw Fail.Refused(RefusedReason.MissingPermission,
+                $"A service token's roles can't grant '{beyond}', which {actor.Name ?? actor.Id} doesn't have{(actor.TokenId is null ? "" : " with this token")}.",
+                "Give the token roles within your own permissions, or ask an administrator.");
+        }
+        if (op.Site is { } site && ctx.Schema.FindSite(site) is null)
+        {
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
+        }
+        var expires = op.ExpiresAt ?? (kind == TokenKinds.Personal ? ctx.Now + DefaultLifetime : null);
+        if (expires is { } at && (at <= ctx.Now || at > ctx.Now + MaxLifetime))
+        {
+            throw Fail.Usage(UsageReason.BadInput, "expiresAt must be in the future and at most a year away.", "Leave it out for the default (90 days for personal tokens).");
+        }
+        // An agent token minted by a CLI sign-in lives as long as the sign-in's connection, not its hour-long access token.
+        var connectionEnd = signIn?.Details["connectionExpiresAt"] is JsonValue end && DateTimeOffset.TryParse((string?)end, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var ends) ? ends : (DateTimeOffset?)null;
+        if (kind == TokenKinds.Personal && (signIn is not null ? connectionEnd ?? actor.TokenExpiresAt : actor.TokenExpiresAt) is { } cap)
+        {
+            // A personal token created with a token never outlives it: the default is capped, a later expiry refused.
+            if (op.ExpiresAt is { } asked && asked > cap)
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"A token can't outlive the token creating it, which expires at {Aronia.Serialization.FieldJson.FormatInstant(cap)}.",
+                    "Ask for an earlier expiresAt, or leave it out.");
+            }
+            expires = expires is { } e && e < cap ? e : cap;
+        }
+        var details = new JsonObject();
+        if (signIn is not null)
+        {
+            details["parent"] = signIn.Id.ToString();
+        }
+        else if (op.Groups is { Count: > 0 } groups)
+        {
+            details["groups"] = new JsonArray([.. groups.Distinct(StringComparer.Ordinal).Select(g => (JsonNode)g)]);
+        }
+        if (await TokenConnections.BindAsync(ctx, creator, ct).ConfigureAwait(false) is { } connection)
+        {
+            details["authorization"] = connection;
+        }
+        if (kind == TokenKinds.Personal)
+        {
+            TokenUsers.Stamp(details, actor.Id, await ctx.Session.Identity.GetUserAsync(actor.Id, ct).ConfigureAwait(false));
+        }
+        if (actor.Id == Actor.LocalDeveloperId || (creator is not null && LocalDeveloperCredentials.Made(creator)))
+        {
+            LocalDeveloperCredentials.Stamp(details);
+        }
+        var secret = TokenSecrets.New(kind);
+        var row = new TokenRow(ctx.NewId(), kind, OperationExecutor.HashToken(secret), TokenSecrets.Display(secret), op.Name.Trim(),
+            kind == TokenKinds.Personal ? actor.Id : null, op.Client ?? (kind == TokenKinds.Personal ? null : op.Name.Trim()), op.Agent || actor.Agent,
+            scopes, roles, op.Site, details, ctx.Now, actor.ToRef(), expires, null, null);
+        await ctx.Session.Operations.InsertTokenAsync(row, ct).ConfigureAwait(false);
+        TokenEvents.Emit(ctx, EventTypes.TokenCreated, row);
+        return new CreatedToken(TokenView.From(row), secret);
+    }
+}
+
+internal sealed class ListTokensHandler : IOperationHandler<ListTokens, TokenList>
+{
+    public async ValueTask<TokenList> Handle(ListTokens op, OperationContext ctx, CancellationToken ct)
+    {
+        if (op.All && !ctx.Actor.HasPermission(Permissions.TokensManage))
+        {
+            throw Fail.Refused(RefusedReason.MissingPermission, "Listing everyone's tokens needs the permission 'tokens.manage'.", "List your own (leave out all).");
+        }
+        var rows = await ctx.Session.Operations.ListTokensAsync(op.All ? null : ctx.Actor.Id, Math.Clamp(op.Limit ?? 50, 1, 500), ct).ConfigureAwait(false);
+        return new TokenList([.. rows.Select(TokenView.From)], null);
+    }
+}
+
+internal sealed class RevokeTokenHandler(AccessOptions access, TokenAuthenticator authenticator) : IOperationHandler<RevokeToken, TokenView>
+{
+    public async ValueTask<TokenView> Handle(RevokeToken op, OperationContext ctx, CancellationToken ct)
+    {
+        var row = await ctx.Session.Operations.GetTokenAsync(op.Token, ct).ConfigureAwait(false);
+        if (row is null || (row.UserId != ctx.Actor.Id && !ctx.Actor.HasPermission(Permissions.TokensManage)))
+        {
+            throw Fail.NotFound(NotFoundReason.Token, $"There is no token '{op.Token}' of yours.", "List your tokens with tokens.list.");
+        }
+        if (row.UserId is { } owner && owner != ctx.Actor.Id && await ctx.Session.Identity.GetUserAsync(owner, ct).ConfigureAwait(false) is var user)
+        {
+            // Another user's token: only someone with every permission that user holds acts on their access (as for users.disable).
+            await Users.UserViews.CheckManageableAsync(ctx, access, user ?? new UserRow(owner, null, null, ctx.Now, null), "revoke their tokens", ct).ConfigureAwait(false);
+        }
+        if (row.RevokedAt is null)
+        {
+            // The preview tokens it created go with it.
+            var revoked = await ctx.Session.Operations.RevokeTokenAsync(row.Id, ctx.Now, ct).ConfigureAwait(false);
+            row = row with { RevokedAt = ctx.Now };
+            await Changesets.ChangesetReviews.VoidRevokedAsync(ctx, ct).ConfigureAwait(false);
+            TokenEvents.Emit(ctx, EventTypes.TokenRevoked, row);
+            ctx.OnCommitted(() =>
+            {
+                foreach (var hash in revoked.Append(row.TokenHash))
+                {
+                    authenticator.Forget(hash);
+                }
+            });
+        }
+        return TokenView.From(row);
+    }
+}
+
+internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePreviewToken, CreatedToken>
+{
+    public async ValueTask<CreatedToken> Handle(CreatePreviewToken op, OperationContext ctx, CancellationToken ct)
+    {
+        if (ctx.Schema.FindSite(op.Site) is null)
+        {
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
+        }
+        // A preview token reads drafts, so its creator must be able to read them: the site's content and every changeset
+        // in the stack (content.read; grant limits by site arrive with v1's grants, checked here too).
+        if (!ctx.Actor.HasPermission(Permissions.ContentRead))
+        {
+            throw Fail.Refused(RefusedReason.MissingPermission, $"Previewing '{op.Site}' needs the permission 'content.read'.", "Ask for a role that reads content.");
+        }
+        if (!op.Shared && (op.Changesets ?? []).Count == 0)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "A preview token names a stack: changesets, the shared drafts (shared: true), or both.", "Send shared: true to preview the shared drafts.",
+                [new ProblemError("/changesets", "badInput", "empty stack")]);
+        }
+        if ((op.Changesets ?? []).Count > 10 || (op.Changesets ?? []).Distinct().Count() != (op.Changesets ?? []).Count)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "A preview stack names up to 10 changesets, each once.", null, [new ProblemError("/changesets", "badInput", "too many or repeated")]);
+        }
+        foreach (var id in op.Changesets ?? [])
+        {
+            var changeset = await Changesets.ChangesetRules.GetAsync(ctx, id, ct).ConfigureAwait(false);
+            if (changeset.State is Changesets.ChangesetStates.Published or Changesets.ChangesetStates.Abandoned)
+            {
+                throw Fail.Conflict(ConflictReason.ChangesetNotOpen, $"The changeset '{id}' is {changeset.State}: it has nothing left to preview.", "Preview open, in-review, approved or scheduled changesets.");
+            }
+        }
+        var expires = op.ExpiresAt ?? ctx.Now.AddHours(1);
+        if (expires <= ctx.Now || expires > ctx.Now.AddHours(24))
+        {
+            throw Fail.Usage(UsageReason.BadInput, "A preview token's expiresAt must be in the future and at most 24 hours away.", "Leave it out for one hour.");
+        }
+        if (ctx.Actor.TokenExpiresAt is { } cap)
+        {
+            // Like a personal token, a preview token never outlives the token that created it.
+            if (op.ExpiresAt is { } asked && asked > cap)
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"A preview token can't outlive the token creating it, which expires at {Aronia.Serialization.FieldJson.FormatInstant(cap)}.",
+                    "Ask for an earlier expiresAt, or leave it out.");
+            }
+            expires = expires < cap ? expires : cap;
+        }
+        var secret = TokenSecrets.New(TokenKinds.Preview);
+        var details = new JsonObject
+        {
+            ["changesets"] = new JsonArray([.. (op.Changesets ?? []).Select(c => (JsonNode)c.ToString())]),
+            ["shared"] = op.Shared,
+        };
+        if (ctx.Actor.TokenId is { } parent)
+        {
+            // Revoking the token that created it revokes the preview token too, and so does revoking the connection
+            // that token belongs to (an OAuth access token's, which is purged a day after it expires).
+            details["parent"] = parent.ToString();
+            var creator = await ctx.Session.Operations.GetTokenAsync(parent, ct).ConfigureAwait(false);
+            if (await TokenConnections.BindAsync(ctx, creator, ct).ConfigureAwait(false) is { } connection)
+            {
+                details["authorization"] = connection;
+            }
+            if (creator is not null && LocalDeveloperCredentials.Made(creator))
+            {
+                LocalDeveloperCredentials.Stamp(details);
+            }
+        }
+        var row = new TokenRow(ctx.NewId(), TokenKinds.Preview, OperationExecutor.HashToken(secret), TokenSecrets.Display(secret), "Preview",
+            ctx.Actor.Id, ctx.Actor.Client, false, [], [], op.Site, details, ctx.Now, ctx.Actor.ToRef(), expires, null, null);
+        await ctx.Session.Operations.InsertTokenAsync(row, ct).ConfigureAwait(false);
+        TokenEvents.Emit(ctx, EventTypes.TokenCreated, row);
+        return new CreatedToken(TokenView.From(row), secret);
+    }
+}
+
+/// <summary>
+/// Tokens made by a connection's tokens belong to the connection (docs/spec/09-security.md#identity): an OAuth access
+/// token carries its authorization as <c>details.authorization</c>, and so does every token made with it (the CLI
+/// sign-in's agent token, preview tokens) or with one of those. Revoking the connection (logout, reuse detection, a
+/// revoked refresh token) revokes them all by that id, so a child outlives neither the connection nor the purge of the
+/// hour-long access token that made it.
+/// </summary>
+internal static class TokenConnections
+{
+    /// <summary>
+    /// The connection a token made with <paramref name="creator"/> belongs to, or null. The connection is locked
+    /// (<c>FOR SHARE</c>) for the rest of the transaction, so a concurrent revoke either waits and then revokes the new
+    /// token too, or wins and this creation is refused.
+    /// </summary>
+    public static async ValueTask<string?> BindAsync(OperationContext ctx, TokenRow? creator, CancellationToken ct)
+    {
+        if (creator?.Details["authorization"] is not JsonValue value || !Guid.TryParse((string?)value, out var id))
+        {
+            return null;
+        }
+        var authorization = await ctx.Session.Identity.LockAuthorizationAsync(id, ct).ConfigureAwait(false);
+        if (authorization is null || authorization.RevokedAt is not null || authorization.ExpiresAt <= ctx.Now)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The sign-in this token belongs to was revoked or has expired.", "Sign in again.");
+        }
+        return id.ToString();
+    }
+}
+
+/// <summary>
+/// A user's token is that user's, not a later user's with the same id (docs/spec/09-security.md#identity): made while the
+/// user's row existed, it names the row's creation time (<c>details.userSince</c>), and <see cref="TokenAuthenticator"/>
+/// refuses it once the row is gone or was made again (the user deleted, then invited again).
+/// </summary>
+public static class TokenUsers
+{
+    public static void Stamp(JsonObject details, string userId, UserRow? user)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        if (user is not null && userId != Actor.LocalDeveloperId)
+        {
+            details["userSince"] = user.CreatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>Whether a token still belongs to its user: unstamped, or stamped with the current row's creation time.</summary>
+    public static bool BelongsTo(TokenRow row, UserAccess? userAccess)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (row.Details["userSince"] is not JsonValue value || !DateTimeOffset.TryParse((string?)value, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var since))
+        {
+            return true;
+        }
+        return userAccess?.Since is { } current && current == since;
+    }
+}
+
+internal static class TokenEvents
+{
+    public static void Emit(OperationContext ctx, EventType type, TokenRow row) =>
+        ctx.Emit(type, null, new TokenPayload(row.Id, row.Kind, row.Name, row.UserId, row.Client, row.Scopes, row.SiteId), AroniaJson.Context.TokenPayload);
+}
+
+/// <summary><c>token.created</c> and <c>token.revoked</c> (audit): never the secret.</summary>
+public sealed record TokenPayload(Guid Token, string Kind, string Name, string? User, string? Client, IReadOnlyList<string> Scopes, string? Site);
+
+/// <summary>
+/// Validates Authoring API bearer tokens (personal access and service tokens) into actors, with a short in-process
+/// cache, so revoking takes effect within seconds (docs/spec/09-security.md#identity). Effective rights are the
+/// user's grants (or a service token's roles) narrowed by the token's scopes.
+/// </summary>
+public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, TimeProvider clock, HostInfo? host = null)
+{
+    /// <summary>
+    /// The local developer is an identity of development only: no token of it, made by it or made through its credentials
+    /// (<see cref="LocalDeveloperCredentials"/>; personal, agent, OAuth, preview, read and service tokens) signs in
+    /// anywhere else, so a development database restored on another host grants nothing through it.
+    /// </summary>
+    private bool LocalDeveloperAllowed => LocalDeveloperCredentials.AllowedOn(host);
+
+    private ProblemException LocalDeveloperRefused() =>
+        Fail.Unauthenticated(UnauthenticatedReason.InvalidToken,
+            $"The token is the local developer's (or was made with its credentials), an identity of development only, and this host runs as '{host?.Environment ?? "production"}'.",
+            "Sign in as a user of this environment (aronia login), or create a token as one.");
+
+    /// <summary>How long a validated token is trusted without reading it again.</summary>
+    public static readonly TimeSpan CacheLifetime = TimeSpan.FromSeconds(10);
+
+    private readonly ConcurrentDictionary<string, (TokenRow Row, DateTimeOffset Until)> _cache = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a bearer value looks like one of Aronia's tokens.</summary>
+    public static bool IsAroniaToken(string token) => token.Length > 4 && token[..4] is "aru_" or "ars_" or "arr_" or "arp_" or "aro_";
+
+    /// <summary>
+    /// A Query API token (read or preview): valid, not revoked, not expired. Authoring tokens are refused there, as
+    /// read tokens are on the Authoring API.
+    /// </summary>
+    public async ValueTask<TokenRow> AuthenticateQueryTokenAsync(string token, CancellationToken cancellationToken)
+    {
+        var row = await FindAsync(token, cancellationToken).ConfigureAwait(false);
+        if (row is null || TokenKinds.IsAuthoring(row.Kind))
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, "The token isn't valid on the Query API.",
+                row is null ? "Check the token." : "Personal access and service tokens work only on the Authoring API; use a read token (arr_).");
+        }
+        Check(row);
+        if (!LocalDeveloperAllowed && LocalDeveloperCredentials.Made(row))
+        {
+            throw LocalDeveloperRefused();
+        }
+        return row;
+    }
+
+    private readonly ConcurrentDictionary<Guid, (TokenRow? Row, DateTimeOffset Until)> _byId = new();
+
+    /// <summary>
+    /// Whether the preview token with this id is live (not revoked, not expired, allowed on this host), read by id and
+    /// cached like a validation: what a preview asset URL (docs/spec/07-frontend.md#images-in-a-preview) is good for.
+    /// </summary>
+    public async ValueTask<bool> PreviewTokenLiveAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        TokenRow? row;
+        if (_byId.TryGetValue(id, out var cached) && cached.Until > now)
+        {
+            row = cached.Row;
+        }
+        else
+        {
+            await using (var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                row = await session.Operations.GetTokenAsync(id, cancellationToken).ConfigureAwait(false);
+            }
+            if (_byId.Count > 10_000)
+            {
+                _byId.Clear();
+            }
+            _byId[id] = (row, now + CacheLifetime);
+        }
+        return row is not null && row.Kind == TokenKinds.Preview && Valid(row, now) && (LocalDeveloperAllowed || !LocalDeveloperCredentials.Made(row));
+    }
+
+    /// <summary>
+    /// Who a token's requests count as for rate limits, from the cache only: its row while a validation of it is cached
+    /// and it is valid (any kind of token), else null.
+    /// </summary>
+    public TokenRow? Cached(string token)
+    {
+        if (!IsAroniaToken(token))
+        {
+            return null;
+        }
+        var now = clock.GetUtcNow();
+        return _cache.TryGetValue(Convert.ToHexString(OperationExecutor.HashToken(token)), out var cached) && cached.Until > now && Valid(cached.Row, now) ? cached.Row : null;
+    }
+
+    /// <summary>Who a token's requests count as for rate limits: its row when the token is valid (any kind), else null; read as authentication reads it, and cached with it.</summary>
+    public async ValueTask<TokenRow?> IdentifyAsync(string token, CancellationToken cancellationToken)
+    {
+        if (!IsAroniaToken(token))
+        {
+            return null;
+        }
+        var row = await FindAsync(token, cancellationToken).ConfigureAwait(false);
+        return row is not null && Valid(row, clock.GetUtcNow()) ? row : null;
+    }
+
+    private static bool Valid(TokenRow row, DateTimeOffset now) => row.RevokedAt is null && (row.ExpiresAt is not { } expires || expires > now);
+
+    private void Check(TokenRow row)
+    {
+        if (row.RevokedAt is not null)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token was revoked.", "Create a new token.");
+        }
+        if (row.ExpiresAt is { } expires && expires <= clock.GetUtcNow())
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenExpired, "The token has expired.", "Create a new token.");
+        }
+    }
+
+    private async ValueTask<TokenRow?> FindAsync(string token, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow();
+        var key = Convert.ToHexString(OperationExecutor.HashToken(token));
+        if (_cache.TryGetValue(key, out var cached) && cached.Until > now)
+        {
+            return cached.Row;
+        }
+        await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        var row = await session.Operations.FindTokenAsync(OperationExecutor.HashToken(token), cancellationToken).ConfigureAwait(false);
+        if (row is not null && row.RevokedAt is null && (row.LastUsedAt is null || row.LastUsedAt < now.AddMinutes(-1)))
+        {
+            await session.Operations.TouchTokenAsync(row.Id, now, cancellationToken).ConfigureAwait(false);
+        }
+        await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        if (row is not null)
+        {
+            _cache[key] = (row, now + CacheLifetime);
+        }
+        return row;
+    }
+
+    /// <summary>
+    /// The actor a token signs in as on <paramref name="audience"/> (the Authoring API by default, or the remote MCP
+    /// server); throws an <c>unauthenticated</c> problem when it doesn't. An OAuth access token works only on the resource
+    /// it was issued for; on the MCP server only OAuth access tokens work (it accepts no token issued for another use).
+    /// A user's rights are their grants (configuration and storage, read with the token and cached with it), none when
+    /// the user is disabled.
+    /// </summary>
+    public async ValueTask<Actor> AuthenticateAsync(string token, CancellationToken cancellationToken, string audience = TokenAudiences.Authoring)
+    {
+        var now = clock.GetUtcNow();
+        var key = Convert.ToHexString(OperationExecutor.HashToken(token));
+        TokenRow? row;
+        UserAccess? userAccess;
+        if (_cache.TryGetValue(key, out var cached) && cached.Until > now && _access.TryGetValue(key, out var cachedAccess))
+        {
+            row = cached.Row;
+            userAccess = cachedAccess;
+        }
+        else
+        {
+            await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            row = await session.Operations.FindTokenAsync(OperationExecutor.HashToken(token), cancellationToken).ConfigureAwait(false);
+            if (row is not null && row.RevokedAt is null && (row.LastUsedAt is null || row.LastUsedAt < now.AddMinutes(-1)))
+            {
+                await session.Operations.TouchTokenAsync(row.Id, now, cancellationToken).ConfigureAwait(false);
+            }
+            userAccess = row is { UserId: { } userId } && row.Kind != TokenKinds.Service
+                ? await AccessGrants.LoadAsync(session.Identity, access, userId, cancellationToken).ConfigureAwait(false)
+                : null;
+            await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            if (row is not null)
+            {
+                _cache[key] = (row, now + CacheLifetime);
+                _access[key] = userAccess;
+            }
+        }
+        if (row is null || !TokenKinds.IsAuthoring(row.Kind))
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, "The token isn't valid on the Authoring API.",
+                row is null ? "Check the token." : "Read and preview tokens work only on the Query API; use a personal access token.");
+        }
+        if (row.RevokedAt is not null)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token was revoked.", "Create a new token.");
+        }
+        if (row.ExpiresAt is { } expires && expires <= now)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenExpired, "The token has expired.", "Create a new token.");
+        }
+        if (!LocalDeveloperAllowed && LocalDeveloperCredentials.Made(row))
+        {
+            throw LocalDeveloperRefused();
+        }
+        if (userAccess is { Disabled: true })
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token's user is disabled.", "Ask an administrator.");
+        }
+        if (row.UserId is not null && row.Kind != TokenKinds.Service && !TokenUsers.BelongsTo(row, userAccess))
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The token's user was deleted.", "Sign in again.");
+        }
+        if (row.Kind == TokenKinds.OAuth ? (string?)row.Details["audience"] != audience : audience != TokenAudiences.Authoring)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken,
+                row.Kind == TokenKinds.OAuth ? "This access token was issued for another resource." : "Only OAuth access tokens issued for this server work here.",
+                audience == TokenAudiences.Mcp ? "Sign in through the MCP server's OAuth flow (its protected resource metadata names the authorization server)." : "Request a token with this resource as its resource indicator.");
+        }
+        // A service token, or a service client's access token (client credentials: OAuth, no user), acts as a service with its roles.
+        var service = row.Kind == TokenKinds.Service || (row.Kind == TokenKinds.OAuth && row.UserId is null);
+        var granted = service ? AccessRules.Granted(row.Roles, access.AllRoles) : userAccess?.Permissions ?? access.GrantedTo(row.UserId!);
+        var serviceId = row.Kind == TokenKinds.OAuth && (string?)row.Details["clientId"] is { } clientId ? OAuthClients.ActorId(clientId) : "service:" + row.Id;
+        return service
+            ? new Actor(ActorKind.Service, serviceId, row.Name, row.Client, row.Scopes)
+            {
+                Agent = row.Agent, Permissions = AccessRules.Effective(granted, row.Scopes), TokenId = row.Id, TokenExpiresAt = row.ExpiresAt,
+            }
+            : new Actor(ActorKind.User, row.UserId!, row.UserId == Actor.LocalDeveloperId ? "Local developer" : (string?)row.Details["userName"] ?? row.UserId, row.Client ?? row.Name, row.Scopes)
+            {
+                Agent = row.Agent, Permissions = AccessRules.Effective(granted, row.Scopes), TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since,
+                SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
+            };
+    }
+
+    private readonly ConcurrentDictionary<string, UserAccess?> _access = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Drops the cached tokens of a user whose access changed (roles set, disabled, enabled) at once on this replica;
+    /// others see the change within <see cref="CacheLifetime"/>.
+    /// </summary>
+    public void ForgetUser(string userId)
+    {
+        foreach (var (key, entry) in _cache)
+        {
+            if (entry.Row.UserId == userId)
+            {
+                _cache.TryRemove(key, out _);
+                _access.TryRemove(key, out _);
+            }
+        }
+        foreach (var (id, entry) in _byId)
+        {
+            if (entry.Row?.UserId == userId)
+            {
+                _byId.TryRemove(id, out _);
+            }
+        }
+    }
+
+    /// <summary>Drops a revoked token from the cache at once (on this replica; others within <see cref="CacheLifetime"/>).</summary>
+    public void Forget(byte[] tokenHash)
+    {
+        _cache.TryRemove(Convert.ToHexString(tokenHash), out _);
+        _access.TryRemove(Convert.ToHexString(tokenHash), out _);
+        // A preview token's asset URLs are checked by id (PreviewTokenLiveAsync): they stop working at once too.
+        foreach (var (id, entry) in _byId)
+        {
+            if (entry.Row is { } row && row.TokenHash.AsSpan().SequenceEqual(tokenHash))
+            {
+                _byId.TryRemove(id, out _);
+            }
+        }
+    }
+}

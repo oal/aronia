@@ -1,0 +1,214 @@
+# 02 Architecture
+
+## Shape
+
+Aronia is a set of NuGet packages that you host in your own ASP.NET Core app ([ADR 0002](../adr/0002-library-hosted-in-your-app.md)).
+Your project owns its `Program.cs`, its content types and its extensions. Aronia owns the domain core, storage,
+the APIs and the background work.
+
+```
+            ┌──────────── your ASP.NET Core host ─────────────────────────────────────────┐
+ websites ─▶│ Query API ─┐                                                             │
+ (SSR)      │               ├─▶ read model (published documents, routes) ──┐               │
+ CLI ──────▶│ Authoring API┤                                             │               │
+ MCP hosts ▶│ MCP endpoint ─┼─▶ Operation executor ─▶ Domain core ────────┼─▶ PostgreSQL  │
+ admin ────▶│ Auth (OAuth) ─┘     (authz, tx, dry run,  (entries, changesets,             │
+ (later)    │                      idempotency, events)  schema, policies)                │
+            │ Workers: event dispatch · webhooks · scheduled publish · jobs · indexing ───┼─▶ Blob store
+            └─────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Every write goes through the operation executor.** It authorizes, opens the transaction, runs the operation,
+  writes events to the event log in the same transaction, and commits. For a dry run it rolls back instead. Nothing
+  writes content tables from anywhere else, including extension modules.
+- **Reads take two paths.** Authoring reads go through the domain core, which applies authorization and draft
+  overlays. Query API reads hit the precomputed read model directly, with a minimal policy check (site, visibility).
+  This keeps the hot path short ([ADR 0013](../adr/0013-projected-published-documents.md)).
+
+## Hosting
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+builder.AddAronia(cms => cms
+    .UsePostgres(builder.Configuration.GetConnectionString("aronia")!)
+    .AddContentModel<SiteModel>()          // generated registry of content types in that assembly
+    .AddSite<MainSite>()                   // site definition in code; host names from configuration
+    .ConfigureModel<NewsPage>(m => m.AllowChild<PressRelease>())   // typed rules, never strings
+    .UseFileSystemBlobs("./data/blobs")    // or .UseS3Blobs(...), .UseAzureBlobs(...)
+    .AddGraphQL()                          // optional, from v1: read-only GraphQL on the query engine
+    .AddMcp(mcp => mcp.WithTools<SeoTools>())
+    .AddModule<NewsletterModule>());
+
+var app = builder.Build();
+app.MapAronia();   // /api/authoring/v1, /api/query/v1, /oauth/*, /mcp, /.well-known/*
+app.Run();
+```
+
+- `MapAronia()` maps every surface with sensible prefixes. Each surface can be mapped on its own (`MapAroniaQuery()`,
+  `MapAroniaAuthoring()`, `MapAroniaMcp()`) to put it on another host name or port, or to leave it out.
+- **Sites are declared in code, host names in configuration.** The site's id, locales and root come from code, and
+  its host names per environment come from `appsettings.{Environment}.json`, each with a kind (`primary`, `alias`,
+  `preview`, `media`). A restored production database
+  therefore never brings production host names into a developer's machine (a recurring chore in CMSs that keep host names in the database).
+- Configuration lives under the `Aronia` section and is validated at startup. A misconfiguration stops the host
+  with a clear message. It never limps along. Today it holds `Aronia:Environment` (`development`, `test`,
+  `staging` or `production`; defaults from the hosting environment), `Aronia:EnvironmentName` (M10-B: the
+  environment's name a database is stamped with, the kind when unset; [11](11-dx-testing.md#environment-sync)),
+  `Aronia:Sync` (M10-B: the sources this environment pulls content from; M10-B2: `RequireScrub`, whether its own change
+  feed always scrubs personal data, on by default outside development, and `MaxResponseBytes`) and `Aronia:Authoring:DevelopmentToken`
+  (development only). The connection string is passed to `UsePostgres(…)`, normally from
+  `ConnectionStrings:aronia`. Since v1 the host's two connection pools share one budget, weighted for a read-heavy
+  CMS: the Query API's reads get about three quarters and operations (writes, the worker) the rest, 50 and 15 of the
+  default 65, which leaves room under Postgres's default `max_connections` of 100 for the wake-up listener, maintenance
+  and backups. A burst of reads then waits for a pooled connection instead of making the server refuse connections to
+  everyone. `Maximum Pool Size` in the connection string sets the budget (split the same way), and so does
+  `UsePostgres(…, o => o.MaxConnections = n)`; a budget under 3 (2 for operations, 1 for reads) stops the host.
+  `Aronia.Search.Vector` keeps a pool of its own of at most 2 beside it. Startup logs a warning, and `system.status` (`connections`, which `aronia
+  doctor` checks) reports it, when the budget plus the listener exceeds the server's `max_connections` less its
+  reserved slots. `Aronia:Identity` is checked too: outside development, `AllowLoopbackClients` set to
+  true, or no `Issuer` (the host's public base URL, else taken from each request's `Host` header), stops the host;
+  so do (M8-A) passwords without built-in users, a provider name that isn't lower case letters, digits and dashes, a
+  provider with half its settings, role mappings without a role claim or naming an undefined role, and both
+  `Aronia:Identity:Oidc` and a provider named `oidc`.
+- As built (M6-A): `UseFileSystemBlobs(root)` (Aronia.Core) keeps blobs on disk, and `UseNetVips()`
+  (`Aronia.Media.NetVips`) adds image probing and transforms. Worker settings live under `Aronia:Jobs`,
+  `Aronia:Webhooks`, `Aronia:Retention` and `Aronia:Media`; `MapAronia()` also maps `/health/live` and `/health/ready`.
+- The sites a host serves are declared in the model assembly (`[Site("main", "en")]`, so the manifest lists them)
+  and added with `AddSite<MainSite>()`.
+
+## Packages
+
+### .NET (NuGet)
+
+| Package | Contents | Depends on |
+|---|---|---|
+| `Aronia.Abstractions` | Attributes, field value types (`Ref<T>`, `RichText`, `Components<T>`, `Asset<T>`, …), extension interfaces. Ships the source generator and analyzers. This is what a content-model project references. | – |
+| `Aronia.Core` | Domain: schema registry, entries, variants, versions, changesets, validation, policies, operation catalog and executor, plans. No ASP.NET, no Npgsql. | Abstractions |
+| `Aronia.Postgres` | Storage, system-schema migrations, read-model projection, event log, job queue | Core, Npgsql |
+| `Aronia.AspNetCore` | `AddAronia`/`MapAronia`, Authoring and Query APIs (REST and, since M9-B1, GraphQL), OpenAPI, ProblemDetails, rate limits (M10-A: the core's `RateLimiter` applied per surface with `RequireRateLimit`), health | Core, GraphQL |
+| `Aronia.Identity` | Users, passkeys, OIDC sign-in, OAuth 2.1 authorization server (our own over the token store, [ADR 0023](../adr/0023-v0-authorization-server-over-the-token-store.md)), API tokens | Core, AspNetCore |
+| `Aronia.Mcp` | Remote MCP server (Streamable HTTP) on the official C# MCP SDK | Core, AspNetCore, Identity |
+| `Aronia.GraphQL` | Read-only GraphQL on the query engine (M9): the schema written from the manifest (the writer in `Sdl/` is compiled into the model generator too, which commits `aronia.graphql`), Hot Chocolate's parser and validator (no executor), variables coerced, limits and the cost budget, documents compiled to the engine's selection, introspection in development. As built (M9-B1): packed; part of the Query API (`Aronia.AspNetCore` depends on it and serves `/api/query/v1/graphql`) | Core |
+| `Aronia.Admin` | The review and approval web UI at `/admin` (`AddAdmin()`, M8-C): the built `packages/admin` bundle, embedded; from v2 the admin ([13](13-admin.md)) | AspNetCore, Identity |
+| `Aronia.Media.NetVips` | Image transforms (WebP, AVIF since M10-A within its budget, focal-point crops), the header checks against decompression bombs | Core |
+| `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores (the file system store is built in): S3 and S3-compatible stores on `AWSSDK.S3`, Azure Blob on `Azure.Storage.Blobs` with `Azure.Identity` ([10](10-platform.md#media); the v0 gap phase) | Core |
+| `Aronia.Search.Vector` | pgvector embeddings, hybrid search, embedding-provider interface. As built (M10-A): `AddVectorSearch()`; embeddings from a Microsoft.Extensions.AI `IEmbeddingGenerator` (an OpenAI-compatible endpoint and Ollama built in over HTTP), chunked per entry and locale by an event consumer, `mode=semantic` and `mode=hybrid` on the Query API's search ([10](10-platform.md#search)); packed | Core, Postgres, Microsoft.Extensions.AI.Abstractions |
+| `Aronia.Testing` | Testcontainers Postgres, template-database cloning, plan seeding, fake clock, an in-memory host; since M10-A a second shared server with pgvector (`AroniaPostgres.GetVectorAsync()`, `StartAsync(…, server:)`) for vector search tests | all |
+| `Aronia.Aspire.Hosting` | Aspire resource for an Aronia host and its front end | – |
+| `Aronia.Templates` | `dotnet new aronia` (host + content model + front-end starter) | – |
+| `Aronia.Cli` | The `aronia` CLI as a .NET tool; from v1 (M10-C2) also native AOT single-file binaries for linux-x64, linux-arm64, osx-arm64 and win-x64 (the release workflow) | Protocol only |
+
+### npm
+
+| Package | Contents |
+|---|---|
+| `@aronia-cms/client` | A zero-dependency, fetch-based client that runs on Node, Bun, Deno, workers and edge runtimes. Typed by the generated module. |
+| `@aronia-cms/richtext` | AST types and utilities, plus `toHtml`, `toPlainText`, `toMarkdown` and `fromMarkdown` |
+| `@aronia-cms/preview` | Framework-free preview: the handshake routes and HttpOnly cookie, exit, the SSE bridge, the badge and editing overlay, `editable` attributes |
+| `@aronia-cms/react`, `@aronia-cms/vue`, `@aronia-cms/svelte`, `@aronia-cms/astro` | Rich text renderers, image component, visual-editing attributes, preview bridge (`@aronia-cms/astro` is also Astro's adapter: middleware, catch-all page helpers, the content layer loader) |
+| `@aronia-cms/tanstack-start`, `@aronia-cms/nuxt`, `@aronia-cms/sveltekit` | Framework adapters: route resolve, template registry, preview handshake, revalidation endpoint |
+| `@aronia-cms/testing` | Playwright fixtures (per-worker changeset isolation, seed plans) |
+| `aronia` | The CLI binary for JS projects (wraps the native binary, like esbuild): `npx aronia-cms`. Its optional dependencies `@aronia-cms/cli-<os>-<cpu>` (linux-x64, linux-arm64, darwin-arm64, win32-x64) each hold one native binary. From v1. |
+| `@aronia-cms/admin` (private, not published) | The review and approval UI's source (Vite, React, TanStack Router and Query); `Aronia.Admin` embeds its build |
+
+As built (M6-B): `@aronia-cms/client`, `@aronia-cms/richtext`, `@aronia-cms/preview`, `@aronia-cms/react` and `@aronia-cms/tanstack-start`
+(the Vue and Svelte packages and the other adapters come later; the `aronia` npm wrapper came in M10-C2). M10-C1 added
+`@aronia-cms/astro` (the Astro adapter and components, [07](07-frontend.md#per-framework)) and `@aronia-cms/testing` (Playwright
+fixtures, [11](11-dx-testing.md#front-end-aronia-cmstesting)); `pnpm pack` stamps them like the others. `Aronia.Aspire.Hosting` (on Aspire 13.6) and `Aronia.Templates` ship with the other NuGet packages, all at one
+version: `dotnet pack` with `-p:Version=` stamps every package, and the template pins that version in the project it
+writes (its `Directory.Packages.props`, local tool manifest, `package.json` and skill). Nothing is published yet;
+`scripts/e2e-template.sh` packs everything into a local feed and npm tarballs; `node scripts/pack-npm.mjs <version>
+<folder>` packs the npm packages at the NuGet packages' version (each `workspace:*` dependency becomes that version).
+As built (M10-C2): the `aronia` wrapper (`packages/aronia-cms`) resolves `@aronia-cms/cli-<platform>-<arch>` among its installed
+optional dependencies and runs its binary with the same arguments, streams and exit code (`ARONIA_CLI_PATH` overrides;
+an unsupported platform, or a skipped optional dependency, is a message naming the other ways to install);
+`pack-npm.mjs` gives it its platform packages at the same version, and `node scripts/pack-cli-npm.mjs <version>
+<binaries> <folder>` packs one platform package per native binary. The release workflow
+(`.github/workflows/release.yml`, run by hand) builds the binaries, the npm packages, the checksums and the
+package-manager manifests into a draft GitHub release ([08](08-agents.md#install-and-connect)).
+
+As built (M8-C): `Aronia.Admin` (`AddAdmin()`, which adds identity) serves the review UI at `/admin` from embedded
+resources, not static web assets: one call works in any host (no `wwwroot`, no static-files middleware ordering, no
+Razor SDK in the package), the files ship inside the DLL, and the bundle is small (about 120 KB gzipped). The bundle is
+committed in `src/Aronia.Admin/bundle` so `dotnet build` and `dotnet pack` need no Node; `pnpm test` fails while it
+differs from `packages/admin`'s build (regenerate with `pnpm --filter @aronia-cms/admin build && pnpm --filter
+@aronia-cms/admin bundle`). `AddIdentity()` is idempotent, so `AddMcp()` and `AddAdmin()` both add it. The host's own
+pages (`/admin`, `/auth/*`, `/oauth/*`) and the paths problems and tools give (`approvalPath`, `stepUp`) assume the host
+at the root of its origin: a `PathBase` (the host mounted under a sub-path behind a proxy) isn't supported for them (the
+bundle's asset URLs, its router's base and its calls are root-relative). Serve the host on its own origin, or a
+subdomain (`cms.example.com`); supporting a sub-path means threading the base through the bundle, the identity pages and
+every path the core returns, which waits for a need.
+
+As built (M7): `Aronia.Identity` (`AddIdentity()`) and `Aronia.Mcp` (`AddMcp()`, which adds identity) register their
+surfaces in DI (`IAroniaEndpoints`), so `MapAronia()` maps `/oauth/*`, the `/.well-known` metadata and `/mcp` when the
+host added them. `Aronia.Mcp` is on `ModelContextProtocol.AspNetCore` 2.4; `Aronia.Identity` signs people in with ASP.NET
+Core's OpenID Connect handler and keeps users, authorizations and tokens in the system schema. As built (M8-A): it adds
+built-in users on ASP.NET Core Identity's passkey handler and password hasher (`AddIdentityCore` over a read-only
+store of ours; every write goes through the domain core's `UserAccounts`), the sign-in, invitation and recovery
+pages (`/oauth/signin`, `/auth/*`), one OpenID Connect scheme per provider, and `SmtpEmailSender` on MailKit; the core
+owns the user rules, `IEmailSender` and the development sender, and the `users.*` and `roles.list` operations. Since
+M8-A2, `AddIdentity()` also declares the `users.recovery` job (recovery emails go out from the worker's scheduler, not
+the request), since M8-B1 the `oauth.registrations` job (unused dynamic registrations), and its startup checks refuse `Aronia:Access:Grants` entries that grant one user twice (two spellings of an address, say) or grant no roles. Behind
+a reverse proxy, the per-IP throttles need the proxy named in `Aronia:ForwardedHeaders` (`KnownProxies`,
+`KnownNetworks`), which puts ASP.NET Core's forwarded headers middleware first ([09](09-security.md#identity)).
+
+Codegen lives in the CLI (`aronia codegen`), not in an npm package. One tool reads the manifest for every
+language.
+
+## Processes and roles
+
+- One process type. `Aronia:Roles` turns the **web** surfaces and the **worker** loops on or off. The default is
+  both, so a small deployment is a single container. (As built, `Aronia:Roles` is `web,worker` by default; the worker
+  role runs scheduled publishing, runs, the search indexer, the webhook dispatcher and sender, and the jobs scheduler,
+  which runs blob and transform-cache cleanup as jobs; the web surfaces are mapped by the host either way.)
+- The worker loops are:
+  - event dispatch (webhooks, cache purge, search indexing);
+  - scheduled publishing;
+  - jobs;
+  - blob and transform-cache cleanup.
+- All workers are safe to run on many instances: they claim rows with `FOR UPDATE SKIP LOCKED`, take advisory
+  locks for singletons, and wake on `LISTEN/NOTIFY` with a polling fallback.
+- **v0 runs as a single replica.** The web role isn't yet safe to scale out: remote MCP sessions are stateful and
+  live in one process (elicitation needs the session's stream), and the token cache (10 seconds) is per replica, so a
+  revoked token can work for that long on another one. Everything else is shared through Postgres: since the v0 gap
+  phase that includes the ASP.NET Core Data Protection key ring (`data_protection_keys`, wired by `AddAronia` unless
+  the host chose its own repository), so the OIDC sign-in's state, correlation and nonce cookies stay valid across a
+  restart, a redeploy or a second replica. Persist the blob directory (`UseFileSystemBlobs`) on a volume, so uploaded
+  files survive a redeploy. Replicas must share Data Protection's application name (by default the content root path;
+  `SetApplicationName` fixes it when they differ).
+- The system schema (Aronia's own tables) migrates at startup under an advisory lock, before any hosted service starts
+  (Aronia's startup work runs in `IHostedLifecycleService.StartingAsync`, so ASP.NET Core's Data Protection, which
+  reads its key ring when it starts, finds `data_protection_keys` on a fresh database). Content-model changes are
+  different: a pending schema plan is applied according to policy, which defaults to non-destructive changes only
+  outside development (see [04 Schema](04-schema.md#applying-plans)).
+
+## Technology choices
+
+| Concern | Choice | Notes |
+|---|---|---|
+| Runtime | **.NET 10 LTS** (supported until Nov 2028) | Move to .NET 12 LTS when it ships (Nov 2027). C# 14. |
+| Web | ASP.NET Core minimal APIs, `TypedResults` | Endpoints generated from the operation catalog |
+| OpenAPI | `Microsoft.AspNetCore.OpenApi` (3.1) plus our own transformers | The spec is generated, committed and diffed in CI |
+| Data access | Npgsql + explicit SQL + source-generated row mappers | No ORM in the core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)) |
+| Database | **PostgreSQL 18+** | `uuidv7()`, JSONB, `ltree`, FTS, `pg_trgm`, optional `pgvector` |
+| JSON | `System.Text.Json` with source generation | camelCase, no reflection on the hot path |
+| Auth server | Our own, over the token store ([ADR 0023](../adr/0023-v0-authorization-server-over-the-token-store.md)) | OAuth 2.1 with PKCE and CIMD (built); DCR, the device flow and client credentials in M8-B, on the same tables and token kinds. Not OpenIddict, which would need custom stores on Npgsql. |
+| Passkeys | ASP.NET Core Identity passkey support (.NET 10) | Behind our own minimal user store |
+| MCP | `ModelContextProtocol.AspNetCore` (the official C# SDK) | |
+| CLI | `System.CommandLine`, native AOT | |
+| GraphQL | Hot Chocolate (MIT) | Parsing, validation, persisted operations. Execution is delegated to our query planner, which a spike must prove before v1 commits to it. |
+| Images | NetVips (MIT) over libvips (LGPL-2.1, loaded dynamically), with `NetVips.Native` binaries | Fast, low memory, real WebP/AVIF. Not ImageSharp: its Six Labors Split License requires a paid licence for larger companies, and recent versions enforce a licence key at build time. That is the wrong burden to pass on to everyone who installs Aronia. AVIF depends on libheif's encoders in the native build, so it must be verified per platform with WebP as the fallback. |
+| Telemetry | OpenTelemetry (traces, metrics, logs) | Activity sources per operation |
+| Local orchestration | Aspire | Postgres, the host and the JS front end in one `aspire run` |
+| Tests | xUnit v3, Testcontainers, Playwright | |
+
+## Cross-cutting rules
+
+- **Source-generated, trim-friendly core.** Content-type metadata, serializers, validators and operation bindings
+  come from source generators. There is no runtime reflection over user types. The CLI is trim-safe from the first commit and ships as native AOT from v1. The
+  host isn't required to be AOT-compatible, because Hot Chocolate isn't fully AOT-ready.
+- **The clock is injectable** (`TimeProvider`) everywhere. Schedules and expiry are testable.
+- **One version for everything.** All NuGet and npm packages and the CLI share one SemVer version. The CLI and SDK
+  read the server's version and catalog hash from `GET /api/authoring/v1/meta` and warn when they are incompatible.
+- **No hidden global state.** No static service locators. Extension modules get services through DI only.

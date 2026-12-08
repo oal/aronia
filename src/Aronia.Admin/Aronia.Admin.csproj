@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Admin</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>The review and approval web UI for Aronia, served by the host at /admin (AddAdmin()): changesets in review with their diff and rendered rich text, approve with step-up and reject, schema plan approval, and a person's connections and passkeys. A static React bundle (built from packages/admin, embedded here) on the Authoring API only, with session-bound tokens.</Description>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Identity/Aronia.Identity.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The committed build of packages/admin (pnpm build, then pnpm bundle): dotnet build needs no Node. -->
+    <EmbeddedResource Include="bundle/**" LogicalName="Aronia.Admin.bundle/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- The bundle carries Figtree (SIL OFL 1.1): its licence goes with the package. -->
+    <None Include="../../packages/admin/src/fonts/OFL.txt" Pack="true" PackagePath="licenses/Figtree-OFL.txt" Visible="false" />
+  </ItemGroup>
+</Project>

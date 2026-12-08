@@ -1,0 +1,3302 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Aronia Query API",
+    "version": "v1",
+    "description": "Published content, shaped for SSR and CDNs (docs/spec/06-api.md#query-api). Public sites need no token; a read token (arr_) unlocks visibility groups and private sites; a preview token (arp_) reads its stack of drafts over published content (private, no-store)."
+  },
+  "servers": [
+    {
+      "url": "/api/query/v1"
+    }
+  ],
+  "security": [
+    {},
+    {
+      "read": []
+    },
+    {
+      "preview": []
+    }
+  ],
+  "paths": {
+    "/assets/{id}/{name}": {
+      "get": {
+        "operationId": "assets.get",
+        "summary": "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt webp or jpeg), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The asset entry's id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "description": "The file name (any; the stub's url carries the stored one).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "description": "The first 12 hex digits of the blob's SHA-256: the URL changes with the file, and the response is immutable.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preset",
+            "in": "query",
+            "required": false,
+            "description": "A named preset from the manifest.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "w",
+            "in": "query",
+            "required": false,
+            "description": "Width: one of the policy's buckets unsigned.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "h",
+            "in": "query",
+            "required": false,
+            "description": "Height (signed).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "fit",
+            "in": "query",
+            "required": false,
+            "description": "cover, contain, fill or inside (signed).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fmt",
+            "in": "query",
+            "required": false,
+            "description": "webp or jpeg (png signed); with a preset, one of its formats.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Quality 1–100 (signed).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "dpr",
+            "in": "query",
+            "required": false,
+            "description": "Device pixel ratio: 1 or 2 unsigned, 3 signed.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "fp",
+            "in": "query",
+            "required": false,
+            "description": "A focal point x,y from 0 to 1 for cover crops (signed).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sig",
+            "in": "query",
+            "required": false,
+            "description": "The signature of a transform outside the unsigned policy (made on the server).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "description": "A preview's grant, which reads through a preview token add to every asset URL: serves the blob the preview showed (published or not) while the token is live, private, no-store.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file (range requests, ETag), with nosniff, Content-Security-Policy: sandbox, an attachment disposition for active types, and immutable caching when v names the current blob.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/File"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/batch": {
+      "get": {
+        "operationId": "batch",
+        "summary": "Several queries in one round trip: q is the batch as JSON ({ \"name\": { \"resolve\": { \"site\": \"main\", \"path\": \"/\" } }, … }, up to 10), sent with sorted keys so equal batches share a cache entry. Each name holds what its endpoint returns, or its problem.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "The batch as canonical JSON: object keys sorted, no insignificant whitespace.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Batch"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "batch.post",
+        "summary": "A batch too large for a URL, as the JSON body. Not cacheable by shared caches.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Batch"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/entries": {
+      "get": {
+        "operationId": "entries.list",
+        "summary": "List entries: { items, next } (and total with count=exact). where uses bracket syntax: where[publishedOn][gte]=2027-01-01, where[tags][contains]=…, where[or][0][type]=article.",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "description": "The site. Optional when the host serves one site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "A content type (or several, separated by commas).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "required": false,
+            "description": "Filters in bracket syntax on system fields (type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith.",
+            "schema": {
+              "type": "object"
+            },
+            "style": "deepObject",
+            "explode": true
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Sort keys, - for descending: -publishedOn,title. System fields (publishedAt, updatedAt, createdAt, firstPublishedAt, title) and [Sortable] fields; the id breaks ties. Default -publishedAt.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 500 (default 50).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The next value of the previous page, unchanged.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "description": "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "required": false,
+            "description": "exact adds total (one more query).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/entries/{id}": {
+      "get": {
+        "operationId": "entries.get",
+        "summary": "One entry, in the locale or the first locale of its fallback chain where it is live.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The entry id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "description": "The site. Optional when the host serves one site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "description": "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/feed": {
+      "get": {
+        "operationId": "feed",
+        "summary": "The change feed: { items, next, more } with an upsert per locale where a changed entry is live and a remove where it isn't, since the cursor. Poll with next.",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "description": "The site. Optional when the host serves one site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "The next value of the previous call (left out: from the start).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 500 (default 50).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Feed"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphql": {
+      "get": {
+        "operationId": "graphql",
+        "summary": "GraphQL (docs/spec/06-api.md#graphql): a read-only document run on the same engine as REST, with REST's caching headers and extensions.cacheTags. A trusted document (registered with graphql.registerDocuments) runs by its id for anyone; ad-hoc documents run in development, and elsewhere with a read or preview token on a site that enables them.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "description": "A trusted document's id: the SHA-256 of its text, 64 hex digits or sha256:<hex> (documentId is taken too). Send it or query.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "description": "An ad-hoc GraphQL document.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operationName",
+            "in": "query",
+            "required": false,
+            "description": "The operation to run, when the document has several.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "variables",
+            "in": "query",
+            "required": false,
+            "description": "The variables, as a JSON object.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "extensions",
+            "in": "query",
+            "required": false,
+            "description": "Extensions, as a JSON object (persistedQuery.sha256Hash names a trusted document).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ data, errors, extensions.cacheTags } (application/graphql-response+json; application/json when only that is accepted). A document that ran nothing (it didn't parse, validate, stay within the limits or coerce its variables) is a 400 with errors only (200 with application/json). Carries ETag, Cache-Control, the cache tags and Aronia-Schema.",
+            "content": {
+              "application/graphql-response+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphQLResponse"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A document that didn't parse, validate, stay within the limits or coerce its variables: errors only.",
+            "content": {
+              "application/graphql-response+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphQLResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "graphql.post",
+        "summary": "GraphQL with the request as the JSON body ({ documentId, variables } for a trusted document, { query, operationName, variables } for an ad-hoc one). Not cacheable by shared caches.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "{ data, errors, extensions.cacheTags }, as for GET (Cache-Control: no-store or private).",
+            "content": {
+              "application/graphql-response+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphQLResponse"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A document that didn't parse, validate, stay within the limits or coerce its variables: errors only.",
+            "content": {
+              "application/graphql-response+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphQLResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphQLRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphql/schema": {
+      "get": {
+        "operationId": "graphql.schema",
+        "summary": "The GraphQL schema as SDL: what the model build commits as aronia.graphql (introspection is answered in development only).",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The SDL, with an ETag of the read schema's manifest hash.",
+            "content": {
+              "application/graphql": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphQLSchema"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Whether the host serves reads: { status: ready | schemaPending, schema, readSchema }. Always 200.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The status (Cache-Control: no-store).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/media/policy": {
+      "get": {
+        "operationId": "media.policy",
+        "summary": "The transform policy: what an asset URL may ask for without a signature (widths, formats, dpr, presets; never enlarged), and what a signed one may add.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaPolicy"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/preview": {
+      "get": {
+        "operationId": "preview",
+        "summary": "The preview handshake's check: send a preview token (Authorization: Bearer arp_…) and get its site, the changesets of its stack, whether shared drafts are under them, when it expires, and the origin the host serves its admin at (null without one); private, no-store.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The token's preview session (Cache-Control: private, no-store).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewSession"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/preview/stream": {
+      "get": {
+        "operationId": "preview.stream",
+        "summary": "The preview bridge's feed, as server-sent events for a preview token (Authorization: Bearer arp_…): ready, then change (with the event log position) whenever shared drafts, publishing or the stack's changesets record an event; expired when the token does. Adapters proxy it to the browser.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "An event stream (Cache-Control: private, no-store).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventStream"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/resolve": {
+      "get": {
+        "operationId": "resolve.url",
+        "summary": "Resolve a full URL, picking the site by its host (Aronia:Sites:{site}:Hosts): the same result, cache tags and ETag as sites/{site}/resolve with the URL's path. A host no served site has is a 404 problem (reason host).",
+        "parameters": [
+          {
+            "name": "url",
+            "in": "query",
+            "required": true,
+            "description": "The absolute http or https URL, with the locale prefix in its path. Its query string and fragment are ignored.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "description": "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resolved"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/schema": {
+      "get": {
+        "operationId": "schema",
+        "summary": "The applied schema manifest (what codegen reads with --from), with an ETag of its hash and the Aronia-Schema header.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Manifest"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search": {
+      "get": {
+        "operationId": "search",
+        "summary": "Search in a locale: { items, next }, best match first. q takes web-search syntax (words, \"phrases\", or, -word) for full text; mode=semantic ranks by meaning and mode=hybrid fuses both (vector search).",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "description": "The site. Optional when the host serves one site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "What to search for (1 to 256 characters).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "A content type (or several, separated by commas).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "description": "fts (the default), semantic (by meaning) or hybrid (both, fused by reciprocal rank); semantic and hybrid need vector search (Aronia.Search.Vector).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "description": "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 500 (default 50).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The next value of the previous page, unchanged.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "snippet",
+            "in": "query",
+            "required": false,
+            "description": "true adds meta.snippet to each item: an excerpt of its searchable text, { text, matches: [{ start, end }] } with the matches as UTF-16 offsets.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sites/{site}/resolve": {
+      "get": {
+        "operationId": "resolve",
+        "summary": "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status }; a 404 problem when nothing is there.",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "description": "The site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "The path, with the locale prefix.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "description": "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resolved"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sites/{site}/routes": {
+      "get": {
+        "operationId": "routes",
+        "summary": "Every canonical route with lastModified and alternates, for sitemaps and static builds: { items, next }, by locale and then entry id.",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "description": "The site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "Only this locale's routes.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 500 (default 50).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The next value of the previous page, unchanged.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sites/{site}/singletons/{type}": {
+      "get": {
+        "operationId": "singleton",
+        "summary": "The site's singleton of a type (settings, header, footer; a keyed one such as a menu with key).",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "description": "The site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "path",
+            "required": true,
+            "description": "The singleton type.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "description": "A keyed singleton's key (a menu's).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "description": "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entry"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sites/{site}/tree": {
+      "get": {
+        "operationId": "tree",
+        "summary": "A page of a navigation tree: { items, next }, the root page and its descendants in depth-first pre-order (siblings by sort order), each an entry with its depth and hasChildren, its parent in sys.parent. Pages not live in the locale, or hidden from the reader, are left out with their descendants. Page with next until it is null; a page can come back short. meta.treeVersion changes when the tree may have.",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "description": "The site.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "root",
+            "in": "query",
+            "required": false,
+            "description": "The page to start from (default: the site's root page).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "description": "Levels below the root, 0 to 64 (default: every level).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "select",
+            "in": "query",
+            "required": false,
+            "description": "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 500 (default 50).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The next value of the previous page, unchanged.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tree"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "read": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A read token (arr_) for the site."
+      },
+      "preview": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A preview token (arp_, preview.createToken) for the site: its stack over published content."
+      }
+    },
+    "schemas": {
+      "Entry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "sys": {
+            "type": "object",
+            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            "additionalProperties": true
+          },
+          "fields": {
+            "type": "object",
+            "description": "Content fields, per the model (see GET /schema and codegen).",
+            "additionalProperties": true
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "locale",
+          "sys",
+          "fields",
+          "meta"
+        ]
+      },
+      "EntryItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "sys": {
+            "type": "object",
+            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            "additionalProperties": true
+          },
+          "fields": {
+            "type": "object",
+            "description": "Content fields, per the model (see GET /schema and codegen).",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "locale",
+          "sys",
+          "fields"
+        ]
+      },
+      "Stub": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "sys": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "sys"
+        ]
+      },
+      "TreeItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "sys": {
+            "type": "object",
+            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            "additionalProperties": true
+          },
+          "fields": {
+            "type": "object",
+            "description": "Content fields, per the model (see GET /schema and codegen).",
+            "additionalProperties": true
+          },
+          "depth": {
+            "type": "integer",
+            "description": "How many levels below the walk's root the page is (the root is 0)."
+          },
+          "hasChildren": {
+            "type": "boolean",
+            "description": "Whether the page has a child live in the locale that the reader sees (exact, whatever the depth asked for)."
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "locale",
+          "sys",
+          "fields",
+          "depth",
+          "hasChildren"
+        ]
+      },
+      "Resolved": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "entry"
+              },
+              "entry": {
+                "$ref": "#/components/schemas/EntryItem"
+              },
+              "route": {
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "type": "string"
+                  },
+                  "locale": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "site",
+                  "locale",
+                  "path"
+                ]
+              },
+              "breadcrumbs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Stub"
+                }
+              },
+              "meta": {
+                "type": "object",
+                "properties": {
+                  "cacheTags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "cacheTags"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "entry",
+              "route",
+              "breadcrumbs",
+              "meta"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "redirect"
+              },
+              "location": {
+                "type": "string"
+              },
+              "status": {
+                "type": "integer"
+              },
+              "meta": {
+                "type": "object",
+                "properties": {
+                  "cacheTags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "warnings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "cacheTags"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "location",
+              "status",
+              "meta"
+            ]
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind"
+        }
+      },
+      "EntryList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryItem"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "meta"
+        ]
+      },
+      "SearchHit": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "sys": {
+            "type": "object",
+            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            "additionalProperties": true
+          },
+          "fields": {
+            "type": "object",
+            "description": "Content fields, per the model (see GET /schema and codegen).",
+            "additionalProperties": true
+          },
+          "meta": {
+            "type": "object",
+            "description": "With snippet=true: an excerpt of the item's searchable text (null when it has none), its matches as UTF-16 offsets into text.",
+            "properties": {
+              "snippet": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "matches": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "start": {
+                          "type": "integer"
+                        },
+                        "end": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "text",
+                  "matches"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "locale",
+          "sys",
+          "fields"
+        ]
+      },
+      "SearchList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchHit"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "meta"
+        ]
+      },
+      "Tree": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TreeItem"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              },
+              "treeVersion": {
+                "type": "string",
+                "description": "Changes whenever the locale's tree may have changed (a page published, moved or reordered, made live or not live). Paging through, a change between pages means pages may have been skipped or repeated: start again."
+              }
+            },
+            "required": [
+              "cacheTags",
+              "treeVersion"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "meta"
+        ]
+      },
+      "RouteList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "lastModified": {
+                  "type": "string"
+                },
+                "alternates": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "path",
+                "locale",
+                "id",
+                "type",
+                "lastModified",
+                "alternates"
+              ]
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "meta"
+        ]
+      },
+      "Feed": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "upsert",
+                    "remove"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "type",
+                "locale",
+                "at"
+              ]
+            }
+          },
+          "next": {
+            "type": "string"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "more",
+          "meta"
+        ]
+      },
+      "Batch": {
+        "type": "object",
+        "description": "Each sub-query's name holds what its endpoint returns (with its own meta) or its problem; meta.cacheTags is the union of their tags.",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "meta"
+        ],
+        "additionalProperties": {
+          "type": "object"
+        }
+      },
+      "BatchRequest": {
+        "type": "object",
+        "description": "Up to 10 named sub-queries: { name: { kind: { parameters } } }, kind one of resolve, entries, entry, tree, singleton, routes, search, with the endpoint's parameters (where as JSON, sort as a string or a list).",
+        "maxProperties": 10,
+        "minProperties": 1,
+        "additionalProperties": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": {
+            "type": "object"
+          }
+        }
+      },
+      "GraphQLRequest": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operationName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variables": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "extensions": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "description": "A trusted document's id (documentId: sha256:<hex>, the SHA-256 of its text; or extensions.persistedQuery.sha256Hash), or an ad-hoc document (query)."
+      },
+      "GraphQLResponse": {
+        "type": "object",
+        "description": "GraphQL's response: data (absent when nothing ran), errors (each with message, locations, path and extensions: code, reason, hint), extensions.cacheTags.",
+        "properties": {
+          "data": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "locations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "integer"
+                      },
+                      "column": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "line",
+                      "column"
+                    ]
+                  }
+                },
+                "path": {
+                  "type": "array",
+                  "items": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  }
+                },
+                "extensions": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "message"
+              ]
+            }
+          },
+          "extensions": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "GraphQLSchema": {
+        "type": "string",
+        "description": "The schema as SDL (aronia.graphql)."
+      },
+      "File": {
+        "type": "string",
+        "format": "binary"
+      },
+      "EventStream": {
+        "type": "string",
+        "description": "text/event-stream: event ready | change (data { position }) | expired."
+      },
+      "MediaPolicy": {
+        "type": "object",
+        "description": "Unsigned: widths (the srcset buckets), formats, dpr, presets (name, width, height, fit, formats), enlarge false. signed: the parameters, formats, fits, quality range and dpr a signature allows, and the algorithm.",
+        "required": [
+          "widths",
+          "formats",
+          "dpr",
+          "enlarge",
+          "defaultQuality",
+          "maxDimension",
+          "presets",
+          "signed"
+        ],
+        "properties": {
+          "widths": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dpr": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "enlarge": {
+            "type": "boolean"
+          },
+          "defaultQuality": {
+            "type": "integer"
+          },
+          "maxDimension": {
+            "type": "integer"
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "height": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "fit": {
+                  "type": "string"
+                },
+                "formats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "width",
+                "height",
+                "fit",
+                "formats"
+              ]
+            }
+          },
+          "signed": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "PreviewSession": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "preview"
+          },
+          "site": {
+            "type": "string"
+          },
+          "changesets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "adminOrigin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "site",
+          "changesets",
+          "shared",
+          "expiresAt",
+          "adminOrigin"
+        ]
+      },
+      "Manifest": {
+        "type": "object",
+        "description": "The schema manifest (aronia.schema.json): types, fields, sites, presets, hash.",
+        "additionalProperties": true
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "enum": [
+              "ready",
+              "schemaPending"
+            ]
+          },
+          "schema": {
+            "type": "string"
+          },
+          "readSchema": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "schema",
+          "readSchema"
+        ]
+      },
+      "Problem": {
+        "type": "object",
+        "description": "RFC 9457 problem details, extended: reason comes from a typed enum per code (x-aronia-reasons documents each).",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "code"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "usage",
+              "unauthenticated",
+              "refused",
+              "not_found",
+              "conflict",
+              "validation",
+              "needs_confirmation",
+              "rate_limited",
+              "unavailable",
+              "internal"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "adHocDocumentsOff",
+              "approvalRequired",
+              "approvalStale",
+              "asset",
+              "authorCannotApprove",
+              "badConfirmToken",
+              "badCursor",
+              "badDocument",
+              "badInput",
+              "badPath",
+              "badRef",
+              "badSelect",
+              "badTransform",
+              "badUpload",
+              "badVariables",
+              "blob",
+              "blobStoreUnavailable",
+              "breaksScheduled",
+              "changeset",
+              "changesetNotOpen",
+              "client",
+              "component",
+              "concurrentChange",
+              "configuredInCode",
+              "confirmTokenRequired",
+              "connection",
+              "contentChanged",
+              "crossSite",
+              "databaseUnavailable",
+              "delivery",
+              "destructiveNotAllowed",
+              "destructiveSteps",
+              "draft",
+              "draftLeased",
+              "emailUnavailable",
+              "embeddingsUnavailable",
+              "endpoint",
+              "entry",
+              "entryDeleted",
+              "entryExists",
+              "environmentPolicy",
+              "fieldConflict",
+              "fieldInvalid",
+              "gone",
+              "host",
+              "idempotencyKeyReused",
+              "imageTooLarge",
+              "introspectionOff",
+              "invalidToken",
+              "invariantNotPublished",
+              "job",
+              "jobRun",
+              "lastRoleManager",
+              "lastSignInMethod",
+              "liveChildren",
+              "localIdentityNotAllowed",
+              "maintenance",
+              "methodNotAllowed",
+              "migration",
+              "missingPermission",
+              "missingScope",
+              "missingToken",
+              "mountInUse",
+              "mountNotLive",
+              "noRoomBetween",
+              "notAllowedChild",
+              "notFilterable",
+              "notSortable",
+              "notSupported",
+              "notUnique",
+              "operation",
+              "ownUser",
+              "parentNotLive",
+              "passkey",
+              "personRequired",
+              "queryTimeout",
+              "readOnlyField",
+              "redirectLoop",
+              "referenced",
+              "referencesWillBreak",
+              "requiredMissing",
+              "requiredRefNotLive",
+              "restoredDatabase",
+              "revisionMismatch",
+              "route",
+              "routeTaken",
+              "run",
+              "runFinished",
+              "schemaAhead",
+              "schemaMismatch",
+              "schemaPending",
+              "serviceClient",
+              "signatureRequired",
+              "singleton",
+              "singletonExists",
+              "site",
+              "stepUpRequired",
+              "syncSource",
+              "syncSourceChanged",
+              "syncSourceUnavailable",
+              "token",
+              "tokenExpired",
+              "tokenRevoked",
+              "tooComplex",
+              "tooManyEmails",
+              "tooManyRequests",
+              "tooManyStreams",
+              "treeCycle",
+              "trustedDocument",
+              "unknownField",
+              "unknownType",
+              "unsafeUrl",
+              "uploadTooLarge",
+              "user",
+              "userExists",
+              "userRequired",
+              "variantExists",
+              "version",
+              "webhook",
+              null
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fix": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "input": {
+                "type": "object"
+              }
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pointer": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "entry": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "Publishing's field problems: the entry the field belongs to."
+                },
+                "locale": {
+                  "type": "string",
+                  "description": "Publishing's field problems: the variant's locale (none for a field of the invariant part)."
+                }
+              }
+            }
+          },
+          "traceId": {
+            "type": "string"
+          }
+        },
+        "x-aronia-reasons": [
+          {
+            "code": "usage",
+            "reason": "badInput",
+            "description": "The input doesn't match the operation's schema, or a value is out of range.",
+            "hint": "Check the input against GET /operations/{name}; errors[] points at each problem."
+          },
+          {
+            "code": "usage",
+            "reason": "unknownField",
+            "description": "A field the content type doesn't have.",
+            "hint": "Use the field keys from the schema (GET /schema)."
+          },
+          {
+            "code": "usage",
+            "reason": "unknownType",
+            "description": "A content type the model doesn't have.",
+            "hint": "Use a type key from the schema (GET /schema)."
+          },
+          {
+            "code": "usage",
+            "reason": "badRef",
+            "description": "An entry reference in a form the operation doesn't accept here (a version ref for a write, say).",
+            "hint": "Name the entry by its id (or id:locale)."
+          },
+          {
+            "code": "usage",
+            "reason": "badPath",
+            "description": "A field path that doesn't address a field, an object's field or a component by key.",
+            "hint": "Write paths like heading, seo.title or sections[k:7Hq2].headline."
+          },
+          {
+            "code": "usage",
+            "reason": "notSupported",
+            "description": "The change isn't supported (a schema step that can't apply, an unsupported value).",
+            "hint": "Follow the hint: often expand/contract with a content migration."
+          },
+          {
+            "code": "usage",
+            "reason": "readOnlyField",
+            "description": "The field is retired or computed, so it can't be written.",
+            "hint": "Leave it out of the input; a retired field is read-only until it is pruned."
+          },
+          {
+            "code": "usage",
+            "reason": "notFilterable",
+            "description": "A where names a field that isn't a system field or [Filterable], or an operator the field doesn't take.",
+            "hint": "Filter on the fields the problem lists, or mark the field [Filterable] in the model."
+          },
+          {
+            "code": "usage",
+            "reason": "notSortable",
+            "description": "A sort names a field that isn't a system field or [Sortable].",
+            "hint": "Sort on the fields the problem lists, or mark the field [Sortable] in the model."
+          },
+          {
+            "code": "usage",
+            "reason": "badSelect",
+            "description": "A select doesn't parse, names an unknown field or preset, or nests deeper than allowed.",
+            "hint": "Write select like heading,author{name},sections{...hero{headline}}; errors[] points at the problem."
+          },
+          {
+            "code": "usage",
+            "reason": "badCursor",
+            "description": "The cursor is malformed, was tampered with, or belongs to another query.",
+            "hint": "Send back the next value of the previous page unchanged, with the same query."
+          },
+          {
+            "code": "usage",
+            "reason": "badTransform",
+            "description": "An image transform's parameters don't parse, or ask for something the image can't give (a transform of an SVG, say).",
+            "hint": "Use w, h, fit, fmt, q, dpr, fp or preset as documented; see GET /media/policy."
+          },
+          {
+            "code": "usage",
+            "reason": "badUpload",
+            "description": "An upload isn't multipart/form-data with one file part, or its detected type isn't allowed where it is used.",
+            "hint": "Send the file as the 'file' part; an image asset needs an image, a video asset a video."
+          },
+          {
+            "code": "usage",
+            "reason": "uploadTooLarge",
+            "description": "The upload is larger than the size limit for its kind.",
+            "hint": "Upload a smaller file, or raise Aronia:Media:MaxUploadBytes for that kind."
+          },
+          {
+            "code": "usage",
+            "reason": "imageTooLarge",
+            "description": "The image's dimensions exceed the pixel limit (read from its header, before decoding).",
+            "hint": "Scale the image down before uploading it (Aronia:Media:MaxPixels)."
+          },
+          {
+            "code": "usage",
+            "reason": "badDocument",
+            "description": "A GraphQL document doesn't parse, isn't valid against the schema (aronia.graphql), or doesn't say which operation to run.",
+            "hint": "Check the document against the committed aronia.graphql; errors[] carries the locations."
+          },
+          {
+            "code": "usage",
+            "reason": "badVariables",
+            "description": "A GraphQL operation's variables don't coerce to their declared types (a missing required one, an unknown input field, a wrong type).",
+            "hint": "Send variables that match the operation's declarations; the error names the variable and the path inside it."
+          },
+          {
+            "code": "usage",
+            "reason": "tooComplex",
+            "description": "A request is over a limit: a GraphQL document's length, tokens, fields, aliases, depth or root fields, or the cost budget of what it asks for with its variables bound; a where with too many terms; a Query API request body that is too large.",
+            "hint": "Ask for less (smaller pages, fewer expansions or conditions), or split it (Aronia:GraphQL, Aronia:Query:MaxWhereTerms, Aronia:Query:MaxRequestBytes)."
+          },
+          {
+            "code": "usage",
+            "reason": "unsafeUrl",
+            "description": "A webhook URL isn't an absolute http(s) URL, or points to a private, loopback or link-local address outside development.",
+            "hint": "Use a public https URL, or allow private targets in development (Aronia:Webhooks:AllowPrivateTargets)."
+          },
+          {
+            "code": "usage",
+            "reason": "methodNotAllowed",
+            "description": "The API has the path, but not for the request's method (HTTP 405).",
+            "hint": "Use a method the Allow header lists."
+          },
+          {
+            "code": "usage",
+            "reason": "badConfirmToken",
+            "description": "The confirm token is unknown, expired, or was issued for another actor, operation or input.",
+            "hint": "Run the operation with dryRun=true again and confirm with the token it returns."
+          },
+          {
+            "code": "unauthenticated",
+            "reason": "missingToken",
+            "description": "The request carries no token.",
+            "hint": "Send Authorization: Bearer <token> (a personal access token, or aronia login)."
+          },
+          {
+            "code": "unauthenticated",
+            "reason": "invalidToken",
+            "description": "The token isn't known here, or is a Query API token.",
+            "hint": "Check the token; read and preview tokens work only on the Query API."
+          },
+          {
+            "code": "unauthenticated",
+            "reason": "tokenExpired",
+            "description": "The token has expired.",
+            "hint": "Create a new token (tokens.create) or sign in again."
+          },
+          {
+            "code": "unauthenticated",
+            "reason": "tokenRevoked",
+            "description": "The token was revoked.",
+            "hint": "Create a new token, or ask whoever revoked it."
+          },
+          {
+            "code": "refused",
+            "reason": "missingPermission",
+            "description": "The actor's grants don't include a permission the operation (or a field it writes) needs.",
+            "hint": "Ask for a role that has it. A refusal is final: don't reach the same result another way."
+          },
+          {
+            "code": "refused",
+            "reason": "missingScope",
+            "description": "The token's scopes don't cover the operation.",
+            "hint": "Use a token with the scope. Don't work around the refusal."
+          },
+          {
+            "code": "refused",
+            "reason": "environmentPolicy",
+            "description": "The environment's policy doesn't allow this here (a reset in production, say).",
+            "hint": "Do it in an environment that allows it, or change the policy."
+          },
+          {
+            "code": "refused",
+            "reason": "configuredInCode",
+            "description": "The resource comes from code or configuration, so the API can't change or delete it.",
+            "hint": "Change it where it is declared (appsettings, Aronia:Webhooks:Endpoints)."
+          },
+          {
+            "code": "refused",
+            "reason": "signatureRequired",
+            "description": "An image transform outside the transform policy needs a valid signature.",
+            "hint": "Use a preset or the policy's widths, formats and qualities, or sign the URL on the server."
+          },
+          {
+            "code": "refused",
+            "reason": "destructiveNotAllowed",
+            "description": "The change removes data, and this environment doesn't allow that as asked.",
+            "hint": "Keep the data (retire instead of removing), or apply with allowDestructive and a confirm token."
+          },
+          {
+            "code": "refused",
+            "reason": "ownUser",
+            "description": "An administrator can't disable or delete their own user, or take roles.manage away from themselves (nobody could undo it).",
+            "hint": "Ask another administrator."
+          },
+          {
+            "code": "refused",
+            "reason": "lastRoleManager",
+            "description": "The change (new roles, a disable or a deletion) would take roles.manage from the last who can give roles back: nobody else who has signed in holds it through stored roles, and no configuration grant gives it to someone who isn't disabled.",
+            "hint": "Give a person who has signed in a role that grants roles.manage first, or grant one in configuration (Aronia:Access:Grants)."
+          },
+          {
+            "code": "refused",
+            "reason": "approvalRequired",
+            "description": "This environment's policy needs a person's approval first: of the changeset (bound to its content hash) to publish or schedule it, or of the schema plan (bound to its hash) to apply destructive steps.",
+            "hint": "Request a review (changesets.requestReview) and have a person approve it on the approval page; don't look for another way to publish."
+          },
+          {
+            "code": "refused",
+            "reason": "personRequired",
+            "description": "Only the person can do this: approving (and changing passkeys) needs a first-party session on the host's pages, which a token with API scopes alone (personal, OAuth, service or agent) isn't; an agent can't change its person's preferences.",
+            "hint": "Open the approval page in a browser (aronia cs approve opens it) and approve there; set preferences yourself."
+          },
+          {
+            "code": "refused",
+            "reason": "stepUpRequired",
+            "description": "Approving needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
+            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then approve again."
+          },
+          {
+            "code": "refused",
+            "reason": "authorCannotApprove",
+            "description": "Four-eyes is on: whoever wrote to the changeset (themselves or through an agent) can't approve it.",
+            "hint": "Ask a colleague who didn't write to it to approve."
+          },
+          {
+            "code": "refused",
+            "reason": "adHocDocumentsOff",
+            "description": "Ad-hoc GraphQL documents are accepted in development; elsewhere only with a read or preview token on a site that enables them (trusted documents come with M9-B2).",
+            "hint": "Send a read token for a site with Aronia:GraphQL:Sites:{site}:AdHoc on, or use the REST endpoints."
+          },
+          {
+            "code": "refused",
+            "reason": "introspectionOff",
+            "description": "GraphQL introspection is answered in development only.",
+            "hint": "Read the committed aronia.graphql beside aronia.schema.json (or GET /api/query/v1/graphql/schema)."
+          },
+          {
+            "code": "refused",
+            "reason": "lastSignInMethod",
+            "description": "Removing the passkey would leave you no way to sign in here: no other passkey, no password and no identity provider.",
+            "hint": "Add another passkey first; or remove it anyway (allowLastSignInMethod) and sign in again through a recovery link or a new invitation."
+          },
+          {
+            "code": "refused",
+            "reason": "serviceClient",
+            "description": "A service client acting with its own access token can't create tokens or clients: they would outlive its secret's rotation and its deletion.",
+            "hint": "Sign in as a person, or use a service token, for that."
+          },
+          {
+            "code": "refused",
+            "reason": "userRequired",
+            "description": "Preferences belong to a stored user: a service token or client, Aronia itself, or an identity without a user (the local developer before it signs in on the host's pages) has none.",
+            "hint": "Set them as a person signed in to the host (the local developer: sign in on the host's pages once)."
+          },
+          {
+            "code": "refused",
+            "reason": "draftLeased",
+            "description": "Someone else holds the edit lease on the part (an open form), and this environment makes edit leases blocking (Aronia:Leases:Blocking): only the holder writes to it.",
+            "hint": "Wait until they close it (a lease lapses two minutes after its last renewal), or take it over with drafts.lease and takeOver: true."
+          },
+          {
+            "code": "refused",
+            "reason": "localIdentityNotAllowed",
+            "description": "The local developer identity is issued only by a development environment, over loopback.",
+            "hint": "Use a personal access token, or sign in."
+          },
+          {
+            "code": "not_found",
+            "reason": "entry",
+            "description": "No entry has the id, or the actor can't read it.",
+            "hint": "Check the id; content the actor can't read is not found too."
+          },
+          {
+            "code": "not_found",
+            "reason": "version",
+            "description": "The entry has no such version.",
+            "hint": "List the entry's versions, or read the entry without @version."
+          },
+          {
+            "code": "not_found",
+            "reason": "route",
+            "description": "No route matches the path.",
+            "hint": "Check the site, the locale prefix and the path."
+          },
+          {
+            "code": "not_found",
+            "reason": "site",
+            "description": "No site has the id.",
+            "hint": "Use a site id from the schema."
+          },
+          {
+            "code": "not_found",
+            "reason": "operation",
+            "description": "No operation has the name.",
+            "hint": "See GET /operations for the catalog."
+          },
+          {
+            "code": "not_found",
+            "reason": "endpoint",
+            "description": "The Authoring or Query API has no endpoint at the path.",
+            "hint": "Check the path against the API's OpenAPI document (GET openapi.json under its base path)."
+          },
+          {
+            "code": "not_found",
+            "reason": "changeset",
+            "description": "No changeset has the id.",
+            "hint": "List changesets with changesets.list."
+          },
+          {
+            "code": "not_found",
+            "reason": "gone",
+            "description": "The path was published once; what was there isn't live any more.",
+            "hint": "Remove links to it, or publish the entry again."
+          },
+          {
+            "code": "not_found",
+            "reason": "singleton",
+            "description": "The site has no singleton of the type (and key) yet.",
+            "hint": "Create it with entries.create."
+          },
+          {
+            "code": "not_found",
+            "reason": "run",
+            "description": "No run has the id, or it belongs to another actor.",
+            "hint": "Use the run id the long-running operation returned."
+          },
+          {
+            "code": "not_found",
+            "reason": "token",
+            "description": "No token has the id, or it belongs to another actor.",
+            "hint": "List your tokens with tokens.list."
+          },
+          {
+            "code": "not_found",
+            "reason": "migration",
+            "description": "No content migration with the id is registered in the host.",
+            "hint": "Register it with AddContentMigration, or check the id."
+          },
+          {
+            "code": "not_found",
+            "reason": "component",
+            "description": "The entry has no component with the key in that field.",
+            "hint": "Read the entry and use a key it returns."
+          },
+          {
+            "code": "not_found",
+            "reason": "job",
+            "description": "The host declares no job with the name.",
+            "hint": "List the jobs with jobs.list (aronia jobs ls)."
+          },
+          {
+            "code": "not_found",
+            "reason": "jobRun",
+            "description": "There is no job run with the id (finished runs are kept 30 days).",
+            "hint": "List a job's runs with jobs.get."
+          },
+          {
+            "code": "not_found",
+            "reason": "webhook",
+            "description": "There is no webhook with the id.",
+            "hint": "List the webhooks with webhooks.list."
+          },
+          {
+            "code": "not_found",
+            "reason": "delivery",
+            "description": "There is no webhook delivery with the id (deliveries are kept 30 days).",
+            "hint": "List a webhook's deliveries with webhooks.deliveries."
+          },
+          {
+            "code": "not_found",
+            "reason": "blob",
+            "description": "No uploaded file has the SHA-256.",
+            "hint": "Upload the file first (POST /uploads, aronia upload)."
+          },
+          {
+            "code": "not_found",
+            "reason": "asset",
+            "description": "The asset isn't published, has no file, or its file changed since the URL was made.",
+            "hint": "Read the asset again for its current URL; publish it to serve it."
+          },
+          {
+            "code": "not_found",
+            "reason": "draft",
+            "description": "The entry has no draft in that layer, so there is nothing to checkpoint.",
+            "hint": "Change the entry first, or name the changeset that holds its draft."
+          },
+          {
+            "code": "not_found",
+            "reason": "user",
+            "description": "There is no user with the id.",
+            "hint": "List the users with users.list (aronia users ls)."
+          },
+          {
+            "code": "not_found",
+            "reason": "passkey",
+            "description": "You have no passkey with the id.",
+            "hint": "List your passkeys with passkeys.list (the account page)."
+          },
+          {
+            "code": "not_found",
+            "reason": "connection",
+            "description": "There is no connection with the id, or it is another user's.",
+            "hint": "List your connections with connections.list (aronia connections ls)."
+          },
+          {
+            "code": "not_found",
+            "reason": "client",
+            "description": "There is no registered OAuth client with the id.",
+            "hint": "List the registered clients with clients.list (aronia clients ls)."
+          },
+          {
+            "code": "not_found",
+            "reason": "syncSource",
+            "description": "No sync source of the name is configured.",
+            "hint": "Add it under Aronia:Sync:Sources:{name} (Url and Token, a read-only token of the source) on this environment's host."
+          },
+          {
+            "code": "not_found",
+            "reason": "trustedDocument",
+            "description": "No trusted GraphQL document is registered with the id (the SHA-256 of its text).",
+            "hint": "Register the front end's documents (aronia graphql register, graphql.registerDocuments) before deploying it."
+          },
+          {
+            "code": "not_found",
+            "reason": "host",
+            "description": "No site served here is configured for the URL's host.",
+            "hint": "Use a host in Aronia:Sites:{site}:Hosts, or resolve by path with /sites/{site}/resolve."
+          },
+          {
+            "code": "conflict",
+            "reason": "revisionMismatch",
+            "description": "The draft or changeset moved on since the revision or version sent.",
+            "hint": "Read it again and retry with the current revision (sys.revision, or the ETag)."
+          },
+          {
+            "code": "conflict",
+            "reason": "fieldConflict",
+            "description": "A field the patch changes was changed since the base revision.",
+            "hint": "fields[] has both values: merge them and patch again with the current revision."
+          },
+          {
+            "code": "conflict",
+            "reason": "routeTaken",
+            "description": "Another live page has the route.",
+            "hint": "Choose another slug or parent."
+          },
+          {
+            "code": "conflict",
+            "reason": "noRoomBetween",
+            "description": "No sort key fits between the two neighbours' keys: they are equal, or adjacent (as 'b' and 'b0').",
+            "hint": "Move one of the neighbours (it gets a new key), then try again."
+          },
+          {
+            "code": "conflict",
+            "reason": "entryExists",
+            "description": "An entry with the id exists already.",
+            "hint": "Update it instead, or use another key."
+          },
+          {
+            "code": "conflict",
+            "reason": "concurrentChange",
+            "description": "A concurrent change got there first (or the same idempotency key is still running).",
+            "hint": "Retry; read the current state first."
+          },
+          {
+            "code": "conflict",
+            "reason": "variantExists",
+            "description": "The entry already has a variant in the locale.",
+            "hint": "Update that variant instead."
+          },
+          {
+            "code": "conflict",
+            "reason": "changesetNotOpen",
+            "description": "The changeset is scheduled, published, failed or abandoned, so it takes no writes.",
+            "hint": "Unschedule it, or write into another changeset."
+          },
+          {
+            "code": "conflict",
+            "reason": "contentChanged",
+            "description": "The changeset's content changed since the content hash sent.",
+            "hint": "Review the changeset again (changesets.diff) and send its new contentHash."
+          },
+          {
+            "code": "conflict",
+            "reason": "singletonExists",
+            "description": "The site already has the singleton.",
+            "hint": "Update the existing singleton."
+          },
+          {
+            "code": "conflict",
+            "reason": "idempotencyKeyReused",
+            "description": "The Idempotency-Key was used for a different request in the last 24 hours.",
+            "hint": "Use a new key for a new request; reuse a key only to retry the same request."
+          },
+          {
+            "code": "conflict",
+            "reason": "approvalStale",
+            "description": "What was confirmed or approved has changed since: the confirm token's dry run, or the changeset or plan a person approved (an edit after approval drops it).",
+            "hint": "Run the dry run again and confirm with its new token; for an approval, request a review again and have it approved as it is now."
+          },
+          {
+            "code": "conflict",
+            "reason": "runFinished",
+            "description": "The run has finished, so it can't be cancelled.",
+            "hint": "Read the run's result instead."
+          },
+          {
+            "code": "conflict",
+            "reason": "schemaMismatch",
+            "description": "The sync source runs another schema than this environment: sync moves content, not schema.",
+            "hint": "Deploy the same content model to both environments (apply the schema plan on the older one), then sync again."
+          },
+          {
+            "code": "conflict",
+            "reason": "syncSourceChanged",
+            "description": "The sync source is another environment or database than the one the stored cursor was read from (it was restored or replaced).",
+            "hint": "Pull again with reset: true (aronia sync pull --reset) to read its change feed from the start; the three-way check still protects this environment's changes."
+          },
+          {
+            "code": "conflict",
+            "reason": "userExists",
+            "description": "The address is a user who has signed in already, or a disabled user.",
+            "hint": "Change their roles with users.setRoles, or enable them with users.enable; a user who lost their passkey recovers it by email."
+          },
+          {
+            "code": "validation",
+            "reason": "fieldInvalid",
+            "description": "A field value breaks the field's rules.",
+            "hint": "errors[] names the field and the rule."
+          },
+          {
+            "code": "validation",
+            "reason": "requiredMissing",
+            "description": "A required field has no value, and publishing needs one.",
+            "hint": "Set the field, then publish."
+          },
+          {
+            "code": "validation",
+            "reason": "notAllowedChild",
+            "description": "The parent doesn't take children of this type.",
+            "hint": "Choose a parent whose type allows it."
+          },
+          {
+            "code": "validation",
+            "reason": "parentNotLive",
+            "description": "The page's parent isn't live in the locale.",
+            "hint": "Publish the parent first, or in the same changeset."
+          },
+          {
+            "code": "validation",
+            "reason": "invariantNotPublished",
+            "description": "A variant can't go live before the entry's invariant part is published.",
+            "hint": "Publish the invariant part first, or with it."
+          },
+          {
+            "code": "validation",
+            "reason": "requiredRefNotLive",
+            "description": "A required reference points to an entry that won't be live.",
+            "hint": "Publish the referenced entry first, or with it."
+          },
+          {
+            "code": "validation",
+            "reason": "referenced",
+            "description": "Published content requires the entry, so it can't be unpublished or deleted.",
+            "hint": "Remove the references first (entries.whereUsed lists them)."
+          },
+          {
+            "code": "validation",
+            "reason": "liveChildren",
+            "description": "A page with live children can't stop being live in their locale.",
+            "hint": "Unpublish or move the children first."
+          },
+          {
+            "code": "validation",
+            "reason": "notUnique",
+            "description": "Another live entry of the type has the value ([Unique]).",
+            "hint": "Choose another value."
+          },
+          {
+            "code": "validation",
+            "reason": "breaksScheduled",
+            "description": "The change would make a scheduled changeset fail when it comes due.",
+            "hint": "Unschedule that changeset (the fix does), or change it."
+          },
+          {
+            "code": "validation",
+            "reason": "entryDeleted",
+            "description": "The entry is deleted, so its drafts can't be published.",
+            "hint": "Restore it first."
+          },
+          {
+            "code": "validation",
+            "reason": "crossSite",
+            "description": "A reference crosses sites in a way the model doesn't allow.",
+            "hint": "Reference an entry of the same site, or a shared entry."
+          },
+          {
+            "code": "validation",
+            "reason": "mountNotLive",
+            "description": "A collection's route needs its mount page, live in the locale.",
+            "hint": "Publish the settings singleton's page reference first."
+          },
+          {
+            "code": "validation",
+            "reason": "mountInUse",
+            "description": "The mount would disappear while routes below it are live.",
+            "hint": "Move or unpublish the pages below it first."
+          },
+          {
+            "code": "validation",
+            "reason": "treeCycle",
+            "description": "The move would make a page its own ancestor.",
+            "hint": "Move it under a page outside its subtree."
+          },
+          {
+            "code": "validation",
+            "reason": "redirectLoop",
+            "description": "The redirect would lead back to itself.",
+            "hint": "Point it at a page, not a redirect chain back to it."
+          },
+          {
+            "code": "validation",
+            "reason": "singleton",
+            "description": "Singletons can't be deleted.",
+            "hint": "Change its fields instead."
+          },
+          {
+            "code": "needs_confirmation",
+            "reason": "confirmTokenRequired",
+            "description": "The operation needs the confirm token from its dry run here (an agent publishing, say).",
+            "hint": "Run it with dryRun=true, show the result, then repeat it with the confirmToken."
+          },
+          {
+            "code": "needs_confirmation",
+            "reason": "referencesWillBreak",
+            "description": "The change breaks references.",
+            "hint": "Review them in the dry run, then confirm with its token."
+          },
+          {
+            "code": "needs_confirmation",
+            "reason": "destructiveSteps",
+            "description": "The schema plan removes data.",
+            "hint": "Review the steps, then apply with allowDestructive: true (and, outside development, the dry run's confirm token)."
+          },
+          {
+            "code": "unavailable",
+            "reason": "maintenance",
+            "description": "The host is in maintenance.",
+            "hint": "Retry later."
+          },
+          {
+            "code": "unavailable",
+            "reason": "schemaPending",
+            "description": "The content model's schema hasn't been applied to this database yet.",
+            "hint": "Run schema.apply, or restart the host so it applies the plan."
+          },
+          {
+            "code": "unavailable",
+            "reason": "schemaAhead",
+            "description": "The database runs a newer schema this host can't safely run beside.",
+            "hint": "Deploy the newer model."
+          },
+          {
+            "code": "unavailable",
+            "reason": "queryTimeout",
+            "description": "A Query API read ran longer than the statement timeout (Aronia:Query:StatementTimeout).",
+            "hint": "Narrow the query: a smaller limit, a more selective where, fewer expansions."
+          },
+          {
+            "code": "unavailable",
+            "reason": "emailUnavailable",
+            "description": "Email can't go out here: no sender (Aronia:Email), no sign-in pages to link to (AddIdentity), or the send failed.",
+            "hint": "Configure Aronia:Email and Aronia:Identity:Issuer, then try again."
+          },
+          {
+            "code": "unavailable",
+            "reason": "embeddingsUnavailable",
+            "description": "The embedding provider vector search uses didn't answer.",
+            "hint": "Try again, or search with mode=fts; check the provider (Aronia:Search:Vector)."
+          },
+          {
+            "code": "unavailable",
+            "reason": "syncSourceUnavailable",
+            "description": "The sync source didn't answer, refused the token, or answered something that isn't its change feed.",
+            "hint": "Check Aronia:Sync:Sources:{name}:Url and Token (a token of the source with content:read), and that the source runs the same Aronia version."
+          },
+          {
+            "code": "unavailable",
+            "reason": "databaseUnavailable",
+            "description": "The database didn't answer: it is restarting, or the connection to it was lost. Nothing was written.",
+            "hint": "Retry in a moment (Retry-After); the host reconnects by itself."
+          },
+          {
+            "code": "unavailable",
+            "reason": "blobStoreUnavailable",
+            "description": "The blob store didn't take the file (a folder that isn't writable, a bucket or container out of reach). Nothing was uploaded.",
+            "hint": "Upload it again later; the host's log says why."
+          },
+          {
+            "code": "unavailable",
+            "reason": "restoredDatabase",
+            "description": "The database belongs to another environment (a restored copy): jobs, webhooks, email and other outbound work are off here.",
+            "hint": "Check that nothing in it points at the other environment, then run aronia env adopt (environment.adopt) to make it this environment's."
+          },
+          {
+            "code": "rate_limited",
+            "reason": "tooManyStreams",
+            "description": "Too many preview streams are open for the token or on the replica.",
+            "hint": "Close another preview stream, or wait for one to end."
+          },
+          {
+            "code": "rate_limited",
+            "reason": "tooManyEmails",
+            "description": "Too many emails went to the address in the last hour.",
+            "hint": "Wait an hour, or check the address."
+          },
+          {
+            "code": "rate_limited",
+            "reason": "tooManyRequests",
+            "description": "Too many requests from the actor, the client or the network in the rate limit's window.",
+            "hint": "Wait for Retry-After (RateLimit says what is left), then send fewer requests."
+          }
+        ]
+      }
+    }
+  }
+}

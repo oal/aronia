@@ -1,0 +1,279 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Aronia.Json;
+
+namespace Aronia.Content;
+
+[JsonConverter(typeof(CamelCaseEnumConverter<EntryStatus>))]
+public enum EntryStatus
+{
+    /// <summary>Never published (or unpublished).</summary>
+    Unpublished,
+
+    /// <summary>Published, with no draft changes.</summary>
+    Published,
+
+    /// <summary>Published, with a shared draft that changes it (in the invariant part or the variant read).</summary>
+    Changed,
+}
+
+/// <summary>
+/// An entry as the Authoring API returns it: content in <c>fields</c>, system data in <c>sys</c>, so the two never
+/// collide. Reads overlay the shared draft's changed fields on the published version.
+/// </summary>
+public sealed record EntryView : Operations.IVersionedResult
+{
+    string Operations.IVersionedResult.ETag => $"\"{Sys.Revision}\"";
+
+    public required Guid Id { get; init; }
+
+    public required string Type { get; init; }
+
+    /// <summary>The locale of this read; null for an invariant-only read.</summary>
+    public required string? Locale { get; init; }
+
+    public required EntrySys Sys { get; init; }
+
+    public required JsonObject Fields { get; init; }
+}
+
+/// <summary>System fields of an authoring read.</summary>
+public sealed record EntrySys
+{
+    public required string? Site { get; init; }
+
+    /// <summary>The published version this read is based on, or null when never published.</summary>
+    public required Guid? Version { get; init; }
+
+    /// <summary>The draft revision: send it back as <c>baseRevision</c>. Zero when nothing was ever drafted.</summary>
+    public required long Revision { get; init; }
+
+    public required EntryStatus Status { get; init; }
+
+    public required string? Title { get; init; }
+
+    /// <summary>The published URL path in the site's default locale (pages only).</summary>
+    public required string? Url { get; init; }
+
+    public Dictionary<string, string> Alternates { get; init; } = [];
+
+    /// <summary>The locales the entry has variants in (empty for a type without localized fields).</summary>
+    public IReadOnlyList<string> Locales { get; init; } = [];
+
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    public required DateTimeOffset UpdatedAt { get; init; }
+
+    public required DateTimeOffset? PublishedAt { get; init; }
+
+    public required DateTimeOffset? FirstPublishedAt { get; init; }
+
+    /// <summary>The tree parent (pages only).</summary>
+    public required Guid? Parent { get; init; }
+
+    /// <summary>
+    /// The entry's live edit leases in every layer (docs/spec/13-admin.md#edit-leases): who has a form open on which
+    /// variant. Read by <c>entries.get</c>; left out of write results.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Operations.Entries.EntryLease>? Leases { get; init; }
+
+    /// <summary>
+    /// The conflict markers on the drafts this read shows (docs/spec/03-content-model.md#changesets), the variant's and the
+    /// invariant part's in the layer read: <c>{ field, base, published, theirs, mine, at, locale }</c>, as write results'
+    /// <c>draft.conflicts</c> carry them. Read by <c>entries.get</c> (empty when there are none); left out of write results.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonArray? Conflicts { get; init; }
+}
+
+/// <summary>A published document: the shape the Query API serves, projected at publish time.</summary>
+public sealed record PublishedEntry
+{
+    public required Guid Id { get; init; }
+
+    public required string Type { get; init; }
+
+    public required string Locale { get; init; }
+
+    public required PublishedSys Sys { get; init; }
+
+    public required JsonObject Fields { get; init; }
+}
+
+/// <summary>System fields of a published document.</summary>
+public sealed record PublishedSys
+{
+    public required string? Site { get; init; }
+
+    public required Guid Version { get; init; }
+
+    public EntryStatus Status { get; init; } = EntryStatus.Published;
+
+    public required string? Title { get; init; }
+
+    public required string? Url { get; init; }
+
+    public Dictionary<string, string> Alternates { get; init; } = [];
+
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    public required DateTimeOffset UpdatedAt { get; init; }
+
+    public required DateTimeOffset PublishedAt { get; init; }
+
+    public required DateTimeOffset FirstPublishedAt { get; init; }
+
+    public required Guid? Parent { get; init; }
+
+    public required string RequestedLocale { get; init; }
+}
+
+/// <summary>A reference returned without selection: enough to render a link.</summary>
+public sealed record EntryStub(Guid Id, string Type, StubSys Sys);
+
+public sealed record StubSys(string? Title, string? Url);
+
+/// <summary>The uniform result of every entry write.</summary>
+public sealed record EntryWriteResult : Operations.IVersionedResult, Operations.ICreatedResult, Operations.Entries.IWarningResult
+{
+    object Operations.Entries.IWarningResult.WithWarnings(IReadOnlyList<WriteWarning> warnings) => this with { Warnings = warnings };
+
+    string Operations.IVersionedResult.ETag => $"\"{Entry.Sys.Revision}\"";
+
+    string Operations.ICreatedResult.ResourcePath => $"entries/{Entry.Id}";
+
+    public required EntryView Entry { get; init; }
+
+    /// <summary>Where the write went.</summary>
+    public WriteTarget Target { get; init; } = WriteTarget.Shared;
+
+    /// <summary>The draft after the write; null when no draft remains (after a publish, or when the draft equals published).</summary>
+    public required DraftInfo? Draft { get; init; }
+
+    /// <summary>Exactly what this write changed.</summary>
+    public required IReadOnlyList<FieldChange> Changes { get; init; }
+
+    /// <summary>What hooks changed. Hooks arrive later; always empty for now.</summary>
+    public IReadOnlyList<FieldChange> SideEffects { get; init; } = [];
+
+    /// <summary>What to look at: values publishing would refuse, and <c>leasedBy</c> when someone else holds an edit lease on a part the write changed.</summary>
+    public required IReadOnlyList<WriteWarning> Warnings { get; init; }
+
+    public required WriteLinks Links { get; init; }
+
+    /// <summary>An operation call that reverses this one, when there is one.</summary>
+    public required UndoCall? Undo { get; init; }
+
+    /// <summary>For publishes: the new version and its routes.</summary>
+    public PublishInfo? Published { get; init; }
+
+    /// <summary>
+    /// For a move published now (entries.move in the shared draft of a published page): the canonical routes it changes,
+    /// the page's and its subtree's; each old path redirects to the new one.
+    /// </summary>
+    public MoveInfo? Moved { get; init; }
+
+    /// <summary>True when the write changed nothing (no revision, no version, no event).</summary>
+    public required bool Unchanged { get; init; }
+
+    public required bool DryRun { get; init; }
+}
+
+/// <summary>Where a write went: <c>shared</c> (the shared draft) or <c>changeset</c>, with the changeset's id and title.</summary>
+public sealed record WriteTarget(string Kind)
+{
+    public static WriteTarget Shared { get; } = new("shared");
+
+    public ChangesetStub? Changeset { get; init; }
+
+    public static WriteTarget For(Storage.ChangesetRow changeset)
+    {
+        ArgumentNullException.ThrowIfNull(changeset);
+        return new("changeset") { Changeset = new ChangesetStub(changeset.Id, changeset.Title) { Kind = changeset.Kind, Owner = changeset.Owner } };
+    }
+}
+
+/// <summary>
+/// A changeset as other results mention it. An agent's changeset has no title (<see cref="Title"/> empty): surfaces name it
+/// from its <see cref="Kind"/> and <see cref="Owner"/> (its client, and the person it works for) in their own language.
+/// </summary>
+public sealed record ChangesetStub(Guid Id, string Title)
+{
+    /// <summary><c>named</c>, <c>agent</c>, <c>migration</c> or <c>sync</c>.</summary>
+    public string? Kind { get; init; }
+
+    /// <summary>Who owns it (for an agent's changeset, the person or service it works for, and its client).</summary>
+    public Operations.ActorRef? Owner { get; init; }
+}
+
+public sealed record DraftInfo(long Revision, IReadOnlyList<string> ChangedFields, JsonArray Conflicts);
+
+/// <summary>
+/// One change, by path (<see cref="FieldChanges"/>): a field (<c>heading</c>), a field inside a plain object or a
+/// component by key (<c>seo.title</c>, <c>sections[k:7Hq2].headline</c>), a whole component of a list (<c>sections[k:7Hq2]</c>:
+/// inserted when <c>before</c> is null, removed when <c>after</c> is), or a list's order (<c>sections#order</c>: its items'
+/// keys and types before and after). <see cref="Component"/> is the type of the component the change is of or inside
+/// (the innermost keyed item or component its path names; null for a plain object, or none).
+/// </summary>
+public sealed record FieldChange(string Path, JsonNode? Before, JsonNode? After)
+{
+    public string? Component { get; init; }
+}
+
+public sealed record WriteWarning(string Code, string? Path, string Message)
+{
+    /// <summary>How many things the warning is about, when it counts them (<c>unplacedChildren</c>: the pages).</summary>
+    public int? Count { get; init; }
+
+    /// <summary>The first entries it is about, when it names them (<c>unplacedChildren</c>: up to 20 of the pages, in tree order).</summary>
+    public IReadOnlyList<Guid>? Entries { get; init; }
+}
+
+public sealed record WriteLinks(string? Preview, string? Admin, string? Live);
+
+public sealed record UndoCall(string Operation, JsonObject Input);
+
+/// <summary>
+/// What a publish wrote: the new version of each part it published (<see cref="Version"/> and <see cref="Number"/> are
+/// the first one's, for single-part entries), the locales the entry is live in now, and its routes.
+/// </summary>
+public sealed record PublishInfo(Guid Version, int Number, IReadOnlyList<RouteInfo> Routes)
+{
+    public IReadOnlyList<PublishedPartInfo> Parts { get; init; } = [];
+
+    public IReadOnlyList<string> Locales { get; init; } = [];
+}
+
+/// <summary>A part a publish wrote a version of; <c>Locale</c> is null for the invariant part.</summary>
+public sealed record PublishedPartInfo(string? Locale, Guid Version, int Number);
+
+/// <summary>References to or from an entry, from the reference index.</summary>
+public sealed record ReferenceList(IReadOnlyList<ReferenceItem> Items, string? Next);
+
+/// <summary>
+/// One reference: the referring entry, the referenced one (as stubs), the part it is in (<c>locale</c>, null for the
+/// invariant part), its field path, its kind, whether it is required, and whether it comes from the published version
+/// or a draft (<see cref="Changeset"/> names the changeset of a changeset draft; null for the shared draft).
+/// </summary>
+public sealed record ReferenceItem(EntryStub From, EntryStub To, string? Locale, string Path, string Kind, bool Required, bool Published, bool Draft)
+{
+    public Guid? Changeset { get; init; }
+
+    /// <summary>
+    /// The entry at the other end (the referring one for direction <c>in</c>, the referenced one for <c>out</c>) as the
+    /// layer has it: its draft title, status and address, in the reference's locale when it has it.
+    /// </summary>
+    public Operations.Entries.EntrySummary? Summary { get; init; }
+}
+
+public sealed record RouteInfo(string Site, string Locale, string Path);
+
+/// <summary>
+/// What a move published now does to routes: the first <c>MaxListedRoutes</c> changes (by entry, site and locale) and how
+/// many there are. None for a reorder among siblings, which changes no path.
+/// </summary>
+public sealed record MoveInfo(IReadOnlyList<RouteMove> Routes, int Total);
+
+/// <summary>A canonical route a move changes: <see cref="From"/> becomes a redirect to <see cref="To"/>.</summary>
+public sealed record RouteMove(Guid Entry, string Site, string Locale, string From, string To);

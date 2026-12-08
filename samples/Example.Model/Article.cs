@@ -1,0 +1,213 @@
+using Aronia;
+
+namespace Example.Model;
+
+/// <summary>
+/// An article: a collection mounted under the news page the site settings point to, by year ("/news/2027/hello-world"),
+/// rather than a child in the tree. Moving or renaming the news page moves every article with one row and one prefix
+/// redirect. Its text is per locale; its date, author and tags are shared by every locale.
+/// </summary>
+[Page("article"), Localized, Display("Article", Description = "A news story, listed under the news page by year.")]
+public sealed partial record Article : IPage<Article>
+{
+    public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()
+        .MountedAt<SiteSettings>(s => s.NewsPage)
+        .Segment(a => a.PublishedOn, "yyyy")
+        .Slug();
+
+    [Title, MaxLength(120), Display("Heading", Description = "Shown at the top of the article and in listings.")]
+    public required string Heading { get; init; }
+
+    [MaxLength(300), MultiLine, Display("Summary", Description = "A sentence or two for listings and link previews.")]
+    public string? Summary { get; init; }
+
+    /// <summary>The text, which may embed pull quotes between its paragraphs.</summary>
+    [Display("Text")]
+    public RichText<Quote> Body { get; init; } = RichText<Quote>.Empty;
+
+    [Invariant, Filterable, Sortable, Display("Published on", Group = "Details")]
+    public required DateOnly PublishedOn { get; init; }
+
+    [Invariant, Display("Kind", Group = "Details")]
+    public ArticleKind Kind { get; init; } = ArticleKind.Story;
+
+    [Invariant, Display("Author", Group = "Details")]
+    public Ref<Author>? Author { get; init; }
+
+    /// <summary>The article's lead image (an image asset: its alt text and caption are per locale).</summary>
+    [Invariant, Display("Lead image")]
+    public Asset<Aronia.Assets.Image>? Hero { get; init; }
+
+    [Invariant, MaxItems(5), Filterable, Display("Tags", Group = "Details")]
+    public Refs<Tag> Tags { get; init; } = [];
+
+    [Display("Sections", Description = "Banners and quotes after the text.")]
+    public Components<ISection> Sections { get; init; } = [];
+
+    /// <summary>A box of key facts beside the text (one component, with a list and an object inside).</summary>
+    [Display("Fact box", Description = "Key facts, shown beside the text.")]
+    public Component<FactBox>? FactBox { get; init; }
+
+    [Display("Search engines", Group = "SEO")]
+    public SeoMeta Seo { get; init; } = new();
+}
+
+/// <summary>A page in the site's tree: the front page at "/", and pages under it. Its text is per locale.</summary>
+[Page("landingPage"), Localized, Display("Landing page", Description = "A page in the site's tree, such as the front page.")]
+public sealed partial record LandingPage : IPage<LandingPage>
+{
+    [Title, MaxLength(120), Display("Heading")]
+    public required string Heading { get; init; }
+
+    [MaxLength(300)]
+    public string? Summary { get; init; }
+
+    [Display("Text")]
+    public RichText Body { get; init; } = RichText.Empty;
+}
+
+/// <summary>The page articles are mounted under (chosen in the site settings). In the tree, it takes landing pages as children.</summary>
+[Page("newsPage"), Localized, ChildTypes<LandingPage>, Display("News page", Description = "Where articles are listed, by year.")]
+public sealed partial record NewsPage : IPage<NewsPage>
+{
+    [Title, MaxLength(120), Display("Heading")]
+    public required string Heading { get; init; }
+
+    [MaxLength(300), MultiLine, Display("Introduction")]
+    public string? Intro { get; init; }
+}
+
+/// <summary>The site's settings: one per site.</summary>
+[Entry("siteSettings"), Singleton, Display("Site settings")]
+public sealed partial record SiteSettings : IEntry
+{
+    /// <summary>Where articles are mounted.</summary>
+    [Display("News page", Description = "Articles are listed under this page.")]
+    public required Ref<NewsPage> NewsPage { get; init; }
+
+    /// <summary>The site's main menu, in order.</summary>
+    [MaxItems(8), Display("Menu")]
+    public IReadOnlyList<MenuLink> Menu { get; init; } = [];
+}
+
+/// <summary>A menu entry: a label and where it goes (a page in the site, or an address elsewhere).</summary>
+public sealed record MenuLink
+{
+    [MaxLength(40), Display("Label")]
+    public required string Label { get; init; }
+
+    [Display("Link to")]
+    public Link? Target { get; init; }
+}
+
+/// <summary>What kind of article it is; the front end shows it as a label.</summary>
+public enum ArticleKind
+{
+    [Display("Story")]
+    Story,
+
+    [Display("Guide")]
+    Guide,
+
+    [Display("Opinion")]
+    Opinion,
+}
+
+/// <summary>Who wrote an article. Shared by every site; the bio is per locale.</summary>
+[Entry("author"), Display("Author")]
+public sealed partial record Author : IEntry
+{
+    [Title, Display("Name")]
+    public required string Name { get; init; }
+
+    [Localized, MaxLength(500)]
+    public string? Bio { get; init; }
+
+    /// <summary>How to reach the author (personal data: <c>aronia sync pull --scrub</c> replaces it).</summary>
+    [PersonalData, MaxLength(200), Format(TextFormats.Email), Display("Email", Description = "Not shown on the site.")]
+    public string? Email { get; init; }
+}
+
+/// <summary>A tag, with a label per locale.</summary>
+[Entry("tag"), Localized, Display("Tag")]
+public sealed partial record Tag : IEntry
+{
+    [Title, Display("Label")]
+    public required string Label { get; init; }
+}
+
+/// <summary>The components an article's sections may hold.</summary>
+public interface ISection : IComponent;
+
+/// <summary>A banner with a headline and a call to action. It can also be shared between articles as its own entry.</summary>
+[Component("hero", Standalone = true), Display("Banner")]
+public sealed partial record Hero : ISection
+{
+    [Title, Display("Headline")]
+    public required string Headline { get; init; }
+
+    [MultiLine, Display("Text")]
+    public string? Text { get; init; }
+
+    [Display("Call to action")]
+    public Link? CallToAction { get; init; }
+}
+
+/// <summary>A quotation.</summary>
+[Component("quote"), Display("Quote")]
+public sealed partial record Quote : ISection
+{
+    [MultiLine, Display("Quotation")]
+    public required string Text { get; init; }
+
+    [Display("Attribution", Description = "Who said it.")]
+    public string? Attribution { get; init; }
+}
+
+/// <summary>Key facts with where they come from: an article's single fact box.</summary>
+[Component("factBox"), Display("Fact box")]
+public sealed partial record FactBox : IComponent
+{
+    [Title, MaxLength(80), Display("Title")]
+    public required string Title { get; init; }
+
+    [MaxItems(10), Display("Facts")]
+    public IReadOnlyList<Fact> Facts { get; init; } = [];
+
+    [Display("Source")]
+    public FactSource Source { get; init; } = new();
+
+    /// <summary>A short note under the facts: paragraphs, bold, italic and links only.</summary>
+    [RichText(Allow = RichTextFeatures.Basic), Display("Note", Description = "A line under the facts.")]
+    public RichText Note { get; init; } = RichText.Empty;
+}
+
+/// <summary>One fact in a fact box.</summary>
+public sealed record Fact
+{
+    [MaxLength(200), Display("Fact")]
+    public required string Text { get; init; }
+}
+
+/// <summary>Where a fact box's facts come from.</summary>
+public sealed record FactSource
+{
+    [MaxLength(120), Display("Name")]
+    public string? Name { get; init; }
+
+    [Display("Link")]
+    public Link? Link { get; init; }
+}
+
+/// <summary>Search engine metadata: a plain object, embedded in the article.</summary>
+public sealed record SeoMeta
+{
+    [MaxLength(60), Display("Title", Description = "Instead of the heading, in search results.")]
+    public string? Title { get; init; }
+
+    [MaxLength(160), MultiLine, Display("Description")]
+    public string? Description { get; init; }
+
+    [Display("Hide from search engines")]
+    public bool NoIndex { get; init; }
+}

@@ -1,0 +1,218 @@
+import { AUTHORING_API_PATH, createAuthoringClient, type AuthoringClient, type AuthoringResult } from "@aronia-cms/client/authoring";
+import { isAroniaError, AroniaError, QUERY_API_PATH, toProblem } from "@aronia-cms/client";
+import type { I18n } from "./i18n/i18n.js";
+import type { PlainKey } from "./i18n/types.js";
+import type { Session } from "./session.js";
+
+/** The Authoring API as this page calls it: the session's bearer token, refreshed once when a call answers 401. */
+export function authoringFor(session: Session, fetchImpl?: typeof fetch): AuthoringClient {
+  return createAuthoringClient({
+    token: () => session.token(),
+    onUnauthorized: async () => {
+      await session.refresh();
+      return true;
+    },
+    ...(fetchImpl ? { fetch: fetchImpl } : {}),
+  });
+}
+
+export type UploadResult = AuthoringResult<"uploads.create">;
+
+/** How an upload reports its progress, and how it is stopped. */
+export interface UploadOptions {
+  /** Bytes sent so far of the request's total, as the browser reports them (once at the end without a progress event). */
+  onProgress?: (loaded: number, total: number) => void;
+  signal?: AbortSignal;
+}
+
+export type Uploader = (file: File, options?: UploadOptions) => Promise<UploadResult>;
+
+function parseBody(text: string): unknown {
+  try {
+    return text.length > 0 ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sends the multipart form with XMLHttpRequest, the one browser API that reports an upload's progress (fetch doesn't).
+ * Resolves with the status and body text; a network failure or an abort rejects.
+ */
+function sendWithProgress(form: FormData, token: string | null, options: UploadOptions): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${AUTHORING_API_PATH}/uploads`);
+    xhr.setRequestHeader("accept", "application/json");
+    if (token) xhr.setRequestHeader("authorization", `Bearer ${token}`);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) options.onProgress?.(event.loaded, event.total);
+    };
+    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+    xhr.onerror = () => reject(new Error("The upload didn't reach the host."));
+    xhr.onabort = () => reject(new DOMException("The upload was stopped.", "AbortError"));
+    // Stopped before it started (the person cancelled while the file was queued): nothing is sent.
+    if (options.signal?.aborted) {
+      reject(new DOMException("The upload was stopped.", "AbortError"));
+      return;
+    }
+    options.signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(form);
+  });
+}
+
+/**
+ * Uploads a file (uploads.create): a multipart form with the file as `file`, which the typed client (JSON only)
+ * doesn't send, with the session's bearer token, refreshed once on a 401 as the client does. In the browser it goes
+ * through XMLHttpRequest to report progress; a test's fetch (`fetchImpl`) is used as it is, reporting the whole file
+ * once it is sent.
+ */
+export function uploaderFor(session: Session, fetchImpl?: typeof fetch): Uploader {
+  const useXhr = fetchImpl === undefined && typeof XMLHttpRequest !== "undefined";
+  const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
+  return async (file, options = {}) => {
+    const send = async (): Promise<{ status: number; text: string }> => {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const token = await session.token();
+      if (useXhr) return sendWithProgress(form, token, options);
+      const response = await doFetch(`${AUTHORING_API_PATH}/uploads`, {
+        method: "POST",
+        headers: { accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        credentials: "same-origin",
+        body: form,
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
+      return { status: response.status, text: await response.text() };
+    };
+    let response = await send();
+    if (response.status === 401) {
+      await session.refresh();
+      response = await send();
+    }
+    const body = parseBody(response.text);
+    if (response.status < 200 || response.status >= 300) throw new AroniaError(toProblem(response.status, body));
+    options.onProgress?.(file.size, file.size);
+    return body as UploadResult;
+  };
+}
+
+/**
+ * Gives up an edit lease as the page goes away (closing the tab, reloading): a request that outlives the page
+ * (`keepalive`), with the token the session already has, since there is no time to ask for one.
+ */
+export function releaseLeaseOnExit(session: Session, target: { entry: string; locale: string | null; changeset: string | null }, fetchImpl?: typeof fetch): void {
+  const token = session.info?.accessToken;
+  if (!token) return;
+  const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const body = JSON.stringify({ locale: target.locale, ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }) });
+  void doFetch(`${AUTHORING_API_PATH}/entries/${encodeURIComponent(target.entry)}/leases/release`, {
+    method: "POST",
+    keepalive: true,
+    credentials: "same-origin",
+    headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${token}` },
+    body,
+  }).catch(() => undefined);
+}
+
+/** The entry and locale a path on the site shows, as the Query API resolves it. */
+export interface PreviewPlace {
+  entry: string;
+  locale: string | null;
+}
+
+/** Resolves a path on a site in a preview token's stack: its entry, or null (nothing there, a redirect, an error). */
+export type PreviewResolver = (site: string, path: string, token: string) => Promise<PreviewPlace | null>;
+
+/**
+ * The preview pane's resolver: the Query API's `GET /sites/{site}/resolve?path=` on this host with the pane's preview
+ * token, so the path resolves in the stack the frame shows (the shared drafts, or the working changeset).
+ */
+export function previewResolverFor(fetchImpl?: typeof fetch): PreviewResolver {
+  const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
+  return async (site, path, token) => {
+    try {
+      const response = await doFetch(`${QUERY_API_PATH}/sites/${encodeURIComponent(site)}/resolve?${new URLSearchParams({ path })}`, {
+        credentials: "omit",
+        headers: { accept: "application/json", authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) return null;
+      const body = parseBody(await response.text());
+      if (typeof body !== "object" || body === null) return null;
+      const resolved = body as { kind?: unknown; entry?: { id?: unknown; locale?: unknown }; route?: { locale?: unknown } };
+      if (resolved.kind !== "entry" || typeof resolved.entry?.id !== "string") return null;
+      const locale = typeof resolved.route?.locale === "string" ? resolved.route.locale : typeof resolved.entry.locale === "string" ? resolved.entry.locale : null;
+      return { entry: resolved.entry.id, locale };
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** A problem the page shows: what happened, what to do, and any link the problem carries. */
+export interface ProblemView {
+  title: string;
+  message: string;
+  hint: string | null;
+  reason: string | null;
+  code: string;
+  stepUp: string | null;
+}
+
+/** The page's own title for a refusal reason it explains; others keep the host's title. */
+const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
+  authorCannotApprove: "reason.authorCannotApprove",
+  stepUpRequired: "reason.stepUpRequired",
+  personRequired: "reason.personRequired",
+  userRequired: "reason.userRequired",
+  approvalRequired: "reason.approvalRequired",
+  approvalStale: "reason.approvalStale",
+  contentChanged: "reason.contentChanged",
+  changesetNotOpen: "reason.changesetNotOpen",
+  missingPermission: "reason.missingPermission",
+  lastSignInMethod: "reason.lastSignInMethod",
+  ownUser: "reason.ownUser",
+  lastRoleManager: "reason.lastRoleManager",
+};
+
+/**
+ * Refusals the page explains in its own words, keyed by reason (the core's English detail and hint stay the API's): a
+ * person managing people reads what it means for them, not the permission's name.
+ */
+const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: PlainKey } } = {
+  ownUser: { message: "reason.ownUser.text", hint: "reason.ownUser.hint" },
+  lastRoleManager: { message: "reason.lastRoleManager.text", hint: "reason.lastRoleManager.hint" },
+};
+
+/**
+ * Whether a confirmed call failed because what its dry run showed is out of date (the token expired, the state it
+ * observed changed, the changeset's content moved on): the dialog runs the dry run again rather than show a refusal.
+ */
+export function dryRunOutdated(error: unknown): boolean {
+  return isAroniaError(error) && (error.reason === "badConfirmToken" || error.reason === "approvalStale" || error.reason === "contentChanged");
+}
+
+/**
+ * Turns a failure into what the page says about it, from the problem's reason and hint (never a guess). The title is
+ * the page's, in the UI language; the detail and hint are the host's, except for the reasons the page explains itself
+ * (REASON_TEXTS).
+ */
+export function describeProblem(error: unknown, i18n: Pick<I18n, "t">): ProblemView {
+  if (isAroniaError(error)) return fromProblem(error, i18n);
+  return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null };
+}
+
+function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
+  const stepUp = typeof error.extensions["stepUp"] === "string" ? error.extensions["stepUp"] : null;
+  const key = error.reason !== null ? REASON_TITLES[error.reason] : undefined;
+  const text = error.reason !== null ? REASON_TEXTS[error.reason] : undefined;
+  return {
+    title: key ? i18n.t(key) : error.title,
+    message: text ? i18n.t(text.message) : (error.detail ?? error.title),
+    hint: text ? i18n.t(text.hint) : error.hint,
+    reason: error.reason,
+    code: error.code,
+    stepUp,
+  };
+}

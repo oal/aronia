@@ -1,0 +1,410 @@
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Query;
+
+/// <summary>A document to shape: what storage found, the selection, and the locale the caller asked for.</summary>
+public sealed record ShapeRequest(DocumentHit Hit, Selection Selection, string RequestedLocale);
+
+/// <summary>
+/// Turns stored documents into what the Query API returns, level by level: upgraded to the current manifest (renamed
+/// fields served under their earlier keys too), field fallback applied in sites that enable it, projected by
+/// <c>select</c>, references expanded (stubs, shared components) with one batched lookup per level, and selected
+/// references replaced by their entries, shaped the same way one level down. URLs come from the routes, so they follow
+/// anchor moves. It collects the cache tags of everything it returns (<c>e:{id}</c> for every entry whose fields or
+/// system data are included, <c>a:{anchor}</c> for anchored URLs; stubs add none) and whether anything restricted is
+/// in the response.
+/// </summary>
+internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, CancellationToken ct)
+{
+    private readonly List<string> _tags = [];
+
+    public IReadOnlyList<string> Tags => _tags;
+
+    /// <summary>Whether the response includes content whose visibility isn't public.</summary>
+    public bool Restricted { get; private set; }
+
+    private ContentSchema Schema => engine.Schema;
+
+    private SiteDefinition Site => scope.Site;
+
+    private sealed class Node(DocumentHit hit, ContentTypeSchema? type, JsonObject document, Selection selection, string requestedLocale)
+    {
+        public DocumentHit Hit { get; } = hit;
+        public ContentTypeSchema? Type { get; } = type;
+        public JsonObject Document { get; } = document;
+        public Selection Selection { get; } = selection;
+        public string RequestedLocale { get; } = requestedLocale;
+        public JsonObject Fields { get; set; } = [];
+        public string Locale => Hit.Locale;
+    }
+
+    /// <summary>A selected reference waiting for its entry: where it sits, and the selection for it.</summary>
+    private sealed record Pending(JsonNode Parent, object Slot, Guid Id, Selection Selection, string Locale);
+
+    public async ValueTask<IReadOnlyList<JsonObject>> ShapeAsync(IReadOnlyList<ShapeRequest> requests)
+    {
+        // A selection per entry type (a listing, tree or search over several types) is picked by each entry's type.
+        var nodes = requests.Select(r => new Node(r.Hit, Schema.FindType(r.Hit.Type), JsonNode.Parse(r.Hit.DocumentJson)!.AsObject(), r.Selection.ForEntryType(r.Hit.Type), r.RequestedLocale)).ToList();
+        await ShapeLevelAsync(nodes, 0).ConfigureAwait(false);
+        return [.. nodes.Select(n => n.Document)];
+    }
+
+    private async ValueTask ShapeLevelAsync(List<Node> nodes, int depth)
+    {
+        if (nodes.Count == 0)
+        {
+            return;
+        }
+        foreach (var node in nodes)
+        {
+            if (node.Hit.Visibility != Reader.PublicVisibility)
+            {
+                Restricted = true;
+            }
+            _tags.Add($"e:{node.Hit.EntryId}");
+            var stored = node.Document["fields"] as JsonObject ?? [];
+            if (node.Type is null)
+            {
+                node.Fields = stored;
+                continue;
+            }
+            // A document projected under an older manifest is served in the shape of the current one.
+            var fields = node.Type.Upgrade(stored);
+            ComputedValues.Keep(node.Type, stored, fields);
+            if (node.Type.Manifest.AssetKind is not null && fields["blob"] is JsonObject blob && (scope.AssetUrls ?? engine.AssetUrls) is { } assets)
+            {
+                // An asset read whole (or expanded) carries its file's URL in its blob value.
+                blob["url"] = assets.File(node.Hit.EntryId, blob);
+            }
+            node.Fields = fields;
+        }
+        await ApplyFieldFallbackAsync(nodes).ConfigureAwait(false);
+
+        // Project the top level first, so only selected fields' references are loaded.
+        foreach (var node in nodes)
+        {
+            if (!node.Selection.IncludesAll)
+            {
+                foreach (var key in node.Fields.Select(p => p.Key).ToList())
+                {
+                    if (!node.Selection.Fields.ContainsKey(key))
+                    {
+                        node.Fields.Remove(key);
+                    }
+                }
+            }
+        }
+
+        // Stubs, links and shared components: one lookup per round for the whole level, per locale chain.
+        var loaded = new Dictionary<(string Locale, Guid Id), ReferencedRow>();
+        foreach (var group in nodes.Where(n => n.Type is not null).GroupBy(n => n.Locale))
+        {
+            var chain = Site.FallbackChain(group.Key);
+            await ReferenceExpander.ExpandAllAsync(Schema, [.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], async (ids, token) =>
+            {
+                var rows = await LoadReferencedAsync(chain, ids, token).ConfigureAwait(false);
+                var known = new Dictionary<Guid, ReferencedEntry>();
+                foreach (var row in rows)
+                {
+                    loaded[(group.Key, row.Id)] = row;
+                    if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && JsonNode.Parse(referenced) is JsonObject target)
+                    {
+                        known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject);
+                        if (row.Visibility != Reader.PublicVisibility)
+                        {
+                            Restricted = true;
+                        }
+                        if (row.AnchorRouteId is { } anchor)
+                        {
+                            // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
+                            _tags.Add($"a:{anchor}");
+                        }
+                        if (Schema.FindType(row.Type) is { IsComponent: true })
+                        {
+                            // A shared component's fields are part of the response, so its changes must purge it.
+                            _tags.Add($"e:{row.Id}");
+                        }
+                    }
+                    else
+                    {
+                        // Not live in the chain, or hidden from this reader: an optional reference comes back null.
+                        known[row.Id] = new ReferencedEntry(row.Id, row.Type, null, null, false, null);
+                    }
+                }
+                return known;
+            }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls), ct).ConfigureAwait(false);
+        }
+
+        // Nested projection, presets, and the references selected for expansion.
+        var pending = new List<Pending>();
+        foreach (var node in nodes.Where(n => n.Type is not null))
+        {
+            Walk(node.Type!, node.Fields, node.Selection, node.Locale, pending, depth);
+            PublishedReads.AddAliases(node.Type!, node.Fields);
+        }
+
+        if (pending.Count > 0)
+        {
+            var children = new List<Node>();
+            var slots = new List<Pending>();
+            foreach (var item in pending)
+            {
+                if (loaded.TryGetValue((item.Locale, item.Id), out var row) && row is { DocumentJson: { } json, Locale: { } locale } && scope.Reader.Sees(row.Visibility))
+                {
+                    var hit = new DocumentHit(row.Id, row.SiteId, locale, row.Type, row.Visibility, json);
+                    children.Add(new Node(hit, Schema.FindType(row.Type), JsonNode.Parse(json)!.AsObject(), item.Selection.ForEntryType(row.Type), item.Locale));
+                    slots.Add(item);
+                }
+            }
+            await ShapeLevelAsync(children, depth + 1).ConfigureAwait(false);
+            for (var i = 0; i < children.Count; i++)
+            {
+                var slot = slots[i];
+                switch (slot.Slot)
+                {
+                    case string key:
+                        ((JsonObject)slot.Parent)[key] = children[i].Document;
+                        break;
+                    case int index:
+                        ((JsonArray)slot.Parent)[index] = children[i].Document;
+                        break;
+                }
+            }
+        }
+
+        await SetUrlsAsync(nodes).ConfigureAwait(false);
+        foreach (var node in nodes)
+        {
+            node.Document["fields"] = node.Fields;
+            if (node.Document["sys"] is JsonObject sys)
+            {
+                sys["requestedLocale"] = node.RequestedLocale;
+            }
+        }
+    }
+
+    /// <summary>Referenced documents through the request's cache (shared by a batch's sub-queries): only the ids not loaded yet go to storage.</summary>
+    private async ValueTask<IReadOnlyList<ReferencedRow>> LoadReferencedAsync(IReadOnlyList<string> chain, IReadOnlyCollection<Guid> ids, CancellationToken token)
+    {
+        var key = Site.Id + "|" + string.Join(",", chain);
+        var rows = new List<ReferencedRow>();
+        var missing = new List<Guid>();
+        foreach (var id in ids)
+        {
+            if (scope.Cache.TryGet(key, id, out var row))
+            {
+                rows.Add(row);
+            }
+            else
+            {
+                missing.Add(id);
+            }
+        }
+        if (missing.Count > 0)
+        {
+            foreach (var row in await engine.QueryStore.GetReferencedAsync(scope.Source, Site.Id, chain, missing, token).ConfigureAwait(false))
+            {
+                scope.Cache.Add(key, row);
+                rows.Add(row);
+            }
+        }
+        return rows;
+    }
+
+    /// <summary>
+    /// Applies a selection below the top level: drops unselected fields of plain objects and components, adds preset
+    /// URLs to asset stubs, and queues selected references (stubs by now) for expansion one level down.
+    /// </summary>
+    private void Walk(IFieldSet set, JsonObject values, Selection selection, string locale, List<Pending> pending, int depth)
+    {
+        foreach (var field in set.Fields)
+        {
+            if (!values.TryGetPropertyValue(field.Key, out var value) || value is null)
+            {
+                continue;
+            }
+            selection.Fields.TryGetValue(field.Key, out var chosen);
+            switch (field.Kind)
+            {
+                case FieldKind.Ref or FieldKind.Asset or FieldKind.Refs or FieldKind.Link:
+                {
+                    if (chosen?.Presets is { Count: > 0 } presets && value is JsonObject asset)
+                    {
+                        // A preset's URL is the file's with the preset named; null when the file isn't an image transforms render.
+                        var url = (string?)asset["url"] ?? (string?)asset["fields"]?["blob"]?["url"];
+                        var mediaType = (string?)asset["mediaType"] ?? (string?)asset["fields"]?["blob"]?["mediaType"];
+                        var renderable = url is not null && mediaType is not null && Media.MediaTypes.IsTransformable(mediaType);
+                        asset["presets"] = new JsonObject(presets.Select(p => KeyValuePair.Create(p, renderable ? (JsonNode?)$"{url}&preset={Uri.EscapeDataString(p)}" : null)));
+                    }
+                    if (chosen?.Expand is not { } expand || depth >= SelectParser.MaxDepth)
+                    {
+                        break;
+                    }
+                    switch (value)
+                    {
+                        case JsonArray items:
+                            for (var i = 0; i < items.Count; i++)
+                            {
+                                if (items[i] is JsonObject stub && Guid.TryParse((string?)stub["id"], out var id))
+                                {
+                                    pending.Add(new Pending(items, i, id, expand, locale));
+                                }
+                            }
+                            break;
+                        case JsonObject link when field.Kind == FieldKind.Link:
+                            if (link["ref"] is JsonObject target && Guid.TryParse((string?)target["id"], out var linked))
+                            {
+                                pending.Add(new Pending(link, "ref", linked, expand, locale));
+                            }
+                            break;
+                        case JsonObject stub when Guid.TryParse((string?)stub["id"], out var id):
+                            pending.Add(new Pending(values, field.Key, id, expand, locale));
+                            break;
+                    }
+                    break;
+                }
+                case FieldKind.Object when value is JsonObject obj && field.Object is { } objectType:
+                    if (chosen?.Nested is { } nestedObject)
+                    {
+                        Project(obj, nestedObject);
+                        Walk(objectType, obj, nestedObject, locale, pending, depth);
+                    }
+                    break;
+                case FieldKind.Objects when value is JsonArray list && field.Object is { } itemType:
+                    if (chosen?.Nested is { } nestedItems)
+                    {
+                        foreach (var item in list.OfType<JsonObject>())
+                        {
+                            if (item["fields"] is JsonObject itemFields)
+                            {
+                                Project(itemFields, nestedItems);
+                                Walk(itemType, itemFields, nestedItems, locale, pending, depth);
+                            }
+                        }
+                    }
+                    break;
+                case FieldKind.Component when value is JsonObject component:
+                    WalkComponent(component, chosen?.Nested, locale, pending, depth);
+                    break;
+                case FieldKind.Components when value is JsonArray components:
+                    foreach (var component in components.OfType<JsonObject>())
+                    {
+                        WalkComponent(component, chosen?.Nested, locale, pending, depth);
+                    }
+                    break;
+            }
+        }
+    }
+
+    private void WalkComponent(JsonObject component, Selection? selection, string locale, List<Pending> pending, int depth)
+    {
+        if (selection is null || (string?)component["type"] is not { } typeKey || Schema.FindType(typeKey) is not { } type || component["fields"] is not JsonObject fields)
+        {
+            return;
+        }
+        var own = selection.ForComponent(typeKey);
+        Project(fields, own);
+        Walk(type, fields, own, locale, pending, depth);
+    }
+
+    private static void Project(JsonObject values, Selection selection)
+    {
+        if (selection.IncludesAll)
+        {
+            return;
+        }
+        foreach (var key in values.Select(p => p.Key).ToList())
+        {
+            if (!selection.Fields.ContainsKey(key))
+            {
+                values.Remove(key);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Field fallback (03, opt-in per site): an optional localized field that is null in the served locale shows the
+    /// first value the locale's fallback chain has. One lookup for the whole level.
+    /// </summary>
+    private async ValueTask ApplyFieldFallbackAsync(List<Node> nodes)
+    {
+        if (!Site.FieldFallback)
+        {
+            return;
+        }
+        var candidates = nodes.Where(n => n.Type is { HasVariants: true } && Site.Fallbacks(n.Locale).Count > 0 &&
+            n.Type.Variant.Fields.Any(f => !f.Required && IsEmpty(n.Fields[f.Key]))).ToList();
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+        var locales = candidates.SelectMany(n => Site.Fallbacks(n.Locale)).Distinct(StringComparer.Ordinal).ToList();
+        var docs = await engine.QueryStore.GetDocumentsInLocalesAsync(scope.Source, Site.Id, [.. candidates.Select(n => n.Hit.EntryId).Distinct()], locales, ct).ConfigureAwait(false);
+        // Only documents the reader may see lend their values.
+        var byKey = docs.Where(d => scope.Reader.Sees(d.Visibility)).ToDictionary(d => (d.EntryId, d.Locale));
+        foreach (var node in candidates)
+        {
+            var fallbacks = Site.Fallbacks(node.Locale)
+                .Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc) ? node.Type!.Upgrade(JsonNode.Parse(doc.DocumentJson)?["fields"] as JsonObject) : null)
+                .OfType<JsonObject>()
+                .ToList();
+            foreach (var field in node.Type!.Variant.Fields.Where(f => !f.Required && IsEmpty(node.Fields[f.Key])))
+            {
+                var lender = Site.Fallbacks(node.Locale).Select(l => byKey.TryGetValue((node.Hit.EntryId, l), out var doc) ? doc : null).OfType<DocumentHit>()
+                    .FirstOrDefault(d => !IsEmpty(node.Type!.Upgrade(JsonNode.Parse(d.DocumentJson)?["fields"] as JsonObject)[field.Key]));
+                if (fallbacks.Select(f => f[field.Key]).FirstOrDefault(v => !IsEmpty(v)) is { } value)
+                {
+                    node.Fields[field.Key] = value.DeepClone();
+                    if (lender is not null && lender.Visibility != Reader.PublicVisibility)
+                    {
+                        Restricted = true;
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool IsEmpty(JsonNode? value) => value is null || (value is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Null);
+
+    /// <summary>URLs and alternates of pages come from the routes (one lookup per level), so they follow anchor moves without rewriting documents.</summary>
+    private async ValueTask SetUrlsAsync(List<Node> nodes)
+    {
+        var pages = nodes.Where(n => n.Type is { IsPage: true } && n.Hit.SiteId == Site.Id).ToList();
+        if (pages.Count == 0)
+        {
+            return;
+        }
+        var routes = await engine.QueryStore.GetCanonicalRoutesAsync(scope.Source, Site.Id, [.. pages.Select(n => n.Hit.EntryId).Distinct()], ct).ConfigureAwait(false);
+        var byEntry = routes.ToLookup(r => r.EntryId);
+        foreach (var node in pages)
+        {
+            if (node.Document["sys"] is not JsonObject sys)
+            {
+                continue;
+            }
+            var own = byEntry[node.Hit.EntryId].ToList();
+            if (own.FirstOrDefault(r => r.Locale == node.Locale) is { } route)
+            {
+                sys["url"] = route.Path;
+                if (route.AnchorRouteId is { } anchor)
+                {
+                    _tags.Add($"a:{anchor}");
+                }
+            }
+            var alternates = new JsonObject();
+            // Alternates the reader can't see are left out, like the documents they lead to.
+            foreach (var alternate in own.Where(r => r.Locale != node.Locale && scope.Reader.Sees(r.Visibility ?? Reader.PublicVisibility)))
+            {
+                alternates[alternate.Locale] = alternate.Path;
+                if (alternate.Visibility is { } visibility && visibility != Reader.PublicVisibility)
+                {
+                    Restricted = true;
+                }
+            }
+            sys["alternates"] = alternates;
+        }
+    }
+}

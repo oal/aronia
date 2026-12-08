@@ -1,0 +1,13 @@
+packages:
+  - packages/*
+  - samples/web
+allowBuilds:
+  # esbuild finds its binary through its optional platform package; its install script only checks that.
+  esbuild: false
+# Releases younger than two weeks stay out of the lock (pinned to the one before). minimumReleaseAge would say it for
+# every package, but pnpm checks it against the whole lock on each install, which entries older than that rule
+# (sharp, Babel's runtime and others) fail until they turn two weeks old.
+overrides:
+  "@testing-library/user-event": 14.6.13
+  "@rollup/pluginutils": 5.5.1
+  brace-expansion: 5.0.13

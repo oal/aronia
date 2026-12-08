@@ -1,0 +1,220 @@
+// Preview slots (docs/spec/07-frontend.md#the-admin-preview-pane): the names of the cookies a slot uses, shared by the
+// server half (which sets them) and the browser half, and how a frame's requests name their slot. Every request a frame
+// makes names it itself (M14-A2): fetches with the `aronia-preview-slot` header, full-page loads with the `aronia_slot`
+// query parameter, the stream with `?slot=`. Cookies are per browser partition, so a cookie both frames write can't say
+// which frame a request came from; the selector cookie is only the fallback for a load nothing could name (a redirect's
+// target, a history entry a client-side router made). Kept apart from server.ts so the browser half doesn't pull in the
+// server's imports.
+
+/** The cookie that holds the preview token. */
+export const PREVIEW_COOKIE = "aronia_preview";
+
+/**
+ * The cookie that holds the admin's origin when the preview link came from the admin's pane and the CMS confirmed that
+ * origin (the overlay posts `aronia:focus` there, and takes `aronia:highlight` from there only).
+ */
+export const PREVIEW_ADMIN_COOKIE = "aronia_preview_admin";
+
+/** The readable cookie the frame's script sets to name the slot its requests read. */
+export const PREVIEW_SLOT_COOKIE = "aronia_preview_slot";
+
+/** The request header a frame's fetches name their slot with. */
+export const PREVIEW_SLOT_HEADER = "aronia-preview-slot";
+
+/** The query parameter a frame's full-page loads name their slot with. */
+export const PREVIEW_SLOT_PARAM = "aronia_slot";
+
+/** Where the frame's bootstrap leaves its slot and cookie flavour (sessionStorage, which is per tab). */
+export const PREVIEW_SLOT_STORAGE = "aronia:preview";
+
+/** The cookie that holds a slot's token. */
+export function slotCookieName(slot: string): string {
+  return `${PREVIEW_COOKIE}_s_${slot}`;
+}
+
+/** The cookie that holds a slot's admin origin. */
+export function slotAdminCookieName(slot: string): string {
+  return `${PREVIEW_ADMIN_COOKIE}_s_${slot}`;
+}
+
+/** Whether a value is a slot name: 8 to 32 letters and digits. */
+export function isPreviewSlot(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9]{8,32}$/.test(value);
+}
+
+/** What the bootstrap left in the tab: the frame's slot (null outside the admin's pane) and whether cookies are Secure. */
+export interface SlotState {
+  slot: string | null;
+  secure: boolean;
+}
+
+/** The tab's slot state, or null when the bootstrap left none (or storage is blocked). */
+export function readSlotState(win: Window): SlotState | null {
+  try {
+    const raw = win.sessionStorage.getItem(PREVIEW_SLOT_STORAGE);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw) as { slot?: unknown; secure?: unknown } | null;
+    return { slot: isPreviewSlot(parsed?.slot) ? parsed.slot : null, secure: parsed?.secure !== false };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Points the selector cookie at this tab's slot (or clears it, outside the admin's pane), so the request the frame makes
+ * next reads its own token: called before the frame's own reloads and refreshes, and on every interaction in it. Returns
+ * the slot, or null.
+ */
+export function claimPreviewSlot(doc: Document | undefined = typeof document === "undefined" ? undefined : document): string | null {
+  const win = doc?.defaultView;
+  if (!doc || !win) return null;
+  const state = readSlotState(win);
+  if (state === null) return null;
+  const attributes = state.secure ? "; Path=/; Secure; SameSite=None; Partitioned" : "; Path=/; SameSite=Lax";
+  try {
+    doc.cookie = state.slot !== null ? `${PREVIEW_SLOT_COOKIE}=${state.slot}${attributes}` : `${PREVIEW_SLOT_COOKIE}=${attributes}; Max-Age=0`;
+  } catch {
+    // A document that can't set cookies (sandboxed without same-origin): the plain cookies are read.
+  }
+  return state.slot;
+}
+
+/** A URL with `aronia_slot` set to the slot (relative URLs resolve against `base`). */
+export function withSlotParam(url: string | URL, slot: string, base?: string): string {
+  const parsed = new URL(url, base);
+  parsed.searchParams.set(PREVIEW_SLOT_PARAM, slot);
+  return parsed.toString();
+}
+
+/** A path and query without `aronia_slot` (what the admin and the exit link see). */
+export function withoutSlotParam(pathAndQuery: string): string {
+  const at = pathAndQuery.indexOf("?");
+  if (at < 0) return pathAndQuery;
+  const query = new URLSearchParams(pathAndQuery.slice(at + 1));
+  if (!query.has(PREVIEW_SLOT_PARAM)) return pathAndQuery;
+  query.delete(PREVIEW_SLOT_PARAM);
+  const rest = query.toString();
+  return pathAndQuery.slice(0, at) + (rest.length > 0 ? `?${rest}` : "");
+}
+
+/**
+ * Reloads the page so the server renders it anew, naming the frame's slot in the URL (a reload of a URL without it would
+ * read whatever the selector cookie names). Outside the admin's pane, a plain reload.
+ */
+export function reloadPreview(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
+  const win = doc?.defaultView;
+  if (!win) return;
+  const slot = readSlotState(win)?.slot ?? null;
+  const target = slot !== null ? withSlotParam(win.location.href, slot) : win.location.href;
+  if (target === win.location.href) win.location.reload();
+  else win.location.replace(target);
+}
+
+interface Transport {
+  count: number;
+  remove: () => void;
+}
+
+const transports = new WeakMap<Window, Transport>();
+
+function sameOrigin(win: Window, url: string): URL | null {
+  try {
+    const parsed = new URL(url, win.location.href);
+    return parsed.origin === win.location.origin ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Makes every request the frame makes name its slot (the admin's pane; nothing outside it): same-origin fetches get the
+ * `aronia-preview-slot` header (a client-side router's loaders and server functions), and a same-origin link or form
+ * nothing else handled (a full-page navigation) goes to its URL with `aronia_slot`. Counted per window, so the overlay
+ * and the bridge can both install it; returns a function that removes this installation.
+ */
+export function installSlotTransport(doc: Document | undefined = typeof document === "undefined" ? undefined : document): () => void {
+  const win = doc?.defaultView;
+  if (!doc || !win) return () => {};
+  const slot = readSlotState(win)?.slot ?? null;
+  if (slot === null) return () => {};
+  const existing = transports.get(win);
+  if (existing) {
+    existing.count += 1;
+    return once(win, existing);
+  }
+  const original = win.fetch;
+  const RequestType = (win as Window & { Request?: typeof Request }).Request;
+  const wrapped = function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const request = RequestType !== undefined && input instanceof RequestType ? input : null;
+    const url = request !== null ? request.url : input instanceof URL ? input.href : String(input);
+    if (sameOrigin(win, url) !== null) {
+      const headers = new Headers(init?.headers ?? request?.headers);
+      if (!headers.has(PREVIEW_SLOT_HEADER)) headers.set(PREVIEW_SLOT_HEADER, slot);
+      return original.call(win, input, { ...init, headers });
+    }
+    return original.call(win, input, init);
+  };
+  if (typeof original === "function") win.fetch = wrapped as typeof fetch;
+  const plain = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  const onClick = (event: MouseEvent) => {
+    // Bubbling to the window, after the page's own handlers: a client-side router's link has prevented the default.
+    if (event.defaultPrevented || !plain(event)) return;
+    const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!anchor || anchor.hasAttribute("download")) return;
+    const target = anchor.getAttribute("target");
+    if (target !== null && target !== "" && target !== "_self") return;
+    const url = sameOrigin(win, anchor.href);
+    if (url === null || url.searchParams.get(PREVIEW_SLOT_PARAM) === slot) return;
+    // A jump within the page stays one.
+    if (url.hash.length > 0 && url.pathname === win.location.pathname && url.search === win.location.search) return;
+    event.preventDefault();
+    win.location.assign(withSlotParam(url, slot));
+  };
+  const onSubmit = (event: SubmitEvent) => {
+    if (event.defaultPrevented) return;
+    const form = event.target as HTMLFormElement | null;
+    if (!form || typeof form.getAttribute !== "function") return;
+    const target = form.getAttribute("target");
+    if (target !== null && target !== "" && target !== "_self") return;
+    const action = sameOrigin(win, form.getAttribute("action") ?? win.location.href);
+    if (action === null) return;
+    if ((form.getAttribute("method") ?? "get").toLowerCase() === "get") {
+      // A GET form replaces the action's query with its fields: the slot goes in as one.
+      let input = form.querySelector(`input[name="${PREVIEW_SLOT_PARAM}"]`) as HTMLInputElement | null;
+      if (input === null) {
+        input = doc.createElement("input");
+        input.type = "hidden";
+        input.name = PREVIEW_SLOT_PARAM;
+        form.appendChild(input);
+      }
+      input.value = slot;
+    } else {
+      form.setAttribute("action", withSlotParam(action, slot));
+    }
+  };
+  win.addEventListener("click", onClick);
+  win.addEventListener("submit", onSubmit);
+  const transport: Transport = {
+    count: 1,
+    remove: () => {
+      if (win.fetch === (wrapped as typeof fetch)) win.fetch = original;
+      win.removeEventListener("click", onClick);
+      win.removeEventListener("submit", onSubmit);
+    },
+  };
+  transports.set(win, transport);
+  return once(win, transport);
+}
+
+function once(win: Window, transport: Transport): () => void {
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    transport.count -= 1;
+    if (transport.count === 0) {
+      transport.remove();
+      transports.delete(win);
+    }
+  };
+}

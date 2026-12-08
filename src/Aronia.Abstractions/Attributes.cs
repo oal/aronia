@@ -1,0 +1,521 @@
+namespace Aronia;
+
+/// <summary>
+/// Declares a routable content type (a page). The key is the type's persistent identifier in storage, the API and
+/// the manifest. It must survive refactoring, so it is a string, not the C# name.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class PageAttribute(string key) : Attribute
+{
+    public string Key { get; } = key;
+
+    /// <summary>The plural GraphQL names its listing with (<c>people</c> for <c>person</c>); default: an English plural of the key.</summary>
+    public string? Plural { get; set; }
+}
+
+/// <summary>Declares a content type that is not routable. Every page is also an entry; this declares one that isn't.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class EntryAttribute(string key) : Attribute
+{
+    public string Key { get; } = key;
+
+    /// <summary>The plural GraphQL names its listing with (<c>people</c> for <c>person</c>); default: an English plural of the key.</summary>
+    public string? Plural { get; set; }
+}
+
+/// <summary>Marks the text field whose value is an entry's display title (<c>sys.title</c>).</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class TitleAttribute : Attribute;
+
+/// <summary>The maximum length of a text value, enforced when a publish is validated (a draft only warns).</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class MaxLengthAttribute(int length) : Attribute
+{
+    public int Length { get; } = length;
+}
+
+/// <summary>The minimum length of a text value, enforced when a publish is validated (a draft only warns).</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class MinLengthAttribute(int length) : Attribute
+{
+    public int Length { get; } = length;
+}
+
+/// <summary>The inclusive range of a number value, enforced when a publish is validated (a draft only warns).</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class RangeAttribute(double minimum, double maximum) : Attribute
+{
+    public double Minimum { get; } = minimum;
+    public double Maximum { get; } = maximum;
+}
+
+/// <summary>
+/// Declares a component type: a structured fragment embedded in an entry's fields. With <see cref="Standalone"/> it
+/// may also exist as its own (shared) entry that component lists reference.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class ComponentAttribute(string key) : Attribute
+{
+    public string Key { get; } = key;
+
+    /// <summary>The component type may also exist as a shared entry, referenced from component lists.</summary>
+    public bool Standalone { get; set; }
+
+    /// <summary>The plural GraphQL names its listing with (<c>people</c> for <c>person</c>); default: an English plural of the key.</summary>
+    public string? Plural { get; set; }
+}
+
+/// <summary>
+/// Declares an asset type: an entry whose content is a file plus its metadata. The type implements
+/// <see cref="IImage"/>, <see cref="IVideo"/>, <see cref="IAudio"/> or <see cref="IFile"/>. The built-in
+/// <see cref="Assets.Image"/>, <see cref="Assets.Video"/>, <see cref="Assets.Audio"/> and <see cref="Assets.File"/>
+/// cover the common case.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class AssetAttribute(string key) : Attribute
+{
+    public string Key { get; } = key;
+
+    /// <summary>The plural GraphQL names its listing with (<c>people</c> for <c>person</c>); default: an English plural of the key.</summary>
+    public string? Plural { get; set; }
+}
+
+/// <summary>
+/// On a content type: its fields are localized (one value per locale) unless marked <see cref="InvariantAttribute"/>.
+/// On a field: the field is localized whatever the type's default.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Property, Inherited = false)]
+public sealed class LocalizedAttribute : Attribute;
+
+/// <summary>The field has one value shared by all locales, on a type whose fields are localized by default.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class InvariantAttribute : Attribute;
+
+/// <summary>The maximum number of items in a list field (references or components), enforced when a publish is validated.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class MaxItemsAttribute(int count) : Attribute
+{
+    public int Count { get; } = count;
+}
+
+/// <summary>A regular expression a text value must match, enforced when a publish is validated.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class PatternAttribute(string pattern) : Attribute
+{
+    public string Pattern { get; } = pattern;
+}
+
+/// <summary>
+/// The value is unique per site, type and locale among live entries, enforced when a publish is validated (under the
+/// publish lock, so two publishes can't both take a value).
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class UniqueAttribute : Attribute;
+
+/// <summary>An explicit union of component types for a component field, when the types share no interface.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class AllowComponentsAttribute<T1> : Attribute where T1 : IComponent;
+
+/// <inheritdoc cref="AllowComponentsAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class AllowComponentsAttribute<T1, T2> : Attribute where T1 : IComponent where T2 : IComponent;
+
+/// <inheritdoc cref="AllowComponentsAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class AllowComponentsAttribute<T1, T2, T3> : Attribute where T1 : IComponent where T2 : IComponent where T3 : IComponent;
+
+/// <inheritdoc cref="AllowComponentsAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class AllowComponentsAttribute<T1, T2, T3, T4> : Attribute
+    where T1 : IComponent where T2 : IComponent where T3 : IComponent where T4 : IComponent;
+
+/// <inheritdoc cref="AllowComponentsAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class AllowComponentsAttribute<T1, T2, T3, T4, T5> : Attribute
+    where T1 : IComponent where T2 : IComponent where T3 : IComponent where T4 : IComponent where T5 : IComponent;
+
+/// <inheritdoc cref="AllowComponentsAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class AllowComponentsAttribute<T1, T2, T3, T4, T5, T6> : Attribute
+    where T1 : IComponent where T2 : IComponent where T3 : IComponent where T4 : IComponent where T5 : IComponent where T6 : IComponent;
+
+/// <summary>
+/// A fallback chain for one of a site's locales: where entries returned by reference or listing fall back to when
+/// they aren't live in the locale (<c>[Fallback("nb-NO", "nb", "en")]</c>). Without one, a locale falls back to the
+/// site's default locale.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class FallbackAttribute(string locale, params string[] chain) : Attribute
+{
+    public string Locale { get; } = locale;
+    public string[] Chain { get; } = chain;
+}
+
+/// <summary>
+/// Declares a site: its id and its locales. The first locale is the default. Host names come from configuration,
+/// never from code.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class SiteAttribute(string id, params string[] locales) : Attribute
+{
+    public string Id { get; } = id;
+    public string[] Locales { get; } = locales;
+
+    /// <summary>How a locale shows in a URL. <see cref="UrlStrategy.Default"/> picks
+    /// <see cref="UrlStrategy.SingleLocale"/> for one locale and <see cref="UrlStrategy.LocalePrefix"/> otherwise.</summary>
+    public UrlStrategy UrlStrategy { get; set; } = UrlStrategy.Default;
+
+    /// <summary>
+    /// What a path in a locale where a page isn't live does when it is live in a fallback locale: nothing
+    /// (<see cref="FallbackRouting.None"/>, the default), a redirect, or serving the fallback with a canonical link.
+    /// </summary>
+    public FallbackRouting FallbackRouting { get; set; } = FallbackRouting.None;
+
+    /// <summary>
+    /// Field fallback: a live variant's empty optional localized field shows the fallback locale's value when read.
+    /// Declared in the manifest; applied by Query API reads (M4).
+    /// </summary>
+    public bool FieldFallback { get; set; }
+}
+
+/// <summary>
+/// A named image preset, declared on the model class (<c>[ImagePreset("card", Width = 640, Height = 360)] public sealed
+/// partial class SiteModel : IContentModel;</c>). Presets appear in the manifest, are requested in <c>select</c> on an
+/// asset field (<c>hero:card</c>) and are always unsigned (docs/spec/07-frontend.md#images): the URL names the preset,
+/// rendered in its first format (the others with <c>&amp;fmt=</c>).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ImagePresetAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+
+    /// <summary>The width in pixels (0 for none).</summary>
+    public int Width { get; set; }
+
+    /// <summary>The height in pixels (0 for none).</summary>
+    public int Height { get; set; }
+
+    public ImageFit Fit { get; set; } = ImageFit.Cover;
+
+    /// <summary>The formats it is rendered in, the first by default (WebP, then JPEG when none are named).</summary>
+    public ImageFormat[]? Formats { get; set; }
+}
+
+/// <summary>An image transform's output format.</summary>
+public enum ImageFormat
+{
+    Webp,
+    Jpeg,
+    Png,
+
+    /// <summary>AVIF (M10-A): encoded within a CPU budget, WebP when the budget is full while it is generated in the background.</summary>
+    Avif,
+}
+
+/// <summary>How an image fills a preset's box.</summary>
+public enum ImageFit
+{
+    Cover,
+    Contain,
+    Fill,
+    Inside,
+}
+
+/// <summary>How a site routes a page in a locale where it isn't live but a locale of the fallback chain is.</summary>
+public enum FallbackRouting
+{
+    /// <summary>No route: a 404. Links and alternates use the fallback locale's URL.</summary>
+    None = 0,
+
+    /// <summary>A 302 to the fallback locale's URL.</summary>
+    Redirect = 1,
+
+    /// <summary>The fallback content at the locale's path, with <c>rel=canonical</c> to the fallback locale's URL.</summary>
+    Canonical = 2,
+}
+
+/// <summary>
+/// Exactly one entry of the type per site (site settings, a footer). With <see cref="Key"/>, one per site and value
+/// of that field (a menu per menu key). Singletons belong to a site and can't be deleted.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class SingletonAttribute : Attribute
+{
+    /// <summary>The key of an invariant required text field whose value names the singleton within its site; set when it is created.</summary>
+    public string? Key { get; set; }
+}
+
+/// <summary>How a site's locale appears in its URLs.</summary>
+public enum UrlStrategy
+{
+    /// <summary>Single locale for one-locale sites, locale prefix otherwise.</summary>
+    Default = 0,
+
+    /// <summary>One locale and no prefix: <c>/news/hello</c>.</summary>
+    SingleLocale = 1,
+
+    /// <summary>Every path starts with the locale: <c>/en/news/hello</c>.</summary>
+    LocalePrefix = 2,
+
+    /// <summary>Every path but the default locale's starts with the locale: <c>/news/hello</c> and <c>/nb/nyheter/hei</c>.</summary>
+    LocalePrefixExceptDefault = 3,
+}
+
+/// <summary>
+/// The tree pages that may be children of this page (<c>[ChildTypes&lt;LandingPage, NewsPage&gt;]</c>). A marker
+/// interface expands to every page type implementing it. Without tree rules, any page may be a child.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ChildTypesAttribute<T1> : Attribute where T1 : IPage;
+
+/// <inheritdoc cref="ChildTypesAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ChildTypesAttribute<T1, T2> : Attribute where T1 : IPage where T2 : IPage;
+
+/// <inheritdoc cref="ChildTypesAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ChildTypesAttribute<T1, T2, T3> : Attribute where T1 : IPage where T2 : IPage where T3 : IPage;
+
+/// <inheritdoc cref="ChildTypesAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ChildTypesAttribute<T1, T2, T3, T4> : Attribute where T1 : IPage where T2 : IPage where T3 : IPage where T4 : IPage;
+
+/// <summary>
+/// The tree pages this page may be a child of (<c>[ParentTypes&lt;NewsPage&gt;]</c>). A marker interface expands to
+/// every page type implementing it.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ParentTypesAttribute<T1> : Attribute where T1 : IPage;
+
+/// <inheritdoc cref="ParentTypesAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ParentTypesAttribute<T1, T2> : Attribute where T1 : IPage where T2 : IPage;
+
+/// <inheritdoc cref="ParentTypesAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ParentTypesAttribute<T1, T2, T3> : Attribute where T1 : IPage where T2 : IPage where T3 : IPage;
+
+/// <inheritdoc cref="ParentTypesAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class ParentTypesAttribute<T1, T2, T3, T4> : Attribute where T1 : IPage where T2 : IPage where T3 : IPage where T4 : IPage;
+
+/// <summary>A page that takes no tree children.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class LeafPageAttribute : Attribute;
+
+/// <summary>The sites entries of this type may belong to (<c>[AllowedIn&lt;MainSite&gt;]</c>). Without it, every site.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class AllowedInAttribute<T1> : Attribute where T1 : ISite;
+
+/// <inheritdoc cref="AllowedInAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class AllowedInAttribute<T1, T2> : Attribute where T1 : ISite where T2 : ISite;
+
+/// <inheritdoc cref="AllowedInAttribute{T1}"/>
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = true)]
+public sealed class AllowedInAttribute<T1, T2, T3> : Attribute where T1 : ISite where T2 : ISite where T3 : ISite;
+
+/// <summary>
+/// A get-only property computed from the entry's fields when it is published, and returned (and typed) with them:
+/// <c>[Computed] public int ReadingMinutes => Body.WordCount() / 220;</c>. It is read-only on every surface.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class ComputedAttribute : Attribute;
+
+/// <summary>
+/// An enum member's key, when its camelCase name isn't the one to store and send (<c>[EnumKey("csharp")] CSharp</c>, not
+/// <c>cSharp</c>). Like every key it must survive refactoring; renaming it later needs <see cref="RenamedFromAttribute"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Field, Inherited = false)]
+public sealed class EnumKeyAttribute(string key) : Attribute
+{
+    public string Key { get; } = key;
+}
+
+/// <summary>
+/// The persistent key something had before it was renamed: a field, a type, or an enum member. Keys must survive
+/// refactoring, so a rename names the old key.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Class | AttributeTargets.Field, Inherited = false, AllowMultiple = true)]
+public sealed class RenamedFromAttribute(string key) : Attribute
+{
+    public string Key { get; } = key;
+}
+
+/// <summary>
+/// The field (or content type) is retired: its data stays and it is still served, read-only and deprecated, until it
+/// is pruned (by removing the property or type once consumers have moved off it). A schema plan records the retirement
+/// as a consumer-safe <c>retire</c> step; removing a retired member is a destructive <c>prune</c> step.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Class, Inherited = false)]
+public sealed class RetiredAttribute : Attribute;
+
+/// <summary>
+/// Queries may filter on the field: the schema plan creates an expression index on the read model for it, named after
+/// the manifest field, while the plan is applied.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class FilterableAttribute : Attribute;
+
+/// <summary>Queries may sort on the field: the schema plan creates an expression index for it, like <see cref="FilterableAttribute"/>.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class SortableAttribute : Attribute;
+
+/// <summary>A full-text weight: <see cref="A"/> ranks highest (the title is always <see cref="A"/>), <see cref="D"/> lowest.</summary>
+public enum SearchWeight
+{
+    A,
+    B,
+    C,
+    D,
+}
+
+/// <summary>
+/// The field is part of the entry's full-text search document, with a weight (docs/spec/10-platform.md#search). Text,
+/// slug and rich-text fields of an entry type (not inside components or plain objects) can be searchable; the entry's
+/// title is always indexed with weight A.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class SearchableAttribute(SearchWeight weight = SearchWeight.B) : Attribute
+{
+    public SearchWeight Weight { get; } = weight;
+}
+
+/// <summary>
+/// The field holds personal data (a person's email address, phone number or name): <c>aronia sync pull --scrub</c> replaces
+/// its values when content is copied into another environment (docs/spec/11-dx-testing.md#environment-sync). Recorded in
+/// the manifest; on an entry type's own fields (not inside a component or plain object). An optional field is scrubbed to
+/// null (its default when it can't be null, an empty list for a list), a required text field to <c>scrubbed-{8 hex}</c>,
+/// or to <see cref="Placeholder"/> when one is declared. The build refuses a field scrubbing would leave unpublishable
+/// (ARN0029): a required field of another kind, or one whose constraints the placeholder doesn't meet.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class PersonalDataAttribute : Attribute
+{
+    /// <summary>
+    /// What scrubbing puts in a text or slug field's place, such as <c>"user-{hash}@example.invalid"</c>: <c>{hash}</c>
+    /// becomes 8 hex characters, the same for the same entry and field (a [Unique] field needs it). Checked against the
+    /// field's constraints when the model builds.
+    /// </summary>
+    public string? Placeholder { get; set; }
+}
+
+/// <summary>Editing the field needs this permission (a type implementing <see cref="IPermission"/>). Recorded in the manifest; enforced with authorization.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class RequiresPermissionAttribute<TPermission> : Attribute where TPermission : IPermission;
+
+/// <summary>
+/// The rich-text nodes and marks a field allows (<c>[RichText(Allow = RichTextFeatures.Paragraph | RichTextFeatures.Bold)]</c>).
+/// Without it, a field allows every node and mark. Text, list items and table rows and cells come with their parents;
+/// embedded components are allowed by the field's component types.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class RichTextAttribute : Attribute
+{
+    public RichTextFeatures Allow { get; set; } = RichTextFeatures.All;
+}
+
+/// <summary>Rich-text nodes and marks, for <see cref="RichTextAttribute.Allow"/>.</summary>
+[Flags]
+public enum RichTextFeatures : long
+{
+    None = 0,
+    Paragraph = 1 << 0,
+    Heading = 1 << 1,
+    BulletList = 1 << 2,
+    OrderedList = 1 << 3,
+    Blockquote = 1 << 4,
+    CodeBlock = 1 << 5,
+    Table = 1 << 6,
+    HorizontalRule = 1 << 7,
+    HardBreak = 1 << 8,
+    Bold = 1 << 9,
+    Italic = 1 << 10,
+    Underline = 1 << 11,
+    Strike = 1 << 12,
+    Code = 1 << 13,
+    Subscript = 1 << 14,
+    Superscript = 1 << 15,
+    Link = 1 << 16,
+
+    /// <summary>Both kinds of list.</summary>
+    Lists = BulletList | OrderedList,
+
+    /// <summary>Paragraphs, bold, italic and links: a short formatted text.</summary>
+    Basic = Paragraph | Bold | Italic | Link,
+
+    All = (1 << 17) - 1,
+}
+
+/// <summary>
+/// Labels for the admin (docs/spec/04-schema.md#editor-and-query-metadata): on a content, component or asset type
+/// (<see cref="Name"/> and <see cref="Description"/>), on a field (all four), and on an enum member (<see cref="Name"/>).
+/// The text is the default (English by convention); <c>Labels.{language}.resx</c> files in the model project translate it.
+/// They are recorded in the manifest and change no storage.
+/// </summary>
+/// <remarks>
+/// <c>System.ComponentModel.DataAnnotations</c> has an attribute of the same name, as it has <c>MaxLength</c> and
+/// <c>Range</c>: a model file that imports both namespaces names Aronia' with an alias
+/// (<c>using DisplayAttribute = Aronia.DisplayAttribute;</c>). The generator reads only Aronia' own.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Property | AttributeTargets.Field, Inherited = false)]
+public sealed class DisplayAttribute : Attribute
+{
+    public DisplayAttribute()
+    {
+    }
+
+    /// <summary>A label: <c>[Display("Heading")]</c> is <c>[Display(Name = "Heading")]</c>.</summary>
+    public DisplayAttribute(string name) => Name = name;
+
+    /// <summary>The label the admin shows instead of the key.</summary>
+    public string? Name { get; set; }
+
+    /// <summary>Help text shown with the type or field.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>The section of the form the field is in, named (and labelled) by this text. Groups are ordered by their first field.</summary>
+    public string? Group { get; set; }
+
+    /// <summary>Where the field comes in the form: fields with an order come by it, then the rest in declaration order.</summary>
+    public int Order { get; set; }
+}
+
+/// <summary>The admin doesn't show the field (the API still reads and writes it).</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class HiddenAttribute : Attribute;
+
+/// <summary>
+/// The admin shows the field read-only (the API still writes it). Not <c>System.ComponentModel.ReadOnlyAttribute</c>,
+/// which the generator doesn't read.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class ReadOnlyAttribute : Attribute;
+
+/// <summary>A text field the admin edits in a textarea rather than a one-line input.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class MultiLineAttribute : Attribute;
+
+/// <summary>
+/// What a text field (or each text in a list) holds: <see cref="TextFormats.Email"/>, <see cref="TextFormats.Url"/> or
+/// <see cref="TextFormats.Color"/>. The admin picks its input by it; a value that doesn't have the format is a warning
+/// on a draft write and refused when a publish is validated.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class FormatAttribute(string format) : Attribute
+{
+    public string Format { get; } = format;
+}
+
+/// <summary>The formats <see cref="FormatAttribute"/> takes.</summary>
+public static class TextFormats
+{
+    /// <summary>An email address: one <c>@</c>, text on both sides, a dot in the domain, no spaces.</summary>
+    public const string Email = "email";
+
+    /// <summary>An absolute <c>https</c> or <c>http</c> URL.</summary>
+    public const string Url = "url";
+
+    /// <summary>A colour as <c>#rgb</c> or <c>#rrggbb</c> (hexadecimal).</summary>
+    public const string Color = "color";
+}

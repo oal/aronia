@@ -1,0 +1,118 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { isAroniaError } from "@aronia-cms/client";
+import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { useApp } from "../app.js";
+import { describeProblem, type ProblemView } from "../api.js";
+import { Loading, ProblemNotice } from "../components/Problem.js";
+import { useBreadcrumbs } from "../components/frame.js";
+import { Badge, Button, Notice, PageHeader, type Tone } from "../components/ui.js";
+import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
+import type { PlainKey } from "../i18n/types.js";
+
+type Step = AuthoringResult<"schema.plan">["plan"]["steps"][number];
+
+/** A schema plan step's classification: what a reviewer weighs. */
+export function stepTags(step: Step): { key: PlainKey; tone: Tone; className: string }[] {
+  const tags: { key: PlainKey; tone: Tone; className: string }[] = [];
+  if (step.destructive) tags.push({ key: "plan.tag.destructive", tone: "danger", className: "badge-destructive" });
+  if (!step.consumerSafe) tags.push({ key: "plan.tag.breaking", tone: "warning", className: "badge-breaking" });
+  if (step.expandCompatible) tags.push({ key: "plan.tag.expand", tone: "success", className: "badge-expand-compatible" });
+  if (step.supported === false) tags.push({ key: "plan.tag.unsupported", tone: "danger", className: "badge-unsupported" });
+  return tags;
+}
+
+/** The approval page of a schema plan (/admin/schema/plans/{hash}): its steps, what they affect, approve with step-up. */
+export function SchemaPlan({ hash }: { hash: string }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api, navigate: go } = useApp();
+  const client = useQueryClient();
+  useDocumentTitle(t("plan.title"));
+  useBreadcrumbs([{ label: t("plan.title") }]);
+  const plan = useQuery({ queryKey: ["schema", "plan"], queryFn: () => api.call("schema.plan") });
+  const [problem, setProblem] = useState<ProblemView | null>(null);
+  const [done, setDone] = useState(false);
+  const approve = useMutation({
+    mutationFn: () => api.call("schema.approve", { planHash: hash }),
+    onSuccess: async () => {
+      setProblem(null);
+      setDone(true);
+      await client.invalidateQueries({ queryKey: ["schema"] });
+    },
+    onError: (error) => {
+      const view = describeProblem(error, i18n);
+      if (isAroniaError(error, "refused") && error.reason === "stepUpRequired" && view.stepUp) {
+        go(view.stepUp);
+        return;
+      }
+      setProblem(view);
+    },
+  });
+
+  if (plan.isPending) return <Loading label={t("common.loading")} />;
+  if (plan.isError) return <ProblemNotice error={plan.error} />;
+  const current = plan.data;
+  const stale = current.planHash !== hash;
+  return (
+    <article className="schema-plan">
+      <PageHeader
+        title={t("plan.title")}
+        actions={
+          !current.upToDate && !stale ? (
+            <Button variant="primary" onPress={() => approve.mutate()} isDisabled={approve.isPending}>
+              {approve.isPending ? t("review.approving") : t("plan.approve")}
+            </Button>
+          ) : null
+        }
+      >
+        <p className="hash-line">
+          {current.plan.fromHash
+            ? i18n.rich("plan.hashesFrom", { hash: <code>{hash}</code>, from: <code>{current.plan.fromHash}</code>, to: <code>{current.plan.toHash}</code> })
+            : i18n.rich("plan.hashes", { hash: <code>{hash}</code>, to: <code>{current.plan.toHash}</code> })}
+        </p>
+      </PageHeader>
+      {current.upToDate ? (
+        <Notice tone="success">
+          <p>{t("plan.upToDate")}</p>
+        </Notice>
+      ) : null}
+      {stale && !current.upToDate ? (
+        <Notice tone="warning" role="alert" title={t("plan.stale.title")}>
+          <p>{i18n.rich("plan.stale.text", { current: <code>{current.planHash}</code> })}</p>
+        </Notice>
+      ) : null}
+      {current.approved && !stale ? (
+        <Notice tone="success">
+          <p>{t("plan.approved")}</p>
+        </Notice>
+      ) : null}
+      {done ? (
+        <Notice tone="success" role="status">
+          <p>{t("plan.done")}</p>
+        </Notice>
+      ) : null}
+      {problem ? <ProblemNotice problem={problem} /> : null}
+      <ol className="steps">
+        {current.plan.steps.map((step, i) => (
+          <li key={i} className={`card step${step.destructive ? " step-destructive" : ""}`}>
+            <p className="step-description">{step.description}</p>
+            <p className="step-tags">
+              {stepTags(step).map((tag) => (
+                <Badge key={tag.key} tone={tag.tone} className={tag.className}>
+                  {t(tag.key)}
+                </Badge>
+              ))}
+            </p>
+            {step.affectedCount ? (
+              <p className="step-affects">
+                {t("plan.affects", { count: step.affectedCount })}
+                {step.affected && step.affected.length > 0 ? `: ${step.affected.slice(0, 10).join(", ")}${step.affected.length > 10 ? ", …" : ""}` : ""}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+    </article>
+  );
+}

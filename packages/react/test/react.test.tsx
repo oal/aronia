@@ -1,0 +1,163 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { presetOf, type AssetStub, type Component, type Entry, type ResolvedEntry } from "@aronia-cms/client";
+import { toHtml, type RichText as RichTextValue } from "@aronia-cms/richtext";
+import { defineTemplates, Image, PageTemplate, pageHead, PreviewProvider, RichText, useEditable, type TemplateProps } from "../src/index.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/richtext/valid");
+const fixtures = readdirSync(root)
+  .filter((f) => f.endsWith(".json"))
+  .sort()
+  .map((f) => [f, JSON.parse(readFileSync(join(root, f), "utf8")) as { doc: RichTextValue; html: string }] as const);
+
+/**
+ * React writes void elements as `<br/>`, attribute names as their DOM properties (`colSpan`; HTML ignores case) and
+ * escapes apostrophes in text; otherwise the markup must be toHtml's.
+ */
+function normalize(html: string): string {
+  return html.replace(/<(br|hr)\/>/g, "<$1>").replace(/ (col|row)Span=/g, " $1span=").replace(/&#39;|&#x27;/g, "'");
+}
+
+describe("RichText", () => {
+  it.each(fixtures)("renders %s exactly as toHtml does", (_, fixture) => {
+    expect(normalize(renderToStaticMarkup(<RichText value={fixture.doc} />))).toBe(normalize(fixture.html));
+    expect(normalize(toHtml(fixture.doc))).toBe(normalize(fixture.html));
+  });
+
+  type Hero = Component<"hero", { headline: string }>;
+  type Quote = Component<"quote", { text: string; attribution: string | null }>;
+  const doc: RichTextValue<Hero | Quote> = {
+    type: "doc",
+    attrs: { schemaVersion: 1 },
+    content: [
+      { type: "paragraph", content: [{ type: "text", text: "See ", marks: [] }, { type: "text", text: "the guide", marks: [{ type: "link", attrs: { kind: "internal", ref: { id: "0195", type: "article", sys: { title: "Guide", url: "/en/guide" } } } }] }] },
+      { type: "component", attrs: { key: "Q81m", componentType: "hero", fields: { headline: "Inline <hero>" } } },
+      { type: "component", attrs: { key: "Z2", componentType: "quote", fields: { text: "Hi", attribution: null } } },
+      { type: "paragraph", content: [{ type: "text", text: "bad", marks: [{ type: "link", attrs: { kind: "external", href: "javascript:alert(1)" } }] }] },
+    ],
+  };
+
+  it("renders components through the typed registry, internal links by their URL, and unsafe links as text", () => {
+    const html = renderToStaticMarkup(
+      <RichText
+        value={doc}
+        className="body"
+        components={{ hero: ({ fields }) => <h2 className="hero">{fields.headline}</h2>, quote: ({ fields, node }) => <blockquote data-key={node.attrs.key}>{fields.text}</blockquote> }}
+        marks={{ bold: ({ children }) => <b>{children}</b> }}
+      />,
+    );
+    expect(html).toBe(
+      '<div class="body"><p>See <a href="/en/guide">the guide</a></p><h2 class="hero">Inline &lt;hero&gt;</h2><blockquote data-key="Z2">Hi</blockquote><p>bad</p></div>',
+    );
+  });
+
+  it("requires a renderer for every component type the field allows", () => {
+    // @ts-expect-error quote has no renderer
+    void (<RichText value={doc} components={{ hero: () => null }} />);
+    // @ts-expect-error components are required when the field allows some
+    void (<RichText value={doc} />);
+    const plain: RichTextValue = { type: "doc", attrs: { schemaVersion: 1 }, content: [] };
+    expect(renderToStaticMarkup(<RichText value={plain} />)).toBe("");
+  });
+});
+
+const hero: AssetStub<"image"> = {
+  id: "0195-image",
+  type: "image",
+  sys: { title: "Lake", url: null },
+  url: "https://media.example.com/api/query/v1/assets/0195-image/lake.jpg?v=0123456789ab",
+  mediaType: "image/jpeg",
+  width: 800,
+  height: 600,
+  alt: "A lake at dawn",
+  focalPoint: { x: 0.2, y: 0.5 },
+  placeholder: null,
+};
+const schema = { presets: { card: { width: 640, height: 360, fit: "cover", formats: ["webp", "jpeg"] }, thumb: { width: 160, height: 160, fit: "cover", formats: ["webp"] } } } as const;
+
+describe("Image", () => {
+  it("renders a picture with AVIF and WebP sources, a JPEG fallback, width buckets up to the file's width, its size, alt and focal point", () => {
+    const html = renderToStaticMarkup(<Image asset={hero} sizes="50vw" widths={[256, 640, 1200]} />);
+    const url = hero.url!.replace(/&/g, "&amp;");
+    expect(html).toBe(
+      `<picture><source type="image/avif" srcSet="${url}&amp;w=256&amp;fmt=avif 256w, ${url}&amp;w=640&amp;fmt=avif 640w" sizes="50vw"/>` +
+        `<source type="image/webp" srcSet="${url}&amp;w=256&amp;fmt=webp 256w, ${url}&amp;w=640&amp;fmt=webp 640w" sizes="50vw"/>` +
+        `<img alt="A lake at dawn" width="800" height="600" loading="lazy" decoding="async" style="object-position:20% 50%" src="${url}&amp;w=640&amp;fmt=jpeg" ` +
+        `srcSet="${url}&amp;w=256&amp;fmt=jpeg 256w, ${url}&amp;w=640&amp;fmt=jpeg 640w" sizes="50vw"/></picture>`,
+    );
+  });
+
+  it("offers AVIF with a preset only when the preset lists it", () => {
+    const withAvif = { presets: { hero: { width: 1200, height: 600, fit: "cover", formats: ["avif", "webp", "jpeg"] } } } as const;
+    const html = renderToStaticMarkup(<Image asset={hero} preset={presetOf(withAvif, "hero")} widths={[640]} />);
+    expect(html).toContain('<source type="image/avif" srcSet="');
+    expect(html).toContain("preset=hero&amp;w=640&amp;fmt=avif 640w");
+    expect(renderToStaticMarkup(<Image asset={hero} preset={presetOf(schema, "card")} widths={[640]} />)).not.toContain("avif");
+  });
+
+  it("uses a preset's crop, size and formats", () => {
+    const html = renderToStaticMarkup(<Image asset={hero} preset={presetOf(schema, "thumb")} widths={[64, 128, 256]} priority />);
+    expect(html).toContain('width="160" height="160"');
+    expect(html).toContain('loading="eager"');
+    expect(html).toContain("preset=thumb&amp;w=128&amp;fmt=webp 128w");
+    expect(html).not.toContain("<source");
+    expect(html).not.toContain("fmt=jpeg");
+    // @ts-expect-error an unknown preset is a compile error
+    expect(() => presetOf(schema, "wide")).toThrow(TypeError);
+  });
+
+  it("renders other files as they are, and nothing without a file", () => {
+    expect(renderToStaticMarkup(<Image asset={{ ...hero, mediaType: "image/svg+xml" }} alt="" />)).toBe(
+      `<img alt="" width="800" height="600" loading="lazy" decoding="async" style="object-position:20% 50%" src="${hero.url!.replace(/&/g, "&amp;")}"/>`,
+    );
+    expect(renderToStaticMarkup(<Image asset={null} />)).toBe("");
+  });
+});
+
+type Article = Entry<"article", { heading: string; sections: Component<"hero", { headline: string }>[] }>;
+type LandingPage = Entry<"landingPage", { heading: string }>;
+interface Schema {
+  types: { article: Article; landingPage: LandingPage };
+  pageTypes: "article" | "landingPage";
+  sites: { main: { locales: "en" } };
+}
+
+const sys = { site: "main", version: "1", status: "published" as const, title: "Hello", url: "/hello", alternates: {}, createdAt: "", updatedAt: "", publishedAt: "", firstPublishedAt: "", parent: null, requestedLocale: "en" };
+const article: Article = { id: "0195-a", type: "article", locale: "en", sys, fields: { heading: "Hello", sections: [{ key: "7Hq2", type: "hero", sys: { ref: null }, fields: { headline: "Hi" } }] } };
+
+function ArticlePage({ entry }: TemplateProps<Schema, "article">) {
+  const editable = useEditable();
+  const section = entry.fields.sections[0]!;
+  return (
+    <article>
+      <h1 {...editable(entry, "heading")}>{entry.fields.heading}</h1>
+      <h2 {...editable.component(entry, "sections", section, "headline")}>{section.fields.headline}</h2>
+    </article>
+  );
+}
+ArticlePage.head = (entry: Article) => ({ description: `About ${entry.fields.heading}` });
+
+describe("templates and editable", () => {
+  const templates = defineTemplates<Schema>()({ article: ArticlePage, landingPage: ({ entry }) => <h1>{entry.fields.heading}</h1> });
+  const page: ResolvedEntry<Article | LandingPage> = { kind: "entry", entry: article, route: { site: "main", locale: "en", path: "/hello" }, breadcrumbs: [] };
+
+  it("renders the template for the entry's type, with editable attributes only in preview", () => {
+    expect(renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={page} />)).toBe("<article><h1>Hello</h1><h2>Hi</h2></article>");
+    const session = { kind: "preview" as const, site: "main", changesets: [], shared: true, expiresAt: null };
+    expect(renderToStaticMarkup(<PreviewProvider session={session}><PageTemplate<Schema> templates={templates} page={page} /></PreviewProvider>)).toBe(
+      '<article><h1 data-aronia="0195-a:en:heading">Hello</h1><h2 data-aronia="0195-a:en:sections[k:7Hq2].headline">Hi</h2></article>',
+    );
+    expect(pageHead<Schema>(templates, page)).toEqual({ title: "Hello", description: "About Hello" });
+  });
+
+  it("makes a missing page type a type error unless there is a fallback", () => {
+    // @ts-expect-error landingPage has no template
+    defineTemplates<Schema>()({ article: ArticlePage });
+    const withFallback = defineTemplates<Schema>()({ article: ArticlePage, fallback: ({ entry }) => <p>{entry.type}</p> });
+    const landing: ResolvedEntry<Article | LandingPage> = { ...page, entry: { ...article, type: "landingPage", fields: { heading: "Land" } } };
+    expect(renderToStaticMarkup(<PageTemplate<Schema> templates={withFallback} page={landing} />)).toBe("<p>landingPage</p>");
+  });
+});

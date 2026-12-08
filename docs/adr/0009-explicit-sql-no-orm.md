@@ -1,0 +1,12 @@
+# Npgsql with explicit SQL, no ORM in the core
+
+The core uses Npgsql with hand-written SQL and source-generated row mappers. The storage design depends on
+Postgres-specific features: JSONB, ltree, keyset pagination, `SKIP LOCKED`, `LISTEN/NOTIFY`, expression indexes,
+template databases. The hot read path must be one or two predictable queries. An ORM would hide exactly the
+things we tune. A query generator like sqlc shows the opposite failure (no recursive CTEs, stubbed functions, CASE-ladder sorting),
+so the SQL lives in C# where it can be composed when needed.
+
+## Consequences
+
+- SQL is covered by integration tests against real Postgres, not by compile-time checks.
+- Host apps can still use EF Core for their own tables, beside Aronia's schema.

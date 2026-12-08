@@ -1,0 +1,177 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Storage;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>The authorization server's edge cases found after M7: concurrent refreshes, email trust, revocation reach, startup checks, request shape.</summary>
+public sealed partial class RemoteMcpTests
+{
+    [Fact]
+    public async Task Concurrent_refreshes_rotate_once_and_keep_the_connection()
+    {
+        await using var setup = await StartAsync();
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser);
+        var form = new Dictionary<string, string> { ["grant_type"] = "refresh_token", ["refresh_token"] = (string)tokens["refresh_token"]!, ["client_id"] = setup.ClientId };
+
+        // A client retrying in parallel: one refresh rotates, the others hear the token was just used, and nothing is revoked.
+        var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => TokenAsync(setup, new(form))));
+        var winner = Assert.Single(results, r => r.Status == HttpStatusCode.OK).Body;
+        Assert.All(results.Where(r => r.Status != HttpStatusCode.OK), r =>
+        {
+            Assert.Equal("invalid_grant", (string?)r.Body["error"]);
+            Assert.Contains("just used", (string?)r.Body["error_description"], StringComparison.Ordinal);
+        });
+        Assert.Equal(HttpStatusCode.OK, await McpStatusAsync(setup, (string)winner["access_token"]!));
+        var (status, next) = await TokenAsync(setup, new() { ["grant_type"] = "refresh_token", ["refresh_token"] = (string)winner["refresh_token"]!, ["client_id"] = setup.ClientId });
+        Assert.True(status == HttpStatusCode.OK, next.ToJsonString());
+    }
+
+    [Fact]
+    public async Task An_email_names_the_user_only_when_the_provider_says_it_is_verified()
+    {
+        // Without email_verified the email isn't trusted: the user is the provider's subject, which has no role here.
+        await using (var setup = await StartAsync())
+        {
+            setup.Oidc.User = new FakeOidcUser("kari-0001", "Kari@Example.com", "Kari Nordmann", EmailVerified: null);
+            using var browser = new Browser();
+            await DenyAsync(setup, browser);
+            Assert.Contains("has no role here", browser.ConsentHtml, StringComparison.Ordinal);
+            Assert.Equal(1, await Database.ScalarAsync(setup.Host, "SELECT count(*) FROM aronia.users WHERE id = 'kari-0001'"));
+        }
+        // A provider configured to trust emails without the claim: the email names the user; one it says isn't verified still doesn't.
+        await using (var trusting = await StartAsync(extra: new() { ["Aronia:Identity:Oidc:TrustEmailWithoutVerification"] = "true" }))
+        {
+            trusting.Oidc.User = new FakeOidcUser("kari-0001", "Kari@Example.com", "Kari Nordmann", EmailVerified: null);
+            using (var browser = new Browser())
+            {
+                await SignInAsync(trusting, browser);
+            }
+            trusting.Oidc.User = new FakeOidcUser("kari-0002", "Kari@Example.com", "Kari Nordmann", EmailVerified: false);
+            using (var browser = new Browser())
+            {
+                await DenyAsync(trusting, browser);
+                Assert.Contains("has no role here", browser.ConsentHtml, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    private static async Task DenyAsync(Setup setup, Browser browser)
+    {
+        var (url, _, _) = AuthorizeUrl(setup);
+        await browser.AuthorizeAsync(url, new Uri(setup.RedirectUri), (action, form) =>
+            browser.PostAsync(new Uri(action), new Dictionary<string, string>(form) { ["decision"] = "deny" }, null));
+    }
+
+    [Fact]
+    public async Task Revoking_a_connection_revokes_the_preview_tokens_it_made()
+    {
+        await using var setup = await StartAsync();
+        using var browser = new Browser();
+        var (tokens, _, _) = await SignInAsync(setup, browser);
+        string previewToken;
+        await using (var client = await ConnectAsync(setup, (string)tokens["access_token"]!))
+        {
+            previewToken = (string)Structured(await client.CallToolAsync("preview_link", new Dictionary<string, object?>(), cancellationToken: Ct))["token"]!;
+        }
+        async Task<HttpStatusCode> PreviewStatusAsync() =>
+            (await setup.Host.Query.GetJson("sites/main/resolve?path=/", r => r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", previewToken))).Status;
+        Assert.NotEqual(HttpStatusCode.Unauthorized, await PreviewStatusAsync());
+
+        using var http = new HttpClient();
+        using var revoked = await http.PostAsync(new Uri(setup.Host.Address!, "/oauth/revoke"),
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["token"] = (string)tokens["refresh_token"]!, ["client_id"] = setup.ClientId }), Ct);
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, await PreviewStatusAsync());
+
+        // Right after the revoke, the refresh token is refused as revoked, not as "just used" by a retry.
+        var (status, refused) = await TokenAsync(setup, new() { ["grant_type"] = "refresh_token", ["refresh_token"] = (string)tokens["refresh_token"]!, ["client_id"] = setup.ClientId });
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("invalid_grant", (string?)refused["error"]);
+        Assert.Contains("revoked", (string?)refused["error_description"], StringComparison.Ordinal);
+        Assert.DoesNotContain("just used", (string?)refused["error_description"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Loopback_clients_outside_development_stop_the_host()
+    {
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(extra: new()
+        {
+            ["Aronia:Environment"] = "staging",
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Identity:AllowLoopbackClients"] = "true",
+        }));
+        Assert.Contains("Aronia:Identity:AllowLoopbackClients is true, but the environment isn't development", failure.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Token_requests_repeat_the_redirect_uri_and_name_one_resource()
+    {
+        await using var setup = await StartAsync();
+        using var browser = new Browser();
+        var mcp = new Uri(setup.Host.Address!, "/mcp").ToString().TrimEnd('/');
+
+        // Two resources in the authorization request: invalid_target at the redirect URI.
+        var (twice, _, _) = AuthorizeUrl(setup);
+        using (var redirect = await browser.GetAsync(new Uri(twice + "&resource=" + Uri.EscapeDataString(mcp))))
+        {
+            Assert.Equal("invalid_target", Param(redirect.Headers.Location!, "error"));
+        }
+
+        var (url, verifier, _) = AuthorizeUrl(setup);
+        var code = Param(await browser.AuthorizeAsync(url, new Uri(setup.RedirectUri)), "code");
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code", ["code"] = code, ["client_id"] = setup.ClientId, ["code_verifier"] = verifier,
+        };
+        // The authorization request sent a redirect_uri, so the token request must repeat it (OAuth 2.1 section 4.1.3).
+        var (status, body) = await TokenAsync(setup, form);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("invalid_grant", (string?)body["error"]);
+        // A repeated resource is invalid_target.
+        using (var http = new HttpClient())
+        {
+            var fields = form.Append(KeyValuePair.Create("redirect_uri", setup.RedirectUri))
+                .Append(KeyValuePair.Create("resource", mcp)).Append(KeyValuePair.Create("resource", mcp));
+            using var response = await http.PostAsync(new Uri(setup.Host.Address!, "/oauth/token"), new FormUrlEncodedContent(fields), Ct);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("invalid_target", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["error"]);
+        }
+        // Neither failure used the code up.
+        (status, body) = await TokenAsync(setup, new(form) { ["redirect_uri"] = setup.RedirectUri });
+        Assert.True(status == HttpStatusCode.OK, body.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_client_metadata_document_must_be_json_and_its_cache_is_pruned()
+    {
+        await using var setup = await StartAsync();
+        using var browser = new Browser();
+        var textId = setup.Oidc.Serve("/text/client.json", new JsonObject
+        {
+            ["client_id"] = setup.Oidc.Authority + "/text/client.json",
+            ["client_name"] = "Text",
+            ["redirect_uris"] = new JsonArray(setup.RedirectUri),
+        }, "text/plain");
+        using (var page = await browser.GetAsync(new Uri(setup.Host.Address!,
+            $"/oauth/authorize?response_type=code&client_id={Uri.EscapeDataString(textId)}&redirect_uri={Uri.EscapeDataString(setup.RedirectUri)}")))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, page.StatusCode);
+            Assert.Contains("application/json", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+
+        await SignInAsync(setup, browser);
+        Assert.Equal(1, await Database.ScalarAsync(setup.Host, "SELECT count(*) FROM aronia.client_metadata_cache"));
+        // retention.expired drops documents past their cache lifetime (at most a day).
+        await using (var session = await setup.Host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
+        {
+            await session.Operations.PruneExpiredAsync(setup.Host.Clock.GetUtcNow().AddDays(2), Ct);
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal(0, await Database.ScalarAsync(setup.Host, "SELECT count(*) FROM aronia.client_metadata_cache"));
+    }
+}

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The content model: content types and sites. Every build writes aronia.schema.json next to this file; commit it. -->
+  <ItemGroup>
+    <PackageReference Include="Aronia.Abstractions" />
+  </ItemGroup>
+</Project>

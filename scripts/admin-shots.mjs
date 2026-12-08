@@ -1,0 +1,3547 @@
+// The admin's seed and screenshot tour for scripts/e2e-admin.sh (M11-B). `seed` fills the host with realistic work for
+// the shell's pages (published pages, drafts a person edited, changesets in different states by different people, an
+// agent's open changeset); `tour` opens Home, the changeset list, a review page, Settings and Passkeys in English and
+// Norwegian, light and dark, at desktop and phone width, checks each page with axe-core (no serious or critical
+// violations) and for CSP violations, and saves PNGs under artifacts/admin-shots/m16/ (m11-c before M16-B, which added the
+// Content section's tree and type list). Since M12-A `editorFlow`
+// drives the entry editor (autosave, components, an upload, conflicts, leases, problems; since M12-A2 a save of Kari's
+// while a batch is out, a single component's nested list and a refused change) and saves its screenshots under
+// artifacts/admin-shots/m12-a/.
+//
+// Standalone (against a host left running with ARONIA_E2E_ADMIN_KEEP=1, reusing the saved browser session):
+//
+//   E2E_HOST=http://localhost:5184 node scripts/admin-shots.mjs <playwright dir> <work dir>
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { deflateSync } from "node:zlib";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const axeSource = readFileSync(join(root, "packages/admin/node_modules/axe-core/axe.min.js"), "utf8");
+
+class CheckFailed extends Error {}
+const fail = (message) => {
+  throw new CheckFailed(message);
+};
+const ok = (message) => console.error(`  ok: ${message}`);
+
+/** An Authoring API caller with a token; throws on anything but 2xx. */
+export function caller(host, token) {
+  return async (method, path, body) => {
+    const res = await fetch(`${host}/api/authoring/v1/${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    const json = text ? JSON.parse(text) : null;
+    if (!res.ok) fail(`${method} ${path} answered ${res.status} ${text}`);
+    return json;
+  };
+}
+
+/** The browser session's own bearer token (what the admin itself calls the API with). */
+export async function sessionToken(page) {
+  return page.evaluate(async () => {
+    const res = await fetch("/auth/session/token", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
+    return (await res.json()).access_token;
+  });
+}
+
+const md = (text) => ({ $markdown: text });
+
+/**
+ * Seeds the work Home and the changeset list show: Ola's pages and drafts, Kari's changeset in review (the review
+ * shot), Kari's open one, Ola's open and scheduled ones, and a writing assistant's (an agent's) open changeset.
+ * Returns the ids the tour needs.
+ */
+export async function seed({ host, ola, kari, dev }) {
+  const asOla = caller(host, ola);
+  const asKari = caller(host, kari);
+  const asDev = caller(host, dev);
+  const home = (await asDev("GET", "entries?type=landingPage&limit=1")).items[0]?.id ?? fail("no front page to put pages under");
+
+  // Ola's pages, published, and her drafts.
+  const page = async (slug, heading, summary, body) => {
+    const created = await asOla("POST", "entries", { type: "landingPage", site: "main", parent: home, locale: "en", fields: { slug, heading, summary, body: md(body) } });
+    await asOla("POST", `entries/${created.entry.id}/publish`, {});
+    return created.entry.id;
+  };
+  const about = await page(
+    "about",
+    "About us",
+    "Who we are and what we grow.",
+    "We are a small nursery on the edge of town, growing perennials, herbs and fruit trees since 1998.\n\nEverything we sell is raised from seed or cutting in our own greenhouses.",
+  );
+  const hours = await page("opening-hours", "Opening hours", "When the nursery and the café are open.", "Monday to Friday: 9–18.\n\nSaturday: 10–16. Closed on Sundays.");
+  const contact = await page("contact", "Contact", "How to reach us.", "Call us on 22 33 44 55 or write to hello@example.com.");
+  await asOla("POST", "entries", { type: "tag", locale: "en", fields: { label: "Gardening" } });
+  await asOla("POST", "entries", { type: "author", fields: { name: "Ingrid Berg", bio: "Head gardener." } });
+  await asOla("POST", "entries", {
+    type: "article",
+    site: "main",
+    locale: "en",
+    fields: { slug: "kitchen-waste", heading: "Five ways to cut kitchen waste", summary: "Compost, plan, store well.", publishedOn: "2026-12-10", body: md("Start a compost bin. Plan your meals.") },
+  });
+  await asOla("POST", "entries", {
+    type: "article",
+    site: "main",
+    locale: "en",
+    fields: { slug: "spring-garden", heading: "Planning a spring garden", summary: "What to sow and when.", publishedOn: "2026-12-12", body: md("Order seeds in January.") },
+  });
+  await asOla("PATCH", `entries/${about}`, { locale: "en", set: { summary: "Who we are, what we grow, and where to find us." } });
+
+  // Kari's changeset in review: an edited page and a new one (the review shot).
+  const review = (await asKari("POST", "changesets", { title: "Autumn newsletter", description: "New copy for the about page, and a page for the open day." })).id;
+  await asKari("PATCH", `entries/${about}`, {
+    changeset: review,
+    locale: "en",
+    set: {
+      heading: "About the nursery",
+      body: md(
+        "We are a small nursery on the edge of town, growing perennials, herbs and fruit trees since 1998.\n\nEverything we sell is raised from seed or cutting in our own greenhouses, **without peat**.\n\nCome and see us at the open day on 14 September.",
+      ),
+    },
+  });
+  await asKari("POST", "entries", {
+    type: "landingPage",
+    site: "main",
+    parent: home,
+    locale: "en",
+    changeset: review,
+    fields: { slug: "open-day", heading: "Open day", summary: "Tours, talks and plant swaps.", body: md("Join us on **14 September** for guided tours of the greenhouses.") },
+  });
+  await asKari("POST", `changesets/${review}/request-review`, { comment: "Ready for a look before the newsletter goes out." });
+
+  // Kari's open changeset, Ola's open one and Ola's scheduled one.
+  const kariOpen = (await asKari("POST", "changesets", { title: "Team page update" })).id;
+  await asKari("PATCH", `entries/${contact}`, { changeset: kariOpen, locale: "en", set: { summary: "Phone, email and the way to the nursery." } });
+  const olaOpen = (await asOla("POST", "changesets", { title: "Holiday opening hours", description: "Christmas and New Year." })).id;
+  await asOla("PATCH", `entries/${hours}`, { changeset: olaOpen, locale: "en", set: { body: md("Open every day from 18 to 23 December, 10–18.\n\nClosed from 24 December to 1 January.") } });
+  const scheduled = (await asOla("POST", "changesets", { title: "Winter sale" })).id;
+  await asOla("POST", "entries", {
+    type: "landingPage",
+    site: "main",
+    parent: home,
+    locale: "en",
+    changeset: scheduled,
+    fields: { slug: "winter-sale", heading: "Winter sale", summary: "30% off fruit trees.", body: md("All bare-root fruit trees are 30% off until the end of January.") },
+  });
+  await asOla("POST", `changesets/${scheduled}/schedule`, { publishAt: new Date(Date.now() + 3 * 24 * 3600_000 + 2 * 3600_000).toISOString() });
+
+  // A writing assistant (an agent's service token): its untargeted edit goes to its own changeset, left open.
+  const assistant = await asDev("POST", "tokens", { kind: "service", name: "Writing assistant", client: "Writing assistant", agent: true, roles: ["editor"], scopes: ["content:read", "content:write"] });
+  await caller(host, assistant.secret)("PATCH", `entries/${contact}`, { locale: "en", set: { summary: "Phone, email, opening hours and directions." } });
+  ok("seeded pages, drafts, changesets in review, open and scheduled, and an agent's open changeset");
+  return { review, about, open: olaOpen };
+}
+
+const VIEWPORTS = {
+  desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+  // Desktop width with room for a long diff in the history drawer.
+  tall: { viewport: { width: 1440, height: 1600 }, deviceScaleFactor: 1 },
+  // Between phone and wide: the editor's preview is a tab beside the form.
+  tablet: { viewport: { width: 1024, height: 900 }, deviceScaleFactor: 1 },
+  phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+};
+
+/** Watches a page for CSP violations and page errors (init scripts run outside the page's CSP). */
+async function watch(context) {
+  await context.addInitScript(() => {
+    window.__cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (e) => window.__cspViolations.push(`${e.violatedDirective} ${e.blockedURI} ${e.sample ?? ""}`.trim()));
+  });
+}
+
+/**
+ * axe-core on the page as it is (injected through the debugger, which the page's CSP doesn't govern). WCAG 2.2's target
+ * size (off in axe by default) runs too: a note everywhere, a failure where `strict` (M15-B's sweep of the key pages).
+ */
+async function axeCheck(page, label, { strict = false } = {}) {
+  const results = await page.evaluate(async (source) => {
+    if (!window.axe) (0, eval)(source);
+    // Not into frames: the preview pane's frame is the site's page (the site's own checks cover it), and axe waits for
+    // a frame it isn't loaded in.
+    const run = await window.axe.run(document, { iframes: false, resultTypes: ["violations"], rules: { "target-size": { enabled: true } } });
+    return run.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }));
+  }, axeSource);
+  const serious = results.filter((v) => (v.impact === "serious" || v.impact === "critical") && (strict || v.id !== "target-size"));
+  for (const v of results.filter((r) => !serious.includes(r))) console.error(`  note: axe ${v.impact} ${v.id} on ${label}: ${v.help} (${v.nodes.join(", ")})`);
+  if (serious.length > 0) fail(`axe found serious or critical violations on ${label}: ${JSON.stringify(serious, null, 1)}`);
+}
+
+async function cspCheck(page, label, errors) {
+  const violations = await page.evaluate(() => window.__cspViolations ?? []);
+  if (violations.length > 0) fail(`CSP violations on ${label}: ${violations.join(" | ")}`);
+  const relevant = errors.filter((e) => !e.startsWith("Failed to load resource"));
+  if (relevant.length > 0) fail(`the page logged errors on ${label}: ${relevant.join(" | ")}`);
+}
+
+/**
+ * The frame's working-in switch (M16-B, in place of the working-in banner): framed in a changeset (`id`), in any
+ * changeset (`true`), or in the shared draft (`null`).
+ */
+function framed(page, id) {
+  if (id === null) return page.locator('[data-testid="working-in"][data-layer="shared"]');
+  return page.locator(id === true ? '[data-testid="working-in"][data-layer="changeset"]' : `[data-testid="working-in"][data-changeset="${id}"]`);
+}
+
+/** Back to the shared draft from the switch's menu (the banner's button before M16-B). */
+async function backToShared(page) {
+  await page.getByTestId("working-in").click();
+  await page.getByRole("menuitemradio", { name: /^Shared draft/ }).click();
+}
+
+/**
+ * Opens each page in each variant, checks it and saves a screenshot. `storageState` carries the signed-in session.
+ * Returns the paths written.
+ */
+export async function tour({ browser, host, storageState, out, review, open }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  // Since M16-B the frame (sidebar, top line, the working-in switch as the changeset frame) and the Content section's
+  // tree and type list: `treecs` is the tree framed in Ola's open changeset (never a variant's first page: it sets the
+  // tab's working-in on the page before).
+  const variants = [
+    { lang: "en", theme: "light", device: "desktop", pages: ["home", "changesets", "review", "settings", "passkeys", "tree", "treecs", "typelist"] },
+    { lang: "nb", theme: "dark", device: "desktop", pages: ["home", "changesets", "review", "settings", "passkeys", "tree", "treecs", "typelist"] },
+    // English in the browser: Settings switches the page to Norwegian at once, which then stays (the person's choice).
+    { lang: "nb", theme: "light", device: "desktop", pages: ["settings", "home", "passkeys", "tree"], switchFrom: "en" },
+    { lang: "en", theme: "dark", device: "desktop", pages: ["home", "review", "tree", "treecs"] },
+    { lang: "en", theme: "light", device: "phone", pages: ["home", "review", "menu", "tree", "treecs"] },
+    // The changeset list's filters fold behind a Filters button at phone width: folded, then open with one filter set.
+    { lang: "nb", theme: "dark", device: "phone", pages: ["changesets", "filters", "home", "tree", "treecs"] },
+  ];
+  const paths = {
+    home: "/admin/",
+    changesets: "/admin/changesets",
+    filters: "/admin/changesets?state=open",
+    review: `/admin/changesets/${review}`,
+    settings: "/admin/settings",
+    passkeys: "/admin/settings/passkeys",
+    menu: "/admin/",
+    tree: "/admin/content",
+    treecs: "/admin/content",
+    typelist: "/admin/content/types/article",
+  };
+  const ready = {
+    home: { en: "Waiting for your review", nb: "Venter på din gjennomgang" },
+    changesets: { en: "Autumn newsletter", nb: "Autumn newsletter" },
+    filters: { en: "Team page update", nb: "Team page update" },
+    review: { en: "It would publish without errors.", nb: "Det kan publiseres uten feil." },
+    settings: { en: "Browser default", nb: "Nettleserens språk" },
+    passkeys: { en: "Add a passkey", nb: "Legg til en passnøkkel" },
+    menu: { en: "Waiting for your review", nb: "Venter på din gjennomgang" },
+    tree: { en: "Page tree", nb: "Sidetre" },
+    treecs: { en: "Holiday opening hours", nb: "Holiday opening hours" },
+    typelist: { en: "Planning a spring garden", nb: "Planning a spring garden" },
+  };
+  let olaToken = null;
+  for (const variant of variants) {
+    const browserLang = variant.switchFrom ?? variant.lang;
+    const context = await browser.newContext({ ...VIEWPORTS[variant.device], colorScheme: variant.theme, locale: browserLang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    olaToken ??= await (async () => {
+      await page.goto(`${host}/admin/`);
+      return sessionToken(page);
+    })();
+    // The language comes from the browser's (no preference), except where the Settings shot picks it.
+    await caller(host, olaToken)("PUT", "users/me/preferences", { language: null });
+    let lang = browserLang;
+    for (const name of variant.pages) {
+      const label = `${name} (${variant.lang}, ${variant.theme}, ${variant.device})`;
+      if (name === "treecs") await page.evaluate((id) => sessionStorage.setItem("aronia:working-in", id), open);
+      await page.goto(`${host}${paths[name]}`);
+      await page.getByText(ready[name][lang], { exact: false }).first().waitFor({ timeout: 15_000 });
+      if (name === "tree" || name === "treecs") {
+        // The front page opened, so the shot shows its pages (the tree remembers nothing between visits).
+        const root = page.locator('[role="row"]').first();
+        await root.waitFor({ timeout: 15_000 });
+        if ((await root.getAttribute("aria-expanded")) === "false") await root.locator(".tree-chevron").click();
+        await page.locator('[role="row"]').nth(1).waitFor({ timeout: 15_000 });
+      }
+      if (name === "treecs") {
+        // The frame: the switch filled in the changeset colour, naming where edits go; the top line tinted.
+        const frame = await page.evaluate(() => ({ layer: document.querySelector(".app")?.getAttribute("data-layer"), switch: document.querySelector('[data-testid="working-in"]')?.getAttribute("data-changeset") }));
+        if (frame.layer !== "changeset" || frame.switch !== open) fail(`the tree isn't framed in Ola's changeset: ${JSON.stringify(frame)}`);
+      }
+      if (name === "settings" && variant.switchFrom) {
+        // Pick Norwegian explicitly: the page switches at once and saves it (users.setPreferences).
+        await page.getByText("Norsk bokmål", { exact: true }).click();
+        lang = "nb";
+        await page.getByRole("heading", { level: 1, name: "Innstillinger" }).waitFor({ timeout: 15_000 });
+        await page.getByText("Lagret").waitFor({ timeout: 15_000 });
+        if ((await page.evaluate(() => document.documentElement.lang)) !== "nb") fail("<html lang> isn't nb after choosing Norwegian");
+        ok("choosing Norsk bokmål in Settings switched the page at once and saved it");
+      }
+      if (name === "filters") {
+        const toggle = page.getByRole("button", { name: lang === "nb" ? /Filtre/ : /Filters/ });
+        if ((await toggle.getAttribute("aria-expanded")) !== "false") fail("the phone filters aren't folded at first");
+        if (!(await toggle.textContent()).includes("1")) fail("the Filters button doesn't count the one active filter");
+        await toggle.click();
+        await page.locator("#changeset-filters[data-open]").waitFor({ timeout: 5_000 });
+        ok("at phone width the changeset filters fold behind a Filters button with the active count, and open from it");
+      }
+      if (name === "menu") {
+        // The phone's tab bar: More opens the sheet with what the bar leaves out (Settings, the person, Sign out).
+        await page.getByRole("button", { name: "More" }).click();
+        await page.getByRole("navigation", { name: "More" }).getByRole("link", { name: "Settings" }).waitFor({ timeout: 5_000 });
+      }
+      // Let fonts, queries and transitions settle before checking and shooting.
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.waitForTimeout(250);
+      await axeCheck(page, label);
+      await cspCheck(page, label, errors);
+      const file = join(out, `${name}-${variant.lang}-${variant.theme}-${variant.device}.png`);
+      await page.screenshot({ path: file, fullPage: name !== "menu" });
+      written.push(file);
+      if (name === "treecs") await page.evaluate(() => sessionStorage.removeItem("aronia:working-in"));
+    }
+    await context.close();
+  }
+  await caller(host, olaToken)("PUT", "users/me/preferences", { language: null });
+  ok(`axe and CSP clean on every page in both languages and themes; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * The entry editor in the m16 tour (M16-C): the Canvas layout at desktop width in both languages and themes (the rail
+ * folded, the preview at 1280 px scaled to fit, the inspector's tabs, the "…" menu), the narrow arrangement at 1024 px
+ * with the preview sheet open, a phone, and translation mode; axe and CSP clean. Returns the paths written.
+ */
+export async function editorTour({ browser, host, storageState, out, article }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const variants = [
+    { lang: "en", theme: "light", device: "desktop", view: "canvas" },
+    { lang: "nb", theme: "dark", device: "desktop", view: "canvas" },
+    { lang: "en", theme: "dark", device: "desktop", view: "canvas" },
+    { lang: "nb", theme: "light", device: "desktop", view: "canvas" },
+    { lang: "en", theme: "light", device: "desktop", view: "menu" },
+    { lang: "en", theme: "light", device: "tablet", view: "sheet" },
+    { lang: "en", theme: "light", device: "phone", view: "narrow" },
+    { lang: "en", theme: "light", device: "desktop", view: "translation" },
+  ];
+  for (const v of variants) {
+    const label = `editor ${v.view} (${v.lang}, ${v.theme}, ${v.device})`;
+    const context = await browser.newContext({ ...VIEWPORTS[v.device], colorScheme: v.theme, locale: v.lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    if (v.view === "translation") await page.addInitScript(() => sessionStorage.setItem("aronia:translation", "nb"));
+    await page.goto(`${host}/admin/entries/${article}?locale=en`);
+    await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+    const layout = await page.getByTestId("entry-editor").getAttribute("data-layout");
+    const expected = v.view === "canvas" || v.view === "menu" ? "canvas" : "narrow";
+    if (layout !== expected) fail(`${label}: the editor's layout is ${layout}, not ${expected}`);
+    if (expected === "canvas") {
+      if ((await page.locator(".app").getAttribute("data-rail")) !== "folded") fail(`${label}: the rail isn't folded to icons`);
+      if ((await page.getByRole("tab", { selected: true }).first().getAttribute("data-testid")) !== "editor-inspector-tab-fields") fail(`${label}: the inspector doesn't open on Fields`);
+      await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load`));
+      const said = (await page.getByTestId("preview-scale").textContent()) ?? "";
+      if (!/^1[,\s\u00a0]280 px · (shown at|vist i) \d+[\s\u00a0]?%$/.test(said)) fail(`${label}: the scale reads "${said}"`);
+    }
+    if (v.view === "menu") {
+      await page.getByTestId("editor-more").click();
+      await page.getByRole("menu").getByRole("menuitem", { name: "Discard draft…" }).waitFor({ timeout: 5_000 }).catch(() => fail(`${label}: the "…" menu doesn't hold Discard`));
+    }
+    if (v.view === "sheet") {
+      await page.getByTestId("editor-preview-open").click();
+      await page.getByRole("dialog", { name: "Preview" }).waitFor({ timeout: 5_000 });
+      await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load in the sheet`));
+      // M16-D: at 1024 px the sheet (min(1120px, 100vw)) and its scrim cover the sidebar too.
+      const covered = await page.evaluate(() => {
+        const at = document.elementFromPoint(24, 300);
+        const box = document.querySelector('[role="dialog"][aria-modal="true"]')?.getBoundingClientRect();
+        return { left: box?.left ?? null, nav: at?.closest("nav, .sidebar, .rail") !== null && at?.closest("nav, .sidebar, .rail") !== undefined };
+      });
+      if (covered.left === null || covered.left > 1 || covered.nav) fail(`${label}: the sheet leaves the sidebar showing: ${JSON.stringify(covered)}`);
+    }
+    if (v.view === "translation") await page.getByTestId("translation-bar").waitFor({ timeout: 10_000 }).catch(() => fail(`${label}: translation mode isn't on`));
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(400);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+    const file = join(out, `editor-${v.view}-${v.lang}-${v.theme}-${v.device}.png`);
+    await page.screenshot({ path: file });
+    written.push(file);
+    await context.close();
+  }
+  ok(`the entry editor's arrangements are axe and CSP clean in both languages and themes; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * The rest of the admin in the m16 tour (M16-D): a changeset's Schedule and Publish dialogs, the schema plan page, the
+ * media library with an upload, an asset's form with its focal point, the asset picker, People with the invitation
+ * dialog, and Connections; English and Norwegian, light and dark, desktop and phone, axe and CSP clean. Returns the
+ * paths written.
+ */
+export async function sectionsTour({ browser, host, storageState, out, dev, open, article }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const plan = (await asDev("GET", "schema/plan")).planHash ?? fail("schema.plan has no planHash");
+  const image = (await asDev("GET", "entries?type=image&limit=1")).items[0]?.id ?? fail("no image to show the asset form with");
+  const shots = [
+    { name: "cs-schedule", path: `/admin/changesets/${open}`, button: { en: "Schedule…", nb: "Planlegg …" }, dialog: true },
+    { name: "cs-publish", path: `/admin/changesets/${open}`, button: { en: "Publish…", nb: "Publiser …" }, dialog: true },
+    { name: "schema-plan", path: `/admin/schema/plans/${plan}`, ready: { en: "Schema plan", nb: "Skjemaplan" } },
+    { name: "assets", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" } },
+    { name: "uploads", path: "/admin/assets", ready: { en: "Assets", nb: "Filer" }, upload: true },
+    { name: "asset", path: `/admin/entries/${image}`, slider: true },
+    { name: "picker", path: `/admin/entries/${article}?locale=en`, picker: { en: "Choose from the library…", nb: "Velg fra biblioteket …" } },
+    { name: "people", path: "/admin/people", ready: { en: "People", nb: "Personer" } },
+    { name: "people-invite", path: "/admin/people", button: { en: "Invite…", nb: "Inviter …" }, dialog: true },
+    { name: "connections", path: "/admin/settings/connections", ready: { en: "Connections", nb: "Tilkoblinger" }, level: 2 },
+  ];
+  const variants = [
+    { lang: "en", theme: "light", device: "desktop", names: shots.map((s) => s.name) },
+    { lang: "nb", theme: "dark", device: "desktop", names: ["cs-schedule", "schema-plan", "assets", "asset", "picker", "people", "people-invite", "connections"] },
+    { lang: "en", theme: "dark", device: "desktop", names: ["cs-publish", "assets", "people"] },
+    { lang: "nb", theme: "light", device: "desktop", names: ["asset", "people", "connections"] },
+    { lang: "en", theme: "light", device: "phone", names: ["cs-schedule", "assets", "asset", "people", "people-invite", "connections"] },
+    { lang: "nb", theme: "dark", device: "phone", names: ["schema-plan", "assets", "picker", "people", "connections"] },
+  ];
+  for (const v of variants) {
+    const context = await browser.newContext({ ...VIEWPORTS[v.device], colorScheme: v.theme, locale: v.lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    for (const name of v.names) {
+      const shot = shots.find((s) => s.name === name);
+      const label = `${name} (${v.lang}, ${v.theme}, ${v.device})`;
+      await page.goto(`${host}${shot.path}`);
+      if (shot.ready) await page.getByRole("heading", { level: shot.level ?? 1, name: shot.ready[v.lang] }).waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: no heading "${shot.ready[v.lang]}"`));
+      if (shot.button) {
+        const button = page.getByRole("button", { name: shot.button[v.lang], exact: true }).first();
+        await button.waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: no "${shot.button[v.lang]}" button`));
+        if (!(await button.isEnabled())) {
+          if (!shot.optional) fail(`${label}: "${shot.button[v.lang]}" is disabled`);
+          console.error(`  note: ${label}: "${shot.button[v.lang]}" is disabled here; no shot`);
+          continue;
+        }
+        await button.click();
+      }
+      if (shot.dialog) await page.getByRole("dialog").or(page.getByRole("alertdialog")).first().waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: no dialog opened`));
+      if (shot.slider) await page.getByRole("slider").first().waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the asset's form has no focal point picker`));
+      if (shot.upload) {
+        await page.getByTestId("asset-file-input").setInputFiles({ name: "seed-trays.png", mimeType: "image/png", buffer: orchard(640, 420, 2.3) });
+        await page.getByTestId("upload-list").getByTestId("upload-item").and(page.locator('[data-state="done"]')).first().waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the upload didn't finish`));
+      }
+      if (shot.picker) {
+        await page.locator('[data-path="hero"]').getByRole("button", { name: shot.picker[v.lang] }).click();
+        await page.getByTestId("entry-picker").getByTestId("picker-grid").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the asset picker's grid didn't show`));
+      }
+      await page.waitForLoadState("networkidle").catch(() => {});
+      await page.waitForTimeout(300);
+      if (v.device === "phone" && (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1))) fail(`${label} scrolls sideways`);
+      await axeCheck(page, label);
+      await cspCheck(page, label, errors);
+      const file = join(out, `${name}-${v.lang}-${v.theme}-${v.device}.png`);
+      await page.screenshot({ path: file, fullPage: !shot.dialog && !shot.picker });
+      written.push(file);
+      if (shot.dialog || shot.picker) await page.keyboard.press("Escape");
+    }
+    await context.close();
+  }
+  ok(`changeset dialogs, the schema plan, assets, the picker, People and Connections are axe and CSP clean in both languages and themes; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/** The host's own pages and email in their languages (M11-D): the sign-in page, an invitation, the step-up page, and
+ * the invitation email rendered as a page; since M16-D in the m16 tour (files named `host-…`), with the recovery and
+ * device pages, dark themes and phone width. Returns the paths written. */
+export async function identityShots({ browser, host, storageState, out, dev, mailDir }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const shoot = async ({ name, lang, theme, device = "desktop", browserLang = lang, path, ready, state, check }) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: browserLang === "nb" ? "nb-NO" : "en-US", storageState: state });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(`${host}${path}`);
+    await page.getByText(ready, { exact: false }).first().waitFor({ timeout: 15_000 });
+    const label = `${name} (${lang}, ${theme}, ${device})`;
+    const htmlLang = await page.evaluate(() => document.documentElement.lang);
+    if (htmlLang !== lang) fail(`<html lang> is "${htmlLang}" on ${label}`);
+    // The admin's look (M12-B): the host's stylesheet, no inline styles, the product mark, a panel's 10 px corners (M16-A).
+    const look = await page.evaluate(() => ({
+      sheet: document.querySelector('link[rel="stylesheet"]')?.getAttribute("href") ?? null,
+      inline: document.querySelectorAll("style, [style]").length,
+      mark: document.querySelector(".brand .mark") !== null,
+      radius: getComputedStyle(document.querySelector("main")).borderTopLeftRadius,
+    }));
+    if (!look.sheet?.includes("/auth/assets/pages.css") || look.inline > 0 || !look.mark || look.radius !== "10px") fail(`${label} doesn't have the admin's look: ${JSON.stringify(look)}`);
+    await check?.(page);
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+    if (device === "phone" && (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth))) fail(`${label} scrolls sideways`);
+    const file = join(out, `host-${name}-${lang}-${theme}-${device}.png`);
+    await page.screenshot({ path: file, fullPage: true });
+    written.push(file);
+    await context.close();
+  };
+
+  // The sign-in page for someone not signed in: the browser's language, light and dark.
+  await shoot({ name: "signin", lang: "nb", theme: "light", path: "/auth/signin?return=%2Fadmin%2F", ready: "Logg inn" });
+  await shoot({ name: "signin", lang: "en", theme: "dark", path: "/auth/signin?return=%2Fadmin%2F", ready: "Sign in" });
+  await shoot({ name: "signin", lang: "en", theme: "light", device: "phone", path: "/auth/signin?return=%2Fadmin%2F", ready: "Sign in" });
+  await shoot({ name: "signin", lang: "nb", theme: "dark", device: "phone", path: "/auth/signin?return=%2Fadmin%2F", ready: "Logg inn" });
+  // M16-D: recovery (asking for a link) and the CLI's device page, signed in.
+  await shoot({ name: "recover", lang: "en", theme: "light", path: "/auth/recover", ready: "Set up a new passkey" });
+  await shoot({ name: "recover", lang: "nb", theme: "dark", device: "phone", path: "/auth/recover", ready: "Sett opp en ny passnøkkel" });
+  await shoot({ name: "device", lang: "en", theme: "light", path: "/oauth/device", ready: "Sign in the Aronia CLI", state: storageState });
+  await shoot({ name: "device", lang: "nb", theme: "dark", device: "phone", path: "/oauth/device", ready: "Logg inn i Aronia-CLI-en", state: storageState });
+
+  // Ingrid invited in Norwegian: her invitation page is in Norwegian in an English browser (the invitation's language
+  // wins), and so is the email.
+  await caller(host, dev)("POST", "users", { email: "ingrid@example.com", name: "Ingrid Berg", roles: ["editor"], language: "nb" });
+  let eml = null;
+  for (let i = 0; i < 40 && !eml; i++) {
+    for (const file of readdirSync(mailDir).filter((f) => f.endsWith(".eml")).sort().reverse()) {
+      const text = readFileSync(join(mailDir, file), "utf8");
+      if (/^To:.*ingrid@example\.com/im.test(text)) {
+        eml = text;
+        break;
+      }
+    }
+    if (!eml) await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!eml) fail(`no invitation email for ingrid@example.com in ${mailDir}`);
+  const split = eml.indexOf("\r\n\r\n");
+  const headers = Object.fromEntries(
+    eml
+      .slice(0, split)
+      .split("\r\n")
+      .map((line) => [line.slice(0, line.indexOf(":")).toLowerCase(), line.slice(line.indexOf(":") + 1).trim()]),
+  );
+  const body = eml.slice(split + 4);
+  if (headers["content-language"] !== "nb") fail(`the invitation email's Content-Language is "${headers["content-language"]}", not nb`);
+  if (!headers.subject?.startsWith("Du er invitert")) fail(`the invitation email's subject isn't Norwegian: ${headers.subject}`);
+  const link = body.match(/https?:\/\/\S+\/auth\/invitation\?token=[A-Za-z0-9_-]+/)?.[0] ?? fail("no invitation link in the email");
+  await shoot({ name: "invitation", lang: "nb", theme: "light", browserLang: "en", path: link.slice(link.indexOf("/auth/")), ready: "Registrer en passnøkkel" });
+  await shoot({ name: "invitation", lang: "nb", theme: "dark", device: "phone", browserLang: "en", path: link.slice(link.indexOf("/auth/")), ready: "Registrer en passnøkkel" });
+  ok("Ingrid's invitation page and email are in Norwegian, the language she was invited in");
+
+  // The email as a page: its headers and its text as written (plain text, links made clickable).
+  const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const html = `<!doctype html>
+<html lang="nb"><head><meta charset="utf-8"><title>${escape(headers.subject)}</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f4f4f6;color:#1d1d20}
+main{max-width:640px;margin:32px auto;background:#fff;border:1px solid #ddd;border-radius:8px;overflow:hidden}
+dl{margin:0;padding:16px 24px;border-bottom:1px solid #ddd;display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;font-size:14px}
+dt{color:#555}dd{margin:0}
+pre{margin:0;padding:24px;white-space:pre-wrap;word-break:break-word;font:inherit}
+a{color:#2457c5}
+</style></head><body><main>
+<dl><dt>Til</dt><dd>${escape(headers.to ?? "")}</dd><dt>Emne</dt><dd>${escape(headers.subject)}</dd><dt>Språk</dt><dd>${escape(headers["content-language"])}</dd></dl>
+<pre>${escape(body).replace(/https?:\/\/[^\s<]+/g, (url) => `<a href="${url}">${url}</a>`)}</pre>
+</main></body></html>
+`;
+  const htmlFile = join(out, "host-invitation-email-nb.html");
+  writeFileSync(htmlFile, html);
+  const context = await browser.newContext({ viewport: { width: 760, height: 600 } });
+  const page = await context.newPage();
+  await page.goto(pathToFileURL(htmlFile).href);
+  const emailShot = join(out, "host-invitation-email-nb.png");
+  await page.screenshot({ path: emailShot, fullPage: true });
+  await context.close();
+  written.push(htmlFile, emailShot);
+
+  // The step-up page for the signed-in person (no preference): the browser's language.
+  await shoot({ name: "step-up", lang: "nb", theme: "light", path: "/auth/step-up?return=%2Fadmin%2F", ready: "Bekreft med passnøkkelen", state: storageState });
+  await shoot({ name: "step-up", lang: "nb", theme: "dark", device: "phone", path: "/auth/step-up?return=%2Fadmin%2F", ready: "Bekreft med passnøkkelen", state: storageState });
+  ok(`the sign-in, invitation and step-up pages have the admin's look and are axe and CSP clean in their languages; ${written.length} files in ${out}`);
+  return written;
+}
+
+/** A PNG (RGB, no alpha) drawn by `pixel(x, y) → [r, g, b]`, encoded by hand (zlib for the image data). */
+export function png(width, height, pixel) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (width * 3 + 1)] = 0;
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = pixel(x, y);
+      const at = y * (width * 3 + 1) + 1 + x * 3;
+      // A Buffer keeps the low byte: a channel past 255 (green at a large hue) would wrap into a magenta band.
+      raw[at] = channel(r);
+      raw[at + 1] = channel(g);
+      raw[at + 2] = channel(b);
+    }
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** A colour channel as a byte: rounded and clamped to 0–255. */
+function channel(value) {
+  return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+/** An orchard at dusk, roughly: a sky gradient, hills and a few trees (for the lead image and the upload). */
+function orchard(width, height, hue = 0) {
+  return png(width, height, (x, y) => {
+    const t = y / height;
+    const hill = height * (0.62 + 0.06 * Math.sin(x / 47 + hue) + 0.03 * Math.sin(x / 13));
+    if (y > hill) return [34 + 20 * t, 92 + 30 * Math.sin(x / 90 + hue), 52];
+    const tree = Math.abs(((x + hue * 40) % 120) - 60) < 14 && y > hill - 70 + 25 * Math.sin(x / 9);
+    if (tree) return [28, 70, 40];
+    return [Math.round(242 - 80 * t), Math.round(196 - 40 * t + 20 * hue), Math.round(140 + 90 * t)];
+  });
+}
+
+async function upload(host, token, name, bytes) {
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: "image/png" }), name);
+  const res = await fetch(`${host}/api/authoring/v1/uploads`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+  if (!res.ok) fail(`uploading ${name} answered ${res.status} ${await res.text()}`);
+  return (await res.json()).blob;
+}
+
+/**
+ * The entry editor (M12-A) in the browser: an article with every kind the sample model has, edited as Ola (autosave of
+ * a text field, a component added and moved, an image uploaded in place), a conflict between two of her browsers, a
+ * conflict with Kari's change, Kari's lease taken over and Kari taking the article over, the problems panel, and the
+ * screenshots into `out`, each page checked with axe and for CSP violations. Returns the paths written.
+ */
+export async function editorFlow({ browser, host, storageState, out, ola, kari, dev, work, about }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asOla = caller(host, ola);
+  const asKari = caller(host, kari);
+  const asDev = caller(host, dev);
+
+  // An article with every kind the sample has: text, multi-line text, rich text, a date, an enum, a reference, a
+  // reference list, an asset, components (a hero with a link, a quote) and an object; published, then a draft change,
+  // and a Norwegian variant as a draft.
+  // Articles live under the news page the site settings name: both made and published first.
+  const home = (await asDev("GET", "entries?type=landingPage&limit=1")).items[0]?.id ?? fail("no front page");
+  const news = (await asDev("POST", "entries", { type: "newsPage", site: "main", parent: home, locale: "en", fields: { slug: "news", heading: "News", intro: "What's growing at the nursery." } })).entry.id;
+  await asDev("POST", `entries/${news}/publish`, {});
+  const settings = (await asDev("POST", "entries", { type: "siteSettings", site: "main", fields: { newsPage: news, menu: [{ fields: { label: "News", target: { kind: "internal", ref: news } } }] } })).entry.id;
+  await asDev("POST", `entries/${settings}/publish`, {});
+  const author = (await asDev("GET", "entries?type=author&limit=1")).items[0]?.id ?? fail("no author");
+  const tag = (await asDev("GET", "entries?type=tag&limit=1")).items[0]?.id ?? fail("no tag");
+  const blob = await upload(host, ola, "orchard.png", orchard(960, 540));
+  const image = (await asOla("POST", "entries", { type: "image", locale: "en", fields: { blob: { sha256: blob.sha256, name: "orchard.png" }, alt: "An orchard at dusk" } })).entry.id;
+  const article = (
+    await asOla("POST", "entries", {
+      type: "article",
+      site: "main",
+      locale: "en",
+      fields: {
+        slug: "winter-pruning",
+        heading: "A guide to winter pruning",
+        summary: "When and how to prune fruit trees while they rest.",
+        body: md("Prune apple and pear trees between November and March, on a dry day.\n\nCut just above an outward-facing bud, at a slight angle.\n\nNever prune plums or cherries in winter."),
+        publishedOn: "2026-12-14",
+        kind: "guide",
+        author,
+        tags: [tag],
+        hero: image,
+        sections: [
+          { type: "hero", fields: { headline: "Join a pruning course", text: "Two hours in the orchard with our head gardener.", callToAction: { kind: "internal", ref: about } } },
+          { type: "quote", fields: { text: "The best time to prune is when the knife is sharp.", attribution: "An old gardener" } },
+        ],
+        seo: { title: "Winter pruning guide", description: "Prune fruit trees in winter, step by step.", noIndex: false },
+      },
+    })
+  ).entry.id;
+  await asOla("POST", `entries/${article}/publish`, {});
+  await asOla("PATCH", `entries/${article}`, { locale: "en", set: { summary: "When and how to prune apple and pear trees while they rest." } });
+  await asOla("POST", `entries/${article}/locales`, { locale: "nb", fields: { slug: "vinterbeskjaering", heading: "Slik beskjærer du frukttrær om vinteren", summary: "Når og hvordan du beskjærer epler og pærer." } });
+  ok("seeded an article with every kind, published with a draft change and a Norwegian draft variant");
+
+  const editorUrl = (id, locale = "en") => `${host}/admin/entries/${id}?locale=${locale}`;
+  const open = async ({ lang = "en", theme = "light", device = "desktop" } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const ready = async (page) => {
+    await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
+    await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+    await page.waitForLoadState("networkidle").catch(() => {});
+  };
+  const saved = async (page, what) => {
+    await page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail(`${what} wasn't saved`));
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForTimeout(200);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  // A dialog is shot in the viewport (a full-page shot scrolls the page under the modal's fixed backdrop).
+  const shoot = async (page, name, locator, { fullPage = true } = {}) => {
+    const file = join(out, `${name}.png`);
+    if (locator) await locator.screenshot({ path: file });
+    else await page.screenshot({ path: file, fullPage });
+    written.push(file);
+  };
+  const read = async (id, locale = "en") => (await asDev("GET", `entries/${id}?locale=${locale}`)).fields;
+
+  // 1. The editor in English, light: the many-kinds form.
+  const a = await open();
+  await a.page.goto(editorUrl(article));
+  await ready(a.page);
+  if ((await a.page.locator('[data-path="hero"] .thumb img').count()) === 0) await a.page.locator('[data-path="hero"] .thumb img').waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "editor (en, light, desktop)");
+  await shoot(a.page, "editor-en-light-desktop");
+  ok("the editor shows the article's form with every kind, its lead image's thumbnail, axe and CSP clean");
+
+  // 2. Autosave of a text field: typed, written about a second later as a patch.
+  const summary = a.page.locator('[data-path="summary"] textarea');
+  await summary.fill("When and how to prune fruit trees in the dormant season.");
+  await a.page.locator('[data-testid="save-state"][data-state="saving"]').waitFor({ timeout: 5_000 });
+  await saved(a.page, "the summary");
+  if ((await read(article)).summary !== "When and how to prune fruit trees in the dormant season.") fail("the autosaved summary isn't in the draft");
+  ok("typing in a text field autosaved it as a patch");
+
+  // 3. A component added and moved: a quote added at the end, moved up one place.
+  await a.page.getByRole("button", { name: "Add a component" }).click();
+  await a.page.getByRole("menuitem", { name: "Quote" }).click();
+  const added = a.page.locator('[data-path="sections"] .item-card').last();
+  await added.locator("textarea").first().fill("Prune for light and air.");
+  await added.getByRole("button", { name: /up$/ }).click();
+  await a.page.locator('[data-testid="announcer"]').filter({ hasText: "moved to position 2 of 3" }).waitFor({ timeout: 5_000 });
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  await saved(a.page, "the new component");
+  const sections = (await read(article)).sections;
+  if (sections.length !== 3 || sections[1].type !== "quote" || sections[1].fields.text !== "Prune for light and air.") fail(`the sections aren't as edited: ${JSON.stringify(sections)}`);
+  await a.page.locator('[data-path="sections"]').scrollIntoViewIfNeeded();
+  await shoot(a.page, "components-en-light-desktop", a.page.locator('[data-path="sections"]'));
+  ok("a component was added from the allowed types and moved up, written as list operations");
+
+  // 4. An image uploaded in place: the asset entry made in the same layer, the reference set, its thumbnail shown.
+  const file = join(work, "greenhouse.png");
+  writeFileSync(file, orchard(800, 500, 1.3));
+  await a.page.locator('[data-path="hero"] input[type=file]').setInputFiles(file);
+  const uploaded = await Promise.race([
+    a.page.locator('[data-path="hero"]').getByText("greenhouse.png", { exact: true }).first().waitFor({ timeout: 20_000 }).then(() => null),
+    a.page.locator('[data-path="hero"] .field-local-error').first().waitFor({ timeout: 20_000 }).then(async () => await a.page.locator('[data-path="hero"] .field-local-error').first().textContent()),
+  ]).catch((e) => `nothing happened (${e.message})`);
+  if (uploaded !== null) {
+    await a.page.screenshot({ path: join(work, "upload-failure.png"), fullPage: true });
+    fail(`the upload didn't become the lead image: ${uploaded}; errors: ${a.errors.join(" | ")}`);
+  }
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  await saved(a.page, "the uploaded image");
+  let hero = null;
+  for (let i = 0; i < 40; i++) {
+    hero = (await read(article)).hero;
+    if (hero && hero.id !== image) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!hero || hero.id === image) fail(`the lead image didn't change to the uploaded one: ${JSON.stringify(hero)}`);
+  await a.page.locator('[data-path="hero"] .thumb img').waitFor({ timeout: 15_000 });
+  ok("an image uploaded in place became an asset entry and the lead image");
+
+  // 5. The asset picker: the library of the field's asset types.
+  await a.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from the library…" }).click();
+  const picker = a.page.getByTestId("entry-picker");
+  await picker.getByText("An orchard at dusk").waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "asset picker (en, light, desktop)");
+  await shoot(a.page, "asset-picker-en-light-desktop", null, { fullPage: false });
+  await a.page.keyboard.press("Escape");
+  await picker.waitFor({ state: "detached", timeout: 5_000 });
+  ok("the asset picker lists the library's images");
+
+  // 6. A conflict between two of Ola's browsers: B saves the heading, then A (still on the old revision) changes it too.
+  const b = await open();
+  await b.page.goto(editorUrl(article));
+  await ready(b.page);
+  await b.page.locator('[data-path="heading"] input').fill("A guide to winter pruning, revised");
+  await b.page.locator('[data-path="summary"] textarea').focus();
+  await saved(b.page, "browser B's heading");
+  await a.page.locator('[data-path="heading"] input').fill("Winter pruning, a guide");
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  const conflictA = a.page.locator('[data-path="heading"] [data-testid="field-conflict"]');
+  await conflictA.waitFor({ timeout: 15_000 });
+  await conflictA.getByText("A guide to winter pruning, revised").waitFor({ timeout: 5_000 });
+  await conflictA.getByRole("button", { name: "Keep yours" }).click();
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  await saved(a.page, "the kept heading");
+  if ((await read(article)).heading !== "Winter pruning, a guide") fail("Keep yours didn't write A's heading");
+  await b.context.close();
+  ok("two browsers changing one field: the second showed both values, and Keep yours wrote it");
+
+  // 7. A conflict with Kari's change (the screenshot): she rewrites the summary; Ola, not having seen it, does too.
+  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Kari's summary: prune apples and pears from November to March." } });
+  await a.page.locator('[data-path="summary"] textarea').fill("Ola's summary: prune while the trees rest.");
+  await a.page.locator('[data-path="heading"] input').focus();
+  const conflictSummary = a.page.locator('[data-path="summary"] [data-testid="field-conflict"]');
+  await conflictSummary.waitFor({ timeout: 15_000 });
+  await a.page.locator('[data-path="summary"]').scrollIntoViewIfNeeded();
+  await check(a.page, a.errors, "conflict (en, light, desktop)");
+  await shoot(a.page, "conflict-en-light-desktop", a.page.locator('[data-path="summary"]'));
+  await conflictSummary.getByRole("button", { name: "Take theirs" }).click();
+  await conflictSummary.waitFor({ state: "detached", timeout: 5_000 });
+  ok("a field changed by Kari meanwhile showed both values; Take theirs kept hers");
+
+  // 8. A problem on a field and the problems panel: the heading emptied (required to publish), then checked.
+  await a.page.locator('[data-path="heading"] input').fill("");
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  await saved(a.page, "the emptied heading");
+  await a.page.locator('[data-path="heading"] .field-problem').waitFor({ timeout: 15_000 });
+  // Check for problems is in the header's "…" menu (M16-C); it opens the inspector's Problems tab.
+  await a.page.getByRole("button", { name: "More actions" }).click();
+  await a.page.getByRole("menuitem", { name: "Check for problems" }).click();
+  const panel = a.page.getByTestId("problems-panel");
+  await panel.locator(".problem-item").first().waitFor({ timeout: 15_000 });
+  await a.page.evaluate(() => window.scrollTo(0, 0));
+  await check(a.page, a.errors, "problems (en, light, desktop)");
+  await shoot(a.page, "problems-en-light-desktop");
+  await panel.getByRole("button", { name: "Go to field" }).first().click();
+  if ((await a.page.evaluate(() => document.activeElement?.closest("[data-path]")?.getAttribute("data-path"))) !== "heading") fail("Go to field didn't focus the heading");
+  await a.page.locator('[data-path="heading"] input').fill("A guide to winter pruning");
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  await saved(a.page, "the restored heading");
+  ok("an emptied required field showed its problem; the problems panel listed it and went to the field");
+
+  // 8a. Kari saves a field while Ola's batch is out (M12-A2): the batch is held at the network, Ola types the SEO title,
+  // Kari saves the SEO title, then the batch goes through. Ola's title is a conflict, never written over hers.
+  let releaseBatch = () => {};
+  const held = new Promise((r) => (releaseBatch = r));
+  let holding = true;
+  await a.page.route(`**/api/authoring/v1/entries/${article}*`, async (route) => {
+    if (holding && route.request().method() === "PATCH") {
+      holding = false;
+      await held;
+    }
+    await route.continue();
+  });
+  await a.page.locator('[data-path="heading"] input').fill("A guide to winter pruning, held");
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  await a.page.waitForFunction(() => document.querySelector('[data-testid="save-state"]')?.getAttribute("data-state") === "saving", null, { timeout: 5_000 });
+  await a.page.waitForTimeout(300);
+  const seoTitle = a.page.locator('[data-path="seo.title"] input');
+  await seoTitle.fill("Ola's title, typed while saving");
+  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { "seo.title": "Kari's title" } });
+  releaseBatch();
+  const conflictTitle = a.page.locator('[data-path="seo.title"] [data-testid="field-conflict"]');
+  await conflictTitle.waitFor({ timeout: 15_000 }).catch(() => fail("Ola's title typed while a batch was out wasn't shown as a conflict with Kari's"));
+  await conflictTitle.getByText("Kari's title").waitFor({ timeout: 5_000 });
+  await a.page.waitForTimeout(1_500);
+  const afterHeld = await read(article);
+  if (afterHeld.seo.title !== "Kari's title") fail(`Kari's title was overwritten: ${afterHeld.seo.title}`);
+  if (afterHeld.heading !== "A guide to winter pruning, held") fail("the held batch's heading wasn't saved");
+  await a.page.unroute(`**/api/authoring/v1/entries/${article}*`);
+  await a.page.locator('[data-path="seo.title"]').scrollIntoViewIfNeeded();
+  await shoot(a.page, "conflict-while-saving-en-light-desktop", a.page.locator('[data-path="seo.title"]'));
+  await conflictTitle.getByRole("button", { name: "Take theirs" }).click();
+  await conflictTitle.waitFor({ state: "detached", timeout: 5_000 });
+  if ((await seoTitle.inputValue()) !== "Kari's title") fail("Take theirs didn't show Kari's title");
+  ok("a value typed while a batch was out, over Kari's save of the same field, became a conflict, not an overwrite");
+
+  // 8b. The fact box, a single component: its title, a list of facts and a source, written by their paths.
+  const patches = [];
+  const onRequest = (request) => {
+    if (request.method() === "PATCH" && request.url().includes(`/entries/${article}`)) patches.push(request.postDataJSON());
+  };
+  a.page.on("request", onRequest);
+  await a.page.locator('[data-path="factBox"]').getByRole("button", { name: "Add Fact box" }).click();
+  await a.page.locator('[data-path="factBox.title"] input').fill("Pruning at a glance");
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  await saved(a.page, "the new fact box");
+  await a.page.locator('[data-path="factBox.facts"]').getByRole("button", { name: "Add an item" }).click();
+  await a.page.locator('[data-path="factBox.facts"] .item-card').last().locator("input").first().fill("Apples and pears: November to March");
+  await a.page.locator('[data-path="factBox.source.name"] input').fill("The head gardener");
+  await a.page.locator('[data-path="factBox.title"] input').fill("Winter pruning at a glance");
+  await a.page.locator('[data-path="summary"] textarea').focus();
+  await saved(a.page, "the fact box's list and source");
+  a.page.off("request", onRequest);
+  const box = (await read(article)).factBox;
+  if (box?.fields?.title !== "Winter pruning at a glance" || box.fields.facts?.[0]?.fields?.text !== "Apples and pears: November to March" || box.fields.source?.name !== "The head gardener")
+    fail(`the fact box isn't as edited: ${JSON.stringify(box)}`);
+  const later = patches.slice(1);
+  const byPath = later.some((p) => (p.ops ?? []).some((o) => o.path === "factBox.facts")) && later.some((p) => p.set && "factBox.title" in p.set) && !later.some((p) => p.set && "factBox" in p.set);
+  if (!byPath) fail(`the fact box's changes weren't written by their paths: ${JSON.stringify(patches)}`);
+  await a.page.locator('[data-path="factBox"]').scrollIntoViewIfNeeded();
+  await check(a.page, a.errors, "fact box (en, light, desktop)");
+  await shoot(a.page, "single-component-en-light-desktop", a.page.locator('[data-path="factBox"]'));
+  ok("a single component's title, list item and source were written as sets and list operations at their paths");
+
+  // 8c. A refused change: Ola edits in a changeset that is abandoned while the form is open. What he types next is
+  // refused for good: it stays in the form with what the core said, and nothing is lost or retried on its own.
+  const changeset = (await asOla("POST", "changesets", { title: "Pruning tweaks" })).id;
+  const d = await open();
+  await d.page.goto(`${editorUrl(article)}&changeset=${changeset}`);
+  await ready(d.page);
+  await d.page.locator('[data-path="summary"] textarea').fill("A summary in the changeset.");
+  await d.page.locator('[data-path="heading"] input').focus();
+  await saved(d.page, "the changeset's summary");
+  await asOla("POST", `changesets/${changeset}/abandon`, {});
+  await d.page.locator('[data-path="heading"] input').fill("Typed after the changeset closed");
+  await d.page.locator('[data-path="summary"] textarea').focus();
+  const unsaved = d.page.getByTestId("unsaved-changes");
+  await unsaved.waitFor({ timeout: 15_000 }).catch(() => fail("a write refused for good wasn't shown"));
+  await d.page.locator('[data-testid="save-state"][data-state="attention"]').waitFor({ timeout: 5_000 });
+  if ((await d.page.locator('[data-path="heading"] input').inputValue()) !== "Typed after the changeset closed") fail("the refused value isn't in the form any more");
+  await d.page.evaluate(() => window.scrollTo(0, 0));
+  await check(d.page, d.errors, "refused (en, light, desktop)");
+  await shoot(d.page, "refused-en-light-desktop", null, { fullPage: false });
+  await unsaved.getByRole("button", { name: "Discard these changes" }).click();
+  await unsaved.waitFor({ state: "detached", timeout: 5_000 });
+  await d.context.close();
+  ok("a change the core refused for good stayed in the form with its reason; Discard dropped it");
+
+  // 9. Someone else's lease: Kari has the about page open; Ola sees who, read-only, and takes over.
+  await asKari("POST", `entries/${about}/leases`, { locale: "en" });
+  const c = await open();
+  await c.page.goto(editorUrl(about));
+  await ready(c.page);
+  const other = c.page.getByTestId("lease-other");
+  await other.waitFor({ timeout: 15_000 });
+  if (!(await c.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly))) fail("the form isn't read-only under Kari's lease");
+  await check(c.page, c.errors, "lease (en, light, desktop)");
+  await shoot(c.page, "lease-other-en-light-desktop");
+  await other.getByRole("button", { name: "Take over" }).click();
+  await other.waitFor({ state: "detached", timeout: 15_000 });
+  if (await c.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly)) fail("taking over didn't make the form editable");
+  const kariLease = await asKari("POST", `entries/${about}/leases`, { locale: "en" });
+  if (!kariLease.takenOver) fail(`Kari wasn't told the lease was taken over: ${JSON.stringify(kariLease)}`);
+  await c.context.close();
+  ok("under Kari's lease the form was read-only with Take over; taking over made it editable and Kari was told");
+
+  // 10. Kari takes the article over from Ola: Ola's form says so and turns read-only until she takes it back.
+  await asKari("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
+  await a.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const taken = a.page.getByTestId("lease-taken");
+  await taken.waitFor({ timeout: 15_000 });
+  if (!(await a.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly))) fail("the form isn't read-only after the takeover");
+  await taken.getByRole("button", { name: "Take back" }).click();
+  await taken.waitFor({ state: "detached", timeout: 15_000 });
+  await check(a.page, a.errors, "editor after taking back (en, light, desktop)");
+  await a.context.close();
+  ok("when Kari took the article over, Ola's form turned read-only until she took it back");
+
+  // 11. Norwegian, dark; and at phone width.
+  const nb = await open({ lang: "nb", theme: "dark" });
+  await nb.page.goto(editorUrl(article));
+  await ready(nb.page);
+  await nb.page.getByText("Felles for alle språk").first().waitFor({ timeout: 15_000 });
+  await check(nb.page, nb.errors, "editor (nb, dark, desktop)");
+  await shoot(nb.page, "editor-nb-dark-desktop");
+  await nb.context.close();
+  const phone = await open({ device: "phone" });
+  await phone.page.goto(editorUrl(article));
+  await ready(phone.page);
+  await check(phone.page, phone.errors, "editor (en, light, phone)");
+  await shoot(phone.page, "editor-en-light-phone");
+  await phone.context.close();
+  ok(`the editor is axe and CSP clean in Norwegian (dark) and at phone width; ${written.length} screenshots in ${out}`);
+  return Object.assign(written, { article });
+}
+
+/**
+ * M12-B in the entry editor: Add locale from the locale switcher, translation mode and Copy, the history with a diff
+ * between two versions and Restore, Discard, a conflict marker resolved, working in a changeset from the header, and the
+ * picker's Create new while working there. Each step checks the stored result over the API, axe and CSP; screenshots in
+ * `out` (artifacts/admin-shots/m12-b). Returns the paths written.
+ */
+export async function m12bFlow({ browser, host, storageState, out, ola, kari, dev, article, about }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asOla = caller(host, ola);
+  const asKari = caller(host, kari);
+  const asDev = caller(host, dev);
+  const editorUrl = (id, locale = "en", changeset = null) => `${host}/admin/entries/${id}?locale=${locale}${changeset ? `&changeset=${changeset}` : ""}`;
+  const read = async (id, locale = "en", changeset = null) => (await asDev("GET", `entries/${id}?locale=${locale}${changeset ? `&changeset=${changeset}` : ""}`)).fields;
+  const open = async ({ lang = "en", theme = "light", device = "desktop" } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const ready = async (page) => {
+    await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
+    await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+    await page.waitForLoadState("networkidle").catch(() => {});
+  };
+  const saved = async (page, what) => {
+    await page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail(`${what} wasn't saved`));
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (page, name, { fullPage = false } = {}) => {
+    const file = join(out, `${name}.png`);
+    await page.screenshot({ path: file, fullPage });
+    written.push(file);
+  };
+  const until = async (what, test) => {
+    for (let i = 0; i < 60; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+
+  // 1. The locale switcher on the about page (English only): Norwegian is missing; Add locale copies English in.
+  const a = await open();
+  await a.page.goto(editorUrl(about));
+  await ready(a.page);
+  await a.page.getByTestId("locale-switcher").click();
+  const localeMenu = a.page.getByRole("menu");
+  await localeMenu.getByRole("menuitem", { name: /Add Norwegian/ }).waitFor({ timeout: 10_000 });
+  await check(a.page, a.errors, "locale switcher (en, light, desktop)");
+  await shoot(a.page, "locales-switcher-en-light-desktop");
+  await localeMenu.getByRole("menuitem", { name: /Add Norwegian/ }).click();
+  const addDialog = a.page.getByTestId("add-locale");
+  await addDialog.waitFor({ timeout: 5_000 });
+  await check(a.page, a.errors, "add locale (en, light, desktop)");
+  await shoot(a.page, "locales-add-en-light-desktop");
+  await addDialog.getByRole("button", { name: /^Add Norwegian/ }).click();
+  await a.page.waitForURL(/locale=nb/, { timeout: 15_000 });
+  await ready(a.page);
+  const english = await read(about, "en");
+  await until("the Norwegian variant didn't start as a copy of English", async () => (await read(about, "nb").catch(() => ({}))).heading === english.heading);
+  if ((await a.page.locator('[data-path="heading"] input').inputValue()) !== english.heading) fail("the editor didn't open the new Norwegian variant");
+  ok("the locale switcher listed Norwegian as missing; Add locale copied English into a Norwegian draft and opened it");
+
+  // 2. Translation mode (Norwegian UI, light): the English form with Norwegian beside each localized field; then the
+  // Norwegian form with English beside, and Copy writes English's summary as a patch.
+  const tr = await open({ lang: "nb" });
+  await tr.page.goto(editorUrl(article));
+  await ready(tr.page);
+  await tr.page.getByRole("button", { name: "Oversettelsesmodus" }).click();
+  const asideSummary = tr.page.locator('[data-testid="translation-aside"][data-path="summary"]');
+  await asideSummary.waitFor({ timeout: 10_000 });
+  if ((await asideSummary.getAttribute("lang")) !== "nb") fail("the English form's translation mode doesn't show Norwegian beside it");
+  if ((await tr.page.locator('[data-testid="translation-aside"][data-path="publishedOn"]').count()) !== 0) fail("a field shared by every language is repeated in translation mode");
+  if ((await tr.page.locator('[data-testid="translation-aside"][data-path*="headline"]').count()) === 0) fail("translation mode doesn't show nested component fields");
+  await tr.page.waitForLoadState("networkidle").catch(() => {});
+  await check(tr.page, tr.errors, "translation mode (nb, light, desktop)");
+  await shoot(tr.page, "translation-nb-light-desktop", { fullPage: true });
+  await tr.page.goto(editorUrl(article, "nb"));
+  await ready(tr.page);
+  const enAside = tr.page.locator('[data-testid="translation-aside"][data-path="summary"]');
+  await enAside.waitFor({ timeout: 10_000 });
+  if ((await enAside.getAttribute("lang")) !== "en") fail("the Norwegian form's translation mode doesn't show English (the site's default) beside it");
+  const enSummary = (await read(article, "en")).summary;
+  await enAside.getByRole("button", { name: /Kopier/ }).click();
+  await saved(tr.page, "the copied summary");
+  await until("Copy didn't write English's summary into the Norwegian draft", async () => (await read(article, "nb")).summary === enSummary);
+  await tr.context.close();
+  ok("translation mode showed the other locale beside localized fields only (nested ones too); Copy wrote a patch");
+
+  // 3. History: versions and saved drafts with who and why, a diff between two versions with rich text rendered.
+  await asOla("POST", `entries/${article}/checkpoints`, { locale: "en", target: "shared", note: "Before the spring rewrite" });
+  const h = await open();
+  await h.page.goto(editorUrl(article));
+  await ready(h.page);
+  await h.page.getByRole("button", { name: "History" }).click();
+  const drawer = h.page.getByTestId("history");
+  const versions = drawer.getByTestId("history-versions");
+  await versions.locator("li").first().waitFor({ timeout: 15_000 });
+  await drawer.getByText("Ola Nordmann").first().waitFor({ timeout: 5_000 });
+  const pick = (label) => drawer.locator(".select-field", { has: h.page.getByText(label, { exact: true }) }).locator(".select-button");
+  await pick("From").click();
+  await h.page.getByRole("option", { name: /^Published #\d+ \(English\)/ }).last().click();
+  await pick("To").click();
+  await h.page.getByRole("option", { name: /^Saved version #\d+ \(English\)/ }).first().click();
+  const diff = drawer.getByTestId("history-diff");
+  await diff.locator(".part").first().waitFor({ timeout: 15_000 });
+  await check(h.page, h.errors, "history (en, light, desktop)");
+  await shoot(h.page, "history-diff-en-light-desktop");
+  ok("the history listed versions with names, and showed the diff between two versions");
+
+  // 4. Restore the published English version: a dry run first, then the draft has its values and the form re-reads.
+  const published = await asDev("GET", `entries/${article}/versions?limit=100`);
+  const first = published.items.filter((v) => v.kind === "published" && v.locale === "en").at(-1) ?? fail("no published English version");
+  const wanted = (await asDev("GET", `entries/${article}/versions/${first.id}`)).fields.summary;
+  await versions.locator('li[data-kind="published"]').filter({ hasText: "English" }).last().getByRole("button", { name: "Restore…" }).click();
+  const restore = h.page.getByTestId("restore-dialog");
+  await restore.getByTestId("restore-changes").waitFor({ timeout: 15_000 });
+  await check(h.page, h.errors, "restore (en, light, desktop)");
+  await shoot(h.page, "restore-en-light-desktop");
+  await restore.getByRole("button", { name: "Restore" }).click();
+  await restore.waitFor({ state: "detached", timeout: 15_000 });
+  await until("the restored summary isn't in the draft", async () => (await read(article)).summary === wanted);
+  await drawer.getByRole("button", { name: "Close the history" }).click();
+  await until("the form didn't re-read after restoring", async () => (await h.page.locator('[data-path="summary"] textarea').inputValue()) === wanted);
+  await h.context.close();
+  ok("Restore showed what the published version changes, then wrote it into the draft; the form re-read it");
+
+  // 5. Discard the about page's English draft: the dry run lists what goes; then the form shows what is published.
+  await a.page.goto(editorUrl(about));
+  await ready(a.page);
+  const aboutSummary = a.page.locator('[data-path="summary"] :is(textarea, input)');
+  await aboutSummary.fill("A summary nobody wants.");
+  await a.page.locator('[data-path="heading"] input').focus();
+  await saved(a.page, "the about page's summary");
+  await a.page.getByRole("button", { name: "More actions" }).click();
+  await a.page.getByRole("menuitem", { name: "Discard draft…" }).click();
+  const discard = a.page.getByTestId("discard-dialog");
+  await discard.getByTestId("discard-parts").waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "discard (en, light, desktop)");
+  await shoot(a.page, "discard-en-light-desktop");
+  await discard.getByRole("button", { name: "Discard" }).click();
+  await discard.waitFor({ state: "detached", timeout: 15_000 });
+  await ready(a.page);
+  const publishedAbout = "Who we are and what we grow.";
+  await until("Discard didn't bring back the published summary", async () => (await read(about)).summary === publishedAbout);
+  await until("the form doesn't show the published summary after Discard", async () => (await aboutSummary.inputValue()) === publishedAbout);
+  if ((await read(about, "nb")).heading !== english.heading) fail("discarding English touched the Norwegian draft");
+  await a.context.close();
+  ok("Discard listed what would be lost, honoured the confirmation, and the form re-read the draft");
+
+  // 6. A conflict marker: Ola's changeset changes the summary; Kari publishes another summary meanwhile. The changeset's
+  // form shows base, published and this draft on the field; Take the published resolves it.
+  const markerSet = (await asOla("POST", "changesets", { title: "Summary rewrite" })).id;
+  await asOla("PATCH", `entries/${article}`, { changeset: markerSet, locale: "en", set: { summary: "The changeset's summary." } });
+  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Kari's published summary." } });
+  await asDev("POST", `entries/${article}/publish`, { locales: ["en"] });
+  const m = await open();
+  await m.page.goto(editorUrl(article, "en", markerSet));
+  await ready(m.page);
+  const marker = m.page.locator('[data-path="summary"] [data-testid="field-marker"]');
+  await marker.waitFor({ timeout: 15_000 }).catch(() => fail("no conflict marker on the summary after Kari's publish"));
+  await marker.getByText("Kari's published summary.").waitFor({ timeout: 5_000 });
+  await m.page.locator('[data-path="summary"]').scrollIntoViewIfNeeded();
+  await check(m.page, m.errors, "conflict marker (en, light, desktop)");
+  const markerShot = join(out, "marker-en-light-desktop.png");
+  await m.page.locator('[data-path="summary"]').screenshot({ path: markerShot });
+  written.push(markerShot);
+  await marker.getByRole("button", { name: "Take the published" }).click();
+  await marker.waitFor({ state: "detached", timeout: 15_000 });
+  await until("the resolved summary isn't the published one", async () => (await read(article, "en", markerSet)).summary === "Kari's published summary.");
+  const conflicts = (await asDev("GET", `entries/${article}?locale=en&changeset=${markerSet}`)).sys.conflicts ?? [];
+  if (conflicts.length !== 0) fail(`the marker is still there: ${JSON.stringify(conflicts)}`);
+  await m.context.close();
+  await asOla("POST", `changesets/${markerSet}/abandon`, {});
+  ok("a conflict marker showed base, published and this draft on its field, and Take the published resolved it");
+
+  // 7. Working in a changeset from the header: the switch open, a new changeset, the frame; the editor follows it.
+  const w = await open();
+  await w.page.goto(`${host}/admin/`);
+  await w.page.waitForLoadState("networkidle").catch(() => {});
+  await w.page.getByTestId("working-in").click();
+  const workMenu = w.page.getByRole("menu");
+  await workMenu.getByRole("menuitemradio").filter({ hasText: "Team page update" }).waitFor({ timeout: 10_000 }).catch(async () => fail(`the working-in switch doesn't list Kari's open changeset: ${await workMenu.innerText().catch((e) => e.message)}`));
+  await check(w.page, w.errors, "working-in switch (en, light, desktop)");
+  await shoot(w.page, "working-in-switch-en-light-desktop");
+  await workMenu.getByRole("menuitem", { name: "New changeset…" }).click();
+  const create = w.page.getByTestId("new-changeset");
+  await create.getByLabel("Title").fill("Spring copy");
+  await create.getByLabel(/^Description/).fill("New words for the pruning guide.");
+  await create.getByRole("button", { name: "Create and work in it" }).click();
+  await framed(w.page, true).getByText("Spring copy").waitFor({ timeout: 10_000 });
+  const spring = (await asOla("GET", "changesets?state=open&limit=50")).items.find((c) => c.title === "Spring copy")?.id ?? fail("the new changeset isn't open");
+  await w.page.goto(editorUrl(article));
+  await w.page.waitForURL(new RegExp(`changeset=${spring}`), { timeout: 15_000 });
+  await ready(w.page);
+  await w.page.locator('[data-path="summary"] textarea').fill("Spring's summary, in the changeset.");
+  await w.page.locator('[data-path="heading"] input').focus();
+  await saved(w.page, "the summary in the changeset");
+  if ((await read(article, "en", spring)).summary !== "Spring's summary, in the changeset.") fail("the edit didn't go to the working changeset");
+  if ((await read(article)).summary === "Spring's summary, in the changeset.") fail("the edit went to the shared draft too");
+  await w.page.evaluate(() => window.scrollTo(0, 0));
+  await check(w.page, w.errors, "working in a changeset (en, light, desktop)");
+  await shoot(w.page, "working-in-frame-en-light-desktop");
+  ok("the header's switch created a changeset and worked in it: the frame named it, the editor followed (?changeset=)");
+
+  // 8. Create new from the author field's picker while working in the changeset: made there, filled in, picked.
+  await w.page.locator('[data-path="author"]').getByRole("button", { name: /^(Change|Choose)…/ }).click();
+  const picker = w.page.getByTestId("entry-picker");
+  await picker.getByRole("button", { name: "Create new…" }).click();
+  await picker.getByTestId("create-step").getByLabel("Name").fill("Astrid Lie");
+  await picker.getByTestId("create-step").getByRole("button", { name: "Create" }).click();
+  const createdForm = picker.getByTestId("create-form");
+  await createdForm.waitFor({ timeout: 15_000 });
+  await createdForm.locator('[data-path="bio"] textarea, [data-path="bio"] input').first().fill("Writes about fruit trees.").catch(() => {});
+  await check(w.page, w.errors, "create new (en, light, desktop)");
+  await shoot(w.page, "picker-create-en-light-desktop");
+  await createdForm.getByRole("button", { name: "Done" }).click();
+  await picker.waitFor({ state: "detached", timeout: 15_000 });
+  await w.page.locator('[data-path="author"]').getByText("Astrid Lie").first().waitFor({ timeout: 10_000 });
+  await w.page.locator('[data-path="heading"] input').focus();
+  await saved(w.page, "the new author reference");
+  let authorId = null;
+  await until("the article's author in the changeset isn't the new entry", async () => {
+    authorId = (await read(article, "en", spring)).author?.id ?? null;
+    return authorId !== null && (await asDev("GET", `entries/${authorId}?changeset=${spring}`)).fields?.name === "Astrid Lie";
+  });
+  const shared = await fetch(`${host}/api/authoring/v1/entries/${authorId}`, { headers: { Authorization: `Bearer ${dev}` } });
+  if (shared.status === 200) fail("the author made while working in a changeset is in the shared draft too");
+  ok("Create new made an author in the working changeset, filled it in with the editor's form and picked it");
+
+  // Back to the shared draft from the switch: the frame goes neutral, the editor's address loses the changeset.
+  await backToShared(w.page);
+  await framed(w.page, null).waitFor({ timeout: 10_000 });
+  await w.page.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
+  await ready(w.page);
+  await w.context.close();
+  await asOla("POST", `changesets/${spring}/abandon`, {});
+  ok(`back on the shared draft the frame went neutral and the editor followed; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * M12-B2 in the browser: the history's diff of a component and an object field by their labels (English and Norwegian),
+ * the restore confirmation, the review page's diff of a component change, a value refused in a closed changeset and the
+ * layer switch's dialog that lists it, and Create new's parent search. Each page checked with axe and for CSP
+ * violations; screenshots into `out`. Returns the paths written.
+ */
+export async function m12b2Flow({ browser, host, storageState, out, ola, kari, dev, article }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asOla = caller(host, ola);
+  const asKari = caller(host, kari);
+  const asDev = caller(host, dev);
+  const editorUrl = (id, locale = "en", changeset = null) => `${host}/admin/entries/${id}?locale=${locale}${changeset ? `&changeset=${changeset}` : ""}`;
+  const read = async (id, locale = "en", changeset = null) => (await asDev("GET", `entries/${id}?locale=${locale}${changeset ? `&changeset=${changeset}` : ""}`)).fields;
+  const open = async ({ lang = "en", theme = "light", device = "desktop" } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const ready = async (page) => {
+    await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
+    await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+    await page.waitForLoadState("networkidle").catch(() => {});
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (target, name) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file });
+    written.push(file);
+  };
+  /** A diff shows labels, never item keys or raw paths (keys stay in tooltips). */
+  const noKeys = async (locator, what) => {
+    const text = await locator.innerText();
+    const raw = text.match(/\bkey [A-Za-z0-9_-]{4,}|nøkkel [A-Za-z0-9_-]{4,}|\[k:|"type":|callToAction|noIndex/);
+    if (raw) fail(`${what} shows a raw key or path (${raw[0]}): ${text.slice(0, 400)}`);
+  };
+
+  // The article as the history and review will show it: a saved version, then a banner's headline changed, a quote
+  // inserted and the search engine fields set whole (an object), in the shared draft.
+  const before = await read(article);
+  const hero = (before.sections ?? []).find((s) => s.type === "hero")?.key ?? fail("the article has no banner");
+  const note = "Before the course copy";
+  await asOla("PATCH", `entries/${article}`, { locale: "en", set: { summary: "When and how to prune fruit trees in winter, while they rest." } });
+  await asOla("POST", `entries/${article}/checkpoints`, { locale: "en", target: "shared", note });
+  await asOla("PATCH", `entries/${article}`, {
+    locale: "en",
+    set: {
+      [`sections[k:${hero}].headline`]: "Book a winter pruning course",
+      seo: { title: "Winter pruning, step by step", description: "When and how to prune apple and pear trees.", noIndex: true },
+    },
+    ops: [{ op: "insert", path: "sections", value: { type: "quote", fields: { text: "Prune for light and air.", attribution: "Ingrid Berg" } } }],
+  });
+
+  // 1. The history's diff against that version, in English and in Norwegian (light): labelled, no keys.
+  const labels = {
+    en: { history: "History", compare: "Compare with this draft", expect: ["Search engines", "Hide from search engines", "Banner", "Quote", "Book a winter pruning course"] },
+    nb: { history: "Historikk", compare: "Sammenlign med utkastet", expect: ["Søkemotorer", "Skjul for søkemotorer", "Banner", "Sitat", "Book a winter pruning course"] },
+  };
+  for (const lang of ["en", "nb"]) {
+    const h = await open({ lang, device: "tall" });
+    await h.page.goto(editorUrl(article));
+    await ready(h.page);
+    await h.page.getByRole("button", { name: labels[lang].history }).click();
+    const drawer = h.page.getByTestId("history");
+    const row = drawer.getByTestId("history-versions").locator("li").filter({ hasText: note }).first();
+    await row.waitFor({ timeout: 15_000 });
+    await row.getByRole("button", { name: labels[lang].compare }).click();
+    const diff = drawer.getByTestId("history-diff");
+    await diff.locator(".part").first().waitFor({ timeout: 15_000 });
+    for (const text of labels[lang].expect) await diff.getByText(text, { exact: false }).first().waitFor({ timeout: 10_000 }).catch(() => fail(`the history's diff (${lang}) doesn't show "${text}"`));
+    await noKeys(diff, `the history's diff (${lang})`);
+    await diff.locator('[data-field="seo"]').first().scrollIntoViewIfNeeded();
+    await check(h.page, h.errors, `history diff (${lang}, light, desktop)`);
+    await shoot(h.page, `history-diff-components-${lang}-light-desktop`);
+
+    // 2. The restore confirmation (English): what restoring that version changes, by the same labels. Cancelled.
+    if (lang === "en") {
+      await row.getByRole("button", { name: "Restore…" }).click();
+      const restore = h.page.getByTestId("restore-dialog");
+      await restore.getByTestId("restore-changes").waitFor({ timeout: 15_000 });
+      await restore.getByText("Search engines").first().waitFor({ timeout: 10_000 });
+      await noKeys(restore, "the restore confirmation");
+      await check(h.page, h.errors, "restore confirmation (en, light, desktop)");
+      await shoot(h.page, "restore-components-en-light-desktop");
+      await restore.getByRole("button", { name: "Cancel" }).click();
+      await restore.waitFor({ state: "detached", timeout: 10_000 });
+    }
+    await h.context.close();
+  }
+  ok("the history's diff and the restore confirmation named components, the object's fields and places by their labels, in English and Norwegian");
+
+  // 3. The review page's diff of a component change: Kari's changeset changes the banner's text and headline.
+  const course = (await asKari("POST", "changesets", { title: "Course banner", description: "A clearer banner for the pruning course." })).id;
+  await asKari("PATCH", `entries/${article}`, {
+    changeset: course,
+    locale: "en",
+    set: { [`sections[k:${hero}].text`]: "Two hours in the orchard, tools provided.", [`sections[k:${hero}].headline`]: "Pruning course: book now" },
+  });
+  await asKari("POST", `changesets/${course}/request-review`, { comment: "The banner for the course." });
+  const r = await open({ device: "tall" });
+  await r.page.goto(`${host}/admin/changesets/${course}`);
+  const item = r.page.locator(`[data-item="sections[k:${hero}]"]`).first();
+  await item.waitFor({ timeout: 15_000 }).catch(() => fail("the review page doesn't show the banner's change"));
+  await item.getByText("Banner").first().waitFor({ timeout: 5_000 });
+  await item.getByText("Pruning course: book now").first().waitFor({ timeout: 5_000 });
+  const entryCard = r.page.locator("section.entry").first();
+  await noKeys(entryCard, "the review page's diff");
+  await r.page.waitForLoadState("networkidle").catch(() => {});
+  await check(r.page, r.errors, "review component diff (en, light, desktop)");
+  await shoot(entryCard, "review-component-en-light-desktop");
+  await r.context.close();
+  await asKari("POST", `changesets/${course}/abandon`, {});
+  ok("the review page showed the banner's change by its type, summary and field labels");
+
+  // 4. A value refused in a changeset that closed while the form was open, then switching back to the shared draft:
+  // the frame says the changeset is closed, and the switch asks first, listing what isn't saved.
+  const doomed = (await asOla("POST", "changesets", { title: "Short-lived copy" })).id;
+  await asOla("PATCH", `entries/${article}`, { changeset: doomed, locale: "en", set: { summary: "A summary in a short-lived changeset." } });
+  const d = await open();
+  await d.page.goto(editorUrl(article, "en", doomed));
+  await ready(d.page);
+  await framed(d.page, doomed).getByText("Short-lived copy").waitFor({ timeout: 10_000 });
+  await asOla("POST", `changesets/${doomed}/abandon`, {});
+  const typed = "Typed after the changeset closed";
+  await d.page.locator('[data-path="heading"] input').fill(typed);
+  await d.page.locator('[data-path="summary"] textarea').focus();
+  await d.page.locator('[data-testid="save-state"][data-state="attention"]').waitFor({ timeout: 15_000 }).catch(() => fail("the refused heading isn't held"));
+  await d.page.locator('[data-testid="working-in"][data-closed="true"]').waitFor({ timeout: 15_000 }).catch(() => fail("the frame doesn't say the changeset is closed"));
+  await d.page.getByTestId("working-closed").getByRole("button", { name: "Back to the shared draft" }).click();
+  const leave = d.page.locator('[data-testid="leave-dialog"][data-kind="switch"]');
+  await leave.waitFor({ timeout: 10_000 }).catch(() => fail("switching layers didn't ask about the held value"));
+  await leave.getByTestId("leave-unsaved").getByText("Heading", { exact: false }).first().waitFor({ timeout: 5_000 });
+  await check(d.page, d.errors, "layer switch dialog (en, light, desktop)");
+  await shoot(d.page, "switch-leave-dialog-en-light-desktop");
+  // Keep editing: nothing changes, the value is still there, the address still names the changeset.
+  await leave.getByRole("button", { name: "Keep editing" }).click();
+  await leave.waitFor({ state: "detached", timeout: 5_000 });
+  if ((await d.page.locator('[data-path="heading"] input').inputValue()) !== typed) fail("Keep editing lost the held value");
+  if (!d.page.url().includes(`changeset=${doomed}`)) fail("Keep editing switched anyway");
+  // Then discard and switch, from the switch's menu this time: the shared draft opens and never got the value.
+  await backToShared(d.page);
+  await leave.waitFor({ timeout: 10_000 });
+  await leave.getByRole("button", { name: "Discard and switch" }).click();
+  await d.page.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
+  await ready(d.page);
+  await framed(d.page, null).waitFor({ timeout: 10_000 });
+  if ((await read(article)).heading === typed) fail("the value refused in the closed changeset reached the shared draft");
+  await d.context.close();
+  ok("a value refused in a closed changeset was held; the frame said so; switching asked first (Keep editing kept it, Discard and switch dropped it)");
+
+  // 5. Create new's parent search: from the banner's link, a new landing page, its parent found by searching.
+  const c = await open();
+  await c.page.goto(editorUrl(article));
+  await ready(c.page);
+  const cta = c.page.locator(`[data-path="sections[k:${hero}].callToAction"]`);
+  await cta.scrollIntoViewIfNeeded();
+  await cta.getByRole("button", { name: /^(Change|Choose)…/ }).click();
+  const picker = c.page.getByTestId("entry-picker");
+  await picker.getByRole("button", { name: "Create new…" }).click();
+  const step = picker.getByTestId("create-step");
+  await step.waitFor({ timeout: 10_000 });
+  await step.locator(".select-field", { has: c.page.getByText("Type", { exact: true }) }).locator(".select-button").click();
+  await c.page.getByRole("option", { name: "Landing page", exact: true }).click();
+  await step.getByLabel("Heading").fill("Pruning course");
+  await step.getByLabel("Find the page to put it under").fill("About");
+  const parents = step.getByTestId("create-parent");
+  await parents.getByText("About us", { exact: false }).first().waitFor({ timeout: 15_000 }).catch(() => fail("the parent search didn't find the about page"));
+  // The list follows the search once its answer is in (the first page of recent pages shows until then).
+  for (let i = 0; (await parents.getByRole("radio").count()) > 2; i++) {
+    if (i >= 40) fail(`the parent search for 'About' listed pages that don't match: ${await parents.innerText()}`);
+    await c.page.waitForTimeout(250);
+  }
+  await check(c.page, c.errors, "create new parent search (en, light, desktop)");
+  await shoot(c.page, "create-parent-search-en-light-desktop");
+  await c.page.keyboard.press("Escape");
+  await c.context.close();
+  ok(`Create new found the parent page by search; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * M13-A: rich text in the entry editor. In the article's text: a heading typed with its input rule ("## "), bold typed
+ * with its shortcut, a quote inserted from the Insert menu and filled with its form, an internal link added with Ctrl+K
+ * and the entry picker, and Markdown pasted (a heading and a list); saved as the whole field and checked through the
+ * API. Then the fact box's note (paragraphs, bold, italic and links only): its toolbar has only those, its input rules
+ * and Markdown paste make nothing else. A conflict with Kari's save shows both sides rendered; Take theirs puts hers in
+ * the editor. Translation mode shows English's text beside the Norwegian editor. Axe and CSP clean throughout;
+ * screenshots under artifacts/admin-shots/m13-a.
+ */
+export async function m13aFlow({ browser, host, storageState, out, ola, kari, dev, article, about }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asKari = caller(host, kari);
+  const asDev = caller(host, dev);
+  const editorUrl = (id, locale = "en") => `${host}/admin/entries/${id}?locale=${locale}`;
+  const read = async (id, locale = "en") => (await asDev("GET", `entries/${id}?locale=${locale}`)).fields;
+  const open = async ({ lang = "en", theme = "light", device = "desktop" } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const ready = async (page) => {
+    await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
+    await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+    // The editor is its own chunk, loaded when a rich-text field shows.
+    await page.locator('.rt[data-path="body"] .ProseMirror').waitFor({ timeout: 15_000 });
+    await page.waitForLoadState("networkidle").catch(() => {});
+  };
+  const saved = async (page, what) => {
+    await page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail(`${what} wasn't saved`));
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (target, name) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file });
+    written.push(file);
+  };
+  const until = async (what, test) => {
+    for (let i = 0; i < 60; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  /** Pastes text as the clipboard would (a paste event with a DataTransfer) into the focused editor. */
+  const paste = (page, text) =>
+    page.evaluate((value) => {
+      const data = new DataTransfer();
+      data.setData("text/plain", value);
+      document.activeElement?.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+  const nodes = (doc, type) => {
+    const out = [];
+    const walk = (n) => {
+      if (!n || typeof n !== "object") return;
+      if (n.type === type) out.push(n);
+      for (const c of n.content ?? []) walk(c);
+    };
+    walk(doc);
+    return out;
+  };
+  const textOf = (n) => (n.text ?? "") + (n.content ?? []).map(textOf).join("");
+
+  // 1. Writing in the article's text (English, light).
+  const a = await open({ device: "tall" });
+  await a.page.goto(editorUrl(article));
+  await ready(a.page);
+  const field = a.page.locator('[data-path="body"]').first();
+  const body = a.page.locator('.rt[data-path="body"] .ProseMirror');
+  if ((await body.getAttribute("aria-labelledby")) === null || (await body.getAttribute("role")) !== "textbox") fail("the text editor isn't a labelled textbox");
+  const toolbar = a.page.getByRole("toolbar", { name: "Formatting for Text" });
+  if ((await toolbar.locator('[tabindex="0"]').count()) !== 1) fail("the toolbar isn't one tab stop");
+  await body.click();
+  await a.page.keyboard.press("Control+End");
+  await a.page.keyboard.press("Enter");
+  await a.page.keyboard.type("## Tools you need");
+  await a.page.keyboard.press("Enter");
+  await a.page.keyboard.type("Use ");
+  await a.page.keyboard.press("Control+b");
+  await a.page.keyboard.type("sharp");
+  await a.page.keyboard.press("Control+b");
+  await a.page.keyboard.type(" secateurs, and read about us first.");
+  if ((await toolbar.getByRole("button", { name: "Bold" }).getAttribute("aria-pressed")) !== "false") fail("Bold says it is on after it was turned off");
+  // An internal link on "about us": Ctrl+K, the entry picker, Apply.
+  // Back over " first." (7 characters), then select "about us" (8).
+  for (let i = 0; i < 7; i++) await a.page.keyboard.press("ArrowLeft");
+  for (let i = 0; i < 8; i++) await a.page.keyboard.press("Shift+ArrowLeft");
+  await a.page.keyboard.press("Control+k");
+  const dialog = a.page.getByTestId("link-dialog");
+  await dialog.waitFor({ timeout: 10_000 }).catch(() => fail("Ctrl+K didn't open the link dialog"));
+  await dialog.getByRole("button", { name: "Choose…" }).click();
+  const picker = a.page.getByTestId("entry-picker");
+  await picker.getByLabel("Search").fill("About");
+  await picker.getByRole("button", { name: /About us/ }).first().click({ timeout: 15_000 });
+  await dialog.getByText("About us").first().waitFor({ timeout: 10_000 });
+  await dialog.getByLabel("Title (optional)").fill("Who we are");
+  await check(a.page, a.errors, "link dialog (en, light, desktop)");
+  await shoot(a.page, "link-dialog-en-light-desktop");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10_000 });
+  await a.page.getByTestId("rt-linkbar").getByText("Links to About us").waitFor({ timeout: 10_000 }).catch(() => fail("the link bar doesn't name the linked entry"));
+  // A quote from the Insert menu, after the paragraph, filled with its form.
+  await a.page.keyboard.press("End");
+  await toolbar.getByRole("button", { name: /^Insert/ }).click();
+  const menu = a.page.getByTestId("rt-insert-menu");
+  await menu.waitFor({ timeout: 10_000 });
+  await check(a.page, a.errors, "insert menu (en, light, desktop)");
+  await shoot(a.page, "insert-menu-en-light-desktop");
+  await menu.getByRole("menuitem", { name: "Quote" }).click();
+  const quote = body.locator('[data-component-type="quote"]').last();
+  await quote.waitFor({ timeout: 10_000 });
+  // Typed key by key (the caret must stay where it is while the node view is drawn again).
+  await quote.getByLabel("Quotation").click();
+  await a.page.keyboard.type("Cut to an outward-facing bud.");
+  await quote.getByLabel("Attribution").fill("Ingrid Berg");
+  // Markdown pasted at the end (the empty paragraph after the quote): a heading and a list.
+  await body.locator(":scope > p").last().click();
+  await paste(a.page, "## Aftercare\n\n- Clear away the cuttings\n- Feed with **compost** in spring");
+  await a.page.locator('[data-path="heading"] input').focus();
+  await saved(a.page, "the text");
+  let lastBody = null;
+  const wrote = async () => {
+    const doc = (lastBody = (await read(article)).body);
+    const headings = nodes(doc, "heading").map(textOf);
+    const bold = nodes(doc, "text").some((t) => t.text === "sharp" && (t.marks ?? []).some((m) => m.type === "bold"));
+    const link = nodes(doc, "text").find((t) => (t.marks ?? []).some((m) => m.type === "link"));
+    const linkMark = link?.marks.find((m) => m.type === "link");
+    const quoteNode = nodes(doc, "component").find((c) => c.attrs.componentType === "quote" && c.attrs.fields?.text === "Cut to an outward-facing bud.");
+    const list = nodes(doc, "bulletList").some((l) => textOf(l).includes("Clear away the cuttings"));
+    return (
+      headings.includes("Tools you need") &&
+      headings.includes("Aftercare") &&
+      bold &&
+      link?.text === "about us" &&
+      linkMark?.attrs?.kind === "internal" &&
+      linkMark?.attrs?.ref?.id === about &&
+      linkMark?.attrs?.title === "Who we are" &&
+      quoteNode?.attrs?.fields?.attribution === "Ingrid Berg" &&
+      typeof quoteNode?.attrs?.key === "string" &&
+      list
+    );
+  };
+  for (let i = 0; i < 60 && !(await wrote()); i++) await new Promise((r) => setTimeout(r, 250));
+  if (!(await wrote())) fail(`the stored text doesn't have what was written: ${JSON.stringify(lastBody)}`);
+  ok("typed a heading (input rule) and bold (shortcut), linked an entry from the picker, inserted and filled a quote, pasted Markdown; the stored text has them all");
+  await body.locator("h2").first().scrollIntoViewIfNeeded();
+  await check(a.page, a.errors, "rich text (en, light, desktop)");
+  await shoot(field, "rich-text-en-light-desktop");
+
+  // A component moved with its keyboard control keeps its key.
+  const keysOf = async () => nodes((await read(article)).body, "component").map((c) => c.attrs.key);
+  const keysBefore = await keysOf();
+  const moved = body.locator('[data-component-type="quote"]').last();
+  await moved.getByRole("button", { name: /^Move .* up$/ }).click();
+  await a.page.locator('[data-path="heading"] input').focus();
+  await saved(a.page, "the moved quote");
+  await until("moving a quote changed the keys or didn't move it", async () => {
+    const after = await keysOf();
+    return after.length === keysBefore.length && [...after].sort().join() === [...keysBefore].sort().join();
+  });
+  ok("a quote moved with Move up kept its key");
+  // Dragged by its handle to the top of the text: still one quote, with the same key, now first.
+  const dragKey = (await keysOf()).at(-1);
+  await body.locator('[data-component-type="quote"] [data-drag-handle]').last().dragTo(body.locator(":scope > p").first(), { targetPosition: { x: 4, y: 2 } });
+  await a.page.locator('[data-path="heading"] input').focus();
+  await saved(a.page, "the dragged quote");
+  await until("dragging the quote by its handle didn't move it to the top with its key", async () => {
+    const doc = (await read(article)).body;
+    const keys = nodes(doc, "component").map((c) => c.attrs.key);
+    return keys.length === keysBefore.length && doc.content[0]?.type === "component" && doc.content[0].attrs.key === dragKey;
+  });
+  await cspCheck(a.page, "after a drag", a.errors);
+  ok("a quote dragged by its handle moved to the top and kept its key");
+  await a.context.close();
+
+  // 2. The same text in Norwegian, dark.
+  const nb = await open({ lang: "nb", theme: "dark", device: "tall" });
+  await nb.page.goto(editorUrl(article));
+  await ready(nb.page);
+  await nb.page.getByRole("toolbar", { name: "Formatering for Tekst" }).waitFor({ timeout: 10_000 }).catch(() => fail("the toolbar isn't named in Norwegian"));
+  await nb.page.locator('.rt[data-path="body"] h2').first().scrollIntoViewIfNeeded();
+  await check(nb.page, nb.errors, "rich text (nb, dark, desktop)");
+  await shoot(nb.page.locator('[data-path="body"]').first(), "rich-text-nb-dark-desktop");
+  await nb.context.close();
+
+  // 3. The fact box's note: paragraphs, bold, italic and links only (the fact box set again: a restore earlier took the
+  // article back to its published version, which had none).
+  await caller(host, ola)("PATCH", `entries/${article}`, {
+    locale: "en",
+    set: { factBox: { type: "factBox", fields: { title: "Pruning at a glance", facts: [{ fields: { text: "Apples and pears: November to March" } }], source: { name: "The head gardener" } } } },
+  });
+  const f = await open();
+  await f.page.goto(editorUrl(article));
+  await ready(f.page);
+  const noteRow = f.page.locator('[data-path="factBox.note"]').first();
+  await noteRow.scrollIntoViewIfNeeded();
+  const noteBar = f.page.getByRole("toolbar", { name: "Formatting for Note" });
+  await noteBar.waitFor({ timeout: 10_000 }).catch(() => fail("the fact box's note has no toolbar"));
+  const tools = await noteBar.getByRole("button").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
+  if (tools.join() !== "Bold,Italic,Link,Undo,Redo") fail(`the note's toolbar offers ${tools.join(", ")}`);
+  const note = f.page.locator('.rt[data-path="factBox.note"] .ProseMirror');
+  await note.click();
+  await f.page.keyboard.type("## Prune on a ");
+  await f.page.keyboard.press("Control+i");
+  await f.page.keyboard.type("dry");
+  await f.page.keyboard.press("Control+i");
+  await f.page.keyboard.type(" day.");
+  await f.page.keyboard.press("Enter");
+  await paste(f.page, "- Sharp tools\n- `Clean` cuts");
+  await f.page.locator('[data-path="heading"] input').focus();
+  await saved(f.page, "the note");
+  await until("the note holds something its field doesn't allow", async () => {
+    const doc = (await read(article)).factBox?.fields?.note;
+    if (!doc) return false;
+    const kinds = new Set();
+    const marks = new Set();
+    const walk = (n) => {
+      kinds.add(n.type);
+      for (const m of n.marks ?? []) marks.add(m.type);
+      for (const c of n.content ?? []) walk(c);
+    };
+    walk(doc);
+    return [...kinds].every((k) => ["doc", "paragraph", "text"].includes(k)) && [...marks].every((m) => m === "italic") && textOf(doc).includes("## Prune on a dry day.") && textOf(doc).includes("Sharp tools");
+  });
+  await noteRow.scrollIntoViewIfNeeded();
+  await check(f.page, f.errors, "restricted toolbar (en, light, desktop)");
+  await shoot(noteRow, "restricted-toolbar-en-light-desktop");
+  await f.context.close();
+  ok("the note's toolbar had bold, italic and link only; '## ' stayed text and a pasted list became paragraphs");
+
+  // 4. A conflict with Kari: she saves the text while the form is open; what is typed then shows both sides rendered.
+  const c = await open({ device: "tall" });
+  await c.page.goto(editorUrl(article));
+  await ready(c.page);
+  const theirs = (await read(article)).body;
+  // Kari rewrites the first paragraph.
+  const first = theirs.content.findIndex((n) => n.type === "paragraph");
+  const kariParagraph = { type: "paragraph", content: [{ type: "text", text: "Kari's opening: prune on a " }, { type: "text", text: "dry", marks: [{ type: "bold" }] }, { type: "text", text: " day." }] };
+  const kariBody = { ...theirs, content: theirs.content.map((n, i) => (i === first ? kariParagraph : n)) };
+  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { body: kariBody } });
+  const cBody = c.page.locator('.rt[data-path="body"] .ProseMirror');
+  await cBody.locator(":scope > p").first().click({ position: { x: 1, y: 4 } });
+  await c.page.keyboard.type("Mine: ");
+  await c.page.locator('[data-path="heading"] input').focus();
+  const box = c.page.getByTestId("field-conflict");
+  await box.waitFor({ timeout: 15_000 }).catch(() => fail("Kari's save of the text didn't show as a conflict"));
+  await box.locator(".rich-text strong", { hasText: "dry" }).first().waitFor({ timeout: 10_000 }).catch(() => fail("the conflict doesn't render Kari's text"));
+  await box.getByText("Mine: ", { exact: false }).first().waitFor({ timeout: 10_000 }).catch(async () => fail(`the conflict doesn't render yours: ${await box.innerText()}`));
+  await box.scrollIntoViewIfNeeded();
+  await check(c.page, c.errors, "rich-text conflict (en, light, desktop)");
+  await shoot(c.page.locator('[data-path="body"]').first(), "rich-text-conflict-en-light-desktop");
+  await box.getByRole("button", { name: "Take theirs" }).click();
+  await box.waitFor({ state: "detached", timeout: 10_000 });
+  await until("Take theirs didn't put Kari's text in the editor", async () => {
+    const shown = await cBody.innerText();
+    return shown.includes("Kari's opening") && !shown.includes("Mine:");
+  });
+  await c.context.close();
+  ok("Kari's save showed as a conflict with both texts rendered; Take theirs put hers in the editor");
+
+  // 5. Translation mode: the Norwegian text (begun) with English's beside it, read-only, with Copy.
+  await caller(host, ola)("PATCH", `entries/${article}`, {
+    locale: "nb",
+    set: { body: md("Beskjær epler og pærer mellom november og mars, på en **tørr** dag.\n\n## Dette trenger du\n\nBruk skarpe beskjæringssakser.") },
+  });
+  const t = await open({ lang: "nb", device: "tall" });
+  await t.page.goto(editorUrl(article, "nb"));
+  await ready(t.page);
+  if ((await t.page.locator('[data-testid="translation-aside"]').count()) === 0) await t.page.getByRole("button", { name: "Oversettelsesmodus" }).click();
+  const aside = t.page.locator('[data-testid="translation-aside"][data-path="body"]');
+  await aside.waitFor({ timeout: 10_000 }).catch(() => fail("translation mode shows nothing beside the text"));
+  await aside.getByText("Kari's opening", { exact: false }).waitFor({ timeout: 10_000 }).catch(() => fail("the English text isn't beside the Norwegian editor"));
+  if ((await aside.locator("[contenteditable]").count()) !== 0) fail("the other locale's text is editable");
+  await aside.scrollIntoViewIfNeeded();
+  await check(t.page, t.errors, "translation mode with rich text (nb, light, desktop)");
+  await shoot(t.page.locator('[data-path="body"]').first(), "translation-rich-text-nb-light-desktop");
+  await t.context.close();
+  ok(`translation mode showed English's text read-only beside the Norwegian editor; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * The preview pane (M13-B) against the sample front end as the host's preview site: the article's page beside the form
+ * (a shared-drafts token, the admin's origin in the link), a focused field outlined there, a region clicked there
+ * focusing its field, an edit showing after autosave, the device widths, an author's "pages that use this", and the
+ * pane as a tab at tablet width; none at phone width. Axe and CSP on each; screenshots in m13-b.
+ */
+export async function m13bFlow({ browser, host, storageState, out, dev, article, previewSite }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const editorUrl = (id, locale = "en") => `${host}/admin/entries/${id}?locale=${locale}`;
+  const open = async ({ lang = "en", theme = "light", device = "desktop" } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (target, name) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file });
+    written.push(file);
+  };
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const frameReady = async (page, what) => {
+    await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${what}: the preview didn't load`));
+    return page.frameLocator('[data-testid="preview-frame"]');
+  };
+  const focusedPath = (page) => page.evaluate(() => document.activeElement?.closest("[data-path]")?.getAttribute("data-path") ?? null);
+
+  const entry = await asDev("GET", `entries/${article}?locale=en`);
+  const path = entry.sys.url ?? fail("the article has no address to preview");
+  const heading = entry.fields.heading;
+
+  // 1. The article's page beside its form (English, light): the token's link names the admin's origin; the page renders.
+  const a = await open();
+  await a.page.goto(editorUrl(article));
+  await a.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  if ((await a.page.getByTestId("entry-editor").getAttribute("data-layout")) !== "canvas") fail("the editor at desktop width isn't the Canvas layout beside a preview");
+  const site = await frameReady(a.page, "the article");
+  const src = new URL(await a.page.getByTestId("preview-frame").getAttribute("src"));
+  if (src.origin !== new URL(previewSite).origin || src.searchParams.get("path") !== path) fail(`the preview opened at ${src.origin}${src.searchParams.get("path")}, not ${previewSite}${path}`);
+  if (!src.hash.includes("token=arp_") || !src.hash.includes(`admin=${encodeURIComponent(host)}`)) fail(`the preview link doesn't carry the token and the admin's origin: ${src.hash.replace(/arp_[^&]+/, "arp_…")}`);
+  await site.locator("h1", { hasText: heading }).waitFor({ timeout: 15_000 }).catch(() => fail("the preview doesn't show the article's heading"));
+  await check(a.page, a.errors, "editor with preview (en, light, desktop)");
+  await shoot(a.page, "preview-en-light-desktop");
+  ok(`the article's page (${path}) shows beside its form through a preview token naming the admin's origin`);
+
+  // 2. A field focused in the form outlines its region in the page.
+  await a.page.locator('[data-path="summary"] textarea, [data-path="summary"] input').first().focus();
+  await site.locator('[data-aronia$=":summary"].aronia-highlight').waitFor({ timeout: 10_000 }).catch(() => fail("focusing the summary didn't outline it in the preview"));
+  if ((await site.locator(".aronia-highlight").count()) !== 1) fail("focusing the summary outlined more than its region");
+  ok("focusing the summary outlined its region in the preview");
+
+  // 3. A region clicked in the page focuses its field (a component's field, by the component's key).
+  await site.locator("section.hero h2").first().click();
+  await until("clicking the hero's headline in the preview didn't focus its field", async () => /^sections\[k:[^\]]+\]\.headline$/.test((await focusedPath(a.page)) ?? ""));
+  await site.locator("section.hero h2.aronia-highlight").waitFor({ timeout: 10_000 }).catch(() => fail("the focused headline isn't outlined in the preview"));
+  await check(a.page, a.errors, "a region clicked (en, light, desktop)");
+  await shoot(a.page, "preview-field-focused-en-light-desktop");
+  ok("clicking the hero's headline in the preview focused its field, and the field outlines it there");
+
+  // 4. An edit shows in the page after autosave (the stream's change event; the shared draft).
+  const changed = `${heading} (edited)`;
+  const input = a.page.locator('[data-path="heading"] input');
+  await input.fill(changed);
+  await a.page.locator('[data-path="summary"] textarea, [data-path="summary"] input').first().focus();
+  await a.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail("the heading wasn't saved"));
+  await site.locator("h1", { hasText: changed }).waitFor({ timeout: 20_000 }).catch(() => fail("the preview didn't show the edited heading after autosave"));
+  // The shot shows the heading on both sides, focused and outlined, with the pointer off the page.
+  await input.focus();
+  await a.page.mouse.move(2, 2);
+  await site.locator("h1").first().scrollIntoViewIfNeeded();
+  await a.page.locator('[data-path="heading"]').first().scrollIntoViewIfNeeded();
+  await site.locator("h1.aronia-highlight").waitFor({ timeout: 10_000 }).catch(() => fail("the focused heading isn't outlined in the preview"));
+  await check(a.page, a.errors, "preview after an edit (en, light, desktop)");
+  await shoot(a.page, "preview-after-edit-en-light-desktop");
+  ok("the edited heading showed in the preview after autosave");
+
+  // 5. The device widths (M16-C: the page drawn at a real width, scaled to fit the canvas, the scale said): Desktop
+  // at 1280 px shown smaller, then a phone's 390 px at full size.
+  const desktop = await a.page.evaluate(() => {
+    const frame = document.querySelector('[data-testid="preview-frame"]');
+    return { layout: frame?.offsetWidth ?? 0, drawn: frame?.getBoundingClientRect().width ?? 0, said: document.querySelector('[data-testid="preview-scale"]')?.textContent ?? "" };
+  });
+  if (desktop.layout !== 1280 || !(desktop.drawn < 1280) || !/^1,280 px · shown at \d+%$/.test(desktop.said)) fail(`the desktop preview isn't 1280 px scaled to fit: ${JSON.stringify(desktop)}`);
+  const percent = Number(/(\d+)%/.exec(desktop.said)?.[1]);
+  if (Math.abs(desktop.drawn / 1280 - percent / 100) > 0.011) fail(`the preview says ${desktop.said} but is drawn ${desktop.drawn}px wide`);
+  await a.page.getByTestId("preview-device-phone").click();
+  await a.page.locator('[data-testid="preview-viewport"][data-device="phone"]').waitFor({ timeout: 5_000 }).catch(() => fail("the phone width didn't apply"));
+  const width = await a.page.getByTestId("preview-frame").evaluate((f) => f.getBoundingClientRect().width);
+  if (Math.abs(width - 390) > 2) fail(`the preview at phone width is ${width}px wide`);
+  await frameReady(a.page, "the phone width");
+  await check(a.page, a.errors, "preview at phone width (en, light, desktop)");
+  await shoot(a.page.getByTestId("preview-pane"), "preview-device-phone-en-light-desktop");
+  await a.page.getByTestId("preview-device-desktop").click();
+  ok("the device toggle showed the page at a phone's width");
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading } });
+  await a.context.close();
+
+  // 6. Norwegian, dark.
+  const nb = await open({ lang: "nb", theme: "dark" });
+  await nb.page.goto(editorUrl(article));
+  await nb.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  const nbSite = await frameReady(nb.page, "the article in Norwegian");
+  await nbSite.locator("h1", { hasText: heading }).waitFor({ timeout: 15_000 });
+  if ((await nb.page.getByTestId("preview-frame").getAttribute("title")) !== `Forhåndsvisning av ${heading}`) fail("the preview's frame title isn't Norwegian");
+  await check(nb.page, nb.errors, "editor with preview (nb, dark, desktop)");
+  await shoot(nb.page, "preview-nb-dark-desktop");
+  await nb.context.close();
+
+  // 7. An entry without a page of its own: the pages that use it (the article uses the author).
+  const ref = entry.fields.author;
+  const author = (typeof ref === "string" ? ref : ref?.id) ?? fail(`the article has no author: ${JSON.stringify(ref)}`);
+  const u = await open();
+  await u.page.goto(editorUrl(author));
+  const uses = u.page.getByTestId("preview-uses");
+  await uses.getByRole("button", { name: new RegExp(path.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")) }).waitFor({ timeout: 15_000 }).catch(async () => {
+    await u.page.screenshot({ path: join(out, "failed-uses.png") });
+    fail(`the author's preview doesn't offer the article that uses it (${path}): ${await u.page.getByTestId("preview-pane").innerText().catch(() => "no pane")}`);
+  });
+  await check(u.page, u.errors, "pages that use this (en, light, desktop)");
+  await shoot(u.page, "preview-uses-en-light-desktop");
+  await uses.getByRole("button").first().click();
+  const usedOn = await frameReady(u.page, "the page using the author");
+  await usedOn.locator("h1", { hasText: heading }).waitFor({ timeout: 15_000 });
+  await u.context.close();
+  ok("an author showed the pages that use it, and opened the article's page");
+
+  // 8. Narrower than 1180 px (M16-C): the form in a column, the header's Preview opening the preview as a modal sheet;
+  // a region clicked there closes it and focuses its field.
+  const tb = await open({ device: "tablet" });
+  await tb.page.goto(editorUrl(article));
+  await tb.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  if ((await tb.page.getByTestId("entry-editor").getAttribute("data-layout")) !== "narrow") fail("the editor at 1024 px isn't the narrow arrangement");
+  const previewButton = tb.page.getByTestId("editor-preview-open");
+  await previewButton.click();
+  const sheet = tb.page.getByRole("dialog", { name: "Preview" });
+  await sheet.waitFor({ timeout: 5_000 }).catch(() => fail("Preview didn't open the preview sheet"));
+  const focusedTestId = () => tb.page.evaluate(() => `${document.activeElement?.tagName}:${document.activeElement?.getAttribute("data-testid")}`);
+  await until("focus didn't move to the preview sheet's Close", async () => (await focusedTestId()) === "BUTTON:preview-close", 20).catch(async () => fail(`focus didn't move into the preview sheet (it is on ${await focusedTestId()})`));
+  const tbSite = await frameReady(tb.page, "the preview sheet");
+  if ((await focusedTestId()) !== "BUTTON:preview-close") fail(`focus left the preview sheet's Close while the page loaded (it is on ${await focusedTestId()})`);
+  await check(tb.page, tb.errors, "preview sheet (en, light, tablet)");
+  await shoot(tb.page, "preview-sheet-en-light-tablet");
+  await tb.page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => fail("Escape didn't close the preview sheet"));
+  await until("focus didn't go back to Preview after Escape", async () => (await focusedTestId()) === "BUTTON:editor-preview-open", 20).catch(async () => fail(`focus didn't go back to Preview after Escape (it is on ${await focusedTestId()})`));
+  await previewButton.click();
+  await sheet.waitFor({ timeout: 5_000 });
+  await tbSite.locator("h1").first().click();
+  await until("clicking the heading in the preview sheet didn't go back to the form at its field", async () => (await focusedPath(tb.page)) === "heading");
+  if (await sheet.isVisible()) fail("the preview sheet is still open after a region was clicked");
+  await tb.context.close();
+  ok("at 1024 px the preview is a sheet behind Preview (focus in, Escape back), and a region clicked there opens the form at its field");
+
+  // 9. Phone width: the sheet takes the whole screen.
+  const ph = await open({ device: "phone" });
+  await ph.page.goto(editorUrl(article));
+  await ph.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  if ((await ph.page.getByTestId("preview-pane").count()) !== 0) fail("the editor at phone width made the preview before it was asked for");
+  await ph.page.getByTestId("editor-preview-open").click();
+  await frameReady(ph.page, "the phone's preview sheet");
+  const box = await ph.page.getByTestId("editor-canvas").boundingBox();
+  if (!box || Math.abs(box.width - 390) > 1 || Math.abs(box.x) > 1) fail(`the phone's preview sheet isn't full width: ${JSON.stringify(box)}`);
+  await check(ph.page, ph.errors, "preview sheet (en, light, phone)");
+  await shoot(ph.page, "preview-sheet-en-light-phone");
+  await ph.context.close();
+  ok(`at phone width the preview sheet takes the whole screen; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * M14-A in the browser: the Content section's page tree (en light and nb dark, with statuses and a lease), a keyboard
+ * move and a drag move, Move to…, New child page with the allowed types, a type's list with filters, a delete and the
+ * deleted filter with Restore, the tree in changeset mode and at phone width; then the preview carry-overs: an image
+ * uploaded in place and never published showing in the preview (an asset URL bound to the preview token), the pane
+ * hearing a client-side navigation, and two tabs on different layers keeping their own preview. Each page is checked
+ * with axe and for CSP violations; every move and write is checked over the API. Returns the paths written.
+ */
+export async function m14aFlow({ browser, host, storageState, out, kari, dev, work, article, previewSite }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  // Ola's own token, fresh (the session's tokens last minutes; the flows before this one took a while).
+  const fresh = await browser.newContext({ storageState });
+  const freshPage = await fresh.newPage();
+  await freshPage.goto(`${host}/admin/`);
+  const asOla = caller(host, await sessionToken(freshPage));
+  await fresh.close();
+  const asKari = caller(host, kari);
+  const open = async ({ lang = "en", theme = "light", device = "desktop", working = null } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (target, name, options = {}) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file, ...options });
+    written.push(file);
+  };
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const top = (await asDev("GET", "sites/main/tree?depth=0&limit=20")).items;
+  const home = top.find((n) => n.title === "Welcome") ?? top[0] ?? fail("the site has no top-level page");
+  const children = async (root, changeset = null) =>
+    (await asDev("GET", `sites/main/tree?root=${root}&depth=1&limit=200${changeset ? `&changeset=${changeset}` : ""}`)).items.filter((n) => n.depth === 1);
+  const byTitle = async (root, title, changeset = null) => (await children(root, changeset)).find((n) => n.title === title) ?? fail(`no page "${title}" under ${root}`);
+  const about = await byTitle(home.id, "About us");
+  const hours = await byTitle(home.id, "Opening hours");
+  const contact = await byTitle(home.id, "Contact");
+
+  // Statuses per locale and a lease: About us gets a Norwegian draft; Kari has Opening hours open in a form.
+  await fetch(`${host}/api/authoring/v1/entries/${about.id}/locales`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${dev}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ locale: "nb", fields: { slug: "om-oss", heading: "Om oss" } }),
+  });
+  await asKari("POST", `entries/${hours.id}/leases`, { locale: "en" });
+
+  const tree = (page) => page.getByRole("treegrid");
+  const row = (page, title) => tree(page).getByRole("row", { name: title, exact: true });
+  const openTree = async (page, lang = "en") => {
+    await page.goto(`${host}/admin/content`);
+    await tree(page).waitFor({ timeout: 15_000 });
+    await row(page, home.title).waitFor({ timeout: 15_000 });
+    if ((await row(page, home.title).getAttribute("aria-expanded")) !== "true") {
+      await row(page, home.title).getByRole("button", { name: lang === "nb" ? /^Vis sidene under/ : /^Show the pages under/ }).click();
+    }
+    await row(page, "About us").waitFor({ timeout: 15_000 });
+  };
+
+  // 1. The tree in English, light: types, each locale's status, Kari's lease.
+  const a = await open();
+  await openTree(a.page);
+  const nav = a.page.getByRole("navigation", { name: "Sections" });
+  const sections = await nav.getByRole("link").allTextContents();
+  if (sections.join("|") !== "Home|Content|Assets|Changesets|People|Settings") fail(`the sections aren't Home, Content, Assets, Changesets, People, Settings: ${sections.join(", ")}`);
+  await row(a.page, "Opening hours").getByText("Open in a form by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
+  await row(a.page, "About us").getByText(/Norwegian Bokmål: Draft/).waitFor({ timeout: 10_000 }).catch(() => fail("About us doesn't show its Norwegian draft"));
+  await check(a.page, a.errors, "page tree (en, light, desktop)");
+  await shoot(a.page, "tree-en-light-desktop", { fullPage: true });
+  ok("the page tree shows each page's type, each locale's status and Kari's lease");
+
+  // A published page's move in the shared draft asks first, listing the addresses that change (M14-A2).
+  const confirmMove = async (page, what, shot = null) => {
+    const asked = page.getByTestId("move-confirmation");
+    await asked.waitFor({ timeout: 10_000 }).catch(() => fail(`${what}: the move of a published page didn't ask first`));
+    if (shot) {
+      await check(page, a.errors, `${shot} (move confirmation)`);
+      await shoot(page, shot);
+    }
+    await asked.getByTestId("move-confirm-routes").click();
+    await asked.waitFor({ state: "detached", timeout: 15_000 });
+  };
+
+  // 2. A keyboard move: Contact up one place with Alt+Up (confirmed: it is published), focus staying on it.
+  const before = (await children(home.id)).map((n) => n.id);
+  const at = before.indexOf(contact.id);
+  if (at < 1) fail(`Contact is first under ${home.title}: nothing to move it above`);
+  await row(a.page, "Contact").focus();
+  await a.page.keyboard.press("Alt+ArrowUp");
+  await confirmMove(a.page, "Alt+Up on Contact", "move-confirm-en-light-desktop");
+  await until("Alt+Up didn't move Contact up a place", async () => (await children(home.id)).map((n) => n.id).indexOf(contact.id) === at - 1);
+  await a.page.getByTestId("tree-announcer").filter({ hasText: /^Contact: moved before/ }).waitFor({ timeout: 10_000 }).catch(() => fail("the move wasn't announced"));
+  await until("focus didn't stay on Contact after the move", async () => (await a.page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Contact");
+  ok("Alt+Up moved Contact up among its siblings (entries.move with before), announced, focus kept");
+
+  // 3. A drag move: Opening hours dropped on About us goes under it.
+  const source = row(a.page, "Opening hours");
+  const target = row(a.page, "About us");
+  const from = await source.locator(".tree-drag").boundingBox();
+  const to = await target.boundingBox();
+  if (!from || !to) fail("the rows have no boxes to drag between");
+  await a.page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await a.page.mouse.down();
+  await a.page.mouse.move(from.x + 20, from.y + 10, { steps: 4 });
+  await a.page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await a.page.waitForTimeout(300);
+  await shoot(a.page, "tree-drag-en-light-desktop");
+  await a.page.mouse.up();
+  await confirmMove(a.page, "dragging Opening hours");
+  await until("dropping Opening hours on About us didn't move it under About us", async () => (await children(about.id)).some((n) => n.id === hours.id));
+  ok("dragging Opening hours onto About us moved it under About us");
+
+  // 4. Move to…: Contact under About us, at the end.
+  await row(a.page, "Contact").getByRole("button", { name: "Actions for Contact" }).click();
+  await a.page.getByRole("menuitem", { name: "Move to…" }).click();
+  const dialog = a.page.getByTestId("move-dialog");
+  await dialog.locator("label.radio-card", { hasText: "About us · Landing page" }).click();
+  await dialog.getByRole("button", { name: /At the end/ }).waitFor({ timeout: 10_000 });
+  await check(a.page, a.errors, "Move to… (en, light, desktop)");
+  await shoot(a.page, "move-to-en-light-desktop");
+  await dialog.getByTestId("move-confirm").click();
+  await confirmMove(a.page, "Move to… for Contact", "move-confirm-routes-en-light-desktop");
+  await until("Move to… didn't put Contact under About us", async () => (await children(about.id)).some((n) => n.id === contact.id));
+  ok("Move to… put Contact under About us");
+
+  // 5. New child page under Welcome: the types the tree rules allow there, then the create step with the parent fixed.
+  await row(a.page, home.title).getByRole("button", { name: `Actions for ${home.title}` }).click();
+  await a.page.getByRole("menuitem", { name: "New child page…" }).click();
+  const choice = a.page.getByTestId("new-entry-types");
+  await choice.waitFor({ timeout: 10_000 });
+  const offered = await choice.locator(".radio-label").allTextContents();
+  if (offered.join("|") !== "Landing page|News page") fail(`New child page offered ${offered.join(", ")}, not Landing page and News page`);
+  await check(a.page, a.errors, "New child page (en, light, desktop)");
+  await shoot(a.page, "new-child-en-light-desktop");
+  await choice.getByRole("button", { name: "Next" }).click();
+  const step = a.page.getByTestId("create-step");
+  await step.getByTestId("create-fixed-parent").filter({ hasText: home.title }).waitFor({ timeout: 10_000 });
+  await step.getByRole("textbox", { name: /Heading/ }).fill("Plant swap");
+  await step.getByRole("button", { name: "Create" }).click();
+  await a.page.waitForURL(/\/admin\/entries\/[0-9a-f-]+/, { timeout: 15_000 });
+  const swapId = new URL(a.page.url()).pathname.split("/").pop();
+  const swap = await asDev("GET", `entries/${swapId}?locale=en`);
+  if (swap.sys.parent !== home.id || swap.type !== "landingPage") fail(`the new page isn't a landing page under ${home.title}: ${JSON.stringify(swap.sys)}`);
+  ok("New child page offered the allowed types, made the page under Welcome and opened it in the editor");
+
+  // 6. A type's list with filters: articles with draft changes, by title.
+  await a.page.goto(`${host}/admin/content/types/article?status=changed&sort=title`);
+  await a.page.getByTestId("type-list").waitFor({ timeout: 15_000 });
+  if ((await a.page.getByRole("columnheader", { name: /Title/ }).getAttribute("aria-sort")) !== "ascending") fail("the list isn't sorted by title");
+  await a.page.locator("label.checkbox", { hasText: "Edited by me" }).click();
+  await a.page.waitForURL(/mine=/, { timeout: 10_000 });
+  await a.page.locator("label.checkbox", { hasText: "Edited by me" }).click();
+  await a.page.getByTestId("type-list").waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "type list with filters (en, light, desktop)");
+  await shoot(a.page, "type-list-filters-en-light-desktop", { fullPage: true });
+  ok("the article list sorts by title and filters by status and who edited, in the address");
+
+  // 7. Delete Plant swap after a dry run; it is listed under the deleted filter, and Restore brings it back.
+  await openTree(a.page);
+  await row(a.page, "Plant swap").getByRole("button", { name: "Actions for Plant swap" }).click();
+  await a.page.getByRole("menuitem", { name: "Delete" }).click();
+  const action = a.page.getByTestId("entry-action-dialog");
+  await action.getByTestId("entry-action-confirm").and(a.page.locator(":not([disabled])")).waitFor({ timeout: 10_000 });
+  await action.getByTestId("entry-action-confirm").click();
+  await row(a.page, "Plant swap").waitFor({ state: "detached", timeout: 15_000 });
+  await a.page.locator("label.checkbox", { hasText: "Show deleted pages" }).click();
+  const deleted = a.page.getByTestId("deleted-pages");
+  await deleted.getByText("Plant swap").waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "deleted pages (en, light, desktop)");
+  await shoot(a.page, "deleted-en-light-desktop");
+  await deleted.getByRole("row").filter({ hasText: "Plant swap" }).getByRole("button", { name: "Restore" }).click();
+  await action.getByTestId("entry-action-confirm").and(a.page.locator(":not([disabled])")).waitFor({ timeout: 10_000 });
+  await action.getByTestId("entry-action-confirm").click();
+  await until("Restore didn't bring Plant swap back", async () => (await asDev("GET", `entries?type=landingPage&deleted=true&limit=100`)).items.every((i) => i.id !== swapId));
+  ok("Delete (dry run, then confirmed) took Plant swap out; the deleted filter listed it; Restore brought it back");
+
+  // 7b. An unpublished page moves at once (nothing on the site changes), among published siblings, and keeps that place
+  // when it is published (M14-A2: draft sort keys).
+  await openTree(a.page);
+  const siblingsBefore = (await children(home.id)).map((n) => n.id);
+  const swapAt = siblingsBefore.indexOf(swapId);
+  if (swapAt < 1) fail(`Plant swap isn't below another page under ${home.title}: ${JSON.stringify(siblingsBefore)}`);
+  await row(a.page, "Plant swap").focus();
+  await a.page.keyboard.press("Alt+ArrowUp");
+  await until("Alt+Up didn't move the unpublished Plant swap up a place", async () => (await children(home.id)).map((n) => n.id).indexOf(swapId) === swapAt - 1);
+  if (await a.page.getByTestId("move-confirmation").count()) fail("moving an unpublished page asked for a confirmation");
+  const placed = (await children(home.id)).map((n) => n.id);
+  await asDev("POST", `entries/${swapId}/publish`, {});
+  if ((await children(home.id)).map((n) => n.id).join() !== placed.join()) fail("publishing Plant swap didn't keep its draft place");
+  ok("an unpublished page moved among published ones without asking, and kept its place when published");
+  await a.context.close();
+
+  // 8. The tree in Norwegian, dark.
+  const nb = await open({ lang: "nb", theme: "dark" });
+  await openTree(nb.page, "nb");
+  await nb.page.getByRole("treegrid", { name: "Sidene på nettstedet" }).waitFor({ timeout: 10_000 });
+  await check(nb.page, nb.errors, "page tree (nb, dark, desktop)");
+  await shoot(nb.page, "tree-nb-dark-desktop", { fullPage: true });
+  await nb.context.close();
+
+  // 9. Changeset mode: a move recorded in the changeset, the shared tree unchanged.
+  const reorg = (await asOla("POST", "changesets", { title: "Spring reorganisation" })).id;
+  const c = await open({ working: reorg });
+  await openTree(c.page);
+  const shared = (await children(home.id)).map((n) => n.id);
+  const first = shared[0];
+  const firstTitle = (await children(home.id)).find((n) => n.id === first).title;
+  await row(c.page, firstTitle).focus();
+  await c.page.keyboard.press("Alt+ArrowDown");
+  await until("Alt+Down in changeset mode wasn't recorded in the changeset", async () => (await children(home.id, reorg)).map((n) => n.id).indexOf(first) === 1, 40).catch(async (error) => {
+    await c.page.screenshot({ path: join(work, "changeset-move-failure.png"), fullPage: true });
+    const seen = (await children(home.id, reorg)).map((n) => `${n.title}${n.moved ? "*" : ""}`);
+    fail(`${error.message}: shared ${JSON.stringify((await children(home.id)).map((n) => n.title))}, in the changeset ${JSON.stringify(seen)}; changes ${JSON.stringify((await asDev("GET", `changesets/${reorg}`)).entries ?? null)}`);
+  });
+  if ((await children(home.id)).map((n) => n.id).join() !== shared.join()) fail("the move in changeset mode changed the shared tree");
+  await row(c.page, firstTitle).getByText("Moved in this changeset").waitFor({ timeout: 10_000 }).catch(() => fail("the moved page isn't marked as moved in the changeset"));
+  await check(c.page, c.errors, "page tree in changeset mode (en, light, desktop)");
+  await shoot(c.page, "tree-changeset-en-light-desktop", { fullPage: true });
+  await c.context.close();
+  ok("in changeset mode a keyboard move was recorded in the changeset and the shared tree stayed as it was");
+
+  // 10. Phone width: the Content index folds into a disclosure (no sideways scrolling), the keyboard hint is left out.
+  const ph = await open({ device: "phone" });
+  await openTree(ph.page);
+  await check(ph.page, ph.errors, "page tree (en, light, phone)");
+  await shoot(ph.page, "tree-en-light-phone", { fullPage: true });
+  if (await ph.page.locator("#tree-keys").isVisible()) fail("the keyboard hint shows on a phone");
+  const fold = ph.page.getByTestId("content-index-phone");
+  await fold.locator("summary").click();
+  await fold.getByRole("navigation", { name: "Content" }).waitFor({ timeout: 10_000 });
+  const scrolls = await ph.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  if (scrolls) fail("the page scrolls sideways on a phone");
+  await check(ph.page, ph.errors, "Content index (en, light, phone)");
+  await shoot(ph.page, "content-index-en-light-phone");
+  await ph.context.close();
+  ok("the tree at phone width, with the Content index as a disclosure and no sideways scrolling");
+
+  // 11. The preview: an image uploaded in place, never published, shows through a URL bound to the preview token.
+  const editorUrl = (id, extra = "") => `${host}/admin/entries/${id}?locale=en${extra}`;
+  const frameReady = async (page, what) => {
+    await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${what}: the preview didn't load`));
+    return page.frameLocator('[data-testid="preview-frame"]');
+  };
+  const p = await open();
+  await p.page.goto(editorUrl(article));
+  await p.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  let site = await frameReady(p.page, "the article");
+  const file = join(work, "seedlings.png");
+  writeFileSync(file, orchard(800, 450, 2.1));
+  await p.page.locator('[data-path="hero"] input[type=file]').setInputFiles(file);
+  await p.page.locator('[data-path="hero"]').getByText("seedlings.png", { exact: true }).first().waitFor({ timeout: 20_000 }).catch(() => fail("the uploaded image didn't become the lead image"));
+  await p.page.locator('[data-path="summary"] textarea, [data-path="summary"] input').first().focus();
+  await p.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail("the uploaded image wasn't saved"));
+  let heroId = (await asDev("GET", `entries/${article}?locale=en`)).fields.hero?.id ?? null;
+  if (!heroId) {
+    // E2E_ONLY=m14b skips the flow that uploads it in place: an unpublished image of our own as the lead image.
+    const blob = await upload(host, olaToken, "seedlings.png", orchard(800, 450, 2.1));
+    heroId = (await asOla("POST", "entries", { type: "image", locale: "en", target: "shared", fields: { blob: { sha256: blob.sha256, name: "seedlings.png" } } })).entry.id;
+    await asOla("PATCH", `entries/${article}`, { locale: "en", target: "shared", set: { hero: { id: heroId } } });
+  }
+  const heroAsset = await asDev("GET", `entries/${heroId}`);
+  if (heroAsset.sys.status !== "unpublished") fail(`the uploaded image is ${heroAsset.sys.status}, not unpublished`);
+  site = await frameReady(p.page, "the article after the upload");
+  let imgUrl = "";
+  await until("the preview doesn't show the unpublished image", async () => {
+    imgUrl = await site.locator("img.hero-image").evaluate((img) => (img.complete && img.naturalWidth > 0 && img.currentSrc.includes("preview=") ? img.currentSrc : "")).catch(() => "");
+    return imgUrl !== "";
+  }).catch(async (error) => {
+    await p.page.screenshot({ path: join(work, "preview-image-failure.png"), fullPage: true });
+    const seen = await site.locator("img").evaluateAll((imgs) => imgs.map((img) => ({ cls: img.className, src: img.currentSrc || img.src, complete: img.complete, width: img.naturalWidth }))).catch((e) => String(e));
+    fail(`${error.message}: images in the frame ${JSON.stringify(seen)}`);
+  });
+  const imgResponse = await fetch(imgUrl);
+  if (!imgResponse.ok || !/private/.test(imgResponse.headers.get("cache-control") ?? "") || !/no-store/.test(imgResponse.headers.get("cache-control") ?? "")) fail(`the preview image answered ${imgResponse.status} with Cache-Control ${imgResponse.headers.get("cache-control")}`);
+  const plain = new URL(imgUrl);
+  plain.searchParams.delete("preview");
+  if ((await fetch(plain)).status !== 404) fail("the unpublished image is served without the preview grant");
+  await site.locator("img.hero-image").scrollIntoViewIfNeeded();
+  await p.page.mouse.move(2, 2);
+  await check(p.page, p.errors, "preview with an unpublished image (en, light, desktop)");
+  await shoot(p.page, "preview-unpublished-image-en-light-desktop");
+  ok("an image uploaded in place and never published shows in the preview, private and no-store, and not without the grant");
+
+  // 12. A client-side navigation in the site tells the pane where it is.
+  const frame = p.page.frames().find((f) => f.url().startsWith(new URL(previewSite).origin)) ?? fail("no preview frame");
+  await frame.evaluate(() => history.pushState({}, "", `${location.pathname}?view=client`));
+  await until("the pane didn't hear the client-side navigation", async () => ((await p.page.getByTestId("preview-frame").getAttribute("data-showing")) ?? "").endsWith("?view=client"));
+  await p.context.close();
+  ok("a client-side navigation in the preview posted aronia:ready with its path");
+
+  // 13. Two tabs on different layers in one browser: each frame keeps its own token (its slot), across refreshes.
+  const shared0 = (await asDev("GET", `entries/${article}?locale=en`)).fields.heading;
+  const layer = (await asOla("POST", "changesets", { title: "Pruning copy" })).id;
+  await asOla("PATCH", `entries/${article}`, { changeset: layer, locale: "en", set: { heading: "Pruning, as the changeset has it" } });
+  const two = await open();
+  const tabA = two.page;
+  const tabB = await two.context.newPage();
+  tabB.on("pageerror", (e) => two.errors.push(String(e)));
+  await tabA.goto(editorUrl(article));
+  const siteA = await frameReady(tabA, "tab A (shared)");
+  await tabB.goto(editorUrl(article, `&changeset=${layer}`));
+  const siteB = await frameReady(tabB, "tab B (changeset)");
+  const h1 = (s) => s.locator("h1").first().textContent();
+  await until("tab B's preview doesn't show the changeset's heading", async () => (await h1(siteB)) === "Pruning, as the changeset has it");
+  // Tab A refreshes after an edit (the stream's change): it must still read the shared drafts, though tab B set its cookies last.
+  await tabA.bringToFront();
+  const editedA = `${shared0} (shared edit)`;
+  await tabA.locator('[data-path="heading"] input').fill(editedA);
+  await tabA.locator('[data-path="summary"] textarea, [data-path="summary"] input').first().focus();
+  await tabA.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  await until("tab A's preview didn't show its own shared edit", async () => (await h1(siteA)) === editedA);
+  // Then tab B refreshes after its own edit, and still reads its changeset.
+  await tabB.bringToFront();
+  const editedB = "Pruning, as the changeset has it now";
+  await tabB.locator('[data-path="heading"] input').fill(editedB);
+  await tabB.locator('[data-path="summary"] textarea, [data-path="summary"] input').first().focus();
+  await tabB.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  await until("tab B's preview didn't show its changeset edit", async () => (await h1(siteB)) === editedB);
+  if ((await h1(siteA)) !== editedA) fail("tab A's preview changed to tab B's layer");
+  // Each frame's loads name its own slot (M14-A2), so a cookie the other tab wrote last can't decide what it reads.
+  const slotOf = (page) => {
+    const f = page.frames().find((x) => x.url().startsWith(new URL(previewSite).origin));
+    return f ? new URL(f.url()).searchParams.get("aronia_slot") : null;
+  };
+  const [slotA, slotB] = [slotOf(tabA), slotOf(tabB)];
+  if (!slotA || !slotB || slotA === slotB) fail(`the frames don't name their own slots: ${slotA}, ${slotB}`);
+  // A full-page navigation inside tab A's site (a plain link, not the router's) keeps tab A's slot and layer.
+  await tabA.bringToFront();
+  const frameA = tabA.frames().find((f) => f.url().startsWith(new URL(previewSite).origin)) ?? fail("no frame in tab A");
+  await frameA.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = location.pathname;
+    link.textContent = "again";
+    document.body.appendChild(link);
+    link.click();
+  });
+  await until("tab A's full-page navigation didn't keep its slot", async () => slotOf(tabA) === slotA && (await h1(tabA.frameLocator('[data-testid="preview-frame"]')).catch(() => null)) === editedA);
+  // Tab A once more: a refresh after tab B's.
+  await tabA.bringToFront();
+  await tabA.getByRole("button", { name: "Reload the preview" }).click();
+  const reA = await frameReady(tabA, "tab A reloaded");
+  await until("tab A's preview read tab B's layer after a reload", async () => (await h1(reA)) === editedA);
+  await shoot(tabA, "preview-two-tabs-a-en-light-desktop");
+  await shoot(tabB, "preview-two-tabs-b-en-light-desktop");
+  await cspCheck(tabA, "two tabs on different layers", two.errors);
+  await two.context.close();
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: shared0 } });
+  await asOla("POST", `changesets/${layer}/abandon`, {});
+  ok(`two tabs on different layers kept their own previews across refreshes; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/** A PNG whose header claims `width`×`height` with no image data: the core refuses it before decoding (ImageLimits). */
+function claimingPng(width, height) {
+  const real = png(1, 1, () => [0, 0, 0]);
+  // The 1×1 PNG's IHDR with the claimed size and its CRC again.
+  const out = Buffer.from(real);
+  out.writeUInt32BE(width, 16);
+  out.writeUInt32BE(height, 20);
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  let c = 0xffffffff;
+  for (const b of out.subarray(12, 29)) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+  out.writeUInt32BE((c ^ 0xffffffff) >>> 0, 29);
+  return out;
+}
+
+/** Noise that doesn't compress: a PNG about `width`×`height`×3 bytes, big enough for an upload's progress to show. */
+function noisePng(width, height) {
+  const bytes = randomBytes(width * height * 3);
+  return png(width, height, (x, y) => {
+    const at = (y * width + x) * 3;
+    return [bytes[at], bytes[at + 1], bytes[at + 2]];
+  });
+}
+
+/**
+ * M14-B: the media library (a grid with thumbnails in both languages and themes, an unpublished image among them, files
+ * dropped on the page with their progress and the core's refusal of one), an asset's form (the focal point moved with
+ * the keyboard and saved, where used), the asset picker's thumbnails, global search (Ctrl-K, a search, a pasted path
+ * opening the page), a delete that hides unpublished pages under it, and phone width; axe and CSP on each, screenshots
+ * in `out`. Returns the paths written.
+ */
+export async function m14bFlow({ browser, host, storageState, out, dev, work, article }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const fresh = await browser.newContext({ storageState });
+  const freshPage = await fresh.newPage();
+  await freshPage.goto(`${host}/admin/`);
+  const olaToken = await sessionToken(freshPage);
+  const asOla = caller(host, olaToken);
+  await fresh.close();
+  const open = async ({ lang = "en", theme = "light", device = "desktop", working = null } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (target, name, options = {}) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file, ...options });
+    written.push(file);
+  };
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+
+  // A few images to look at: three published (one with its focal point low on the left), one only a draft.
+  const pictures = [
+    { name: "orchard-morning.png", alt: "The orchard in the morning", hue: 0.4, publish: true, focal: { x: 0.25, y: 0.7 } },
+    { name: "apple-blossom.png", alt: "Apple blossom along the fence", hue: 1.3, publish: true },
+    { name: "harvest-crates.png", alt: "Crates from the harvest", hue: 2.6, publish: true },
+    { name: "new-greenhouse.png", alt: "The new greenhouse (not published yet)", hue: 3.4, publish: false },
+  ];
+  for (const picture of pictures) {
+    const blob = await upload(host, olaToken, picture.name, orchard(960, 600, picture.hue));
+    const made = (await asOla("POST", "entries", { type: "image", locale: "en", target: "shared", fields: { blob: { sha256: blob.sha256, name: picture.name, ...(picture.focal ? { focalPoint: picture.focal } : {}) }, alt: picture.alt } })).entry.id;
+    if (picture.publish) await asDev("POST", `entries/${made}/publish`, {});
+  }
+
+  // `thumbs`: how many cards show an image at least. Since M15-A an entry that is only a shared draft lists from that
+  // draft in a changeset's view too (marked "Shared draft only"), so every image has its thumbnail there as well.
+  const library = async (page, lang = "en", thumbs = 4) => {
+    await page.goto(`${host}/admin/assets`);
+    await page.getByTestId("asset-grid").waitFor({ timeout: 15_000 }).catch(async () => {
+      await page.screenshot({ path: join(work, "library-failure.png"), fullPage: true });
+      fail(`the library didn't list the assets: ${(await page.locator("main").innerText().catch(() => "")).slice(0, 600)}`);
+    });
+    await page.getByRole("heading", { level: 1, name: lang === "nb" ? "Filer" : "Assets" }).waitFor({ timeout: 10_000 });
+    // Thumbnails come through the Authoring API as data URLs (the CSP allows data: images only).
+    await until("the library's thumbnails didn't load", async () => (await page.locator(".asset-card img").count()) >= thumbs).catch(async (error) => {
+      await page.screenshot({ path: join(work, "library-thumbs-failure.png"), fullPage: true });
+      fail(`${error.message}: ${await page.locator(".asset-card img").count()} of ${await page.getByTestId("asset-card").count()} cards have one; ${(await page.locator("main").innerText().catch(() => "")).slice(0, 600)}`);
+    });
+    await page.waitForFunction(() => [...document.querySelectorAll(".asset-card img")].every((img) => img.complete && img.naturalWidth > 0), null, { timeout: 15_000 });
+  };
+
+  // 1. The library, English, light: the unpublished image among the published ones, a thumbnail cropped at its focal point.
+  const a = await open();
+  await library(a.page);
+  const nav = a.page.getByRole("navigation", { name: "Sections" });
+  if ((await nav.getByRole("link", { name: "Assets" }).getAttribute("aria-current")) !== "page") fail("Assets isn't the current section in the library");
+  const draftCard = a.page.getByTestId("asset-card").filter({ hasText: "The new greenhouse (not published yet)" });
+  await draftCard.getByText("Draft", { exact: true }).waitFor({ timeout: 10_000 }).catch(() => fail("the unpublished image doesn't say it is a draft"));
+  if (!(await draftCard.locator("img").getAttribute("src"))?.startsWith("data:image/")) fail("the unpublished image's thumbnail isn't a data URL");
+  const fx = await a.page.getByTestId("asset-card").filter({ hasText: "The orchard in the morning" }).locator(".asset-thumb").evaluate((el) => getComputedStyle(el.querySelector("img")).objectPosition);
+  if (fx !== "25% 70%") fail(`the thumbnail isn't cropped at the focal point: object-position ${fx}`);
+  await check(a.page, a.errors, "media library (en, light, desktop)");
+  await shoot(a.page, "library-en-light-desktop", { fullPage: true });
+  // Search by alt text, then the list view.
+  await a.page.getByTestId("asset-search").fill("blossom");
+  await a.page.waitForURL(/q=blossom/, { timeout: 10_000 });
+  await until("searching for blossom didn't narrow the library to the apple blossom", async () => (await a.page.getByTestId("asset-card").count()) === 1 && (await a.page.getByTestId("asset-card").first().textContent()).includes("Apple blossom"));
+  await a.page.getByRole("radio", { name: "List" }).click();
+  await a.page.getByTestId("asset-table").waitFor({ timeout: 10_000 });
+  await check(a.page, a.errors, "media library list (en, light, desktop)");
+  await shoot(a.page, "library-list-en-light-desktop");
+  ok("the media library lists the images with thumbnails (a draft's too, cropped at the focal point), searches by alt text and lists");
+
+  // 2. Files dropped on the page upload with their progress; the core refuses one, and says why on that file.
+  await library(a.page);
+  const cdp = await a.context.newCDPSession(a.page);
+  await cdp.send("Network.enable");
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 20, downloadThroughput: -1, uploadThroughput: 96 * 1024 });
+  const files = [
+    { name: "field-survey.png", type: "image/png", bytes: noisePng(640, 480) },
+    { name: "huge-scan.png", type: "image/png", bytes: claimingPng(100_000, 100_000) },
+  ];
+  const transfer = await a.page.evaluateHandle(
+    (list) => {
+      const dt = new DataTransfer();
+      for (const f of list) dt.items.add(new File([Uint8Array.from(atob(f.b64), (ch) => ch.charCodeAt(0))], f.name, { type: f.type }));
+      return dt;
+    },
+    files.map((f) => ({ name: f.name, type: f.type, b64: Buffer.from(f.bytes).toString("base64") })),
+  );
+  const zone = '[data-testid="asset-library"]';
+  await a.page.dispatchEvent(zone, "dragenter", { dataTransfer: transfer });
+  await a.page.dispatchEvent(zone, "dragover", { dataTransfer: transfer });
+  await a.page.getByText("Drop the files to upload them").waitFor({ timeout: 5_000 }).catch(() => fail("dragging files over the library didn't show the drop target"));
+  await shoot(a.page, "library-drop-en-light-desktop");
+  await a.page.dispatchEvent(zone, "drop", { dataTransfer: transfer });
+  const list = a.page.getByTestId("upload-list");
+  const refused = list.getByTestId("upload-item").filter({ hasText: "huge-scan.png" });
+  await refused.and(a.page.locator('[data-state="refused"]')).waitFor({ timeout: 20_000 }).catch(() => fail("the core's refusal of huge-scan.png doesn't show on it"));
+  const reason = await refused.textContent({ timeout: 5_000 });
+  if (!/100000×100000|100000/.test(reason)) fail(`the refusal doesn't give the core's reason: ${reason}`);
+  const surveying = list.getByTestId("upload-item").filter({ hasText: "field-survey.png" });
+  await until("field-survey.png didn't show its progress", async () => {
+    if ((await surveying.getAttribute("data-state", { timeout: 1_000 }).catch(() => null)) === "refused") fail(`field-survey.png was refused: ${await surveying.textContent({ timeout: 1_000 })}`);
+    return Number((await surveying.locator("progress").getAttribute("value", { timeout: 500 }).catch(() => "0")) ?? 0) > 0;
+  }, 60).catch(async (error) => {
+    await a.page.screenshot({ path: join(work, "upload-failure.png"), fullPage: true });
+    throw error;
+  });
+  // Shot while it uploads (waiting for the network to go quiet would wait for the upload), then checked.
+  await shoot(a.page, "upload-progress-en-light-desktop");
+  await axeCheck(a.page, "uploads in progress (en, light, desktop)");
+  await cspCheck(a.page, "uploads in progress (en, light, desktop)", a.errors);
+  if ((await surveying.getAttribute("data-state", { timeout: 1_000 })) !== "uploading") fail("the upload finished before its progress was shot");
+  await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await surveying.and(a.page.locator('[data-state="done"]')).waitFor({ timeout: 60_000 }).catch(() => fail("field-survey.png didn't finish uploading"));
+  const survey = (await asDev("GET", "entries?type=image&sort=-updatedAt&limit=5")).items.find((i) => i.asset?.name === "field-survey.png") ?? fail("no asset entry for field-survey.png");
+  if (survey.status !== "unpublished") fail(`the dropped file's asset is ${survey.status}`);
+  await a.page.getByTestId("asset-card").filter({ hasText: "field-survey.png" }).waitFor({ timeout: 15_000 }).catch(() => fail("the new asset doesn't show in the library"));
+  ok("files dropped on the library uploaded with their progress, one became an asset, and the core's refusal showed on the other");
+  await a.context.close();
+
+  // 2b. Working in a changeset: a file uploaded in the library becomes an asset there only; its form names it by its
+  // file (no alt text yet) and labels the file field, and where used works for it (it 404ed before M14-B2), first
+  // empty, then with the article the changeset points at it.
+  const csId = (await asOla("POST", "changesets", { title: "Greenhouse photos" })).id;
+  const c = await open({ working: csId });
+  await library(c.page, "en", 3);
+  await c.page.getByTestId("asset-file-input").setInputFiles({ name: "greenhouse-inside.png", mimeType: "image/png", buffer: orchard(720, 480, 1.9) });
+  const csItem = c.page.getByTestId("upload-list").getByTestId("upload-item").filter({ hasText: "greenhouse-inside.png" });
+  await csItem.and(c.page.locator('[data-state="done"]')).waitFor({ timeout: 30_000 }).catch(async () => fail(`the upload in the changeset didn't finish: ${await csItem.textContent().catch(() => "")}`));
+  const csAsset = (await asDev("GET", `entries?type=image&changeset=${csId}&sort=-updatedAt&limit=5`)).items.find((i) => i.asset?.name === "greenhouse-inside.png") ?? fail("no asset entry in the changeset for greenhouse-inside.png");
+  if (csAsset.title !== "greenhouse-inside.png") fail(`the new asset isn't named by its file: ${csAsset.title}`);
+  if ((await asDev("GET", "entries?type=image&limit=50")).items.some((i) => i.id === csAsset.id)) fail("the asset made in the changeset shows in the shared draft");
+  await csItem.getByRole("link", { name: "Open" }).click();
+  await c.page.waitForURL(new RegExp(`/admin/entries/${csAsset.id}\\?.*changeset=${csId}`), { timeout: 15_000 }).catch(() => fail("Open didn't open the new asset in the changeset"));
+  await c.page.getByRole("heading", { level: 1, name: "greenhouse-inside.png" }).waitFor({ timeout: 15_000 }).catch(() => fail("the asset's form isn't headed by its file's name"));
+  if (!(await c.page.locator('[data-path="blob"]').textContent()).includes("File")) fail("the image's file field isn't labelled File");
+  const csDetails = c.page.getByRole("tab", { name: "Details" });
+  if (await csDetails.count()) await csDetails.click();
+  const csUsed = c.page.getByTestId("where-used");
+  await csUsed.getByText("Nothing uses it in this changeset or on the site.").waitFor({ timeout: 15_000 }).catch(async () => fail(`where used for an asset made in the changeset doesn't load: ${await csUsed.textContent().catch(() => "")}`));
+  if (await csUsed.locator(".notice-danger, [role=alert]").count()) fail(`where used shows an error: ${await csUsed.textContent()}`);
+  // The changeset's view of the article: its title there is the published one (the shared draft's edits aren't in it).
+  const csArticleTitle = (await asDev("GET", `entries/${article}?locale=en&changeset=${csId}`)).sys.title;
+  await asOla("PATCH", `entries/${article}`, { locale: "en", changeset: csId, set: { hero: { id: csAsset.id } } });
+  await c.page.reload();
+  await c.page.getByRole("heading", { level: 1, name: "greenhouse-inside.png" }).waitFor({ timeout: 15_000 });
+  if (await csDetails.count()) await csDetails.click();
+  await csUsed.getByRole("link", { name: csArticleTitle }).waitFor({ timeout: 15_000 }).catch(async () => fail(`where used in the changeset doesn't list "${csArticleTitle}": ${await csUsed.textContent().catch(() => "")}`));
+  await check(c.page, c.errors, "where used in a changeset (en, light, desktop)");
+  await shoot(c.page, "where-used-changeset-en-light-desktop");
+  await c.context.close();
+  await asDev("POST", `changesets/${csId}/abandon`, {});
+  ok("a file uploaded while working in a changeset became an asset there, named by its file, and where used listed the article the changeset points at it");
+
+  // 3. The library in Norwegian, dark.
+  const nb = await open({ lang: "nb", theme: "dark" });
+  await library(nb.page, "nb");
+  await check(nb.page, nb.errors, "media library (nb, dark, desktop)");
+  await shoot(nb.page, "library-nb-dark-desktop", { fullPage: true });
+  await nb.context.close();
+
+  // 4. An asset's form: the lead image (uploaded in place and never published) large, its focal point moved with the
+  // keyboard and saved through the form, and where it is used.
+  let heroId = (await asDev("GET", `entries/${article}?locale=en`)).fields.hero?.id ?? null;
+  if (!heroId) {
+    // E2E_ONLY=m14b skips the flow that uploads it in place: an unpublished image of our own as the lead image.
+    const blob = await upload(host, olaToken, "seedlings.png", orchard(800, 450, 2.1));
+    heroId = (await asOla("POST", "entries", { type: "image", locale: "en", target: "shared", fields: { blob: { sha256: blob.sha256, name: "seedlings.png" } } })).entry.id;
+    await asOla("PATCH", `entries/${article}`, { locale: "en", target: "shared", set: { hero: { id: heroId } } });
+  }
+  const articleTitle = (await asDev("GET", `entries/${article}?locale=en`)).sys.title;
+  const f = await open();
+  await f.page.goto(`${host}/admin/entries/${heroId}?locale=en`);
+  const marker = f.page.getByRole("slider", { name: "Focal point" });
+  await marker.waitFor({ timeout: 20_000 }).catch(() => fail("the image's form has no focal point picker"));
+  await marker.focus();
+  await f.page.keyboard.press("Shift+ArrowRight");
+  await f.page.keyboard.press("Shift+ArrowRight");
+  for (let i = 0; i < 3; i++) await f.page.keyboard.press("ArrowUp");
+  await f.page.getByTestId("focal-text").filter({ hasText: "70% from the left, 47% from the top" }).waitFor({ timeout: 5_000 }).catch(() => fail("the arrow keys didn't move the focal point"));
+  await f.page.keyboard.press("Tab");
+  await f.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail("the focal point wasn't saved"));
+  await until("the focal point isn't stored as the keyboard set it", async () => {
+    const point = (await asDev("GET", `entries/${heroId}?locale=en`)).fields.blob?.focalPoint;
+    return point?.x === 0.7 && point?.y === 0.47;
+  });
+  await marker.focus();
+  await f.page.mouse.move(2, 2);
+  await check(f.page, f.errors, "focal point (en, light, desktop)");
+  await shoot(f.page, "focal-en-light-desktop");
+  ok("the focal point moved with Shift+Right and Up, and the form saved it as { x: 0.7, y: 0.47 }");
+  const details = f.page.getByRole("tab", { name: "Details" });
+  if (await details.count()) await details.click();
+  const used = f.page.getByTestId("where-used");
+  await used.getByRole("link", { name: articleTitle }).waitFor({ timeout: 15_000 }).catch(() => fail(`where used doesn't list ${articleTitle}`));
+  if (!(await used.textContent()).includes("Lead image")) fail(`where used doesn't name the field: ${await used.textContent()}`);
+  await check(f.page, f.errors, "where used (en, light, desktop)");
+  await used.scrollIntoViewIfNeeded();
+  await shoot(f.page, "where-used-en-light-desktop");
+  await used.getByRole("link", { name: articleTitle }).click();
+  await f.page.waitForURL(new RegExp(`/admin/entries/${article}`), { timeout: 15_000 });
+  ok("where used lists the article that uses the image, by the field's label, and opens it");
+
+  // 5. The asset picker: thumbnails, an upload button, no Create new.
+  await f.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  await f.page.locator('[data-path="hero"]').getByRole("button", { name: "Choose from the library…" }).click();
+  const picker = f.page.getByTestId("entry-picker");
+  await picker.getByTestId("picker-grid").waitFor({ timeout: 15_000 });
+  await until("the picker's thumbnails didn't load", async () => (await picker.locator(".picker-tile img").count()) >= 4);
+  await picker.locator(".picker-tile img").first().evaluate((img) => img.decode().catch(() => {}));
+  if (!(await picker.getByTestId("picker-upload").isVisible())) fail("the asset picker has no Upload");
+  if (await picker.getByTestId("picker-create").count()) fail("the asset picker offers Create new");
+  await check(f.page, f.errors, "asset picker (en, light, desktop)");
+  await shoot(f.page, "picker-en-light-desktop");
+  await picker.getByRole("button", { name: "Cancel" }).click();
+  await f.context.close();
+  ok("the asset picker shows the assets as thumbnails with Upload");
+
+  // 6. Global search: Ctrl-K, a search in the shared draft, then a pasted path that opens the page published there.
+  const top = (await asDev("GET", "sites/main/tree?depth=0&limit=20")).items;
+  const home = top.find((n) => n.title === "Welcome") ?? top[0] ?? fail("the site has no top-level page");
+  const homeChildren = async () => (await asDev("GET", `sites/main/tree?root=${home.id}&depth=1&limit=200`)).items.filter((n) => n.depth === 1);
+  const about = (await homeChildren()).find((n) => n.title === "About us") ?? fail("no About us page");
+  const aboutUrl = (await asDev("GET", `entries/${about.id}?locale=en`)).sys.url ?? fail("About us has no address");
+  const s = await open();
+  await s.page.goto(`${host}/admin/`);
+  await s.page.getByRole("navigation", { name: "Sections" }).waitFor({ timeout: 15_000 });
+  await s.page.keyboard.press("Control+k");
+  const palette = s.page.getByTestId("palette");
+  const field = palette.getByRole("combobox");
+  await field.waitFor({ timeout: 5_000 }).catch(() => fail("Ctrl-K didn't open the palette"));
+  await until("the palette's field isn't focused", async () => (await s.page.evaluate(() => document.activeElement?.getAttribute("role"))) === "combobox", 20);
+  const word = articleTitle.split(/\s+/).find((w) => w.length >= 4) ?? articleTitle;
+  await field.fill(word);
+  const hit = palette.getByRole("group", { name: "Entries" }).getByRole("option").filter({ hasText: articleTitle });
+  await hit.first().waitFor({ timeout: 15_000 }).catch(() => fail(`searching for ${word} didn't find ${articleTitle}`));
+  if (!(await hit.first().textContent()).includes("Article")) fail("the result doesn't show its type");
+  await check(s.page, s.errors, "palette with results (en, light, desktop)");
+  await shoot(s.page, "palette-results-en-light-desktop");
+  await field.fill(aboutUrl);
+  await palette.getByRole("group", { name: "Address" }).waitFor({ timeout: 5_000 }).catch(() => fail("a pasted address isn't offered to open"));
+  await check(s.page, s.errors, "palette with an address (en, light, desktop)");
+  await shoot(s.page, "palette-url-en-light-desktop");
+  await s.page.keyboard.press("Enter");
+  await s.page.waitForURL(new RegExp(`/admin/entries/${about.id}`), { timeout: 15_000 }).catch(() => fail(`Enter on ${aboutUrl} didn't open About us`));
+  await s.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  // Recent: About us is the entry opened last.
+  await s.page.keyboard.press("Control+k");
+  await palette.getByRole("group", { name: "Recent" }).getByRole("option").first().filter({ hasText: "About us" }).waitFor({ timeout: 5_000 }).catch(() => fail("About us isn't first among the recent entries"));
+  await s.page.keyboard.press("Escape");
+  await s.context.close();
+  ok(`Ctrl-K searched the shared draft (${word}), and the pasted ${aboutUrl} opened About us`);
+
+  // 7. A delete that hides pages under it: an unpublished section with two unpublished pages, deleted from the tree.
+  const guides = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent: home.id, locale: "en", target: "shared", fields: { slug: "seasonal-guides", heading: "Seasonal guides" } })).entry.id;
+  for (const [slug, heading] of [
+    ["spring", "Spring guide"],
+    ["autumn", "Autumn guide"],
+  ]) {
+    await asDev("POST", "entries", { type: "landingPage", site: "main", parent: guides, locale: "en", target: "shared", fields: { slug, heading } });
+  }
+  const d = await open();
+  await d.page.goto(`${host}/admin/content`);
+  const tree = d.page.getByRole("treegrid");
+  const row = (title) => tree.getByRole("row", { name: title, exact: true });
+  await row(home.title).waitFor({ timeout: 15_000 });
+  if ((await row(home.title).getAttribute("aria-expanded")) !== "true") await row(home.title).getByRole("button", { name: /^Show the pages under/ }).click();
+  await row("Seasonal guides").waitFor({ timeout: 15_000 });
+  await row("Seasonal guides").getByRole("button", { name: "Actions for Seasonal guides" }).click();
+  await d.page.getByRole("menuitem", { name: "Delete" }).click();
+  const action = d.page.getByTestId("entry-action-dialog");
+  await action.getByRole("heading", { name: "Delete this page?" }).waitFor({ timeout: 10_000 }).catch(() => fail("the delete dialog doesn't call the page a page"));
+  const warning = action.getByTestId("unplaced-children");
+  await warning.waitFor({ timeout: 10_000 }).catch(() => fail("the delete dialog doesn't warn about the pages under Seasonal guides"));
+  if (!(await warning.textContent()).includes("2 pages under it aren't published")) fail(`the warning doesn't count the pages: ${await warning.textContent()}`);
+  await check(d.page, d.errors, "delete warning (en, light, desktop)");
+  await shoot(d.page, "delete-warning-en-light-desktop");
+  await action.getByTestId("entry-action-confirm").and(d.page.locator(":not([disabled])")).waitFor({ timeout: 10_000 });
+  await action.getByTestId("entry-action-confirm").click();
+  await row("Seasonal guides").waitFor({ state: "detached", timeout: 15_000 });
+  await d.page.locator("label.checkbox", { hasText: "Show deleted pages" }).click();
+  const deleted = d.page.getByTestId("deleted-pages");
+  await deleted.getByRole("row").filter({ hasText: "Seasonal guides" }).getByTestId("deleted-children").filter({ hasText: "2 pages under it" }).waitFor({ timeout: 15_000 }).catch(() => fail("the deleted list doesn't say how many pages Seasonal guides hides"));
+  await check(d.page, d.errors, "deleted pages with hidden children (en, light, desktop)");
+  await shoot(d.page, "deleted-children-en-light-desktop");
+  await d.context.close();
+  ok("deleting a section with two unpublished pages under it warned with the count, and the deleted list says 2 pages under it");
+
+  // 8. Phone width: the library (two columns, filters folded) and the palette from the header's search button.
+  const ph = await open({ device: "phone" });
+  await library(ph.page);
+  const wide = await ph.page.evaluate(() => {
+    const limit = document.documentElement.clientWidth;
+    if (document.documentElement.scrollWidth <= limit) return null;
+    return [...document.querySelectorAll("body *")]
+      .filter((el) => el.getBoundingClientRect().right > limit + 0.5)
+      .slice(0, 8)
+      .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")} (${Math.round(el.getBoundingClientRect().right)}px)`);
+  });
+  if (wide) {
+    await ph.page.screenshot({ path: join(work, "library-phone-failure.png"), fullPage: true });
+    fail(`the library scrolls sideways on a phone: ${wide.join(", ")}`);
+  }
+  await check(ph.page, ph.errors, "media library (en, light, phone)");
+  await shoot(ph.page, "library-en-light-phone", { fullPage: true });
+  await ph.page.getByTestId("search-button").click();
+  await ph.page.getByTestId("palette").getByRole("combobox").fill(word);
+  await ph.page.getByTestId("palette").getByRole("group", { name: "Entries" }).getByRole("option").first().waitFor({ timeout: 15_000 });
+  // On a touch device React Aria keeps a modal hidden (inline opacity 0) for up to 600 ms, waiting for the on-screen
+  // keyboard; the axe run would block that reveal and the screenshot come first.
+  await ph.page.waitForFunction(() => document.querySelector(".palette-overlay")?.style.opacity === "", null, { timeout: 5_000 }).catch(() => fail("the palette didn't show on a phone"));
+  await check(ph.page, ph.errors, "palette (en, light, phone)");
+  await shoot(ph.page, "palette-en-light-phone");
+  // A phone has no Escape key: the palette's own close button.
+  await ph.page.getByTestId("palette-close").click();
+  await ph.page.getByTestId("palette").waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("the palette's close button didn't close it on a phone"));
+  await ph.context.close();
+  ok(`the library and the palette at phone width; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * The preview on another site than the admin (http://127.0.0.1 framed by http://localhost): the token's cookies are
+ * third-party there (Secure, SameSite=None, Partitioned), and the page, its edits and an unpublished image still show.
+ */
+export async function crossSiteFlow({ browser, host, storageState, out, dev, article, previewSite }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const context = await browser.newContext({ ...VIEWPORTS.desktop, colorScheme: "light", locale: "en-US", storageState });
+  await watch(context);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${host}/admin/entries/${article}?locale=en`);
+  await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the cross-site preview didn't load"));
+  const src = new URL(await page.getByTestId("preview-frame").getAttribute("src"));
+  if (src.origin !== new URL(previewSite).origin || new URL(host).hostname === src.hostname) fail(`the preview isn't on another site: ${src.origin}`);
+  const site = page.frameLocator('[data-testid="preview-frame"]');
+  const heading = (await asDev("GET", `entries/${article}?locale=en`)).fields.heading;
+  await site.locator("h1", { hasText: heading }).waitFor({ timeout: 15_000 }).catch(() => fail("the cross-site preview doesn't show the article"));
+  for (let i = 0; i < 60; i++) {
+    if (await site.locator("img.hero-image").evaluate((img) => img.complete && img.naturalWidth > 0 && img.currentSrc.includes("preview=")).catch(() => false)) break;
+    if (i === 59) fail("the cross-site preview doesn't show the unpublished image");
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  const edited = `${heading} (across sites)`;
+  await page.locator('[data-path="heading"] input').fill(edited);
+  await page.locator('[data-path="summary"] textarea, [data-path="summary"] input').first().focus();
+  await page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  await site.locator("h1", { hasText: edited }).waitFor({ timeout: 20_000 }).catch(() => fail("the cross-site preview didn't follow the edit (its partitioned cookie or the stream)"));
+  await page.mouse.move(2, 2);
+  await axeCheck(page, "cross-site preview (en, light, desktop)");
+  await cspCheck(page, "cross-site preview (en, light, desktop)", errors);
+  const file = join(out, "preview-cross-site-en-light-desktop.png");
+  await page.screenshot({ path: file });
+  written.push(file);
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading } });
+  await context.close();
+  ok(`the preview on another site (${src.origin} in ${new URL(host).origin}) showed the article, an unpublished image and an edit`);
+  return written;
+}
+
+// Standalone: tour a host left running, with the session the E2E saved.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const [pwDir, work] = process.argv.slice(2);
+  const host = process.env.E2E_HOST ?? "http://localhost:5184";
+  const { chromium } = await import(pathToFileURL(join(pwDir, "node_modules/playwright-core/index.mjs")).href);
+  const browser = await chromium.launch({ headless: true, args: ["--font-render-hinting=none"] });
+  try {
+    const saved = JSON.parse(readFileSync(join(work, "tour.json"), "utf8"));
+    const files = await tour({ browser, host, storageState: join(work, "state.json"), out: join(root, "artifacts/admin-shots/m16"), review: saved.review, open: saved.open });
+    writeFileSync(join(work, "shots.txt"), files.join("\n"));
+  } catch (error) {
+    console.error(`admin-shots: FAIL: ${error instanceof CheckFailed ? error.message : (error?.stack ?? error)}`);
+    process.exitCode = 1;
+  } finally {
+    await browser.close();
+  }
+}
+
+/**
+ * M15-A: the Changesets section and publishing. A changeset created from the list (worked in at once), an entry added
+ * from the shared view with the picker and another removed, scheduled in a named time zone (shown in the browser's too)
+ * and unscheduled, then published after a dry run with its confirm token; an agent's changeset reviewed, worked in and
+ * edited by Ola, approved (stepping up with her passkey), its approval dropped live by the agent's next edit, approved
+ * again and published; Request review from the shared draft of an entry whose type needs approval (the host runs with
+ * Aronia:Approvals:Types = tag), approved and published; entries that exist only as a shared draft marked in the library
+ * and the tree while working in a changeset, and added to it there. Each step is checked over the API, every page with
+ * axe and CSP; screenshots in artifacts/admin-shots/m15-a/. `passkeys` are Ola's credentials (for the step-up page).
+ */
+export async function m15aFlow({ browser, host, storageState, out, dev, passkeys }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const fresh = await browser.newContext({ storageState });
+  const freshPage = await fresh.newPage();
+  await freshPage.goto(`${host}/admin/`);
+  const olaToken = await sessionToken(freshPage);
+  const asOla = caller(host, olaToken);
+  await fresh.close();
+  const open = async ({ lang = "en", theme = "light", device = "desktop", working = null, authenticator = false } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", timezoneId: "Europe/Oslo", storageState });
+    await watch(context);
+    if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
+    const page = await context.newPage();
+    if (authenticator) {
+      // Ola's passkey in this browser too, for the step-up page.
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("WebAuthn.enable", { enableUI: false });
+      const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+      });
+      for (const credential of passkeys) await cdp.send("WebAuthn.addCredential", { authenticatorId, credential });
+      // The host checks each passkey's signature counter: what this browser counted goes back to the caller's copy, so
+      // the next browser holding Ola's passkey (the sign-in again at the end of the run) counts on from it.
+      const close = context.close.bind(context);
+      context.close = async (...args) => {
+        const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+        for (const used of credentials) {
+          const kept = passkeys.find((c) => c.credentialId === used.credentialId);
+          if (kept) kept.signCount = used.signCount;
+        }
+        return close(...args);
+      };
+    }
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (target, name, options = {}) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file, ...options });
+    written.push(file);
+  };
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const changesetOf = (id) => asDev("GET", `changesets/${id}`);
+  const waitState = (id, state, what) => until(`${what}: the changeset isn't ${state}`, async () => (await changesetOf(id)).state === state);
+  /** Approves on the changeset's page, through the step-up page when the host asks for it. */
+  const approve = async (page, id) => {
+    // Read afresh: no notice left from an earlier approval stands in for this one.
+    await page.reload();
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    const outcome = await Promise.race([
+      page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
+      page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 }).then(() => "approved"),
+    ]);
+    if (outcome === "step-up") {
+      await page.getByRole("button", { name: "Confirm with your passkey" }).click();
+      await page.waitForURL(new RegExp(`/admin/changesets/${id}`), { timeout: 15_000 });
+      await page.getByText("Approved. It can be published").waitFor({ timeout: 15_000 });
+    }
+    await waitState(id, "approved", "after approving");
+  };
+  /** Publishes from the changeset's page: the dry run's dialog, then Publish with its confirm token. */
+  const publish = async (page, id, shot = null) => {
+    await page.getByTestId("manage-publish").click();
+    const dialog = page.getByTestId("publish-changeset");
+    await dialog.getByTestId("publish-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the publish dialog didn't offer Publish: ${await dialog.innerText().catch(() => "")}`));
+    if (shot) {
+      await check(page, [], `${shot} dialog`);
+      await shoot(page, shot);
+    }
+    await dialog.getByTestId("publish-confirm").click();
+    await waitState(id, "published", "after publishing from the page");
+    await page.getByText("Published.", { exact: true }).waitFor({ timeout: 15_000 });
+  };
+
+  const homeId = (await asDev("GET", "entries?type=landingPage&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
+  const page = async (slug, heading, summary, { publish: live = false, as = asOla } = {}) => {
+    const made = (await as("POST", "entries", { type: "landingPage", site: "main", parent: homeId, locale: "en", target: "shared", fields: { slug, heading, summary, body: md(summary) } })).entry.id;
+    if (live) await asDev("POST", `entries/${made}/publish`, {});
+    return made;
+  };
+
+  // 1. A changeset created from the list: worked in at once, its page opened.
+  const a = await open();
+  await a.page.goto(`${host}/admin/changesets`);
+  await a.page.getByTestId("new-changeset-button").click();
+  const create = a.page.getByTestId("new-changeset");
+  await create.getByRole("textbox", { name: "Title" }).fill("Spring pages");
+  await create.getByRole("textbox", { name: "Description (optional)" }).fill("New pages for the spring season, and the opening hours.");
+  await check(a.page, a.errors, "new changeset dialog");
+  await shoot(a.page, "create-changeset-en-light-desktop");
+  await create.getByRole("button", { name: "Create and work in it" }).click();
+  await a.page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 });
+  const spring = a.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
+  if ((await changesetOf(spring)).title !== "Spring pages") fail("the new changeset isn't titled Spring pages");
+  await framed(a.page, spring).waitFor({ timeout: 15_000 }).catch(() => fail("the tab doesn't work in the new changeset"));
+  await a.page.getByText("No entries yet").waitFor({ timeout: 15_000 });
+  ok("a changeset created from the list opens on its page, and the tab works in it");
+
+  // 2. An entry added from the shared view with the picker (from its shared draft), another added and removed.
+  const walk = await page("orchard-walk", "A walk through the orchard", "Guided walks on Saturdays in April.");
+  const hours = await page("spring-hours", "Spring opening hours", "Longer days from March.", { publish: true });
+  await asOla("PATCH", `entries/${hours}`, { locale: "en", target: "shared", set: { summary: "Longer days from March: 9 to 19." } });
+  await a.page.getByTestId("add-entry").click();
+  const add = a.page.getByTestId("add-entry-dialog");
+  await add.getByTestId("add-entry-search").fill("orchard walk");
+  await add.getByRole("button", { name: /A walk through the orchard/ }).click();
+  await add.getByTestId("add-from-shared").waitFor({ timeout: 10_000 }).catch(() => fail("adding an entry never published doesn't offer its shared draft"));
+  await check(a.page, a.errors, "add entry picker");
+  await shoot(a.page, "add-entry-picker-en-light-desktop");
+  await add.getByTestId("add-entry-confirm").click();
+  await until("the walk isn't in the changeset", async () => (await changesetOf(spring)).entries.some((e) => e.id === walk));
+  await a.page.getByTestId("changeset-entries").getByText("A walk through the orchard").waitFor({ timeout: 15_000 });
+  // The changed page, from its shared draft (the picker's second step offers all three ways).
+  await a.page.getByTestId("add-entry").click();
+  await add.getByTestId("add-entry-search").fill("spring opening hours");
+  await add.getByRole("button", { name: /Spring opening hours/ }).click();
+  await add.getByTestId("add-from-published").waitFor({ timeout: 10_000 }).catch(() => fail("a changed page doesn't offer starting from what is published"));
+  await add.getByTestId("add-from-published").click();
+  await add.getByTestId("add-entry-confirm").click();
+  await until("the opening hours aren't in the changeset", async () => (await changesetOf(spring)).entries.some((e) => e.id === hours));
+  await a.page.getByRole("button", { name: "Remove Spring opening hours from the changeset" }).click();
+  const remove = a.page.getByTestId("remove-entry");
+  await remove.getByTestId("remove-entry-confirm").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 });
+  await remove.getByTestId("remove-entry-confirm").click();
+  await until("the opening hours are still in the changeset", async () => !(await changesetOf(spring)).entries.some((e) => e.id === hours));
+  ok("the picker added a page from its shared draft and a changed one from what is published; Remove took that one out after its dry run");
+
+  // 3. Scheduled in New York's time (shown in the browser's Oslo time too), then unscheduled.
+  const when = new Date(Date.now() + 10 * 24 * 3600_000);
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(when);
+  await a.page.getByTestId("manage-schedule").click();
+  const schedule = a.page.getByTestId("schedule-dialog");
+  await schedule.getByTestId("schedule-zone").selectOption("America/New_York");
+  await schedule.getByTestId("schedule-date").fill(day);
+  await schedule.getByTestId("schedule-time").fill("09:00");
+  await schedule.getByTestId("schedule-when-own").waitFor({ timeout: 10_000 }).catch(() => fail("the schedule dialog doesn't show the time in the browser's zone"));
+  await schedule.getByTestId("schedule-confirm").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the schedule's dry run didn't pass: ${await schedule.innerText()}`));
+  await check(a.page, a.errors, "schedule dialog");
+  await shoot(a.page, "schedule-time-zones-en-light-desktop");
+  await schedule.getByTestId("schedule-confirm").click();
+  await waitState(spring, "scheduled", "after scheduling");
+  const at = (await changesetOf(spring)).publishAt;
+  const inNewYork = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
+  if (inNewYork !== `${day}, 09:00`) fail(`the changeset is scheduled for ${at} (${inNewYork} in New York), not ${day} 09:00 there`);
+  await a.page.getByTestId("publish-at").waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("manage-unschedule").click();
+  await waitState(spring, "open", "after unscheduling");
+  ok(`scheduled for 09:00 in New York (${at}), shown in Oslo time too, then unscheduled`);
+
+  // 4. Published after its dry run, with the confirm token; the Query API serves the page.
+  await a.page.getByTestId("manage-publish").waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "changeset page (en, light, desktop)");
+  await shoot(a.page, "changeset-page-en-light-desktop", { fullPage: true });
+  await publish(a.page, spring, "publish-dry-run-en-light-desktop");
+  await shoot(a.page, "published-en-light-desktop", { fullPage: true });
+  const walkLive = await (await fetch(`${host}/api/query/v1/sites/main/resolve?path=/orchard-walk`)).json();
+  if (walkLive.entry?.fields?.heading !== "A walk through the orchard") fail(`the Query API serves ${JSON.stringify(walkLive.entry?.fields?.heading)} at /orchard-walk`);
+  ok("published after its dry run, with the confirm token; the page is live");
+  await a.context.close();
+
+  // 5. An agent's changeset: reviewed, worked in and edited by Ola, approved, dropped by the agent's next edit (live),
+  // approved again and published.
+  const visit = await page("visiting", "Visiting the nursery", "Directions and parking.", { publish: true });
+  const agent = await asDev("POST", "tokens", { kind: "service", name: "Copy assistant", client: "Copy assistant", agent: true, roles: ["editor"], scopes: ["content:read", "content:write"] });
+  const asAgent = caller(host, agent.secret);
+  const agentEdit = await asAgent("PATCH", `entries/${visit}`, { locale: "en", set: { heading: "Visiting the nursery", summary: "Directions, parking and the bus from town." } });
+  const agentCs = agentEdit.target?.changeset?.id ?? fail(`the agent's edit didn't go to its changeset: ${JSON.stringify(agentEdit.target)}`);
+  await asAgent("POST", `changesets/${agentCs}/request-review`, { comment: "Updated the directions." });
+  const b = await open({ authenticator: true });
+  await b.page.goto(`${host}/admin/changesets/${agentCs}`);
+  await b.page.getByRole("heading", { level: 1, name: /Copy assistant/ }).waitFor({ timeout: 15_000 });
+  await b.page.getByTestId("manage-work-in").click();
+  await framed(b.page, agentCs).waitFor({ timeout: 15_000 });
+  await b.page.getByTestId("changeset-entries").getByRole("link", { name: "Visiting the nursery" }).click();
+  await b.page.waitForURL(new RegExp(`/admin/entries/${visit}\\?.*changeset=${agentCs}`), { timeout: 15_000 });
+  const summary = b.page.getByRole("textbox", { name: "Summary" });
+  await summary.fill("Directions, parking and the bus from town (line 31).");
+  await b.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  await until("Ola's edit isn't in the agent's changeset", async () => (await asDev("GET", `entries/${visit}?locale=en&changeset=${agentCs}`)).fields.summary.includes("line 31"));
+  if (!(await changesetOf(agentCs)).review.authors?.some((x) => x.id === "ola@example.com")) fail("Ola isn't among the agent's changeset's authors after her edit");
+  await b.page.goto(`${host}/admin/changesets/${agentCs}`);
+  await b.page.getByTestId("changeset-entries").waitFor({ timeout: 15_000 });
+  await approve(b.page, agentCs);
+  // The agent writes again: the page drops the approval on its next read (every 30 seconds), without a reload.
+  await asAgent("PATCH", `entries/${visit}`, { locale: "en", set: { heading: "Visiting us" } });
+  await b.page.locator(".badge-stale").waitFor({ timeout: 45_000 }).catch(() => fail("the page didn't show the dropped approval on its own"));
+  await b.page.getByTestId("state").filter({ hasText: "In review" }).waitFor({ timeout: 15_000 });
+  await check(b.page, b.errors, "an agent's changeset with its approval dropped");
+  await shoot(b.page, "agent-changeset-dropped-en-light-desktop", { fullPage: true });
+  await approve(b.page, agentCs);
+  await publish(b.page, agentCs);
+  const visitLive = await (await fetch(`${host}/api/query/v1/sites/main/resolve?path=/visiting`)).json();
+  if (visitLive.entry?.fields?.heading !== "Visiting us" || !visitLive.entry?.fields?.summary?.includes("line 31")) fail(`the agent's and Ola's edits aren't live: ${JSON.stringify(visitLive.entry?.fields)}`);
+  await check(b.page, b.errors, "an agent's changeset published");
+  await shoot(b.page, "agent-changeset-published-en-light-desktop", { fullPage: true });
+  ok("an agent's changeset was reviewed, worked in and edited, approved, dropped live by its next edit, approved again and published");
+  await b.context.close();
+
+  // 6. Request review from the shared draft where the type needs approval (tags here): the draft moves into a new
+  // changeset sent for review, approved and published from its page.
+  const tag = (await asOla("POST", "entries", { type: "tag", locale: "en", target: "shared", fields: { label: "Pruning" } })).entry.id;
+  const directly = await fetch(`${host}/api/authoring/v1/entries/${tag}/publish?dryRun=true`, { method: "POST", headers: { Authorization: `Bearer ${olaToken}`, "Content-Type": "application/json" }, body: "{}" });
+  if (directly.status !== 403 || (await directly.json()).reason !== "approvalRequired") fail(`publishing the tag directly isn't refused for approval (${directly.status})`);
+  const c = await open({ authenticator: true });
+  await c.page.goto(`${host}/admin/entries/${tag}?locale=en`);
+  const request = c.page.getByTestId("editor-publish");
+  await request.filter({ hasText: "Request review" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the tag's editor doesn't offer Request review: ${await request.textContent().catch(() => "none")}`));
+  await request.click();
+  const dialog = c.page.getByTestId("publish-entry");
+  await dialog.getByTestId("publish-needs-approval").waitFor({ timeout: 10_000 });
+  await check(c.page, c.errors, "request review from the shared draft");
+  await shoot(c.page, "request-review-shared-draft-en-light-desktop");
+  await dialog.getByTestId("publish-request-confirm").click();
+  await c.page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 });
+  const tagCs = c.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
+  const requested = await changesetOf(tagCs);
+  if (requested.state !== "in_review" || !requested.entries.some((e) => e.id === tag)) fail(`the tag's changeset is ${requested.state} with ${JSON.stringify(requested.entries.map((e) => e.id))}`);
+  await approve(c.page, tagCs);
+  await publish(c.page, tagCs);
+  if ((await asDev("GET", `entries/${tag}?locale=en`)).sys.status !== "published") fail("the tag isn't published after its changeset");
+  ok("Request review moved the tag's shared draft into a changeset in review; approved, it published");
+  await c.context.close();
+
+  // 7. Entries that exist only as a shared draft, seen from a changeset: marked in the library and the tree, and added
+  // there.
+  const picks = (await asOla("POST", "changesets", { title: "Photo picks" })).id;
+  const blob = await upload(host, olaToken, "potting-shed.png", orchard(960, 600, 2.2));
+  const shed = (await asOla("POST", "entries", { type: "image", locale: "en", target: "shared", fields: { blob: { sha256: blob.sha256, name: "potting-shed.png" }, alt: "The potting shed in the rain" } })).entry.id;
+  const tours = await page("garden-tours", "Garden tours", "Book a tour of the gardens.");
+  const d = await open({ working: picks });
+  await d.page.goto(`${host}/admin/assets`);
+  const shedCard = d.page.locator(".asset-card-stack").filter({ hasText: "The potting shed in the rain" });
+  await shedCard.getByTestId("shared-only").waitFor({ timeout: 15_000 }).catch(async () => fail(`the library doesn't mark the image only in the shared draft: ${(await d.page.locator("main").innerText()).slice(0, 600)}`));
+  await d.page.waitForFunction(() => [...document.querySelectorAll(".asset-card img")].every((img) => img.complete && img.naturalWidth > 0), null, { timeout: 15_000 });
+  await check(d.page, d.errors, "library in a changeset with a shared-draft-only image");
+  await shoot(d.page, "library-shared-only-en-light-desktop", { fullPage: true });
+  await shedCard.getByTestId("add-to-changeset").click();
+  await until("the image isn't in the changeset", async () => (await changesetOf(picks)).entries.some((e) => e.id === shed));
+  await until("the image is still marked as only in the shared draft", async () => (await shedCard.count()) === 0);
+  await d.page.goto(`${host}/admin/content`);
+  const row = d.page.locator(`[role="row"][data-key="${tours}"]`);
+  await d.page.locator(`[role="row"][data-key="${homeId}"]`).waitFor({ timeout: 15_000 });
+  if (!(await row.count())) {
+    await d.page.locator(`[role="row"][data-key="${homeId}"] .tree-chevron`).click();
+  }
+  await row.getByTestId("shared-only").waitFor({ timeout: 15_000 }).catch(async () => fail(`the tree doesn't mark the page only in the shared draft: ${(await d.page.locator(".tree-card").innerText().catch(() => "")).slice(0, 600)}`));
+  await check(d.page, d.errors, "tree in a changeset with a shared-draft-only page");
+  await shoot(d.page, "tree-shared-only-en-light-desktop", { fullPage: true });
+  await row.getByRole("button", { name: "Actions for Garden tours" }).click();
+  await d.page.getByRole("menuitem", { name: "Add to changeset" }).click();
+  await until("the page isn't in the changeset", async () => (await changesetOf(picks)).entries.some((e) => e.id === tours));
+  await row.getByTestId("shared-only").waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail("the tree still marks the page after it was added"));
+  ok("the library and the tree marked entries only in the shared draft, and added them to the changeset");
+  await d.context.close();
+
+  // 8. The changeset's page in Norwegian (dark) and at phone width.
+  const nb = await open({ lang: "nb", theme: "dark" });
+  await nb.page.goto(`${host}/admin/changesets/${picks}`);
+  await nb.page.getByTestId("changeset-entries").getByText("Garden tours").waitFor({ timeout: 15_000 });
+  await nb.page.getByText("Planlegg …").waitFor({ timeout: 15_000 });
+  await check(nb.page, nb.errors, "changeset page (nb, dark, desktop)");
+  await shoot(nb.page, "changeset-page-nb-dark-desktop", { fullPage: true });
+  await nb.context.close();
+  const phone = await open({ device: "phone" });
+  await phone.page.goto(`${host}/admin/changesets/${picks}`);
+  await phone.page.getByTestId("changeset-entries").getByText("Garden tours").waitFor({ timeout: 15_000 });
+  await check(phone.page, phone.errors, "changeset page (en, light, phone)");
+  await shoot(phone.page, "changeset-page-en-light-phone", { fullPage: true });
+  const overflow = await phone.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (overflow > 1) fail(`the changeset page scrolls sideways at phone width (${overflow}px)`);
+  await phone.context.close();
+  await asDev("POST", `changesets/${picks}/abandon`, {});
+  ok("the changeset's page in Norwegian and dark, and at phone width without sideways scrolling");
+  return written;
+}
+
+/**
+ * What M15-B's flows share: browsers (a person's language, theme and width; their passkeys where they step up),
+ * checks (axe, strict on target size where asked, and CSP), screenshots, waiting on the API, approving through the
+ * step-up page and publishing from a changeset's page.
+ */
+function flowKit({ browser, host, out, asDev, written }) {
+  const authenticate = async (context, page, passkeys) => {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("WebAuthn.enable", { enableUI: false });
+    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    for (const credential of passkeys ?? []) await cdp.send("WebAuthn.addCredential", { authenticatorId, credential });
+    // What this browser counted goes back to the caller's copy (the host checks each passkey's signature counter).
+    const close = context.close.bind(context);
+    context.close = async (...args) => {
+      const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+      for (const used of credentials) {
+        const kept = passkeys?.find((c) => c.credentialId === used.credentialId);
+        if (kept) kept.signCount = used.signCount;
+        // One registered in this browser: the caller keeps it, for signing in again elsewhere.
+        else passkeys?.push(used);
+      }
+      return close(...args);
+    };
+    return { cdp, authenticatorId };
+  };
+  const open = async ({ lang = "en", theme = "light", device = "desktop", viewport = null, storageState = undefined, passkeys = null, working = null, reducedMotion = "no-preference" } = {}) => {
+    const size = viewport ? { viewport, deviceScaleFactor: 1 } : VIEWPORTS[device];
+    const context = await browser.newContext({ ...size, colorScheme: theme, reducedMotion, locale: lang === "nb" ? "nb-NO" : "en-US", timezoneId: "Europe/Oslo", ...(storageState ? { storageState } : {}) });
+    await watch(context);
+    if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
+    const page = await context.newPage();
+    const keys = passkeys ? await authenticate(context, page, passkeys) : null;
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors, keys };
+  };
+  const check = async (page, errors, label, { strict = false } = {}) => {
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForTimeout(250);
+    await axeCheck(page, label, { strict });
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (target, name, options = {}) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file, ...options });
+    written.push(file);
+  };
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const changesetOf = (id) => asDev("GET", `changesets/${id}`);
+  const waitState = (id, state, what) => until(`${what}: the changeset isn't ${state}`, async () => (await changesetOf(id)).state === state);
+  /** Approves on the changeset's page (`approved` is the page's words for it), through the step-up page when asked. */
+  const approve = async (page, id, { approveLabel = "Approve", approved = "Approved. It can be published", stepUp = "Confirm with your passkey" } = {}) => {
+    await page.reload();
+    await page.getByRole("button", { name: approveLabel, exact: true }).click();
+    const outcome = await Promise.race([
+      page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
+      page.getByText(approved).waitFor({ timeout: 15_000 }).then(() => "approved"),
+    ]);
+    if (outcome === "step-up") {
+      await page.getByRole("button", { name: stepUp }).click();
+      await page.waitForURL(new RegExp(`/admin/changesets/${id}`), { timeout: 15_000 });
+      await page.getByText(approved).waitFor({ timeout: 15_000 });
+    }
+    await waitState(id, "approved", "after approving");
+  };
+  const publish = async (page, id) => {
+    await page.getByTestId("manage-publish").and(page.locator(":enabled")).click({ timeout: 15_000 });
+    const dialog = page.getByTestId("publish-changeset");
+    await dialog.getByTestId("publish-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the publish dialog didn't offer Publish: ${await dialog.innerText().catch(() => "")}`));
+    await dialog.getByTestId("publish-confirm").click();
+    await waitState(id, "published", "after publishing from the page");
+  };
+  /** The newest email to an address, its headers and body; waits for it. */
+  const mailTo = async (mailDir, address) => {
+    for (let i = 0; i < 60; i++) {
+      for (const file of readdirSync(mailDir).filter((f) => f.endsWith(".eml")).sort().reverse()) {
+        const text = readFileSync(join(mailDir, file), "utf8");
+        if (new RegExp(`^To:.*${address.replace(/[.@]/g, "\\$&")}`, "im").test(text)) {
+          const split = text.indexOf("\r\n\r\n");
+          const headers = Object.fromEntries(
+            text
+              .slice(0, split)
+              .split("\r\n")
+              .map((line) => [line.slice(0, line.indexOf(":")).toLowerCase(), line.slice(line.indexOf(":") + 1).trim()]),
+          );
+          return { file, headers, body: text.slice(split + 4) };
+        }
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(`no email to ${address} in ${mailDir}`);
+  };
+  const invitationLink = (mail) => mail.body.match(/https?:\/\/\S+\/auth\/invitation\?token=[A-Za-z0-9_-]+/)?.[0] ?? fail(`no invitation link in the email to ${mail.headers.to}`);
+  return { open, check, shoot, until, changesetOf, waitState, approve, publish, mailTo, invitationLink };
+}
+
+/**
+ * Keyboard only: Tab from the top of a page, `steps` times, checking that each stop shows where focus is (an outline
+ * or a ring) and is on screen; returns the stops as `tag "name"` for the caller to look through.
+ */
+async function tabStops(page, steps, label) {
+  const stops = [];
+  for (let i = 0; i < steps; i++) {
+    await page.keyboard.press("Tab");
+    const stop = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      // The preview's frame: its own outline is cut off by the viewport, which draws the ring over it (M15-B2).
+      const viewport = el.tagName === "IFRAME" ? el.closest(".preview-viewport") : null;
+      // The slug's input sits in a box with the page's place before it; the box draws the ring (M16-C).
+      const box = el.matches(".slug-input") ? el.closest(".slug-box") : null;
+      const boxStyle = box ? getComputedStyle(box) : null;
+      const ring = boxStyle
+        ? boxStyle.outlineStyle !== "none" && parseFloat(boxStyle.outlineWidth) > 0
+        : viewport
+        ? getComputedStyle(viewport, "::after").borderTopStyle === "solid" && parseFloat(getComputedStyle(viewport, "::after").borderTopWidth) > 0
+        : (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0) || (style.boxShadow !== "none" && style.boxShadow !== "") || el.matches(".checkbox *, .radio-card *, .switch-input");
+      const name = (el.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("placeholder") ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+      return { name: `${el.tagName.toLowerCase()} "${name}"`, ring, visible: rect.width > 0 && rect.height > 0 };
+    });
+    if (stop === null) continue;
+    if (!stop.ring) fail(`${label}: focus on ${stop.name} (Tab ${i + 1}) shows no outline or ring`);
+    if (!stop.visible) fail(`${label}: focus went to ${stop.name} (Tab ${i + 1}), which isn't on screen`);
+    stops.push(stop.name);
+  }
+  return stops;
+}
+
+/** Fails when the page scrolls sideways (content wider than the viewport): WCAG 1.4.10's reflow. */
+async function noSidewaysScroll(page, label) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (overflow > 1) {
+    const wide = await page.evaluate(() =>
+      [...document.querySelectorAll("main *")]
+        .filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1)
+        .slice(0, 5)
+        .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}`),
+    );
+    fail(`${label} scrolls sideways by ${overflow}px (wider: ${wide.join(", ")})`);
+  }
+}
+
+/**
+ * M15-B: People (the list in both languages and themes and at phone width, an invitation in Norwegian with roles, roles
+ * set with configuration's read-only, the core's refusal to take an administrator's own role management, a disable
+ * after its dry run and an enable), then the whole way through in Norwegian as the person invited (her invitation, a
+ * changeset, a page made in the tree and edited beside the preview, an upload, the diff with the file's details, review
+ * requested), approved and published in English; the schedule dialog's zone names; and the accessibility sweep (a
+ * keyboard-only pass with focus shown and returned, reflow at 320 px and at 200% zoom, reduced motion, target sizes).
+ * Screenshots in artifacts/admin-shots/m15-b/.
+ */
+export async function m15bFlow({ browser, host, storageState, out, dev, mailDir, passkeys, article, work }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const kit = flowKit({ browser, host, out, asDev, written });
+  const { open, check, shoot, until, changesetOf, waitState, approve, publish, mailTo, invitationLink } = kit;
+  const user = (id) => asDev("GET", `users/${encodeURIComponent(id)}`);
+  const homeId = (await asDev("GET", "entries?type=landingPage&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
+
+  // 1. People in English (light, desktop): Kari (an editor in configuration, signed in through the identity provider
+  // as Claude's user) is listed with her configured role.
+  const a = await open({ storageState });
+  await a.page.goto(`${host}/admin/people`);
+  await a.page.getByRole("heading", { level: 1, name: "People" }).waitFor({ timeout: 15_000 });
+  const list = a.page.getByTestId("people-list");
+  const kariRow = list.locator('tr[data-user="kari@example.com"]');
+  await kariRow.waitFor({ timeout: 15_000 });
+  if (!(await kariRow.innerText()).includes("from configuration")) fail(`Kari's row doesn't say her editor role comes from configuration: ${await kariRow.innerText()}`);
+  // M15-B2: she signs in through the provider, named by its configured display name (not its host).
+  if (!(await kariRow.innerText()).includes("Example Login")) fail(`Kari's row doesn't name her identity provider by its display name: ${await kariRow.innerText()}`);
+  await check(a.page, a.errors, "People (en, light, desktop)", { strict: true });
+  await shoot(a.page, "people-en-light-desktop", { fullPage: true });
+  ok("People lists who can sign in, with state, roles and where they come from, how they sign in and when they last did");
+
+  // 2. Invite Nora in Norwegian, as an editor: the dialog's language, the email in Norwegian.
+  await a.page.getByTestId("people-invite").click();
+  const invite = a.page.getByTestId("invite-dialog");
+  await invite.getByRole("textbox", { name: "Email" }).fill("nora@example.com");
+  await invite.getByRole("textbox", { name: "Name (optional)" }).fill("Nora Berg");
+  await invite.getByRole("button", { name: /Language of the email/ }).click();
+  await a.page.getByRole("option", { name: "Norwegian Bokmål" }).click();
+  await invite.locator('.role-choice[data-role="editor"] .checkbox').click();
+  await check(a.page, a.errors, "Invite dialog", { strict: true });
+  await shoot(a.page, "invite-language-en-light-desktop");
+  await invite.getByTestId("invite-confirm").click();
+  await a.page.getByTestId("people-done").filter({ hasText: "nora@example.com" }).waitFor({ timeout: 15_000 });
+  const nora = await user("nora@example.com");
+  if (nora.state !== "invited" || !nora.roles.some((r) => r.role === "editor" && r.source === "assigned") || nora.preferences?.language !== "nb") fail(`Nora isn't an invited editor with Norwegian: ${JSON.stringify(nora)}`);
+  const noraMail = await mailTo(mailDir, "nora@example.com");
+  if (noraMail.headers["content-language"] !== "nb") fail(`Nora's invitation isn't in Norwegian (${noraMail.headers["content-language"]})`);
+  ok("Nora is invited as an editor in Norwegian: her email is in Norwegian");
+
+  // 3. Kari's roles: configuration's editor read-only beside the roles stored here; Author added.
+  const kariActions = kariRow.getByRole("button", { name: /^Actions for (Kari Nordmann|kari@example\.com)$/ });
+  await kariActions.click();
+  await a.page.getByRole("menuitem", { name: "Set roles…" }).click();
+  const roles = a.page.getByTestId("roles-dialog");
+  await roles.getByTestId("roles-fixed").filter({ hasText: "Editor (from configuration)" }).waitFor({ timeout: 10_000 });
+  await roles.locator('.role-choice[data-role="editor"] [data-testid="role-held"]').waitFor({ timeout: 10_000 });
+  // M15-B2: configuration's role is checked and read-only, never an empty box beside "from configuration".
+  const configured = roles.locator('.role-choice[data-role="editor"] input[type="checkbox"]');
+  if (!(await configured.isChecked()) || !(await configured.isDisabled())) fail("Kari's editor role from configuration isn't checked and read-only in Set roles");
+  await roles.locator('.role-choice[data-role="author"] .checkbox').click();
+  await check(a.page, a.errors, "Set roles with a configuration grant", { strict: true });
+  await shoot(a.page, "set-roles-configuration-en-light-desktop");
+  await roles.getByTestId("roles-save").click();
+  await a.page.getByTestId("people-done").filter({ hasText: /Roles saved for/ }).waitFor({ timeout: 15_000 });
+  const kari = await user("kari@example.com");
+  if (!kari.roles.some((r) => r.role === "author" && r.source === "assigned") || !kari.roles.some((r) => r.role === "editor" && r.source === "configuration")) fail(`Kari's roles: ${JSON.stringify(kari.roles)}`);
+  ok("Kari's roles: Author stored here, her editor role from configuration kept and shown read-only");
+
+  // 4. Ola can't take roles.manage away from herself: the core refuses, the dialog shows it.
+  await list.locator('tr[data-user="ola@example.com"]').getByRole("button", { name: "Actions for Ola Nordmann" }).click();
+  await a.page.getByRole("menuitem", { name: "Set roles…" }).click();
+  await roles.locator('.role-choice[data-role="admin"] .checkbox').click();
+  await roles.getByTestId("roles-save").click();
+  await roles.getByText("You can't do that to yourself").waitFor({ timeout: 15_000 }).catch(async () => fail(`removing Ola's own administrator role wasn't refused: ${await roles.innerText()}`));
+  // The admin's own words for it, not the core's English naming the permission.
+  if ((await roles.innerText()).includes("roles.manage")) fail(`the own-role refusal names the permission instead of saying what it means: ${await roles.innerText()}`);
+  await check(a.page, a.errors, "Own administrator role refused", { strict: true });
+  await shoot(a.page, "refusal-own-admin-en-light-desktop");
+  await roles.getByRole("button", { name: "Cancel" }).click();
+  if (!(await user("ola@example.com")).roles.some((r) => r.role === "admin")) fail("Ola lost her administrator role");
+  ok("taking her own role management away is refused by the core, and the dialog says so");
+
+  // 5. Disable Kari after the dry run's count of what it revokes; enable her again.
+  await kariActions.click();
+  await a.page.getByRole("menuitem", { name: "Disable…" }).click();
+  const disable = a.page.getByTestId("disable-dialog");
+  await disable.getByTestId("disable-revokes").waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "Disable confirmation", { strict: true });
+  await shoot(a.page, "disable-confirm-en-light-desktop");
+  await disable.getByTestId("disable-confirm").click();
+  await until("Kari isn't disabled", async () => (await user("kari@example.com")).state === "disabled");
+  await kariActions.click();
+  await a.page.getByRole("menuitem", { name: "Enable…" }).click();
+  await a.page.getByTestId("enable-dialog").getByTestId("enable-confirm").click();
+  await until("Kari is still disabled", async () => (await user("kari@example.com")).state !== "disabled");
+  await a.page.getByTestId("people-search").fill("nora");
+  await until("searching for nora doesn't narrow the list", async () => (await list.locator("tbody tr").count()) === 1);
+  ok("Kari disabled after the dry run said what it revokes, then enabled; the search narrows the list");
+  await a.context.close();
+
+  // 6. People in Norwegian (dark) and at phone width.
+  const nbDark = await open({ storageState, lang: "nb", theme: "dark" });
+  await nbDark.page.goto(`${host}/admin/people`);
+  await nbDark.page.getByRole("heading", { level: 1, name: "Personer" }).waitFor({ timeout: 15_000 });
+  await nbDark.page.getByTestId("people-list").getByText("Nora Berg").waitFor({ timeout: 15_000 });
+  await check(nbDark.page, nbDark.errors, "People (nb, dark, desktop)", { strict: true });
+  await shoot(nbDark.page, "people-nb-dark-desktop", { fullPage: true });
+  await nbDark.context.close();
+  const phone = await open({ storageState, device: "phone" });
+  await phone.page.goto(`${host}/admin/people`);
+  await phone.page.getByTestId("people-list").getByText("Nora Berg").waitFor({ timeout: 15_000 });
+  await check(phone.page, phone.errors, "People (en, light, phone)", { strict: true });
+  await noSidewaysScroll(phone.page, "People at phone width");
+  await shoot(phone.page, "people-en-light-phone", { fullPage: true });
+  await phone.context.close();
+  ok("People in Norwegian and dark, and at phone width without sideways scrolling");
+
+  // 7. Nora, the whole way in Norwegian (her invitation's language, in an English browser): passkey from the
+  // invitation, a changeset, a page made in the tree, edited beside the preview, an upload, review requested.
+  const noraPasskeys = [];
+  const n = await open({ passkeys: noraPasskeys });
+  await n.page.goto(invitationLink(noraMail));
+  await n.page.getByRole("button", { name: "Registrer en passnøkkel" }).click();
+  await n.page.waitForURL(/\/auth\/done/, { timeout: 15_000 });
+  await n.page.goto(`${host}/admin/`);
+  await n.page.getByRole("heading", { level: 1, name: /Hei, Nora/ }).waitFor({ timeout: 15_000 });
+  if ((await n.page.evaluate(() => document.documentElement.lang)) !== "nb") fail("Nora's admin isn't in Norwegian");
+  await check(n.page, n.errors, "Nora's Home (nb)", { strict: true });
+  await shoot(n.page, "nora-home-nb-light-desktop", { fullPage: true });
+  await n.page.goto(`${host}/admin/changesets`);
+  await n.page.getByTestId("new-changeset-button").click();
+  const create = n.page.getByTestId("new-changeset");
+  await create.getByRole("textbox", { name: "Tittel" }).fill("Hageprat i april");
+  await create.getByRole("textbox", { name: "Beskrivelse (valgfri)" }).fill("En ny side og et bilde til vårens hageprat.");
+  await create.getByRole("button", { name: "Opprett og jobb i det" }).click();
+  await n.page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 });
+  const talk = n.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
+  await framed(n.page, talk).waitFor({ timeout: 15_000 });
+  await n.page.goto(`${host}/admin/content`);
+  const homeRow = n.page.locator(`[role="row"][data-key="${homeId}"]`);
+  await homeRow.waitFor({ timeout: 15_000 });
+  await homeRow.getByRole("button", { name: /^Handlinger for / }).click();
+  await n.page.getByRole("menuitem", { name: "Ny underside …" }).click();
+  const types = n.page.getByTestId("new-entry-types");
+  await types.waitFor({ timeout: 10_000 });
+  await types.locator("button[type=submit]").click();
+  const step = n.page.getByTestId("create-step");
+  await step.getByRole("textbox").first().fill("Hageprat i april");
+  await step.locator("button[type=submit]").click();
+  await n.page.waitForURL(/\/admin\/entries\/[0-9a-f-]+/, { timeout: 15_000 });
+  const talkPage = new URL(n.page.url()).pathname.split("/").pop();
+  await until("Nora's page isn't in her changeset", async () => (await changesetOf(talk)).entries.some((e) => e.id === talkPage));
+  const summary = n.page.locator('[data-path="summary"] textarea, [data-path="summary"] input').first();
+  await summary.fill("Vi snakker om beskjæring, frø og vårløk. Ta med spørsmål!");
+  await n.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  await n.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(async () => {
+    await n.page.screenshot({ path: join(out, "nora-preview-failed.png") }).catch(() => {});
+    const pane = await n.page.getByTestId("preview-pane").innerText().catch(() => "(no pane)");
+    const src = await n.page.getByTestId("preview-frame").getAttribute("src", { timeout: 1000 }).catch(() => null);
+    const layout = await n.page.getByTestId("entry-editor").getAttribute("data-layout", { timeout: 1000 }).catch(() => null);
+    fail(`the preview didn't load beside Nora's page (layout ${layout}, frame ${src?.replace(/arp_[^&]+/, "arp_…")}): ${pane.slice(0, 400)}`);
+  });
+  await n.page
+    .frameLocator('[data-testid="preview-frame"]')
+    .getByText("Vi snakker om beskjæring")
+    .first()
+    .waitFor({ timeout: 30_000 })
+    .catch(() => fail("the preview doesn't show Nora's summary after autosave"));
+  await check(n.page, n.errors, "Nora's editor with the preview (nb)", { strict: true });
+  await shoot(n.page, "nora-editor-preview-nb-light-desktop");
+  await n.page.goto(`${host}/admin/assets`);
+  await n.page.getByTestId("asset-file-input").setInputFiles({ name: "tulipaner.png", mimeType: "image/png", buffer: orchard(800, 500, 0.4) });
+  await until("Nora's upload isn't in her changeset", async () => (await changesetOf(talk)).entries.some((e) => e.type === "image"));
+  await n.page.goto(`${host}/admin/changesets/${talk}`);
+  const main = n.page.locator("main");
+  await main.getByText("Filnavn").first().waitFor({ timeout: 15_000 }).catch(async () => fail(`the diff doesn't show the file's details in Norwegian: ${(await main.innerText()).slice(0, 800)}`));
+  if (!(await main.innerText()).includes("tulipaner.png")) fail("the diff doesn't name the uploaded file");
+  await check(n.page, n.errors, "Nora's changeset with a file (nb)", { strict: true });
+  await shoot(n.page, "changeset-diff-file-nb-light-desktop", { fullPage: true });
+  await n.page.getByTestId("manage-request-review").click();
+  await n.page.getByTestId("request-review").getByTestId("request-review-confirm").click();
+  await waitState(talk, "in_review", "after Nora asked for review");
+  await n.context.close();
+  // Nora's passkey, for the four-eyes pass (she approves there).
+  writeFileSync(join(work, "nora-passkeys.json"), JSON.stringify(noraPasskeys));
+  ok("Nora, in Norwegian: invitation, a changeset, a page made in the tree and edited beside the preview, an upload whose diff shows the file's details, review requested");
+
+  // 8. Ola reviews in English: the page after the clean-ups (one line per entry, the fingerprint in words), approves
+  // with a step-up and publishes.
+  const o = await open({ storageState, passkeys });
+  await o.page.goto(`${host}/admin/changesets/${talk}`);
+  await o.page.getByTestId("changeset-entries").getByText("Hageprat i april").first().waitFor({ timeout: 15_000 });
+  if (await o.page.locator(".cs-entry-parts").count()) fail("the Entries card still lists each part's fields");
+  await check(o.page, o.errors, "changeset page after the clean-ups (en)", { strict: true });
+  await shoot(o.page, "changeset-page-en-light-desktop", { fullPage: true });
+  await o.page.getByTestId("content-hash").locator("summary").click();
+  await o.page.getByTestId("content-hash").getByRole("button", { name: "Copy the whole fingerprint" }).waitFor({ timeout: 5_000 });
+  await shoot(o.page.locator(".review-header"), "changeset-fingerprint-en-light-desktop");
+  await approve(o.page, talk);
+  await publish(o.page, talk);
+  const live = await (await fetch(`${host}/api/query/v1/sites/main/resolve?path=/hageprat-i-april`)).json();
+  if (live.entry?.fields?.heading !== "Hageprat i april") fail(`Nora's page isn't live: ${JSON.stringify(live.entry?.fields?.heading ?? live)}`);
+  await o.context.close();
+  ok("Ola approved Nora's changeset after a step-up and published it; her page is live");
+
+  // 9. The schedule dialog names zones by place and offset.
+  const autumn = (await asDev("POST", "changesets", { title: "Autumn bulbs" })).id;
+  const s = await open({ storageState });
+  await s.page.goto(`${host}/admin/changesets/${autumn}`);
+  await s.page.getByTestId("manage-schedule").click();
+  const schedule = s.page.getByTestId("schedule-dialog");
+  const zone = schedule.getByTestId("schedule-zone");
+  const optionText = await zone.locator('option[value="America/New_York"]').textContent();
+  if (!/^New York \(GMT-[45]\)$/.test(optionText ?? "")) fail(`the zone option reads "${optionText}"`);
+  await zone.selectOption("America/New_York");
+  await schedule.getByTestId("schedule-when-own").waitFor({ timeout: 10_000 });
+  const when = await schedule.getByTestId("schedule-when").innerText();
+  if (!/In New York \(GMT-[45]\)/.test(when) || !/In your time zone \(Oslo \(GMT\+[12]\)\)/.test(when)) fail(`the schedule dialog says: ${when}`);
+  await check(s.page, s.errors, "schedule zone names", { strict: true });
+  await shoot(s.page, "schedule-zone-names-en-light-desktop");
+  await s.context.close();
+  await asDev("POST", `changesets/${autumn}/abandon`, {});
+  ok("the schedule dialog names zones by place and offset (New York (GMT-5)), the IANA names kept as values");
+
+  // 10. Keyboard only: the skip link, the sections, People's Invite dialog (focus in, Escape, focus back), the tree,
+  // the editor's fields and a changeset's page, each Tab stop showing where focus is.
+  const k = await open({ storageState });
+  await k.page.goto(`${host}/admin/`);
+  await k.page.getByRole("heading", { level: 1 }).waitFor({ timeout: 15_000 });
+  await k.page.keyboard.press("Tab");
+  if (!(await k.page.evaluate(() => document.activeElement?.classList.contains("skip-link")))) fail("the first Tab doesn't reach the skip link");
+  await shoot(k.page, "keyboard-skip-link-en-light-desktop");
+  await k.page.keyboard.press("Enter");
+  if ((await k.page.evaluate(() => document.activeElement?.id)) !== "main") fail("the skip link doesn't move focus to the page");
+  await k.page.goto(`${host}/admin/`);
+  await k.page.getByRole("heading", { level: 1 }).waitFor({ timeout: 15_000 });
+  const homeStops = await tabStops(k.page, 14, "Home");
+  if (!homeStops.some((x) => x.includes('"People"'))) fail(`Tab didn't reach People in the sections: ${homeStops.join(" → ")}`);
+  for (let i = 0; i < 20 && !(await k.page.evaluate(() => document.activeElement?.textContent?.trim() === "People")); i++) await k.page.keyboard.press("Shift+Tab");
+  await k.page.keyboard.press("Enter");
+  await k.page.waitForURL(/\/admin\/people/, { timeout: 15_000 });
+  await k.page.getByTestId("people-list").waitFor({ timeout: 15_000 });
+  await until("focus didn't go to People's heading", async () => (await k.page.evaluate(() => document.activeElement?.tagName)) === "H1");
+  for (let i = 0; i < 10 && !(await k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "people-invite")); i++) await k.page.keyboard.press("Tab");
+  if (!(await k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "people-invite"))) fail("Tab from People's heading doesn't reach Invite…");
+  await shoot(k.page, "keyboard-focus-people-en-light-desktop");
+  await k.page.keyboard.press("Enter");
+  await k.page.getByTestId("invite-dialog").waitFor({ timeout: 10_000 });
+  if (!(await k.page.evaluate(() => document.querySelector('[data-testid="invite-dialog"]')?.contains(document.activeElement)))) fail("focus isn't in the Invite dialog when it opens");
+  await tabStops(k.page, 8, "Invite dialog");
+  if (!(await k.page.evaluate(() => document.querySelector('[data-testid="invite-dialog"]')?.contains(document.activeElement)))) fail("Tab leaves the Invite dialog");
+  await k.page.keyboard.press("Escape");
+  await k.page.getByTestId("invite-dialog").waitFor({ state: "detached", timeout: 10_000 });
+  await until("closing the Invite dialog doesn't return focus to Invite…", () => k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "people-invite"), 20).catch(async (e) => {
+    console.error(`  focus after Escape: ${await k.page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200) ?? "none")}`);
+    throw e;
+  });
+  await k.page.goto(`${host}/admin/content`);
+  await k.page.locator('[role="treegrid"], [role="grid"]').first().waitFor({ timeout: 15_000 });
+  await tabStops(k.page, 16, "Content tree");
+  for (let i = 0; i < 30 && !(await k.page.evaluate(() => document.activeElement?.getAttribute("role") === "row")); i++) await k.page.keyboard.press("Tab");
+  if ((await k.page.evaluate(() => document.activeElement?.getAttribute("role"))) !== "row") fail("Tab doesn't reach the tree's rows");
+  await k.page.keyboard.press("ArrowDown");
+  await shoot(k.page, "keyboard-focus-tree-en-light-desktop");
+  await k.page.goto(`${host}/admin/entries/${article}?locale=en`);
+  await k.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  await tabStops(k.page, 24, "Entry editor");
+  await k.page.locator('[data-path="heading"] input').focus();
+  await k.page.keyboard.press("Tab");
+  await shoot(k.page, "keyboard-focus-editor-en-light-desktop");
+  // The preview's frame is a Tab stop: the ring is drawn on its viewport, over the frame (2.4.7).
+  const frame = k.page.getByTestId("preview-frame");
+  await frame.waitFor({ timeout: 15_000 }).catch(() => fail("the editor's preview frame didn't show for the keyboard pass"));
+  await frame.focus();
+  const ringed = await k.page.evaluate(() => {
+    const viewport = document.querySelector(".preview-viewport");
+    return viewport ? getComputedStyle(viewport, "::after").borderTopStyle : "none";
+  });
+  if (ringed !== "solid") fail(`the focused preview frame shows no ring (${ringed})`);
+  await shoot(k.page, "keyboard-focus-preview-en-light-desktop");
+  await k.page.goto(`${host}/admin/changesets/${talk}`);
+  await k.page.getByTestId("changeset-entries").waitFor({ timeout: 15_000 });
+  await tabStops(k.page, 20, "Changeset page");
+  await check(k.page, k.errors, "changeset page after the keyboard pass", { strict: true });
+  await k.context.close();
+  ok("keyboard only: skip link, sections, People's Invite dialog (focus in, kept in, returned), the tree, the editor and a changeset page; every stop shows its focus");
+
+  // 11. Reflow at 320 px (400% zoom of a 1280 px window) and at 640 px (200%): no sideways scrolling, nothing cut off.
+  for (const [width, label] of [
+    [320, "320"],
+    [640, "640"],
+  ]) {
+    const r = await open({ storageState, viewport: { width, height: 800 } });
+    const visit = async (path, ready, name) => {
+      await r.page.goto(`${host}${path}`);
+      await ready(r.page);
+      await r.page.waitForLoadState("networkidle").catch(() => {});
+      await noSidewaysScroll(r.page, `${name} at ${width} px`);
+      if (width === 320) {
+        await check(r.page, r.errors, `${name} at 320 px`, { strict: true });
+        await shoot(r.page, `reflow-320-${name}`, { fullPage: true });
+      }
+    };
+    await visit(`/admin/entries/${article}?locale=en`, (p) => p.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 }), "editor");
+    await visit("/admin/content", (p) => p.locator('[role="row"]').first().waitFor({ timeout: 15_000 }), "tree");
+    await visit("/admin/people", (p) => p.getByTestId("people-list").waitFor({ timeout: 15_000 }), "people");
+    await visit(`/admin/changesets/${talk}`, (p) => p.getByTestId("changeset-entries").waitFor({ timeout: 15_000 }), "changeset");
+    await r.context.close();
+    ok(`the editor, the tree, People and a changeset page reflow at ${label} px without sideways scrolling`);
+  }
+
+  // 12. Reduced motion: transitions and animations stop.
+  const m = await open({ storageState, reducedMotion: "reduce" });
+  await m.page.goto(`${host}/admin/people`);
+  await m.page.getByTestId("people-invite").waitFor({ timeout: 15_000 });
+  const motion = await m.page.evaluate(() => {
+    const button = getComputedStyle(document.querySelector('[data-testid="people-invite"]'));
+    return { transition: button.transitionDuration, animation: getComputedStyle(document.body).animationDuration };
+  });
+  if (motion.transition.split(",").some((d) => parseFloat(d) > 0.01)) fail(`a button still transitions with reduced motion: ${JSON.stringify(motion)}`);
+  await m.context.close();
+  ok("with reduced motion asked for, buttons don't transition");
+  return written;
+}
+
+/**
+ * M15-B: four-eyes (Aronia:Approvals:FourEyes, after the host's restart): Ola can't approve a changeset she wrote; Nora,
+ * signed in with her passkey (in Norwegian), approves it and Ola publishes; an agent's changeset is approved by Ola (who
+ * didn't write it) after a step-up and published. Screenshots in artifacts/admin-shots/m15-b/.
+ */
+export async function fourEyesFlow({ browser, host, storageState, out, dev, passkeys, noraPasskeys }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const kit = flowKit({ browser, host, out, asDev, written });
+  const { open, check, shoot, until, changesetOf, approve, publish } = kit;
+  const o = await open({ storageState, passkeys });
+  await o.page.goto(`${host}/admin/`);
+  const asOla = caller(host, await sessionToken(o.page));
+  const homeId = (await asDev("GET", "entries?type=landingPage&limit=50")).items.find((i) => i.url === "/")?.id ?? fail("no front page");
+
+  // 1. Ola writes a changeset and asks for review: she can't approve it herself.
+  const summer = (await asOla("POST", "changesets", { title: "Summer opening hours" })).id;
+  const hours = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: homeId, locale: "en", target: "shared", fields: { slug: "summer-hours", heading: "Summer opening hours", summary: "Open until 21 in June and July." } })).entry.id;
+  await asOla("POST", `changesets/${summer}/entries`, { entry: hours, move: true });
+  await asOla("POST", `changesets/${summer}/request-review`, {});
+  if (!(await changesetOf(summer)).review.authors?.some((x) => x.id === "ola@example.com")) fail("Ola isn't an author of her changeset");
+  await o.page.goto(`${host}/admin/changesets/${summer}`);
+  await o.page.getByRole("button", { name: "Approve", exact: true }).click();
+  const refused = await Promise.race([
+    o.page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
+    o.page.getByText("You wrote to this changeset").first().waitFor({ timeout: 15_000 }).then(() => "refused"),
+  ]);
+  if (refused === "step-up") {
+    await o.page.getByRole("button", { name: "Confirm with your passkey" }).click();
+    await o.page.waitForURL(new RegExp(`/admin/changesets/${summer}`), { timeout: 15_000 });
+    await o.page.getByText("You wrote to this changeset").first().waitFor({ timeout: 15_000 });
+  }
+  if ((await changesetOf(summer)).state !== "in_review") fail("Ola's own approval counted under four-eyes");
+  await check(o.page, o.errors, "four-eyes: the author can't approve", { strict: true });
+  await shoot(o.page, "four-eyes-author-refused-en-light-desktop", { fullPage: true });
+  ok("four-eyes: Ola can't approve the changeset she wrote; the page shows the core's refusal");
+
+  // 2. Nora (an editor who didn't write it) signs in with her passkey and approves it; Ola publishes.
+  const n = await open({ passkeys: noraPasskeys });
+  await n.page.goto(`${host}/auth/signin?return=${encodeURIComponent(`/admin/changesets/${summer}`)}`);
+  await n.page.locator("#passkey button[type=submit]").click();
+  await n.page.waitForURL(new RegExp(`/admin/changesets/${summer}`), { timeout: 15_000 });
+  await n.page.getByRole("heading", { level: 1, name: "Summer opening hours" }).waitFor({ timeout: 15_000 });
+  // Her admin is in Norwegian: the page's words for approving.
+  await approve(n.page, summer, { approveLabel: "Godkjenn", approved: /Godkjent\. Det kan publiseres/, stepUp: "Bekreft med passnøkkelen din" });
+  await check(n.page, n.errors, "four-eyes: Nora approved (nb)", { strict: true });
+  await shoot(n.page, "four-eyes-nora-approved-nb-light-desktop", { fullPage: true });
+  await n.context.close();
+  await o.page.goto(`${host}/admin/changesets/${summer}`);
+  await publish(o.page, summer);
+  const live = await (await fetch(`${host}/api/query/v1/sites/main/resolve?path=/summer-hours`)).json();
+  if (live.entry?.fields?.heading !== "Summer opening hours") fail(`the summer hours aren't live: ${JSON.stringify(live.entry?.fields ?? live)}`);
+  ok("four-eyes: Nora (who didn't write it) approved after signing in with her passkey; Ola published it");
+
+  // 3. An agent's changeset: Ola didn't write it, so her approval counts; published.
+  const agent = await asDev("POST", "tokens", { kind: "service", name: "Proofreader", client: "Proofreader", agent: true, roles: ["editor"], scopes: ["content:read", "content:write"] });
+  const asAgent = caller(host, agent.secret);
+  const edit = await asAgent("PATCH", `entries/${hours}`, { locale: "en", set: { summary: "Open until 21 in June, July and August." } });
+  const agentCs = edit.target?.changeset?.id ?? fail(`the agent's edit didn't go to its changeset: ${JSON.stringify(edit.target)}`);
+  await asAgent("POST", `changesets/${agentCs}/request-review`, { comment: "August too." });
+  await o.page.goto(`${host}/admin/changesets/${agentCs}`);
+  await o.page.getByRole("heading", { level: 1, name: /Proofreader/ }).waitFor({ timeout: 15_000 });
+  await approve(o.page, agentCs);
+  await publish(o.page, agentCs);
+  await until("the agent's edit isn't live", async () => ((await (await fetch(`${host}/api/query/v1/sites/main/resolve?path=/summer-hours`)).json()).entry?.fields?.summary ?? "").includes("August"));
+  await check(o.page, o.errors, "four-eyes: the agent's changeset published", { strict: true });
+  await shoot(o.page, "four-eyes-agent-published-en-light-desktop", { fullPage: true });
+  await o.context.close();
+  ok("four-eyes: the agent's changeset was approved by Ola, who didn't write it, and published");
+  return written;
+}

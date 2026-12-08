@@ -1,0 +1,185 @@
+// Forms for the editor's stories: a scratch entry of a one-off type open as the entry editor opens one (EditorSession,
+// useFormValue, FormContext), for the dialogs and panels that need an open form, and one field kind in its four states
+// (empty, filled, invalid with a problem the core named, read-only), each a top field of the scratch type. Writes go to
+// the fake host, which takes them. Never imported by the app.
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useApp } from "../src/app.js";
+import { FormContext } from "../src/editor/context.js";
+import { FormSections } from "../src/editor/Form.js";
+import { EditorSession, type EditorTarget, type Entry } from "../src/editor/session.js";
+import { sessionOptions, useFormValue, type PlacedProblem } from "../src/editor/useFormValue.js";
+import { useI18n } from "../src/i18n/i18n.js";
+import type { JsonValue } from "@aronia-cms/client";
+import { type JsonObject } from "../src/model/diff.js";
+import { readForm, type FormModel, type TypeDef } from "../src/model/form.js";
+import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import type { Answer, Call, Handler, Json } from "./fakeHost.js";
+import { libraryHost } from "./fixtures.js";
+
+const BASE = "/api/authoring/v1";
+export const SAMPLE_ID = "0195f3b0-0000-7000-8000-0000000005a1";
+
+/** A scratch entry of a one-off type ("sample"), open in a form as the entry editor opens one. */
+export interface Scratch {
+  /** The type's fields, as the manifest has them. */
+  fields: Json[];
+  /** The draft's values. */
+  values: { [key: string]: Json };
+  /** Other types, objects and enums the fields name. */
+  types?: Json[];
+  objects?: Json[];
+  enums?: Json[];
+  /** The type has variants (the form is the `en` one). */
+  localized?: boolean;
+  /** Overrides of the entry's sys (its markers in `conflicts`, its status). */
+  sys?: { [key: string]: Json };
+  /** Problems a check found, by top field. */
+  checked?: readonly { field: string; message: string }[];
+  changeset?: string | null;
+}
+
+/** What a story inside the scratch form gets: the open form's parts. */
+export interface ScratchView {
+  session: EditorSession;
+  model: FormModel;
+  type: TypeDef;
+  target: EditorTarget;
+}
+
+function manifestOfScratch(scratch: Scratch): Json {
+  return {
+    types: [{ key: "sample", kind: "entry", name: "Sample", label: "Sample", titleField: null, localized: scratch.localized ?? false, fields: scratch.fields }, ...(scratch.types ?? [])],
+    objects: scratch.objects ?? [],
+    enums: scratch.enums ?? [],
+    labels: {},
+  };
+}
+
+function scratchEntry(scratch: Scratch): Entry {
+  const entry: Json = {
+    id: SAMPLE_ID,
+    type: "sample",
+    locale: scratch.localized ? "en" : null,
+    sys: {
+      site: "main",
+      version: null,
+      revision: 1,
+      status: "changed",
+      title: "Garden talk in April",
+      url: null,
+      locales: scratch.localized ? ["en", "nb"] : [],
+      createdAt: "2026-11-01T08:00:00Z",
+      updatedAt: "2026-11-29T09:00:00Z",
+      publishedAt: "2026-11-02T08:00:00Z",
+      firstPublishedAt: "2026-11-02T08:00:00Z",
+      parent: null,
+      leases: [],
+      ...scratch.sys,
+    },
+    fields: scratch.values,
+  };
+  return entry as unknown as Entry;
+}
+
+/** The scratch entry open in a form: its context around what `children` renders (by default the form's fields). */
+export function ScratchForm({ scratch, children }: { scratch: Scratch; children?: (view: ScratchView) => ReactNode }) {
+  const i18n = useI18n();
+  const { api } = useApp();
+  const model = useMemo(() => readForm(manifestOfScratch(scratch) as Parameters<typeof readForm>[0], i18n.lang), [scratch, i18n.lang]);
+  const type = model.types.get("sample")!;
+  const target: EditorTarget = useMemo(() => ({ entry: SAMPLE_ID, locale: scratch.localized ? "en" : null, changeset: scratch.changeset ?? null }), [scratch]);
+  const [session] = useState(() => new EditorSession(api, target, scratchEntry(scratch), sessionOptions(model, type)));
+  useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
+  const checked: PlacedProblem[] = (scratch.checked ?? []).map((c) => ({ path: c.field, warning: { code: "invalid", path: `/fields/${c.field}`, message: c.message } }));
+  const ctx = useFormValue({ session, model, type, target, readOnly: false, announce: () => undefined, checked });
+  return (
+    <FormContext.Provider value={ctx}>
+      {children ? (
+        children({ session, model, type, target })
+      ) : (
+        <form className="editor-form story-form" aria-label="Sample" onSubmit={(e) => e.preventDefault()}>
+          <FormSections fields={type.fields} owner={{ type: "sample" }} />
+        </form>
+      )}
+    </FormContext.Provider>
+  );
+}
+
+/**
+ * The library's host, plus what a scratch form writes: entries.update applies the patch to the scratch entry (as the
+ * core would, without its rules) and answers it one revision on; its lease is held. `more` answers first.
+ */
+export function formHost(scratch: Scratch, more?: Handler): Handler {
+  const library = libraryHost();
+  const entry = scratchEntry(scratch) as unknown as { sys: { [key: string]: Json }; fields: JsonObject };
+  let fields: JsonObject = entry.fields;
+  let revision = 1;
+  return async (call: Call): Promise<Answer> => {
+    const answer = more ? await more(call) : undefined;
+    if (answer) return answer;
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "PATCH") {
+      const body = (call.body ?? {}) as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[] };
+      const changes: Change[] = [
+        ...Object.entries(body.set ?? {}).map(([at, value]): Change => ({ kind: "set", path: at, value, base: undefined })),
+        ...(body.unset ?? []).map((at): Change => ({ kind: "unset", path: at, value: null, base: undefined })),
+        ...(body.ops ?? []).map((op): Change => ({ kind: "op", op })),
+      ];
+      fields = applyAsPatch(fields, changes);
+      revision++;
+      return { status: 200, body: { entry: { ...entry, sys: { ...entry.sys, revision }, fields }, draft: null, warnings: [] } as unknown as Json };
+    }
+    if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "GET") return { status: 200, body: { ...entry, sys: { ...entry.sys, revision }, fields } as unknown as Json };
+    if (path.endsWith("/leases")) return { status: 200, body: { entry: SAMPLE_ID, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+    if (path.endsWith("/events")) return { status: 200, body: { items: [], next: null } };
+    return library(call);
+  };
+}
+
+export type FieldState = "empty" | "filled" | "invalid" | "readOnly";
+const STATES: readonly FieldState[] = ["empty", "filled", "invalid", "readOnly"];
+const NAMES: Record<FieldState, string> = { empty: "empty", filled: "filled", invalid: "invalid", readOnly: "read-only" };
+
+export interface FieldStatesProps {
+  /** The field's definition as the manifest has it (without its key and label). */
+  field: { [key: string]: Json };
+  /** Its label (each state's row adds the state). */
+  label: string;
+  /** A value it holds when filled (invalid and read-only show it too). */
+  value: Json;
+  /** The core's message for the invalid one. */
+  problem: string;
+  /** Other types, objects and enums the field names. */
+  types?: Json[];
+  objects?: Json[];
+  enums?: Json[];
+}
+
+function keyOf(state: FieldState): string {
+  return `value${state[0]!.toUpperCase()}${state.slice(1)}`;
+}
+
+/** The four states as a scratch entry: a field per state (the read-only one marked so in the model). */
+export function statesScratch({ field, label, value, problem, types, objects, enums }: FieldStatesProps): Scratch {
+  const values: { [key: string]: Json } = {};
+  for (const state of STATES) if (state !== "empty") values[keyOf(state)] = value;
+  return {
+    fields: STATES.map((state) => ({ ...field, key: keyOf(state), label: `${label} (${NAMES[state]})`, ...(state === "readOnly" ? { readOnly: true } : {}) })),
+    values,
+    checked: [{ field: keyOf("invalid"), message: problem }],
+    ...(types ? { types } : {}),
+    ...(objects ? { objects } : {}),
+    ...(enums ? { enums } : {}),
+  };
+}
+
+/** One kind of field in its four states, in one open form. */
+export function FieldStates(props: FieldStatesProps) {
+  const [scratch] = useState(() => statesScratch(props));
+  return <ScratchForm scratch={scratch} />;
+}
+
+/** The host a FieldStates story needs. */
+export function statesHost(props: FieldStatesProps, more?: Handler): Handler {
+  return formHost(statesScratch(props), more);
+}

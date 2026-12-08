@@ -1,0 +1,220 @@
+// The locale switcher and Add locale (docs/spec/13-admin.md#locales-and-translation-mode): the site's locales with the
+// status of each variant the entry has in the form's layer; a missing one offers Add locale (entries.addLocale, empty
+// or copied from another locale's values), after which the form opens in it. Which locales a site has, and whether a
+// variant may be added, are the host's answers; this only shows them.
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { Button as AriaButton, Dialog, Heading, Label, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Radio, RadioGroup, Separator, Text, Header } from "react-aria-components";
+import { useApp, useSite } from "../app.js";
+import { Icon } from "../components/icons.js";
+import { ProblemNotice } from "../components/Problem.js";
+import { Button, EntryStatusBadge } from "../components/ui.js";
+import { useI18n } from "../i18n/i18n.js";
+import type { EditorSession, EditorTarget, Sys } from "./session.js";
+
+export interface LocaleStatus {
+  locale: string;
+  /** The variant's status in the form's layer; null when the entry has no variant there. */
+  status: string | null;
+}
+
+/** The locales the entry's site has (the entry's own first when it has no site), in the site's order. */
+export function useSiteLocales(sys: Sys): { locales: string[]; defaultLocale: string | null } {
+  const { sites } = useSite();
+  const site = sites.find((s) => s.id === sys.site);
+  const own = sys.locales ?? [];
+  if (site) return { locales: [...site.locales, ...own.filter((l) => !site.locales.includes(l))], defaultLocale: site.defaultLocale };
+  const all = [...own];
+  for (const s of sites) for (const l of s.locales) if (!all.includes(l)) all.push(l);
+  return { locales: all, defaultLocale: sites[0]?.defaultLocale ?? null };
+}
+
+/** Each variant's status in the form's layer (one read per locale, again after every write). */
+export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: readonly string[]): LocaleStatus[] {
+  const { api } = useApp();
+  const existing = sys.locales ?? [];
+  const statuses = useQuery({
+    queryKey: ["editor-statuses", target.entry, target.changeset, existing.join(","), sys.revision],
+    enabled: existing.length > 1,
+    queryFn: () =>
+      Promise.all(
+        existing.map((locale) =>
+          locale === target.locale
+            ? Promise.resolve({ locale, status: sys.status as string | null })
+            : api
+                .call("entries.get", { entry: target.entry, locale, changeset: target.changeset })
+                .then((e) => ({ locale, status: e.sys.status as string | null }))
+                .catch(() => ({ locale, status: null })),
+        ),
+      ),
+  });
+  return locales.map((locale) => {
+    if (!existing.includes(locale)) return { locale, status: null };
+    if (locale === target.locale) return { locale, status: sys.status };
+    return { locale, status: statuses.data?.find((s) => s.locale === locale)?.status ?? "unknown" };
+  });
+}
+
+/** The header's locale switcher: go to another variant, or add a missing one. */
+export function LocaleSwitcher({ target, statuses, canAdd, onAdd }: { target: EditorTarget; statuses: readonly LocaleStatus[]; canAdd: boolean; onAdd: (locale: string) => void }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const navigate = useNavigate();
+  const current = target.locale ?? "";
+  const present = statuses.filter((s) => s.status !== null);
+  const missing = statuses.filter((s) => s.status === null);
+  return (
+    <MenuTrigger>
+      <AriaButton className="locale-button" data-testid="locale-switcher" aria-label={t("locales.switcher", { language: i18n.languageName(current) })}>
+        <Icon name="globe" />
+        <span>{i18n.languageName(current)}</span>
+        <Icon name="chevronDown" className="locale-chevron" />
+      </AriaButton>
+      <Popover className="popover menu-popover" placement="bottom start" offset={6}>
+        <Menu
+          className="menu locale-menu"
+          aria-label={t("locales.menu")}
+          onAction={(key) => {
+            const [kind, locale] = String(key).split(":") as [string, string];
+            if (kind === "add") onAdd(locale);
+            else if (locale !== current)
+              void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { locale, ...(target.changeset ? { changeset: target.changeset } : {}) } });
+          }}
+        >
+          <MenuSection className="menu-section">
+            <Header className="menu-header">
+              <span className="menu-header-name">{t("locales.languages")}</span>
+            </Header>
+            {present.map((s) => (
+              <MenuItem key={s.locale} id={`go:${s.locale}`} className="menu-item" textValue={i18n.languageName(s.locale)}>
+                <Icon name={s.locale === current ? "check" : "globe"} />
+                <span className="menu-item-text">{i18n.languageName(s.locale)}</span>
+                {s.status && s.status !== "unknown" ? <EntryStatusBadge status={s.status} /> : null}
+              </MenuItem>
+            ))}
+          </MenuSection>
+          {missing.length > 0 ? (
+            <>
+              <Separator className="menu-separator" />
+              <MenuSection className="menu-section">
+                <Header className="menu-header">
+                  <span className="menu-header-name">{t("locales.missing")}</span>
+                </Header>
+                {missing.map((s) => (
+                  <MenuItem
+                    key={s.locale}
+                    id={`add:${s.locale}`}
+                    className="menu-item"
+                    textValue={t("locales.add", { language: i18n.languageName(s.locale) })}
+                    isDisabled={!canAdd}
+                  >
+                    <Icon name="plus" />
+                    <span className="menu-item-text">{t("locales.add", { language: i18n.languageName(s.locale) })}</span>
+                  </MenuItem>
+                ))}
+              </MenuSection>
+            </>
+          ) : null}
+        </Menu>
+      </Popover>
+    </MenuTrigger>
+  );
+}
+
+const EMPTY = "-";
+
+/** Adds a variant (entries.addLocale), empty or copied from another locale, in the form's layer; then opens it. */
+export function AddLocaleDialog({
+  locale,
+  onClose,
+  target,
+  session,
+  existing,
+}: {
+  locale: string | null;
+  onClose: () => void;
+  target: EditorTarget;
+  session: EditorSession;
+  existing: readonly string[];
+}) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api } = useApp();
+  const navigate = useNavigate();
+  const [from, setFrom] = useState<string>(target.locale ?? EMPTY);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const language = locale ? i18n.languageName(locale) : "";
+  return (
+    <ModalOverlay className="modal-overlay" isOpen={locale !== null} onOpenChange={(open) => (open ? undefined : onClose())} isDismissable>
+      <Modal className="modal">
+        <Dialog className="dialog" data-testid="add-locale">
+          {({ close }) => (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!locale) return;
+                setBusy(true);
+                setError(null);
+                void session
+                  .flush()
+                  .then(() =>
+                    api.call("entries.addLocale", {
+                      entry: target.entry,
+                      locale,
+                      ...(from !== EMPTY ? { from } : {}),
+                      ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }),
+                    }),
+                  )
+                  .then(() => {
+                    close();
+                    void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { locale, ...(target.changeset ? { changeset: target.changeset } : {}) } });
+                  })
+                  .catch((err: unknown) => setError(err))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              <Heading slot="title" className="dialog-title">
+                {t("locales.addTitle", { language })}
+              </Heading>
+              <div className="dialog-body">
+                <p>{target.changeset ? t("locales.addTextChangeset") : t("locales.addText")}</p>
+                <RadioGroup className="radio-group" value={from} onChange={setFrom}>
+                  <Label className="field-label">{t("locales.startWith")}</Label>
+                  {existing.map((l) => (
+                    <Radio key={l} value={l} className="radio-card">
+                      <span className="radio-dot" aria-hidden="true" />
+                      <span className="radio-text">
+                        <span className="radio-label">{t("locales.copyFrom", { language: i18n.languageName(l) })}</span>
+                        <Text slot="description" className="radio-description">
+                          {t("locales.copyFromText")}
+                        </Text>
+                      </span>
+                    </Radio>
+                  ))}
+                  <Radio value={EMPTY} className="radio-card">
+                    <span className="radio-dot" aria-hidden="true" />
+                    <span className="radio-text">
+                      <span className="radio-label">{t("locales.empty")}</span>
+                      <Text slot="description" className="radio-description">
+                        {t("locales.emptyText")}
+                      </Text>
+                    </span>
+                  </Radio>
+                </RadioGroup>
+                {error ? <ProblemNotice error={error} /> : null}
+              </div>
+              <div className="dialog-actions">
+                <Button onPress={close}>{t("common.cancel")}</Button>
+                <Button variant="primary" type="submit" isDisabled={busy}>
+                  {t("locales.addConfirm", { language })}
+                </Button>
+              </div>
+            </form>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}

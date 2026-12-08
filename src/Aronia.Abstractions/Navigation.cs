@@ -1,0 +1,46 @@
+namespace Aronia.Navigation;
+
+// The built-in navigation types: manual redirects and menus. A model with page types includes them in its manifest
+// (unless it declares a type with the same key). They are ordinary entry types, drafted and published like any other.
+
+/// <summary>
+/// A manual redirect in a site: requests for <see cref="From"/> (a path with the locale prefix, or a prefix ending in
+/// <c>/*</c>) get <see cref="Status"/> (301 when empty) to <see cref="To"/>. Published redirects become routes; a
+/// redirect that would loop is refused.
+/// </summary>
+[Entry("redirect")]
+public sealed record Redirect : IEntry
+{
+    /// <summary>The path to redirect, such as <c>/old-page</c>, or <c>/old-blog/*</c> for everything under a prefix.</summary>
+    [Title, MaxLength(2048)]
+    public required string From { get; init; }
+
+    /// <summary>Where it goes: a page (its current URL), or an external or relative URL.</summary>
+    public required Link To { get; init; }
+
+    /// <summary>301 (the default), 302, 307 or 308.</summary>
+    [Range(301, 308)]
+    public int? Status { get; init; }
+}
+
+/// <summary>A site's menu per menu key (<c>main</c>, <c>footer</c>): an ordered tree of links. Labels are per locale.</summary>
+[Entry("menu"), Singleton(Key = "key"), Localized]
+public sealed record Menu : IEntry
+{
+    /// <summary>Which menu this is within its site (<c>main</c>, <c>footer</c>), set when it is created.</summary>
+    [Invariant, Title, Pattern("^[a-z][a-z0-9-]*$")]
+    public required string Key { get; init; }
+
+    public Components<MenuItem> Items { get; init; } = [];
+}
+
+/// <summary>A menu entry: a label, an optional link, and nested items.</summary>
+[Component("menuItem")]
+public sealed record MenuItem : IComponent
+{
+    public required string Label { get; init; }
+
+    public Link? Link { get; init; }
+
+    public Components<MenuItem> Items { get; init; } = [];
+}

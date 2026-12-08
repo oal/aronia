@@ -1,0 +1,91 @@
+<Project>
+  <!--
+    Writes aronia.schema.json and aronia.graphql next to the content-model project after every compile.
+
+    The source generator emits the manifest (aronia.schema.g.cs) and the GraphQL schema written from it
+    (aronia.graphql.g.cs) as constants. This target copies them into the committed files. With AroniaVerifyManifest=true
+    (the default when ContinuousIntegrationBuild=true) it fails the build instead of writing when a committed file is
+    stale, the way a locked restore fails on a stale lock file.
+  -->
+  <PropertyGroup>
+    <AroniaManifestPath Condition="'$(AroniaManifestPath)' == ''">$(MSBuildProjectDirectory)/aronia.schema.json</AroniaManifestPath>
+    <AroniaGraphQLPath Condition="'$(AroniaGraphQLPath)' == ''">$(MSBuildProjectDirectory)/aronia.graphql</AroniaGraphQLPath>
+    <AroniaVerifyManifest Condition="'$(AroniaVerifyManifest)' == '' and '$(ContinuousIntegrationBuild)' == 'true'">true</AroniaVerifyManifest>
+    <AroniaVerifyManifest Condition="'$(AroniaVerifyManifest)' == ''">false</AroniaVerifyManifest>
+  </PropertyGroup>
+
+  <!--
+    The model's label translations (Labels.{language}.resx, docs/spec/13-admin.md#languages) are read by the source
+    generator, which writes them into the manifest. They are not resources: the SDK would otherwise compile them into a
+    satellite assembly per language.
+  -->
+  <ItemGroup>
+    <AdditionalFiles Include="$(MSBuildProjectDirectory)/Labels.*.resx" />
+    <EmbeddedResource Remove="$(MSBuildProjectDirectory)/Labels.*.resx" />
+    <EmbeddedResource Remove="Labels.*.resx" />
+  </ItemGroup>
+
+  <UsingTask TaskName="AroniaWriteManifest" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <GeneratedFile ParameterType="System.String" Required="true" />
+      <ManifestPath ParameterType="System.String" Required="true" />
+      <Verify ParameterType="System.Boolean" Required="true" />
+      <Begin ParameterType="System.String" Required="true" />
+      <End ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var lines = File.ReadAllText(GeneratedFile).Replace("\r\n", "\n").Split('\n');
+        var start = -1;
+        var stop = -1;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (start < 0 && lines[i].TrimEnd().EndsWith(Begin)) { start = i + 1; continue; }
+            if (start >= 0 && lines[i].Trim() == End) { stop = i; break; }
+        }
+        if (start < 0 || stop < 0)
+        {
+            Log.LogError("Aronia: could not find the generated text in " + GeneratedFile + ".");
+            return false;
+        }
+        var json = string.Join("\n", lines, start, stop - start) + "\n";
+        var current = File.Exists(ManifestPath) ? File.ReadAllText(ManifestPath).Replace("\r\n", "\n") : null;
+        if (current == json)
+        {
+            return true;
+        }
+        if (Verify)
+        {
+            Log.LogError(null, "ARONIA", null, ManifestPath, 0, 0, 0, 0,
+                "The committed " + Path.GetFileName(ManifestPath) + " is stale. Build locally (without AroniaVerifyManifest) to update it, then commit it.");
+            return false;
+        }
+        File.WriteAllText(ManifestPath, json);
+        Log.LogMessage(MessageImportance.High, "Aronia: updated " + ManifestPath);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="AroniaWriteManifest" AfterTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_AroniaGeneratedManifest Include="$(CompilerGeneratedFilesOutputPath)/**/aronia.schema.g.cs" />
+    </ItemGroup>
+    <AroniaWriteManifest Condition="'@(_AroniaGeneratedManifest)' != ''"
+                         GeneratedFile="%(_AroniaGeneratedManifest.FullPath)"
+                         ManifestPath="$(AroniaManifestPath)"
+                         Verify="$(AroniaVerifyManifest)"
+                         Begin="ManifestJson = &quot;&quot;&quot;&quot;"
+                         End="&quot;&quot;&quot;&quot;;" />
+    <ItemGroup>
+      <_AroniaGeneratedGraphQL Include="$(CompilerGeneratedFilesOutputPath)/**/aronia.graphql.g.cs" />
+    </ItemGroup>
+    <AroniaWriteManifest Condition="'@(_AroniaGeneratedGraphQL)' != ''"
+                         GeneratedFile="%(_AroniaGeneratedGraphQL.FullPath)"
+                         ManifestPath="$(AroniaGraphQLPath)"
+                         Verify="$(AroniaVerifyManifest)"
+                         Begin="Sdl = &quot;&quot;&quot;&quot;&quot;"
+                         End="&quot;&quot;&quot;&quot;&quot;;" />
+  </Target>
+</Project>

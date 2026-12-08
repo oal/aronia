@@ -1,0 +1,210 @@
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Aronia.Operations.Tokens;
+using Aronia.Problems;
+using Aronia.RateLimits;
+
+namespace Aronia.AspNetCore;
+
+/// <summary>
+/// Rate limits on Aronia's HTTP surfaces (docs/spec/06-api.md#rate-limits): each endpoint names its API's policy, and the
+/// request is counted before the endpoint runs. A request with a valid Aronia token counts against its actor (the user, or
+/// the token) and its client; one without counts against its network (an IPv4 address, an IPv6 /64; behind a proxy only
+/// with the forwarded headers middleware, docs/spec/09-security.md). A token is looked up only while its network has
+/// requests left, so made-up tokens can't make the host read storage without limit.
+/// Responses carry <c>RateLimit-Policy</c> and <c>RateLimit</c> (the IETF draft's structured fields); a refusal is
+/// <c>429</c> <c>rate_limited</c>/<c>tooManyRequests</c> with <c>Retry-After</c>.
+/// </summary>
+public static class RateLimiting
+{
+    /// <summary>
+    /// Counts the endpoints' requests against <paramref name="policy"/> (one of <see cref="RateLimitPolicies"/>). An
+    /// endpoint's own policy wins over its group's (the last one added).
+    /// </summary>
+    public static TBuilder RequireRateLimit<TBuilder>(this TBuilder builder, string policy) where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        // The policy is metadata (an endpoint's convention runs after its group's, so the last one is the endpoint's own);
+        // the counting wraps the request delegate last of all (finally conventions), outside the endpoint's own wrappers,
+        // so a request is counted before anything authenticates it.
+        builder.Add(endpoint => endpoint.Metadata.Add(new RateLimitPolicyMetadata(policy)));
+        builder.Finally(endpoint =>
+        {
+            if (endpoint.Metadata.OfType<RateLimitCounted>().Any())
+            {
+                return;
+            }
+            endpoint.Metadata.Add(RateLimitCounted.Instance);
+            var next = endpoint.RequestDelegate ?? throw new InvalidOperationException("A rate limit needs the endpoint's request delegate.");
+            endpoint.RequestDelegate = context => InvokeAsync(context, next);
+        });
+        return builder;
+    }
+
+    internal static async Task InvokeAsync(HttpContext context, RequestDelegate next)
+    {
+        var limiter = context.RequestServices.GetService<RateLimiter>();
+        if (limiter is null || !limiter.Enabled || context.GetEndpoint()?.Metadata.GetMetadata<RateLimitPolicyMetadata>() is not { } metadata)
+        {
+            await next(context).ConfigureAwait(false);
+            return;
+        }
+        // Forwarding headers still on the request: nothing applied them (the forwarded headers middleware removes what it
+        // applies), because the sender isn't a known proxy (a misconfigured proxy, or a client sending them itself) or the
+        // header is Forwarded, which the middleware doesn't read. Such a request is never exempt as loopback (a proxy on
+        // the same machine would otherwise switch the limits off for everyone) and counts as the sender's own network:
+        // say so (once an hour at most).
+        var forwarded = context.Request.Headers.ContainsKey("X-Forwarded-For") || context.Request.Headers.ContainsKey("Forwarded");
+        if (forwarded && limiter.ShouldWarnUnconsumedForwarding())
+        {
+            context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Aronia.RateLimits").LogWarning(
+                "A request from {Address} carries X-Forwarded-For or Forwarded that wasn't applied (the address isn't a known proxy, or the header is Forwarded, which isn't read), so rate limits count it as that address's own network. If it is your reverse proxy, add it to Aronia:ForwardedHeaders:KnownProxies (or KnownNetworks); if not, a client sent the header itself and it was rightly ignored (docs/spec/09-security.md#identity).",
+                context.Connection.RemoteIpAddress);
+        }
+        if (limiter.IsExempt(context.Connection.RemoteIpAddress, forwarded))
+        {
+            await next(context).ConfigureAwait(false);
+            return;
+        }
+        var (decision, keys) = await DecideAsync(context, limiter, metadata.Policy).ConfigureAwait(false);
+        // What the request counted against, for what the engine counts later (a vector search's query embedding).
+        context.Items[typeof(RateLimitKey[])] = keys;
+        WriteHeaders(context.Response, decision);
+        if (!decision.Allowed)
+        {
+            await RefuseAsync(context, metadata.Policy, decision).ConfigureAwait(false);
+            return;
+        }
+        await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>The keys the rate limits counted the request against (none when it is exempt or limits are off).</summary>
+    public static IReadOnlyList<RateLimitKey>? CountedKeys(HttpContext context) =>
+        context.Items.TryGetValue(typeof(RateLimitKey[]), out var keys) ? keys as RateLimitKey[] : null;
+
+    private static async ValueTask<(RateLimitDecision Decision, RateLimitKey[] Keys)> DecideAsync(HttpContext context, RateLimiter limiter, string policy)
+    {
+        var token = BearerToken(context);
+        var tokens = context.RequestServices.GetRequiredService<TokenAuthenticator>();
+        if (token is not null && tokens.Cached(token) is { } cached)
+        {
+            var known = Keys(policy, cached) ?? Networks(context);
+            return (limiter.TryAcquire(policy, known), known);
+        }
+        // Not known to be valid: while the network has requests left, the token is looked up (a valid one counts against its
+        // actor and client, not the network); a request without a valid token counts against the network. Once the network
+        // has none left, nothing is looked up, so made-up tokens can't make the host read storage without limit.
+        var network = Networks(context);
+        if (token is not null && limiter.Check(policy, network) is { Allowed: true }
+            && await tokens.IdentifyAsync(token, context.RequestAborted).ConfigureAwait(false) is { } row
+            && Keys(policy, row) is { } keys)
+        {
+            return (limiter.TryAcquire(policy, keys), keys);
+        }
+        return (limiter.TryAcquire(policy, network), network);
+    }
+
+    /// <summary>The network keys of a request without a token the API accepts: its network and the prefix it is in (an IPv4 /24, an IPv6 /48).</summary>
+    internal static RateLimitKey[] Networks(HttpContext context) => context.Connection.RemoteIpAddress is { } address
+        ? [RateLimitKey.Network(ClientNetwork.Of(address)), RateLimitKey.Prefix(ClientNetwork.PrefixOf(address))]
+        : [Network(context)];
+
+    /// <summary>
+    /// The network a request counts against: its address's (an IPv4 address, an IPv6 /64), or, without an IP address (Kestrel
+    /// on a Unix socket or a named pipe: a proxy in front of it), the proxy's connection as one network, named apart from
+    /// any address so it never shares a counter with one.
+    /// </summary>
+    internal static RateLimitKey Network(HttpContext context) =>
+        RateLimitKey.Network(context.Connection.RemoteIpAddress is { } address ? ClientNetwork.Of(address) : "local-socket");
+
+    /// <summary>
+    /// What a valid token counts against on <paramref name="policy"/>: its actor and client only when the policy's API
+    /// accepts it (an authoring token issued for the Authoring API, an OAuth token issued for MCP, a read or preview token
+    /// on the Query API and GraphQL); a token the API refuses counts against the network, as no token does, so a token
+    /// sent where it doesn't work never spends its user's quota. Read and preview tokens are shared by design (a front
+    /// end's servers, a preview link), so each counts as itself, never as the user who made it.
+    /// </summary>
+    internal static RateLimitKey[]? Keys(string policy, Storage.TokenRow row)
+    {
+        var audience = (string?)row.Details["audience"];
+        var accepted = policy switch
+        {
+            RateLimitPolicies.Authoring => TokenKinds.IsAuthoring(row.Kind) && (row.Kind != TokenKinds.OAuth || audience == TokenAudiences.Authoring),
+            RateLimitPolicies.Mcp => row.Kind == TokenKinds.OAuth && audience == TokenAudiences.Mcp,
+            RateLimitPolicies.Query or RateLimitPolicies.GraphQL => row.Kind is TokenKinds.Read or TokenKinds.Preview,
+            _ => false,
+        };
+        if (!accepted)
+        {
+            return null;
+        }
+        if (row.Kind is TokenKinds.Read or TokenKinds.Preview)
+        {
+            return [RateLimitKey.Actor("token:" + row.Id)];
+        }
+        return row.Client is { Length: > 0 } client
+            ? [RateLimitKey.Actor(row.UserId ?? "token:" + row.Id), RateLimitKey.Client(client)]
+            : [RateLimitKey.Actor(row.UserId ?? "token:" + row.Id)];
+    }
+
+    private static string? BearerToken(HttpContext context)
+    {
+        const string scheme = "Bearer ";
+        var header = context.Request.Headers.Authorization.ToString();
+        return header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) && header[scheme.Length..].Trim() is { Length: > 0 } token && TokenAuthenticator.IsAroniaToken(token)
+            ? token : null;
+    }
+
+    /// <summary>
+    /// <c>RateLimit-Policy: "authoring.actor";q=1200;w=60</c> and <c>RateLimit: "authoring.actor";r=1187;t=42</c>, one item
+    /// per limit that applied (draft-ietf-httpapi-ratelimit-headers).
+    /// </summary>
+    internal static void WriteHeaders(HttpResponse response, RateLimitDecision decision)
+    {
+        if (decision.Limits.Count == 0)
+        {
+            return;
+        }
+        response.Headers["RateLimit-Policy"] = string.Join(", ", decision.Limits.Select(l => $"\"{l.Name}\";q={l.Quota};w={l.WindowSeconds}"));
+        response.Headers["RateLimit"] = string.Join(", ", decision.Limits.Select(l => $"\"{l.Name}\";r={l.Remaining};t={l.ResetSeconds}"));
+    }
+
+    private static async Task RefuseAsync(HttpContext context, string policy, RateLimitDecision decision)
+    {
+        var used = decision.Limits.Where(l => l.Remaining == 0).Select(l => l.Name).FirstOrDefault() ?? policy;
+        var problem = Fail.RateLimited(RateLimitedReason.TooManyRequests,
+            $"Too many requests ({used}): try again in {decision.RetryAfterSeconds} seconds.",
+            "Wait for Retry-After, then send fewer requests (RateLimit says what is left). A front end's servers can be exempted (Aronia:RateLimits:ExemptNetworks) or send a read token.").Problem;
+        context.Response.Headers.RetryAfter = decision.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        context.Response.Headers.CacheControl = "no-store";
+        if (policy == RateLimitPolicies.GraphQL)
+        {
+            // GraphQL's error shape, as the endpoint's own problems are.
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.Response.ContentType = GraphQLEndpoint.ResponseMediaType + "; charset=utf-8";
+            var body = new JsonObject
+            {
+                ["errors"] = new JsonArray(new JsonObject
+                {
+                    ["message"] = problem.Detail,
+                    ["extensions"] = new JsonObject { ["code"] = problem.Code.WireName(), ["reason"] = problem.Reason, ["status"] = problem.Status, ["hint"] = problem.Hint },
+                }),
+            };
+            await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
+            return;
+        }
+        await ProblemWriter.WriteAsync(context, problem).ConfigureAwait(false);
+    }
+}
+
+/// <summary>The rate-limit policy an endpoint counts against (endpoint metadata).</summary>
+public sealed record RateLimitPolicyMetadata(string Policy);
+
+/// <summary>Marks an endpoint whose request delegate counts its requests already.</summary>
+internal sealed class RateLimitCounted
+{
+    public static readonly RateLimitCounted Instance = new();
+}

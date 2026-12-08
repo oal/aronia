@@ -1,0 +1,165 @@
+// The page's session (ADR 0025): the host's sign-in pages keep the session in an HttpOnly cookie; the page asks
+// POST /auth/session/token for a short-lived bearer token bound to it, refreshes it before it expires, and signs
+// out through POST /auth/signout with the session's CSRF value. Without a session it goes to /auth/signin?return=.
+import { forgetRecent } from "./model/recent.js";
+
+/** Who is signed in, as the session token answer says. */
+export interface SessionUser {
+  id: string;
+  name: string | null;
+  email: string | null;
+}
+
+/** The session's sign-in and step-up, as the session token answer says. */
+export interface SessionInfo {
+  method: string;
+  authenticatedAt: string;
+  steppedUpAt: string | null;
+  stepUpUntil: string | null;
+}
+
+/** POST /auth/session/token's answer. */
+export interface SessionToken {
+  accessToken: string;
+  expiresAt: number;
+  csrf: string;
+  user: SessionUser;
+  session: SessionInfo;
+}
+
+/** What the session needs from the browser (a test passes fakes). */
+export interface SessionEnvironment {
+  fetch: typeof fetch;
+  now: () => number;
+  /** Where the browser is (path and query), to come back to after signing in. */
+  location: () => string;
+  /** Sends the browser somewhere else. */
+  navigate: (url: string) => void;
+}
+
+/** The browser's own environment. */
+export function browserEnvironment(): SessionEnvironment {
+  return {
+    fetch: globalThis.fetch.bind(globalThis),
+    now: () => Date.now(),
+    location: () => window.location.pathname + window.location.search,
+    navigate: (url) => window.location.assign(url),
+  };
+}
+
+/** The sign-in page, back to <paramref name="returnTo"/> afterwards. */
+export function signInUrl(returnTo: string): string {
+  return `/auth/signin?return=${encodeURIComponent(returnTo)}`;
+}
+
+/** The step-up page, back to <paramref name="returnTo"/> afterwards (a problem's stepUp link carries its own). */
+export function stepUpUrl(returnTo: string): string {
+  return `/auth/step-up?return=${encodeURIComponent(returnTo)}`;
+}
+
+/** Thrown when the browser has no session: it is on its way to the sign-in page. */
+export class SignInRequired extends Error {
+  override readonly name = "SignInRequired";
+}
+
+function str(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/** Reads the token answer defensively. */
+export function parseSessionToken(body: unknown, now: number): SessionToken | null {
+  if (typeof body !== "object" || body === null) return null;
+  const o = body as Record<string, unknown>;
+  const user = typeof o["user"] === "object" && o["user"] !== null ? (o["user"] as Record<string, unknown>) : {};
+  const session = typeof o["session"] === "object" && o["session"] !== null ? (o["session"] as Record<string, unknown>) : {};
+  const token = str(o["access_token"]);
+  const expiresIn = typeof o["expires_in"] === "number" ? o["expires_in"] : null;
+  const id = str(user["id"]);
+  if (token === null || expiresIn === null || id === null) return null;
+  return {
+    accessToken: token,
+    expiresAt: now + expiresIn * 1000,
+    csrf: str(o["csrf"]) ?? "",
+    user: { id, name: str(user["name"]), email: str(user["email"]) },
+    session: {
+      method: str(session["method"]) ?? "",
+      authenticatedAt: str(session["authenticatedAt"]) ?? "",
+      steppedUpAt: str(session["steppedUpAt"]),
+      stepUpUntil: str(session["stepUpUntil"]),
+    },
+  };
+}
+
+/** How long before a token expires it is refreshed. */
+export const REFRESH_MARGIN_MS = 60_000;
+
+/**
+ * The page's session: one token at a time, refreshed when it is within a minute of expiring (or when a call answers
+ * 401), shared by concurrent callers. Never stored anywhere but memory.
+ */
+export class Session {
+  private current: SessionToken | null = null;
+  private pending: Promise<SessionToken> | null = null;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly env: SessionEnvironment) {}
+
+  /** The latest token answer (null before the first). */
+  get info(): SessionToken | null {
+    return this.current;
+  }
+
+  /** Called whenever the token answer changes (a new token, a step-up shown in it). */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** A bearer token that is good for at least another minute. */
+  async token(): Promise<string> {
+    const current = this.current;
+    if (current !== null && current.expiresAt - REFRESH_MARGIN_MS > this.env.now()) return current.accessToken;
+    return (await this.refresh()).accessToken;
+  }
+
+  /** Asks for a new token now (concurrent callers share one request). */
+  refresh(): Promise<SessionToken> {
+    this.pending ??= this.fetchToken().finally(() => {
+      this.pending = null;
+    });
+    return this.pending;
+  }
+
+  private async fetchToken(): Promise<SessionToken> {
+    const response = await this.env.fetch("/auth/session/token", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
+    if (response.status === 401) {
+      this.current = null;
+      this.env.navigate(signInUrl(this.env.location()));
+      throw new SignInRequired("Signing in…");
+    }
+    const parsed = response.ok ? parseSessionToken(await response.json(), this.env.now()) : null;
+    if (parsed === null) throw new Error(`The session token request answered ${response.status}.`);
+    this.current = parsed;
+    for (const listener of this.listeners) listener();
+    return parsed;
+  }
+
+  /**
+   * Signs out: what this browser remembers for the person goes first (the palette's recent entries), then the host ends
+   * the session and expires its tokens, and the browser goes to the sign-in page.
+   */
+  async signOut(): Promise<void> {
+    forgetRecent();
+    const csrf = this.current?.csrf ?? (await this.refresh()).csrf;
+    const response = await this.env.fetch("/auth/signout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ csrf }),
+    });
+    if (!response.ok) throw new Error(`Signing out answered ${response.status}.`);
+    this.current = null;
+    for (const listener of this.listeners) listener();
+    this.env.navigate(signInUrl("/admin/"));
+  }
+}

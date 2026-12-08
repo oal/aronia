@@ -1,0 +1,188 @@
+// The server half of the adapter (docs/spec/07-frontend.md#per-framework): import it from server functions and from
+// src/server.ts only. It reads the preview cookie, sets the page's Cache-Tag and Cache-Control headers, mounts the
+// preview routes and the revalidate endpoint, and keeps a page cache that a publish purges by tag.
+
+import { isNotFound, isRedirect, notFound, redirect } from "@tanstack/react-router";
+import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader } from "@tanstack/react-start/server";
+import {
+  createTagCache,
+  createTagCollector,
+  createRevalidateHandler,
+  isAroniaError,
+  type AnyEntry,
+  type AroniaClient,
+  type ResolvedEntry,
+  type SchemaShape,
+  type TagCache,
+} from "@aronia-cms/client";
+import { handlePreviewRequest, previewSessionOf, previewTokenOfRequest, readsPreviewSelector, requestedPreviewSlot, type PreviewSession } from "@aronia-cms/preview";
+
+export { createTagCache } from "@aronia-cms/client";
+export type { TagCache } from "@aronia-cms/client";
+
+/** Checks a path sent to a server function (it arrives over the wire on client-side navigations). */
+export function pathInput(path: unknown): string {
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || path.length > 2048) {
+    throw new TypeError("Expected a path that starts with '/'.");
+  }
+  return path;
+}
+
+export interface RequestOptions {
+  /** The CMS's base URL, for the preview check. Default `ARONIA_URL`. */
+  baseUrl?: string;
+  /** The response header that carries cache tags. Default `Cache-Tag`. */
+  tagHeader?: string;
+  /** A fetch implementation for the preview check. Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+  /** `Cache-Control` for published pages. Default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`: a CDN (or the page cache) keeps them until a publish purges them. */
+  cacheControl?: string;
+}
+
+/** Environment variables where the runtime has them (Node, Bun, Deno's Node compatibility), none on others. */
+function env(name: string): string | undefined {
+  return (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env[name];
+}
+
+function cmsUrl(options: { baseUrl?: string }): string {
+  return options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
+}
+
+/** Splits a `Cache-Tag` value into its tags. */
+function tagsOf(value: string | undefined): string[] {
+  return (value ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
+}
+
+/**
+ * Runs server-side reads for the current request: the client is bound to the request's preview token (from the
+ * HttpOnly cookie, checked with the CMS) and a tag collector, and the response gets the collected `Cache-Tag` header
+ * (failures included, so a 404 is purged when the page appears) and `Cache-Control` (`private, no-store` in preview).
+ * A page whose loaders call several server functions gets the union of their tags (the response's header is the
+ * request's one collector), and a `private`/`no-store` Cache-Control set by any of them wins.
+ */
+export async function withRequest<S extends SchemaShape, T>(
+  cms: AroniaClient<S>,
+  run: (client: AroniaClient<S>, preview: PreviewSession | null) => Promise<T>,
+  options: RequestOptions = {},
+): Promise<T> {
+  // The slot the request names (the admin's pane: a server function's header, a page load's query parameter).
+  const request = { url: getRequestUrl().href, headers: { get: (name: string) => getRequestHeader(name) ?? null } };
+  const slot = requestedPreviewSlot(request);
+  // The selector cookie only for a load into a frame (a tab of the site's own isn't in a frame's preview).
+  const selector = readsPreviewSelector(request);
+  const preview = await previewSessionOf(getRequestHeader("cookie"), { baseUrl: cmsUrl(options), slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  const tags = createTagCollector();
+  const client = (preview ? cms.withToken(preview.token) : cms).withTags(tags);
+  // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is (each
+  // tagged, so a publish purges it).
+  let failed = false;
+  try {
+    return await run(client, preview?.session ?? null);
+  } catch (error) {
+    failed = !isRedirect(error) && !isNotFound(error);
+    throw error;
+  } finally {
+    const tagHeader = options.tagHeader ?? "Cache-Tag";
+    const merged = [...new Set([...tagsOf(getResponseHeader(tagHeader)), ...tags.tags])];
+    if (merged.length > 0) setResponseHeader(tagHeader, merged.join(","));
+    const previous = getResponseHeader("Cache-Control");
+    const mine = preview ? "private, no-store" : failed ? "no-store" : (options.cacheControl ?? "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60");
+    setResponseHeader("Cache-Control", previous && /\b(private|no-store)\b/i.test(previous) ? previous : mine);
+  }
+}
+
+/** What the catch-all route's loader gets: the page, and the preview session (null outside preview). */
+export interface LoadedPage<E extends AnyEntry> {
+  page: ResolvedEntry<E>;
+  preview: PreviewSession | null;
+}
+
+/**
+ * Resolves the path for the catch-all route (docs/spec/07-frontend.md#routing-one-catch-all-route), in a server
+ * function: a page comes back typed with the preview session; a redirect is thrown as the router's redirect and a
+ * missing route as its not-found, so the response gets the right status.
+ */
+export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path: string, options: RequestOptions = {}) {
+  return withRequest(
+    cms,
+    async (client, preview) => {
+      try {
+        const result = await client.resolve(path);
+        if (result.kind === "redirect") {
+          throw redirect({ href: result.location, statusCode: result.status });
+        }
+        return { page: result, preview };
+      } catch (error) {
+        if (isAroniaError(error, "not_found")) throw notFound();
+        throw error;
+      }
+    },
+    options,
+  );
+}
+
+export interface AroniaHandlerOptions {
+  /** The CMS's base URL. Default `ARONIA_URL`. */
+  baseUrl?: string;
+  /** The revalidate webhook's secret (`whsec_…`). Default `ARONIA_REVALIDATE_SECRET`; without one the endpoint answers 404. */
+  revalidateSecret?: string;
+  /**
+   * The page cache. Default: one in memory when revalidation is configured (a revalidate secret), so a publish purges
+   * it; none without one, since nothing would tell it what changed. `null` turns it off (a CDN caches instead).
+   */
+  cache?: TagCache | null;
+  /** Purges elsewhere too, after the page cache: a CDN's purge-by-tag API (Cloudflare, Fastly, Netlify, …). */
+  purge?: (tags: readonly string[]) => void | Promise<void>;
+  /** Where the preview routes are mounted. Default `/__aronia/preview`. */
+  previewPath?: string;
+  /** Where the revalidate endpoint is mounted. Default `/__aronia/revalidate`. */
+  revalidatePath?: string;
+  /** Mark the preview cookie Secure. Default true (browsers treat http://localhost as secure). */
+  secureCookie?: boolean;
+}
+
+/**
+ * Wraps the app's request handler (the server entry's `fetch`): the preview routes, the revalidate endpoint, then the
+ * page cache for everything else (requests in preview bypass it). Mount it in src/server.ts:
+ *
+ * ```ts
+ * import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
+ * import { aroniaHandler } from "@aronia-cms/tanstack-start/server";
+ * const aronia = aroniaHandler();
+ * export default createServerEntry({ fetch: (request) => aronia(request, (r) => handler.fetch(r)) });
+ * ```
+ */
+export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Request, next: (request: Request) => Response | Promise<Response>) => Promise<Response> {
+  const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
+  const cache = options.cache === undefined ? (configuredSecret() ? createTagCache() : null) : options.cache;
+  const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
+  let revalidate: ((request: Request) => Promise<Response>) | null = null;
+  let revalidateSecret: string | undefined;
+  return async (request, next) => {
+    const baseUrl = cmsUrl(options);
+    const preview = await handlePreviewRequest(request, {
+      baseUrl,
+      ...(options.previewPath ? { basePath: options.previewPath } : {}),
+      ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
+    });
+    if (preview) return preview;
+    if (new URL(request.url).pathname === revalidatePath) {
+      const secret = configuredSecret();
+      if (!secret) return new Response("Revalidation isn't configured (ARONIA_REVALIDATE_SECRET).", { status: 404 });
+      if (!revalidate || revalidateSecret !== secret) {
+        revalidateSecret = secret;
+        revalidate = createRevalidateHandler({
+          secret,
+          purge: async (tags) => {
+            cache?.purge(tags);
+            await options.purge?.(tags);
+          },
+        });
+      }
+      return revalidate(request);
+    }
+    // Requests in preview never touch the cache (their responses are private, no-store anyway).
+    const inPreview = previewTokenOfRequest(request) !== null;
+    return cache && !inPreview ? cache.handle(request, next) : await next(request);
+  };
+}

@@ -1,0 +1,207 @@
+{
+  "description": "Quotes and list items nest at most six deep (MARKDOWN_MAX_NESTING, Aronia.Content.Markdown.MaxNesting); deeper markers stay text and are reported as nesting, with their line and column.",
+  "markdown": "> > > > > > > > quoted eight deep\n\n- level 1\n  - level 2\n    - level 3\n      - level 4\n        - level 5\n          - level 6\n            - level 7\n              - level 8",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "blockquote",
+        "content": [
+          {
+            "type": "blockquote",
+            "content": [
+              {
+                "type": "blockquote",
+                "content": [
+                  {
+                    "type": "blockquote",
+                    "content": [
+                      {
+                        "type": "blockquote",
+                        "content": [
+                          {
+                            "type": "blockquote",
+                            "content": [
+                              {
+                                "type": "paragraph",
+                                "content": [
+                                  {
+                                    "type": "text",
+                                    "text": "> > quoted eight deep"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "level 1"
+                  }
+                ]
+              },
+              {
+                "type": "bulletList",
+                "content": [
+                  {
+                    "type": "listItem",
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "level 2"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "bulletList",
+                        "content": [
+                          {
+                            "type": "listItem",
+                            "content": [
+                              {
+                                "type": "paragraph",
+                                "content": [
+                                  {
+                                    "type": "text",
+                                    "text": "level 3"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "bulletList",
+                                "content": [
+                                  {
+                                    "type": "listItem",
+                                    "content": [
+                                      {
+                                        "type": "paragraph",
+                                        "content": [
+                                          {
+                                            "type": "text",
+                                            "text": "level 4"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "bulletList",
+                                        "content": [
+                                          {
+                                            "type": "listItem",
+                                            "content": [
+                                              {
+                                                "type": "paragraph",
+                                                "content": [
+                                                  {
+                                                    "type": "text",
+                                                    "text": "level 5"
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "type": "bulletList",
+                                                "content": [
+                                                  {
+                                                    "type": "listItem",
+                                                    "content": [
+                                                      {
+                                                        "type": "paragraph",
+                                                        "content": [
+                                                          {
+                                                            "type": "text",
+                                                            "text": "level 6"
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "paragraph",
+                                                        "content": [
+                                                          {
+                                                            "type": "text",
+                                                            "text": "- level 7"
+                                                          }
+                                                        ]
+                                                      },
+                                                      {
+                                                        "type": "paragraph",
+                                                        "content": [
+                                                          {
+                                                            "type": "text",
+                                                            "text": "- level 8"
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "nesting"
+  ],
+  "issues": [
+    {
+      "kind": "nesting",
+      "line": 1,
+      "column": 13,
+      "block": 0
+    },
+    {
+      "kind": "nesting",
+      "line": 9,
+      "column": 13,
+      "block": 1
+    },
+    {
+      "kind": "nesting",
+      "line": 10,
+      "column": 13,
+      "block": 1
+    }
+  ],
+  "roundTrip": false
+}

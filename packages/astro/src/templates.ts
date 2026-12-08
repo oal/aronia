@@ -1,0 +1,58 @@
+import type { PageKeyOf, ResolvedEntry, SchemaShape, Selected } from "@aronia-cms/client";
+
+/** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
+export interface TemplateProps<S extends SchemaShape, K extends S["pageTypes"], X = undefined> {
+  /** The entry as the page's `select` returns it (`X`, what `resolvePage` was given; the whole entry without one). */
+  entry: Selected<S, K, X>;
+  page: ResolvedEntry<Selected<S, PageKeyOf<S>, X>>;
+}
+
+/** Page-head data a template derives from its entry. The title comes from `sys.title` unless it gives one. */
+export interface TemplateHead {
+  title?: string;
+  description?: string | null;
+}
+
+/**
+ * A template: an Astro component (what importing a `.astro` file gives) for one page type, and optionally the head data
+ * for its entries (`head`), which `pageHead` reads.
+ */
+export interface Template<S extends SchemaShape, K extends S["pageTypes"], X = undefined> {
+  component: (props: TemplateProps<S, K, X>) => unknown;
+  head?: (entry: Selected<S, K, X>) => TemplateHead;
+}
+
+/** One template per page type: a page type without one is a type error, unless the registry has a `fallback`. */
+export type Templates<S extends SchemaShape, X = undefined> =
+  | { [K in S["pageTypes"]]: Template<S, K, X> }
+  | ({ [K in S["pageTypes"]]?: Template<S, K, X> } & { fallback: Template<S, S["pageTypes"], X> });
+
+/**
+ * Declares the template registry, keyed on the entry's `type`:
+ * `defineTemplates<Schema>()({ article: { component: ArticlePage, head: (entry) => ({ description: entry.fields.summary }) } })`.
+ * A page type added to the C# model is a type error here until it has a template. With the page's `select` as `X`
+ * (`defineTemplates<Schema, typeof pageSelect>()`, the select `resolvePage` gets), each template's entry is typed as
+ * that select returns it.
+ */
+export function defineTemplates<S extends SchemaShape, X = undefined>() {
+  return <T extends Templates<S, X>>(templates: T): T => templates;
+}
+
+// The registry is keyed on `type`, so the entry and its template always match. TypeScript can't correlate the two
+// through the union, hence this one cast.
+/** The template for a page type (the registry's `fallback` when it has none of its own). */
+export function templateFor<S extends SchemaShape, X = undefined>(templates: Templates<S, X>, type: string): Template<S, S["pageTypes"], X> {
+  const registry = templates as Record<string, Template<S, S["pageTypes"], X> | undefined>;
+  const template = registry[type] ?? registry["fallback"];
+  if (!template) throw new Error(`There is no template for the page type '${type}'.`);
+  return template;
+}
+
+/** The page's head data: the template's `head`, over the entry's title. Works for every page type. */
+export function pageHead<S extends SchemaShape, X = undefined>(
+  templates: Templates<S, X>,
+  page: ResolvedEntry<Selected<S, PageKeyOf<S>, X>>,
+): { title: string | null; description: string | null } {
+  const own = templateFor(templates, page.entry.type).head?.(page.entry as Selected<S, S["pageTypes"], X>) ?? {};
+  return { title: own.title ?? page.entry.sys.title, description: own.description ?? null };
+}

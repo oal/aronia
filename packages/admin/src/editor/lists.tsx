@@ -1,0 +1,428 @@
+// Nested forms (docs/spec/13-admin.md#field-editors): a component list (add from the allowed types, reorder, collapse,
+// remove), a list of plain objects, one object, and one component. Items are written by key (`sections[k:7Hq2]`): an
+// added item is an `insert` op with a key the form makes, a move a `move` op, a removal a `remove` op, and a value
+// inside an item a set at its path, so two people editing different items of one list don't collide.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { JsonValue } from "@aronia-cms/client";
+import { Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
+import { Icon } from "../components/icons.js";
+import { Button } from "../components/ui.js";
+import { useI18n } from "../i18n/i18n.js";
+import { isObject, type JsonObject } from "../model/diff.js";
+import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
+import { childPath, itemPath } from "../model/patch.js";
+import { useForm } from "./context.js";
+import type { FieldEditorProps } from "./registry.js";
+
+/** Dispatched on `document` with a field path (`detail`): the collapsed items around it open. */
+export const REVEAL_EVENT = "aronia:reveal-field";
+
+const KEY_CHARS = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** A new item key: 8 letters and digits, as the core's item keys allow (1 to 16, starting with a letter or digit). */
+export function newItemKey(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => KEY_CHARS[b % KEY_CHARS.length]).join("");
+}
+
+interface Item {
+  key: string;
+  type: string | null;
+  fields: JsonObject;
+}
+
+function itemsOf(value: JsonValue | undefined): Item[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((v) =>
+    isObject(v) && typeof v["key"] === "string" ? [{ key: v["key"], type: typeof v["type"] === "string" ? v["type"] : null, fields: isObject(v["fields"]) ? v["fields"] : {} }] : [],
+  );
+}
+
+/** The fields an item shows (hidden ones left out), in the form's order. */
+export function visible(fields: readonly FieldDef[]): FieldDef[] {
+  return ordered(fields).filter((f) => !f.hidden);
+}
+
+/** An item's summary in its header: its title field's text (or its first short text field's), else nothing. */
+export function summaryOf(fields: readonly FieldDef[], values: JsonObject, titleField: string | null): string | null {
+  const candidates = titleField ? [titleField] : fields.filter((f) => f.kind === "text" || f.kind === "slug").map((f) => f.key);
+  for (const key of candidates) {
+    const v = values[key];
+    if (typeof v === "string" && v.trim().length > 0) return v.length > 80 ? `${v.slice(0, 77)}…` : v;
+  }
+  return null;
+}
+
+/** Where an object's fields are labelled from: under its type's field (`article.seo`), else its own name. */
+export function objectOwner(owner: FieldOwner, field: FieldDef): FieldOwner {
+  const usedIn = "type" in owner ? `${owner.type}.${field.key}` : owner.usedIn ? `${owner.usedIn}.${field.key}` : null;
+  return { object: field.object ?? "", usedIn };
+}
+
+function ItemCard({
+  id,
+  path,
+  title,
+  subtitle,
+  position,
+  count,
+  readOnly,
+  open,
+  onToggle,
+  onMove,
+  onRemove,
+  children,
+}: {
+  id: string;
+  /** The item's form path (`sections[k:KEY]`): what focusing its controls outlines in the preview. */
+  path: string;
+  title: string;
+  subtitle: string | null;
+  position: number;
+  count: number;
+  readOnly: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onMove: (to: number, button: "up" | "down") => void;
+  onRemove: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const name = subtitle ? `${title}: ${subtitle}` : title;
+  const bodyId = `${id}-body`;
+  return (
+    <li className="item-card" data-item={id} data-item-path={path}>
+      <div className="item-head">
+        <button type="button" className="item-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle} aria-label={open ? t("editor.item.collapse", { name }) : t("editor.item.expand", { name })}>
+          <Icon name={open ? "chevronDown" : "chevronRight"} />
+        </button>
+        <span className="item-title">
+          <span className="item-position" aria-hidden="true">
+            {position}
+          </span>
+          <strong>{title}</strong>
+          {subtitle ? <span className="item-subtitle">{subtitle}</span> : null}
+        </span>
+        {readOnly ? null : (
+          <span className="item-controls">
+            <Button size="sm" variant="quiet" isDisabled={position === 1} aria-label={t("editor.list.moveUp", { name })} onPress={() => onMove(position - 2, "up")} {...{ "data-move": "up" }}>
+              <Icon name="arrowUp" />
+            </Button>
+            <Button size="sm" variant="quiet" isDisabled={position === count} aria-label={t("editor.list.moveDown", { name })} onPress={() => onMove(position, "down")} {...{ "data-move": "down" }}>
+              <Icon name="arrowDown" />
+            </Button>
+            <Button size="sm" variant="quiet" aria-label={t("editor.list.remove", { name })} onPress={onRemove}>
+              <Icon name="trash" />
+            </Button>
+          </span>
+        )}
+      </div>
+      <div className="item-body" id={bodyId} hidden={!open}>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+/** Keeps focus on a moved item's control (its new place may disable the one that was pressed). */
+function refocus(list: HTMLElement | null, itemId: string, button: "up" | "down") {
+  requestAnimationFrame(() => {
+    const item = list?.querySelector(`[data-item="${CSS.escape(itemId)}"]`);
+    const pressed = item?.querySelector<HTMLButtonElement>(`[data-move="${button}"]`);
+    const other = item?.querySelector<HTMLButtonElement>(`[data-move]:not([disabled])`);
+    (pressed && !pressed.disabled ? pressed : other)?.focus();
+  });
+}
+
+/** After a removal: focus on the next item's toggle (or the previous one's), else on the list's Add control. */
+function refocusAfterRemove(root: HTMLElement | null, itemId: string | null) {
+  requestAnimationFrame(() => {
+    const toggle = itemId ? root?.querySelector<HTMLElement>(`[data-item="${CSS.escape(itemId)}"] .item-toggle`) : null;
+    const add = root?.querySelector<HTMLElement>(":scope > .keyed-list-add button");
+    (toggle ?? add)?.focus();
+  });
+}
+
+/** The fields of an item, each its own row (and its own editor). */
+function ItemFields({ fields, owner, path, depth }: { fields: readonly FieldDef[]; owner: FieldOwner; path: string; depth: number }) {
+  const ctx = useForm();
+  return <div className="form-fields">{visible(fields).map((f) => <div key={f.key}>{ctx.renderField(f, owner, childPath(path, f.key), { depth })}</div>)}</div>;
+}
+
+/** Shared by component lists and object lists: the items, and what adding one does. */
+function KeyedList({
+  p,
+  items,
+  describe,
+  fieldsOf,
+  ownerOf,
+  addControl,
+  emptyText,
+}: {
+  p: FieldEditorProps;
+  items: Item[];
+  describe: (item: Item) => { title: string; subtitle: string | null };
+  fieldsOf: (item: Item) => readonly FieldDef[];
+  ownerOf: (item: Item) => FieldOwner;
+  addControl: ReactNode;
+  emptyText: string;
+}) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const list = useRef<HTMLOListElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const depth = (p.path.match(/\[k:/g)?.length ?? 0) + 1;
+  // Items start open; the keys collapsed here (a new item is open). One control collapses or expands them all.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const anyOpen = items.some((item) => !collapsed.has(item.key));
+  // A field inside a collapsed item that the preview or the Problems tab goes to: its item opens.
+  useEffect(() => {
+    const onReveal = (event: Event) => {
+      const target = (event as CustomEvent<unknown>).detail;
+      if (typeof target !== "string") return;
+      const hit = items.find((item) => {
+        const at = itemPath(p.path, item.key);
+        return target === at || target.startsWith(`${at}.`) || target.startsWith(`${at}[`);
+      });
+      if (hit) setCollapsed((was) => (was.has(hit.key) ? new Set([...was].filter((k) => k !== hit.key)) : was));
+    };
+    document.addEventListener(REVEAL_EVENT, onReveal);
+    return () => document.removeEventListener(REVEAL_EVENT, onReveal);
+  }, [items, p.path]);
+  const toggleAll = () => {
+    setCollapsed(anyOpen ? new Set(items.map((item) => item.key)) : new Set());
+    ctx.announce(t(anyOpen ? "editor.list.collapsedAll" : "editor.list.expandedAll", { count: items.length }));
+  };
+  const nameOf = (item: Item) => {
+    const { title, subtitle } = describe(item);
+    return subtitle ? `${title}: ${subtitle}` : title;
+  };
+  const move = (from: number, to: number, button: "up" | "down") => {
+    const item = items[from]!;
+    const others = items.filter((_, i) => i !== from);
+    const anchor = to === 0 ? { before: others[0]!.key } : { after: others[to - 1]!.key };
+    ctx.op({ op: "move", path: p.path, key: item.key, ...anchor });
+    ctx.announce(t("editor.list.moved", { name: nameOf(item), position: to + 1, count: items.length }));
+    refocus(list.current, `${p.id}-${item.key}`, button);
+  };
+  return (
+    <div className="keyed-list" id={p.id} ref={root}>
+      {items.length === 0 ? <p className="muted">{emptyText}</p> : null}
+      {items.length > 1 ? (
+        <div className="keyed-list-tools">
+          <Button size="sm" variant="quiet" icon={anyOpen ? "chevronUp" : "chevronDown"} aria-expanded={anyOpen} onPress={toggleAll}>
+            {anyOpen ? t("editor.list.collapseAll") : t("editor.list.expandAll")}
+          </Button>
+        </div>
+      ) : null}
+      {items.length > 0 ? (
+        <ol className="item-list" ref={list} aria-label={p.label}>
+          {items.map((item, i) => {
+            const { title, subtitle } = describe(item);
+            const path = itemPath(p.path, item.key);
+            return (
+              <ItemCard
+                key={item.key}
+                id={`${p.id}-${item.key}`}
+                path={path}
+                title={title}
+                subtitle={subtitle}
+                position={i + 1}
+                count={items.length}
+                readOnly={p.readOnly}
+                open={!collapsed.has(item.key)}
+                onToggle={() =>
+                  setCollapsed((was) => {
+                    const next = new Set(was);
+                    if (!next.delete(item.key)) next.add(item.key);
+                    return next;
+                  })
+                }
+                onMove={(to, button) => move(i, to, button)}
+                onRemove={() => {
+                  // Focus goes to the next item (or the one before, or Add), not to the page.
+                  const next = items[i + 1] ?? items[i - 1];
+                  ctx.op({ op: "remove", path: p.path, key: item.key });
+                  ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
+                  refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
+                }}
+              >
+                <ItemFields fields={fieldsOf(item)} owner={ownerOf(item)} path={path} depth={depth} />
+              </ItemCard>
+            );
+          })}
+        </ol>
+      ) : null}
+      {p.readOnly ? null : <div className="keyed-list-add">{addControl}</div>}
+    </div>
+  );
+}
+
+/** A new item's fields: each field's default (or empty for its kind), leaving out what has neither. */
+export function defaultsOf(fields: readonly FieldDef[]): JsonObject {
+  const out: JsonObject = {};
+  for (const f of fields) {
+    if (f.computed || f.retired) continue;
+    const v = emptyValue(f);
+    if (v !== null && !(Array.isArray(v) && v.length === 0)) out[f.key] = v;
+  }
+  return out;
+}
+
+/** A component list: add from the allowed types, reorder, collapse, remove; each component its type's form. */
+export function ComponentsEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const items = itemsOf(p.value);
+  const allowed = p.field.components.length > 0 ? p.field.components : [...ctx.model.types.values()].filter((ty) => ty.kind === "component").map((ty) => ty.key);
+  const add = (type: string) => {
+    const def = ctx.model.types.get(type);
+    const key = newItemKey();
+    const last = items[items.length - 1];
+    ctx.op({ op: "insert", path: p.path, value: { key, type, fields: defaultsOf(def?.fields ?? []) }, ...(last ? { after: last.key } : {}) });
+    ctx.announce(t("editor.components.added", { type: typeLabel(ctx.model, type) }));
+    requestAnimationFrame(() => {
+      const first = document.querySelector<HTMLElement>(`[data-item="${CSS.escape(`${p.id}-${key}`)}"] .item-body :is(input, textarea, select, button)`);
+      first?.focus();
+    });
+  };
+  const addControl =
+    allowed.length === 1 ? (
+      <Button size="sm" icon="plus" onPress={() => add(allowed[0]!)}>
+        {t("editor.components.add", { type: typeLabel(ctx.model, allowed[0]!) })}
+      </Button>
+    ) : (
+      <MenuTrigger>
+        <Button size="sm" icon="plus">
+          {t("editor.components.addMenu")}
+        </Button>
+        <Popover className="popover" placement="bottom start" offset={6}>
+          <Menu className="menu" aria-label={t("editor.components.addMenu")} onAction={(key) => add(String(key))}>
+            {allowed.map((type) => (
+              <MenuItem key={type} id={type} className="menu-item" textValue={typeLabel(ctx.model, type)}>
+                {typeLabel(ctx.model, type)}
+              </MenuItem>
+            ))}
+          </Menu>
+        </Popover>
+      </MenuTrigger>
+    );
+  return (
+    <KeyedList
+      p={p}
+      items={items}
+      emptyText={t("editor.components.none")}
+      describe={(item) => {
+        const def = item.type ? ctx.model.types.get(item.type) : undefined;
+        return { title: item.type ? typeLabel(ctx.model, item.type) : t("editor.item.unknown"), subtitle: summaryOf(def?.fields ?? [], item.fields, def?.titleField ?? null) };
+      }}
+      fieldsOf={(item) => (item.type ? (ctx.model.types.get(item.type)?.fields ?? []) : [])}
+      ownerOf={(item) => ({ type: item.type ?? "" })}
+      addControl={addControl}
+    />
+  );
+}
+
+/** A list of plain objects: add, reorder and remove; each item the object's form. */
+export function ObjectsEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const items = itemsOf(p.value);
+  const fields = ctx.model.objects.get(p.field.object ?? "")?.fields ?? [];
+  const owner = objectOwner(p.owner, p.field);
+  return (
+    <KeyedList
+      p={p}
+      items={items}
+      emptyText={t("editor.objects.none")}
+      describe={(item) => {
+        const position = items.indexOf(item) + 1;
+        return { title: t("editor.item.numbered", { position }), subtitle: summaryOf(fields, item.fields, null) };
+      }}
+      fieldsOf={() => fields}
+      ownerOf={() => owner}
+      addControl={
+        <Button
+          size="sm"
+          icon="plus"
+          onPress={() => {
+            const key = newItemKey();
+            const last = items[items.length - 1];
+            ctx.op({ op: "insert", path: p.path, value: { key, fields: defaultsOf(fields) }, ...(last ? { after: last.key } : {}) });
+            ctx.announce(t("editor.objects.added"));
+          }}
+        >
+          {t("editor.objects.add")}
+        </Button>
+      }
+    />
+  );
+}
+
+/** One plain object: its fields, each written at its own path (`seo.title`). */
+export function ObjectEditor(p: FieldEditorProps) {
+  const ctx = useForm();
+  const fields = ctx.model.objects.get(p.field.object ?? "")?.fields ?? [];
+  const depth = (p.path.match(/\[k:/g)?.length ?? 0) + 1;
+  return (
+    <div className="object-editor" id={p.id}>
+      <ItemFields fields={fields} owner={objectOwner(p.owner, p.field)} path={p.path} depth={depth} />
+    </div>
+  );
+}
+
+/**
+ * One component (a `component` field): its type's form. Its fields are written at their own paths inside it
+ * (`factBox.title`, `factBox.facts[k:f1].text`, list operations on `factBox.facts`), as the core addresses a single
+ * component's fields; choosing a type sets the component whole, Remove clears it.
+ */
+export function ComponentEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
+  const ctx = useForm();
+  const value = isObject(p.value) ? p.value : null;
+  const type = value && typeof value["type"] === "string" ? value["type"] : null;
+  const allowed = p.field.components;
+  const def = type ? ctx.model.types.get(type) : undefined;
+  const depth = (p.path.match(/\[k:/g)?.length ?? 0) + 1;
+  if (!value || !type) {
+    if (p.readOnly) return <p className="muted">{t("editor.empty")}</p>;
+    return (
+      <div className="buttons" id={p.id}>
+        {allowed.map((ty) => (
+          <Button
+            key={ty}
+            size="sm"
+            icon="plus"
+            onPress={() => {
+              p.onChange({ key: newItemKey(), type: ty, fields: defaultsOf(ctx.model.types.get(ty)?.fields ?? []) });
+              p.onBlur();
+            }}
+          >
+            {t("editor.components.add", { type: typeLabel(ctx.model, ty) })}
+          </Button>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="object-editor" id={p.id}>
+      <p className="item-title">
+        <strong>{typeLabel(ctx.model, type)}</strong>
+      </p>
+      <ItemFields fields={def?.fields ?? []} owner={{ type }} path={p.path} depth={depth} />
+      {p.readOnly ? null : (
+        <Button
+          size="sm"
+          variant="quiet"
+          onPress={() => {
+            p.onChange(null);
+            p.onBlur();
+          }}
+        >
+          {t("editor.remove")}
+        </Button>
+      )}
+    </div>
+  );
+}

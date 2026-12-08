@@ -1,0 +1,37 @@
+# Build output
+bin/
+obj/
+artifacts/
+*.nupkg
+*.snupkg
+
+# IDEs
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+
+# Test results and snapshot diffs
+TestResults/
+*.received.*
+
+# Local data and secrets
+.env
+.env.*
+data/
+appsettings.*.local.json
+.claude/settings.local.json
+
+# JS
+node_modules/
+dist/
+storybook-static/
+.output/
+.nitro/
+.tanstack/
+.vinxi/
+*.tsbuildinfo
+# Playwright output (samples/web/e2e)
+test-results/
+playwright-report/

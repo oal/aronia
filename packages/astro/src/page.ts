@@ -1,0 +1,52 @@
+import { isAroniaError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected } from "@aronia-cms/client";
+import type { PreviewSession } from "@aronia-cms/preview";
+import { aroniaOf, type AroniaLocals } from "./locals.js";
+
+/** The page `resolvePage` resolved with the select `X`: what a layout or component that takes the page declares. */
+export type ResolvedPage<S extends SchemaShape, X = undefined> = ResolvedEntry<Selected<S, PageKeyOf<S>, X>>;
+
+/** The catch-all page's result: the page with the preview session, or the response to return (a redirect, a 404). */
+export type PageResult<S extends SchemaShape, X = undefined> =
+  | { kind: "page"; page: ResolvedPage<S, X>; preview: PreviewSession | null; client: AroniaClient<S> }
+  | { kind: "redirect"; response: Response }
+  | { kind: "notFound"; response: Response };
+
+/** What `resolvePage` needs of `Astro`: its locals (set by the middleware) and URL. */
+export interface PageContext<S extends SchemaShape> {
+  locals: { aronia?: AroniaLocals<S> };
+  url: URL;
+}
+
+/**
+ * Resolves the request's path for the catch-all page, `src/pages/[...path].astro` (docs/spec/07-frontend.md#per-framework),
+ * through the request's client (the preview stack in preview; its cache tags reach the response):
+ *
+ * ```astro
+ * ---
+ * const result = await resolvePage(Astro);
+ * if (result.kind !== "page") return result.response;
+ * const { page, preview } = result;
+ * ---
+ * ```
+ *
+ * A redirect comes back as its response (its status and `Location`); a path with nothing published as an empty 404,
+ * which Astro renders with `src/pages/404.astro`. `select` picks what comes back, per page type where a template needs
+ * more than the page's own fields: `{ "*": true, "...post": { authors: { name: true } } }` returns every field of every
+ * page, and a post with its authors expanded, in the one request.
+ */
+export async function resolvePage<S extends SchemaShape, const X extends Select<S, PageKeyOf<S>> | undefined = undefined>(
+  astro: PageContext<S>,
+  options: { path?: string; select?: X } = {},
+): Promise<PageResult<S, X>> {
+  const aronia = aroniaOf(astro.locals);
+  try {
+    const result = await aronia.client.resolve(options.path ?? astro.url.pathname, options.select === undefined ? undefined : { select: options.select });
+    if (result.kind === "redirect") {
+      return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: result.location } }) };
+    }
+    return { kind: "page", page: result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>, preview: aronia.preview, client: aronia.client };
+  } catch (error) {
+    if (isAroniaError(error, "not_found")) return { kind: "notFound", response: new Response(null, { status: 404 }) };
+    throw error;
+  }
+}

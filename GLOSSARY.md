@@ -1,0 +1,452 @@
+# Aronia
+
+A headless CMS where editors, developers and AI agents create, change and publish structured content. Websites
+read it through a Query API.
+
+## Content
+
+**Entry**:
+A single piece of content with one stable identity, such as an article, an author, a landing page or an image.
+Everything editors manage is an entry.
+_Avoid_: Document, item, node, IContent, block (for standalone content)
+
+**Content type**:
+The definition of what fields an entry of a kind has and how it behaves (routable, singleton, localized, …).
+_Avoid_: Model, schema (for a single type), page type, block type
+
+**Component type**:
+A content type for a reusable structured fragment that lives inside an entry's fields, such as a hero, an FAQ item
+or a feature grid. A component type can also be marked standalone, so it can exist as its own entry.
+_Avoid_: Block type, element type
+
+**Component**:
+An instance of a component type embedded in an entry, with a key that stays stable across reordering and versions.
+_Avoid_: Block, local block, inline block, element, widget
+
+**Field**:
+A named, typed value on a content type or component type.
+_Avoid_: Property, attribute
+
+**Reference**:
+A typed pointer from a field to another entry.
+_Avoid_: Link (for entry-to-entry pointers), relation, ContentReference, softlink
+
+**Reference index**:
+The record of every reference from every version and draft, with its field path, kept in the same transaction as
+the write. It answers where-used and guards required references.
+_Avoid_: Relations table, backlinks
+
+**Stub**:
+A reference as returned when it isn't selected: the target's id, type, title and URL, enough to render a link. An
+asset stub adds what rendering the file needs.
+_Avoid_: Shallow reference, preview object
+
+**Plain object**:
+A record embedded in a field with fields of its own but no type key, such as SEO metadata. Unlike a component, it
+isn't polymorphic and has no key.
+_Avoid_: Block, nested type, struct
+
+**Asset**:
+An entry whose content is a binary file (image, video, document) plus its metadata, such as alt text.
+_Avoid_: Media, file (for the entry)
+
+**Blob**:
+The immutable binary bytes behind an asset version, identified by their hash.
+_Avoid_: File, attachment
+
+**Term**:
+An entry of a taxonomy type, such as a tag or a category, used to classify other entries. Terms can be nested.
+_Avoid_: Taxonomy term table, keyword, label (for the entry)
+
+**Computed value**:
+A read-only value of an entry, computed from its fields by a `[Computed]` property when it is published, and returned
+with its fields.
+_Avoid_: Derived field, virtual field, formula
+
+**Menu**:
+A singleton holding an ordered tree of links that editors arrange for a site's navigation.
+_Avoid_: Navigation item, menu item table
+
+**Singleton**:
+A content type that has exactly one entry per site, such as site settings or the footer.
+_Avoid_: Global, settings page
+
+## Locales and versions
+
+**Locale**:
+A language and region that content is written for, such as `en`, `nb-NO` or `de-CH`.
+_Avoid_: Language branch, culture
+
+**Variant**:
+One locale's part of an entry, versioned and published independently of the entry's other locales.
+_Avoid_: Translation, language branch
+
+**Translation mode**:
+The admin's way of editing a variant with another locale's value of each localized field shown read-only beside it.
+_Avoid_: Side-by-side view, compare mode
+
+**Fallback chain**:
+The locales a site looks in, in order, for an entry returned by reference or listing that isn't live in the requested
+locale (`nb-NO → nb → en`). Nothing is copied; routes don't fall back.
+_Avoid_: Language fallback, master language
+
+**Invariant part**:
+The part of an entry that holds the fields shared by all locales. It is versioned and published like a variant.
+_Avoid_: Master language, origin locale, shared properties
+
+**Version**:
+An immutable snapshot of one variant or invariant part, made when it is published or when a draft is checkpointed.
+_Avoid_: Revision, work id
+
+**Checkpoint**:
+A version copied from a draft (the shared draft or a changeset's): an explicit save, the time-bucketed autosave
+history, or a review request. Kept for a retention period, except the last one before each publish.
+_Avoid_: Snapshot, backup, revision
+
+**Draft**:
+The unpublished working state of one variant or invariant part: a set of changed fields over its published version.
+_Avoid_: Working copy, pending draft, work version
+
+**Shared draft**:
+The one draft of a part that everyone edits by default, outside any changeset.
+_Avoid_: Common draft, latest version, personal draft
+
+**Edit lease**:
+A short, renewed claim an open form in the admin holds on the parts it edits, in one layer (the shared draft or a
+changeset's drafts), so others see who is editing. Others' writes get a `leasedBy` warning, or are refused where leases
+are blocking; it can be taken over, which is recorded.
+_Avoid_: Lock, checkout, presence
+
+**Published version**:
+The version of a variant or invariant part that the Query API currently serves.
+_Avoid_: Live version, master version
+
+## Changes
+
+**Changeset**:
+A named set of forked drafts and structural changes, previewed and validated as a whole and published atomically,
+now or at a scheduled time.
+_Avoid_: Project, release, batch, branch, workspace
+
+**Change**:
+One item in a changeset: a draft of a variant or invariant part, or a structural action such as a move, unpublish
+or delete.
+_Avoid_: Changeset item, edit, operation (reserved for the operation catalog)
+
+**Conflict marker**:
+A note on a draft's field that published content changed the same field to a different value since the draft
+changed it. It blocks publishing the draft until someone keeps the draft's value, takes the published one, or sets a
+new one.
+_Avoid_: Merge conflict (for the stored note), collision
+
+**Future published state**:
+What will be published once the scheduled changesets come due, in order. Publishes and schedules are validated
+against it, so content operations can't break a scheduled changeset.
+_Avoid_: Timeline, release plan
+
+**Approval**:
+A person's recorded consent that a changeset may be published, bound to the exact contents they reviewed (its content
+hash). Any edit afterwards drops it. Only a person in a session with a recent step-up gives one; a schema plan is
+approved the same way.
+_Avoid_: Sign-off, seal
+
+**Review**:
+The step between writing a changeset and publishing it: a review request puts it `in_review`, and a person approves it
+or rejects it (back to `open`, with a comment).
+_Avoid_: Moderation, sign-off
+
+**Approval page**:
+The page of the review UI (`/admin/changesets/{id}`, served by the host) where a person reviews a changeset's diff,
+steps up and approves or rejects it; the CLI and MCP open it and agents give its URL to the user. A schema plan has
+one too (`/admin/schema/plans/{hash}`).
+_Avoid_: Approval screen, sign-off page
+
+**Admin**:
+The editing surface the host serves at `/admin` (v2, [13](docs/spec/13-admin.md)): content, assets, changesets, people
+and a person's settings, for editors who never open a terminal. A static bundle on the Authoring API, holding no rules;
+it can do nothing the CLI and MCP can't.
+_Avoid_: Back office, dashboard, CMS UI, editor (a role)
+
+**Review UI**:
+The review and approval part of the admin (`/admin/changesets`, the approval pages, schema plan approval), built in
+v1 before the rest of the admin.
+_Avoid_: Dashboard, back office
+
+**Author** (of a changeset):
+Anyone who wrote to a changeset's drafts or structural changes; an agent's writes count for the person it acts for.
+With four-eyes, no author may approve it.
+_Avoid_: Owner (who created it), contributor
+
+**Step-up**:
+Proving again, in a session, that it is the person: a passkey with user verification, or the identity provider's
+multi-factor sign-in. Approving needs a recent one.
+_Avoid_: Re-login, MFA (one way to step up), sudo mode
+
+**Plan**:
+A portable file of intended changes, used to seed, import, migrate or move content between environments. When
+applied, it becomes a changeset.
+_Avoid_: Script, fixture, seed file
+
+**Content migration**:
+A deterministic change to every published entry of a content type, written as a plan into a migration changeset and
+published like any other. It never rewrites versions.
+_Avoid_: Data migration, backfill script
+
+**Schema plan**:
+The steps that take the database from the manifest it has applied to the code's manifest, each classified as
+consumer-safe or breaking, and destructive or not.
+_Avoid_: Migration (for the schema), sync
+
+**Key history**:
+The record, kept with every applied schema revision, of where stored values live: each earlier key of a type, a field
+or an enum member, the field keys that were pruned, and keys added again after a prune (with the revision from which
+values under them count). Reads and writes go through it, so versions are never rewritten when keys change.
+_Avoid_: Rename map (outside 04), alias table
+
+**Retired**:
+A field or content type that is still read and served, read-only and deprecated, until it is pruned. Pruning removes
+its data from drafts and documents.
+_Avoid_: Obsolete, hidden
+
+## Sites and routing
+
+**Site**:
+A website served from the installation, with its host names, locales, tree and settings.
+_Avoid_: Application, channel, tenant
+
+**Page**:
+An entry of a routable content type, so it has URLs in a site.
+_Avoid_: Using "page" for non-routable content
+
+**Route pattern**:
+The rule, declared on a routable content type, that builds a page's path from its slug, its tree parent, its fields
+or the paths of entries it references.
+_Avoid_: URI format, permalink structure, route resolver
+
+**Anchor**:
+What a route that isn't a tree page's is stored relative to: a mount page, or a prefix of a route pattern that ends
+in a segment taken from a referenced entry. Moving an anchor changes one row and adds one prefix redirect.
+_Avoid_: Base path, route prefix (for the stored record)
+
+**Mount page**:
+The page, chosen in a site singleton, that a collection's routes are placed under. It is one kind of anchor.
+_Avoid_: Listing page (as a routing concept), container page
+
+**Tree**:
+A site's hierarchy of the pages whose route pattern follows their parent.
+_Avoid_: Hierarchy, page tree (as a separate concept), sitemap
+
+**Drafted place**:
+Where the shared draft's tree shows a tree page that isn't placed (never published, unpublished in every locale, or deleted): its parent and its sort key among its siblings. It lives apart from the page's drafts, lasts until publishing places the page, and publishing puts the page there. A changeset's places are its create and move changes.
+_Avoid_: Draft position, pending placement
+
+**Route**:
+A published URL path in a site and locale that resolves to a page, either canonically or as a redirect.
+_Avoid_: URL segment, slug (for the full path), path (for the stored record)
+
+**Redirect**:
+A route that sends a path elsewhere: kept from route history when a page's path changes, or declared by an entry of
+the built-in `Redirect` type. A **prefix redirect** sends everything under a path to the same rest under another one
+(what moving an anchor leaves behind).
+_Avoid_: Rewrite, alias (for the stored record), 301 (as a noun)
+
+**Slug**:
+The localized URL segment a page contributes to its route.
+_Avoid_: URL segment, name in URL, SimpleAddress
+
+## Published content
+
+**Published document**:
+The published, query-ready form of one entry in one locale (and one site, for site-scoped entries), as served to
+websites. A **draft document** is the same form of an entry within one layer, used by preview.
+_Avoid_: Delivery document, projection (for the individual document), cache entry
+
+**Preview**:
+Reading content as it would look with a stack published, using a preview token.
+_Avoid_: Draft mode, edit mode
+
+**Layer**:
+The drafts that preview reads as one unit: either all shared drafts, or one changeset. Each layer has its own
+materialised draft documents and draft routes.
+_Avoid_: Overlay (for the stored unit), workspace, perspective
+
+**Stack**:
+An ordered set of layers read over published content. A preview token names one.
+_Avoid_: Perspective, release stack
+
+**Search document**:
+The full-text form of one published document (its title and `[Searchable]` fields, weighted, in its locale's
+text-search configuration), kept by the search indexer from the event log.
+_Avoid_: Search index entry, FTS row
+
+**Preset**:
+A named image transform, declared in code (`[ImagePreset]` on the model class), that can be requested without a signature.
+_Avoid_: Image style, rendition, crop
+
+**Cache tag**:
+A label on a Query API response naming what the response depends on, so a publish can invalidate exactly the
+affected responses.
+_Avoid_: Surrogate key (fine as the HTTP header's name)
+
+**Transform policy**:
+What image transform URLs may ask for without a signature: the presets, and the configured widths, formats and
+qualities. Anything else is signed on the server.
+_Avoid_: Allow-list (for the policy as a whole)
+
+**Webhook**:
+A URL Aronia posts signed messages to: each matching event (`events`), or the cache tags of each publish
+(`revalidate`, which framework adapters and CDN purges consume). Each message to it is a delivery.
+_Avoid_: Callback, hook, notification
+
+**Job**:
+Maintenance work declared in code with a schedule, a timeout and whether it is destructive, run by the worker's
+scheduler and recorded as job runs. Scheduled publishing and plan runs are not jobs.
+_Avoid_: Task, cron, background service (for a job)
+
+## Actors and access
+
+**User**:
+A person who can sign in: a built-in user (invited by email, signing in with a passkey or a password) or one who
+signs in through an identity provider, or both. Keyed by their email (or a provider's subject without a trusted one);
+invited until they first sign in, and disabled users sign in nowhere.
+_Avoid_: Editor (a role, not a kind of user), account
+
+**Identity provider**:
+An OpenID Connect service people sign in through (Entra ID, Google, Okta, Keycloak), configured by name; its claims
+can map to roles, and it can create users at their first sign-in (just-in-time provisioning).
+_Avoid_: IdP (in prose), SSO (for the provider), login provider
+
+**Passkey**:
+A WebAuthn credential a built-in user registers on a device or in a password manager, and signs in with.
+_Avoid_: Security key (one kind of authenticator), FIDO key
+
+**Invitation**:
+An email with a single-use link that lets someone become a user: they register a passkey (or set a password) and get
+the roles they were invited with. A recovery link is its counterpart for an existing user who lost their passkey.
+_Avoid_: Signup, registration (for the email)
+
+**Session**:
+A person's signed-in browser on the host's own pages (sign-in, invitation, recovery, step-up and approval pages),
+recorded with how and when they signed in and last stepped up. It never authenticates the APIs directly: the host's
+pages get short-lived tokens bound to it.
+_Avoid_: Connection (an OAuth client's consent), login
+
+**Client**:
+An application that acts for a user or for itself, such as the CLI, an MCP host like Claude, a CI pipeline or
+a website.
+_Avoid_: App, integration
+
+**Actor**:
+The combination of user and client behind an action, as recorded in the event log.
+_Avoid_: Principal, author (for the recorded identity)
+
+**Role**:
+A named set of permissions that is granted to users.
+_Avoid_: Group (fine for identity-provider groups that map to roles)
+
+**Grant**:
+The assignment of a role to a user, optionally limited to a site, a subtree, content types or locales. Given in
+configuration, by hand, or by an identity provider's role mapping.
+_Avoid_: ACL entry, access right
+
+**Permission**:
+A named right such as `content.publish`, bundled into roles. A field can require one of its own
+(`[RequiresPermission]`).
+_Avoid_: Privilege, capability
+
+**Scope**:
+A coarse right a token carries (`content:write`), picked when the token is issued. Effective rights are the user's
+grants narrowed by the token's scopes.
+_Avoid_: Claim (outside OAuth), permission (for scopes)
+
+**Token**:
+A secret that authenticates a client: a personal access token (`aru_`) or service token (`ars_`) on the Authoring
+API, a read token (`arr_`) or preview token (`arp_`) on the Query API, an OAuth access token (`aro_`) for the MCP
+server or the Authoring API, issued under a connection with a refresh token (`aror_`) or to a service client. Only a
+hash is stored.
+_Avoid_: API key, password
+
+**Connection**:
+A user's consent to an OAuth client (an MCP host such as Claude, or the `aronia` CLI signing in through the browser or
+with a device code) for scopes on one resource, given on the consent page and stored as an authorization. Its tokens
+hang from it (for the CLI, the agent token it minted too): revoking it, or reusing one of its codes or refresh tokens,
+revokes them all. A later sign-in by the same client asking for no more than it covers reuses it without asking again
+(remembered consent).
+_Avoid_: Session, integration, grant (a role assignment)
+
+**Service client**:
+A client registered by an administrator for CI or a service, with a secret, roles and scopes: it gets short-lived
+OAuth access tokens with the client credentials grant and acts as a service, never as a user. Its long-lived
+counterpart is a service token.
+_Avoid_: Application, machine user, API key
+
+**Visibility**:
+Who may read an entry through the Query API: everyone, signed-in visitors, or named groups.
+_Avoid_: Audience, access level
+
+**Environment**:
+A deployment of the system with its own database and a declared kind: development, test, staging or production.
+_Avoid_: Stage, instance
+
+**Restored mode**:
+How a host runs against a database that another environment stamped (a copy of production restored on a laptop):
+jobs, webhooks and outbound integrations stay off until an operator adopts the database as this environment's.
+_Avoid_: Safe mode, read-only mode
+
+**Environment sync**:
+Bringing content from one environment into another: `sync pull` follows a source environment's change feed into a
+changeset on the target, `sync push` sends a lower environment's changes to a target as a changeset there.
+_Avoid_: Replication, migration (for content copies)
+
+## The system
+
+**Operation**:
+A named management action defined once in the operation catalog, such as `entries.update` or `changesets.publish`,
+and exposed through every surface.
+_Avoid_: Command (except for the CLI's commands), endpoint, tool (except for MCP's tools)
+
+**Event**:
+An immutable record in the event log of something that happened, with its actor.
+_Avoid_: Audit entry, activity, notification
+
+**Retention class**:
+How long the event log keeps an event type: `draft` events for 90 days, `audit` events forever.
+_Avoid_: TTL, log level
+
+**Query API**:
+The read-only API websites and apps use to read published content, or a preview, over REST or (from v1) GraphQL.
+_Avoid_: Delivery API, content delivery API, public API
+
+**Trusted document**:
+A GraphQL document a front end registered with the host before its deploy (`graphql.registerDocuments`), named by the
+SHA-256 of its text; in production the Query API runs a front end's GraphQL only by such an id, so a GET is cacheable.
+_Avoid_: Persisted query, operation (for the stored document), allow-list
+
+**Authoring API**:
+The API through which people, agents and tools read drafts and make every change: content, changesets, schema, access.
+_Avoid_: Management API, admin API
+
+**Change feed**:
+The ordered stream of published changes that a client can follow from a cursor.
+_Avoid_: Sync API, delta API
+
+**Dry run**:
+An operation run for real in a transaction that is rolled back, returning the result the real call would.
+_Avoid_: Simulation, preview (preview is reading drafts)
+
+**Confirm token**:
+A single-use token a dry run returns, bound to the actor, the operation, its input and the state the dry run read;
+the real call carries it to confirm exactly what was shown. A confirmation, never a boundary.
+_Avoid_: Approval (that needs a person), seal
+
+**Idempotency key**:
+A client-chosen key on a write: a retry with the same key and input gets the stored result instead of running again.
+_Avoid_: Request id, nonce
+
+**Run**:
+A long-running operation's progress and result, polled at `runs/{id}`; a large plan applies as one, in chunks.
+_Avoid_: Job (jobs are scheduled platform work), task
+
+**Refusal**:
+A typed, deliberate rejection by a safety rule. A caller must not try to get around one.
+_Avoid_: Error (for refusals), forbidden

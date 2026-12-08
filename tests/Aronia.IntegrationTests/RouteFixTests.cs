@@ -1,0 +1,305 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Aronia.Storage;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>The M2-D review findings: anchor collisions, anchor cache tags, indexed resolve, redirects that outlive anchors and mounts.</summary>
+public sealed class RouteFixTests
+{
+    private static Task<string> CategoryAsync(AroniaTestHost host, string slug) =>
+        Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "category", ["fields"] = new JsonObject { ["name"] = slug, ["slug"] = slug } });
+
+    private static JsonObject Product(string slug, string category) =>
+        new() { ["type"] = "product", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = slug, ["name"] = slug, ["category"] = category } };
+
+    private static Task<Reply> SetAsync(AroniaTestHost host, string entry, JsonObject set, string? changeset = null)
+    {
+        var body = new JsonObject { ["set"] = set };
+        if (changeset is not null)
+        {
+            body["changeset"] = changeset;
+        }
+        return host.Authoring.PatchJson($"entries/{entry}", body);
+    }
+
+    [Fact]
+    public async Task Two_categories_cant_give_their_products_one_prefix()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var cycles = await CategoryAsync(host, "cycles");
+        var first = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        await Entries.CreateAndPublishAsync(host, Product("roadster", cycles));
+
+        (await SetAsync(host, cycles, new JsonObject { ["slug"] = "bikes" })).Expect(HttpStatusCode.OK);
+        var refused = (await host.Authoring.PostJson($"entries/{cycles}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        Assert.Equal(bikes, (string?)refused["conflictingEntry"]);
+        Assert.Equal("/products/bikes", (string?)refused["path"]);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'anchor' AND path = '/products/bikes'"));
+        Assert.Equal(first, await Routes.EntryAtAsync(host, "/products/bikes/roadster"));
+
+        // Swapping the two slugs in one changeset is fine: neither prefix is taken afterwards.
+        var cs = await Cs.CreateAsync(host);
+        (await SetAsync(host, bikes, new JsonObject { ["slug"] = "cycles" }, cs)).Expect(HttpStatusCode.OK);
+        (await SetAsync(host, cycles, new JsonObject { ["slug"] = "bikes" }, cs)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(first, await Routes.EntryAtAsync(host, "/products/cycles/roadster"));
+    }
+
+    [Fact]
+    public async Task A_product_cant_hang_off_a_prefix_another_category_holds()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var empty = await CategoryAsync(host, "spare");
+        await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+
+        // A category without products has no prefix yet, so its slug can match another's.
+        (await SetAsync(host, empty, new JsonObject { ["slug"] = "bikes" })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, empty);
+
+        var product = await Entries.CreateAsync(host, Product("tourer", empty));
+        var refused = (await host.Authoring.PostJson($"entries/{product}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        Assert.Equal(bikes, (string?)refused["conflictingEntry"]);
+    }
+
+    [Fact]
+    public async Task A_tree_page_published_where_an_anchor_move_puts_a_product_is_refused()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var products = await Routes.PageAsync(host, "products", root);
+        var gear = await Routes.PageAsync(host, "gear", products);
+        var bikes = await CategoryAsync(host, "bikes");
+        var roadster = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+
+        var cs = await Cs.CreateAsync(host);
+        (await SetAsync(host, bikes, new JsonObject { ["slug"] = "gear" }, cs)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson("entries", Entries.LandingPage("roadster", site: "main", parent: gear).With("changeset", cs))).Expect(HttpStatusCode.Created);
+        var refused = (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        Assert.Equal("/products/gear/roadster", (string?)refused["path"]);
+        Assert.Equal(roadster, (string?)refused["entry"]);
+    }
+
+    [Fact]
+    public async Task An_anchor_move_tags_the_pages_below_it_and_the_pages_linking_to_them()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var bikes = await CategoryAsync(host, "bikes");
+        var product = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        var anchor = await AnchorIdAsync(host, bikes);
+        var tag = $"a:{anchor}";
+
+        var resolved = (await Routes.ResolveAsync(host, "/products/bikes/roadster")).Expect(HttpStatusCode.OK);
+        Assert.Contains(tag, resolved.Header("Cache-Tag")!.Split(','));
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("links", site: "main", parent: root, extra: new JsonObject
+        {
+            ["body"] = JsonNode.Parse("""{"type":"doc","attrs":{"schemaVersion":1},"content":[{"type":"paragraph","content":[{"type":"text","text":"Bike","marks":[{"type":"link","attrs":{"kind":"internal","ref":"ID"}}]}]}]}""".Replace("ID", product, StringComparison.Ordinal)),
+        }));
+        Assert.Contains(tag, (await Routes.ResolveAsync(host, "/links")).Expect(HttpStatusCode.OK).Header("Cache-Tag")!.Split(','));
+
+        (await SetAsync(host, bikes, new JsonObject { ["slug"] = "cycles" })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, bikes);
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.events WHERE type = 'entry.published' AND entry_id = $1::uuid AND $2 = ANY(cache_tags)", bikes, tag));
+    }
+
+    [Fact]
+    public async Task Resolve_matches_anchors_and_prefix_redirects_through_indexes()
+    {
+        await using var host = await Routes.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using (var setup = new NpgsqlCommand("SET search_path TO aronia; SET enable_seqscan = off", connection))
+        {
+            await setup.ExecuteNonQueryAsync(ct);
+        }
+        var path = "/products/bikes/roadster";
+        var prefixes = Content.RoutePaths.Prefixes(path);
+        Assert.Equal(["/", "/products", "/products/bikes"], prefixes);
+
+        foreach (var (sql, args) in new (string, object[])[]
+        {
+            (Postgres.PostgresContentStore.HoldersSql, ["main", "en", path, "canonical", prefixes]),
+            (Postgres.PostgresQueryStore.RedirectSql, ["main", "en", path, DateTimeOffset.UtcNow, prefixes]),
+        })
+        {
+            await using var explain = new NpgsqlCommand("EXPLAIN " + sql, connection);
+            foreach (var arg in args)
+            {
+                explain.Parameters.Add(new NpgsqlParameter { Value = arg });
+            }
+            var plan = new List<string>();
+            await using (var reader = await explain.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    plan.Add(reader.GetString(0));
+                }
+            }
+            Assert.DoesNotContain(plan, line => line.Contains("Seq Scan on routes", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task Old_prefixes_keep_redirecting_after_their_anchor_empties()
+    {
+        await using var host = await Routes.StartAsync();
+        var bikes = await CategoryAsync(host, "bikes");
+        var product = await Entries.CreateAndPublishAsync(host, Product("roadster", bikes));
+        (await SetAsync(host, bikes, new JsonObject { ["slug"] = "cycles" })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, bikes);
+        Assert.Equal(("/products/cycles/roadster", 301), await Routes.RedirectAsync(host, "/products/bikes/roadster"));
+
+        // The product leaves for another category: the bikes prefix has nothing below it any more.
+        var scooters = await CategoryAsync(host, "scooters");
+        (await SetAsync(host, product, new JsonObject { ["category"] = scooters })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, product);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'anchor' AND anchor_entry_id = $1::uuid", bikes));
+
+        // Its oldest URL still leads to the product: to the prefix's last path, which redirects on.
+        Assert.Equal(("/products/cycles/roadster", 301), await Routes.RedirectAsync(host, "/products/bikes/roadster"));
+        Assert.Equal(("/products/scooters/roadster", 301), await Routes.RedirectAsync(host, "/products/cycles/roadster"));
+    }
+
+    [Fact]
+    public async Task A_mount_moved_below_its_old_path_doesnt_redirect_its_own_paths()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var archive = await Routes.PageAsync(host, "archive", news);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("hello"));
+
+        (await SetAsync(host, settings, new JsonObject { ["newsPage"] = archive })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, settings);
+        Assert.Equal(story, await Routes.EntryAtAsync(host, "/news/archive/2027/hello"));
+        Assert.Equal(("/news/archive/2027/hello", 301), await Routes.RedirectAsync(host, "/news/2027/hello"));
+        // A miss below the new mount is a miss, not /news/archive/archive/2027/missing.
+        (await Routes.ResolveAsync(host, "/news/archive/2027/missing")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+    }
+
+    [Fact]
+    public async Task Two_manual_redirects_from_one_path_are_refused()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var about = await Routes.PageAsync(host, "about", root);
+        static JsonObject Redirect(string from, string to) => new()
+        {
+            ["type"] = "redirect",
+            ["site"] = "main",
+            ["fields"] = new JsonObject { ["from"] = from, ["to"] = new JsonObject { ["kind"] = "internal", ["ref"] = to } },
+        };
+        var first = await Entries.CreateAndPublishAsync(host, Redirect("/old", about));
+        var second = await Entries.CreateAsync(host, Redirect("/old", root));
+        var refused = (await host.Authoring.PostJson($"entries/{second}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        Assert.Equal(first, (string?)refused["conflictingEntry"]);
+        // A prefix redirect from the same path is a different redirect.
+        await Entries.CreateAndPublishAsync(host, Redirect("/old/*", root));
+    }
+
+    [Fact]
+    public async Task A_manual_redirect_to_a_page_live_only_in_a_fallback_locale_resolves_there()
+    {
+        await using var host = await Routes.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        var redirect = new JsonObject
+        {
+            ["type"] = "redirect",
+            ["site"] = "docs",
+            ["fields"] = new JsonObject { ["from"] = "/nb/gammel", ["to"] = new JsonObject { ["kind"] = "internal", ["ref"] = root } },
+        };
+        await Entries.CreateAndPublishAsync(host, redirect);
+        Assert.Equal(("/en", 301), await Routes.RedirectAsync(host, "/nb/gammel", "docs"));
+    }
+
+    [Fact]
+    public async Task A_mount_move_waits_for_the_locks_of_drafted_pages_below_it()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        var blog = await Routes.PageAsync(host, "blog", root);
+        var settings = await Routes.SettingsAsync(host, news);
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("hello"));
+        var cs = await Cs.CreateAsync(host);
+        (await SetAsync(host, story, new JsonObject { ["heading"] = "Drafted" }, cs)).Expect(HttpStatusCode.OK);
+        (await SetAsync(host, settings, new JsonObject { ["newsPage"] = blog })).Expect(HttpStatusCode.OK);
+
+        // Another transaction holds the drafted story's lock: the publish that moves its mount must wait for it.
+        var storage = host.Services.GetRequiredService<IStorage>();
+        var holder = await storage.BeginAsync(CancellationToken.None);
+        await holder.Content.LockEntryAsync(Guid.Parse(story), CancellationToken.None);
+        var publish = host.Authoring.PostJson($"entries/{settings}/publish");
+        var first = await Task.WhenAny(publish, Task.Delay(TimeSpan.FromMilliseconds(800), TestContext.Current.CancellationToken));
+        Assert.NotSame(publish, first);
+        await holder.RollbackAsync(CancellationToken.None);
+        await holder.DisposeAsync();
+        (await publish).Expect(HttpStatusCode.OK);
+        Assert.Equal(story, await Routes.EntryAtAsync(host, "/blog/2027/hello"));
+    }
+
+    [Fact]
+    public async Task A_deep_subtree_moves_in_one_publish_and_a_collision_deep_inside_is_named()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var docs = await Routes.PageAsync(host, "docs", root);
+        var parent = docs;
+        var chain = new List<string>();
+        for (var i = 0; i < 12; i++)
+        {
+            parent = await Routes.PageAsync(host, $"level{i}", parent);
+            chain.Add(parent);
+        }
+        var guide = await Routes.PageAsync(host, "guide", root);
+        // The deepest page's path under /guide is taken by a page of its own.
+        var taken = guide;
+        for (var i = 0; i < 12; i++)
+        {
+            taken = await Routes.PageAsync(host, $"level{i}", taken);
+        }
+        (await Routes.SlugAsync(host, guide, "manual")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, guide);
+
+        (await Routes.SlugAsync(host, docs, "manual")).Expect(HttpStatusCode.OK);
+        var refused = (await host.Authoring.PostJson($"entries/{docs}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        Assert.NotNull((string?)refused["conflictingEntry"]);
+
+        (await Routes.SlugAsync(host, docs, "reference")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, docs);
+        Assert.Equal(chain[^1], await Routes.EntryAtAsync(host, "/reference/" + string.Join('/', Enumerable.Range(0, 12).Select(i => $"level{i}"))));
+    }
+
+    [Fact]
+    public async Task A_keyed_singleton_can_be_deleted_and_its_key_used_again()
+    {
+        await using var host = await Routes.StartAsync();
+        JsonObject Menu(string key) => new() { ["type"] = "menu", ["site"] = "main", ["fields"] = new JsonObject { ["key"] = key } };
+        var footer = await Entries.CreateAndPublishAsync(host, Menu("footer"));
+        (await host.Authoring.PostJson($"entries/{footer}/delete")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.GetJson("singletons/menu?site=main&key=footer")).Problem(HttpStatusCode.NotFound, "not_found", "singleton");
+
+        var replacement = await Entries.CreateAndPublishAsync(host, Menu("footer"));
+        Assert.Equal(replacement, (string?)(await host.Authoring.GetJson("singletons/menu?site=main&key=footer")).Json["id"]);
+        // The deleted one can't come back while another holds its key.
+        (await host.Authoring.PostJson($"entries/{footer}/restore")).Problem(HttpStatusCode.Conflict, "conflict", "singletonExists");
+    }
+
+    private static async Task<Guid> AnchorIdAsync(AroniaTestHost host, string anchorEntry)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT id FROM aronia.routes WHERE kind = 'anchor' AND anchor_entry_id = $1::uuid", connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = anchorEntry });
+        return (Guid)(await command.ExecuteScalarAsync())!;
+    }
+}

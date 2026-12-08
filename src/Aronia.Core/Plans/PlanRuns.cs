@@ -1,0 +1,391 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Aronia.Json;
+using Aronia.Operations;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Runs;
+using Aronia.Problems;
+using Aronia.Storage;
+
+namespace Aronia.Plans;
+
+/// <summary>How plans apply (<c>Aronia:Plans</c>).</summary>
+public sealed class PlanOptions
+{
+    /// <summary>
+    /// Plans with more steps than this apply in chunks as a run, not in one transaction, and can't be dry-run: their
+    /// unpublished changeset is the reviewable result (ADR 0020). Default 500.
+    /// </summary>
+    public int DryRunStepLimit { get; set; } = 500;
+
+    /// <summary>Steps per transaction when a plan applies as a run. Default 100.</summary>
+    public int ChunkSize { get; set; } = 100;
+}
+
+/// <summary>
+/// Large plans and content migrations as resumable runs (ADR 0020): the steps go into the plan's changeset in chunks,
+/// a transaction each, with the run's checkpoint written in the same transaction; the publish (when the plan asks for
+/// it) is the atomic step at the end. Applying the same plan again after a failure or a cancel resumes its run.
+/// </summary>
+internal static class PlanRuns
+{
+    public const string ApplyOperation = "plans.apply";
+
+    public static async ValueTask<PlanApplyResult> StartAsync(OperationContext ctx, PlanDocument plan, string kind, string? migration, PlanOptions options, CancellationToken ct)
+    {
+        if (plan.Version != 1)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The plan has version {plan.Version}; this version of Aronia applies version 1.", "Write the plan in format version 1.");
+        }
+        var planJson = JsonSerializer.SerializeToNode(plan, AroniaJson.Context.PlanDocument)!;
+        var planHash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(kind + "\n" + migration + "\n" + planJson.ToJsonString())));
+        if (plan.Publish && ctx.ConfirmsPublishedChanges)
+        {
+            // The run publishes in the worker, where nobody can confirm: an agent confirms when the run starts. Its dry run
+            // applies nothing (the plan is over the dry-run limit) and returns the confirm token, bound to the plan.
+            ctx.Observe("plan", planHash);
+            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "The run needs confirming",
+                $"The plan publishes its {plan.Steps.Count} steps when its run finishes, and this client confirms changes to published content with the token from a dry run.",
+                $"Run '{ctx.Operation.Name}' with dryRun=true (it starts nothing and returns a confirm token), then repeat the call with Aronia-Confirm-Token. Or apply it with publish: false and publish the changeset.");
+            if (ctx.DryRun)
+            {
+                return new PlanApplyResult(null, [], false, true) { Migration = migration };
+            }
+        }
+        if (ctx.DryRun)
+        {
+            throw Fail.Usage(UsageReason.NotSupported,
+                $"The plan has {plan.Steps.Count} steps, more than the dry-run limit ({options.DryRunStepLimit}), so it applies in chunks and can't be dry-run.",
+                "Apply it with publish: false: its unpublished changeset is the reviewable result (diff, validate, preview), and publishing it is one step.");
+        }
+
+        // The same plan applied again after its run failed or was cancelled resumes that run from its checkpoint.
+        foreach (var earlier in await ctx.Session.Operations.ListRunsAsync(ctx.Actor.Id, 50, ct).ConfigureAwait(false))
+        {
+            if ((string?)earlier.Input["planHash"] == planHash && earlier.State is RunStates.Failed or RunStates.Cancelled)
+            {
+                if (await ctx.Content.GetChangesetAsync(Guid.Parse((string)earlier.Input["changeset"]!), ct).ConfigureAwait(false) is not { State: ChangesetStates.Open })
+                {
+                    // Its changeset was published or abandoned since: there is nothing to resume into, so the plan starts afresh.
+                    break;
+                }
+                if (await ctx.Session.Operations.LockRunAsync(earlier.Id, ct).ConfigureAwait(false) is not { State: RunStates.Failed or RunStates.Cancelled } locked)
+                {
+                    continue;
+                }
+                var resumed = locked with
+                {
+                    State = RunStates.Queued, CancelRequested = false, Problem = null, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = null,
+                };
+                await ctx.Session.Operations.UpdateRunAsync(resumed, ct).ConfigureAwait(false);
+                return Accepted(resumed, migration);
+            }
+            if ((string?)earlier.Input["planHash"] == planHash && earlier.State is RunStates.Queued or RunStates.Running)
+            {
+                return Accepted(earlier, migration);
+            }
+        }
+
+        Guid changesetId;
+        if (plan.Changeset?.Id is { } named && await ctx.Content.GetChangesetAsync(named, ct).ConfigureAwait(false) is { } open)
+        {
+            if (open.State != ChangesetStates.Open)
+            {
+                throw ChangesetRules.NotOpen(open, "Apply the plan into a new changeset (leave out changeset.id).");
+            }
+            changesetId = open.Id;
+        }
+        else
+        {
+            var created = await new CreateChangesetHandler().Handle(new CreateChangeset
+            {
+                Title = plan.Changeset?.Title ?? "Plan",
+                Description = plan.Changeset?.Description,
+                Kind = kind,
+                Id = plan.Changeset?.Id,
+            }, ctx, ct).ConfigureAwait(false);
+            changesetId = created.Id;
+        }
+
+        var run = new RunRow(ctx.NewId(), ApplyOperation, ctx.Actor, RunStates.Queued,
+            new JsonObject { ["plan"] = planJson, ["kind"] = kind, ["migration"] = migration, ["changeset"] = changesetId.ToString(), ["planHash"] = planHash },
+            new JsonObject { ["next"] = 0 },
+            new JsonObject { ["done"] = 0, ["total"] = plan.Steps.Count },
+            null, null, false, 0, null, ctx.Now, ctx.Now, null);
+        await ctx.Session.Operations.InsertRunAsync(run, ct).ConfigureAwait(false);
+        return Accepted(run, migration);
+    }
+
+    private static PlanApplyResult Accepted(RunRow run, string? migration) =>
+        new(Guid.Parse((string)run.Input["changeset"]!), [], false, false) { Run = RunView.From(run), Migration = migration };
+
+    /// <summary>
+    /// Applies a plan run's remaining chunks, then publishes when the plan asks; the run's row records every step. Each
+    /// transaction checks the run still belongs to this worker (it is still running, and no other worker has claimed it
+    /// since: <c>attempts</c> is the fencing token) and writes its checkpoint with a fenced update that never touches
+    /// <c>cancel_requested</c>, so a cancel is never overwritten, and a worker whose lease ran out rolls its chunk back
+    /// instead of writing beside the one that took the run over. (The run row isn't locked up front: a row lock would
+    /// assign the transaction its id before the entry locks the chunk takes, ADR 0022.)
+    /// </summary>
+    public static async Task ContinueAsync(OperationExecutor executor, RunRow run, PlanOptions options, TimeProvider clock, CancellationToken ct)
+    {
+        var plan = run.Input["plan"].Deserialize(AroniaJson.Context.PlanDocument)!;
+        var changesetId = Guid.Parse((string)run.Input["changeset"]!);
+        var migration = (string?)run.Input["migration"];
+        var operation = executor.Catalog.Find(ApplyOperation)!;
+        var chunk = Math.Max(1, options.ChunkSize);
+        // What every transaction authorizes again with the actor's rights as they are then (a plan that publishes needs
+        // content.publish): the run's input, as the call that started it.
+        var input = new ApplyPlan { Plan = plan };
+        var current = run;
+        try
+        {
+            while ((int)current.Checkpoint["next"]! < plan.Steps.Count)
+            {
+                var stop = false;
+                await executor.RunInTransactionAsync(operation, run.Actor, input, async (ctx, token) =>
+                {
+                    if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
+                    {
+                        stop = true;
+                        return;
+                    }
+                    if (row.CancelRequested)
+                    {
+                        current = row with { State = RunStates.Cancelled, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = ctx.Now };
+                        await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
+                        stop = true;
+                        return;
+                    }
+                    var next = (int)row.Checkpoint["next"]!;
+                    var results = await PlanExecutor.ApplyStepsAsync(ctx, plan, changesetId, next, chunk, token).ConfigureAwait(false);
+                    var progress = (JsonObject)row.Progress.DeepClone();
+                    progress["done"] = next + results.Count;
+                    foreach (var outcome in results.GroupBy(r => r.Outcome))
+                    {
+                        progress[outcome.Key] = ((int?)progress[outcome.Key] ?? 0) + outcome.Count();
+                    }
+                    // The checkpoint commits with the chunk's writes: a crash resumes after the last committed chunk.
+                    current = row with
+                    {
+                        Checkpoint = new JsonObject { ["next"] = next + results.Count },
+                        Progress = progress,
+                        UpdatedAt = ctx.Now,
+                        LeaseUntil = ctx.Now + RunProcessor.Lease,
+                    };
+                    await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
+                if (stop)
+                {
+                    return;
+                }
+            }
+
+            await executor.RunInTransactionAsync(operation, run.Actor, input, async (ctx, token) =>
+            {
+                if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
+                {
+                    return;
+                }
+                if (row.CancelRequested)
+                {
+                    current = row with { State = RunStates.Cancelled, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = ctx.Now };
+                    await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
+                    return;
+                }
+                var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false)).Count > 0 ||
+                    (await ctx.Content.GetChangesAsync(changesetId, token).ConfigureAwait(false)).Count > 0;
+                var published = false;
+                if (plan.Publish && hasContent)
+                {
+                    // The atomic step: everything the run wrote goes live in one transaction, or nothing does.
+                    await new PublishChangesetHandler().Handle(new PublishChangeset { Changeset = changesetId }, ctx, token).ConfigureAwait(false);
+                    published = true;
+                }
+                if (migration is not null && hasContent)
+                {
+                    await ctx.Session.Schema.RecordContentMigrationAsync(migration, changesetId, ctx.Now, ctx.Actor.ToRef(), token).ConfigureAwait(false);
+                }
+                var result = new PlanApplyResult(hasContent ? changesetId : null, [], published, false) { Migration = migration };
+                current = row with
+                {
+                    State = RunStates.Succeeded,
+                    Result = JsonSerializer.SerializeToNode(result, AroniaJson.Context.PlanApplyResult),
+                    LeaseUntil = null,
+                    UpdatedAt = ctx.Now,
+                    FinishedAt = ctx.Now,
+                };
+                await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
+        }
+        catch (RunLostException)
+        {
+            // Another worker took the run over (this one's lease ran out), or it ended: this worker's chunk rolled back.
+        }
+        catch (ProblemException ex)
+        {
+            // The changeset keeps what the committed chunks wrote, never published; applying the plan again resumes.
+            await FailAsync(executor, run, JsonSerializer.SerializeToNode(ex.Problem, AroniaJson.Context.Problem)!.AsObject(), clock, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The run's row while it is still this worker's: running, and not claimed by another worker since.</summary>
+    private static async ValueTask<RunRow?> OwnedAsync(OperationContext ctx, RunRow claimed, CancellationToken ct) =>
+        await ctx.Session.Operations.GetRunAsync(claimed.Id, ct).ConfigureAwait(false) is { State: RunStates.Running } row && row.Attempts == claimed.Attempts
+            ? row
+            : null;
+
+    /// <summary>The fenced write of the run's row; when the run isn't this worker's any more, the whole transaction rolls back.</summary>
+    private static async ValueTask SaveAsync(OperationContext ctx, RunRow run, RunRow claimed, CancellationToken ct)
+    {
+        if (!await ctx.Session.Operations.UpdateOwnedRunAsync(run, claimed.Attempts, ct).ConfigureAwait(false))
+        {
+            throw new RunLostException();
+        }
+    }
+
+    private sealed class RunLostException : Exception;
+
+    /// <summary>Records a run as failed, unless another worker has taken it over (or it finished) meanwhile.</summary>
+    public static async Task FailAsync(OperationExecutor executor, RunRow claimed, JsonObject problem, TimeProvider clock, CancellationToken ct)
+    {
+        await using var session = await executor.Storage.BeginAsync(ct).ConfigureAwait(false);
+        if (await session.Operations.GetRunAsync(claimed.Id, ct).ConfigureAwait(false) is { } row)
+        {
+            var now = clock.GetUtcNow();
+            await session.Operations.UpdateOwnedRunAsync(row with { State = RunStates.Failed, Problem = problem, LeaseUntil = null, UpdatedAt = now, FinishedAt = now },
+                claimed.Attempts, ct).ConfigureAwait(false);
+        }
+        await session.CommitAsync(ct).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Works through pending runs (the <c>worker</c> role's loop, or a test calling <see cref="RunPendingAsync"/>): each
+/// run is claimed with a lease (FOR UPDATE SKIP LOCKED), so many workers can share the queue, and a run whose worker
+/// died is picked up again when its lease runs out, from its last checkpoint. While a worker works on a run, a heartbeat
+/// extends the lease a third of the way through it (a long chunk or the final publish can outlast one lease), so the
+/// lease can be short: a crashed worker's run is taken over within half a minute.
+/// </summary>
+public sealed partial class RunProcessor(OperationExecutor executor, PlanOptions options, TimeProvider clock, ILogger<RunProcessor> logger)
+{
+    /// <summary>How long a run's lease lasts after its claim, its last checkpoint or its last heartbeat before another worker may take it over.</summary>
+    public static readonly TimeSpan Lease = TimeSpan.FromSeconds(30);
+
+    /// <summary>Runs every pending run to its end (or failure); returns how many it worked on.</summary>
+    public async Task<int> RunPendingAsync(CancellationToken cancellationToken = default)
+    {
+        var count = 0;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            RunRow? run;
+            await using (var session = await executor.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var now = clock.GetUtcNow();
+                run = await session.Operations.ClaimRunAsync(now, now + Lease, cancellationToken).ConfigureAwait(false);
+                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            if (run is null)
+            {
+                return count;
+            }
+            count++;
+            using var beating = new CancellationTokenSource();
+            var beater = BeatAsync(run, beating.Token);
+            try
+            {
+                switch (run.Operation)
+                {
+                    case PlanRuns.ApplyOperation:
+                        await PlanRuns.ContinueAsync(executor, run, options, clock, cancellationToken).ConfigureAwait(false);
+                        break;
+                    default:
+                        await PlanRuns.FailAsync(executor, run, new JsonObject { ["code"] = "internal", ["title"] = $"No worker runs '{run.Operation}'." }, clock, cancellationToken)
+                            .ConfigureAwait(false);
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException
+                                       && (executor.Storage.IsTransient(ex) || executor.Storage.IsUnavailable(ex)))
+            {
+                // The database went away under the chunk (a restart, a failover): its transaction rolled back, and the
+                // run stays running from its last checkpoint. Its lease runs out, and the next worker takes it over.
+                LogRunInterrupted(logger, ex, run.Id);
+                return count;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LogRunFailed(logger, ex, run.Id);
+                await PlanRuns.FailAsync(executor, run,
+                    new JsonObject { ["code"] = "internal", ["title"] = "Something went wrong", ["detail"] = "An unexpected error stopped the run; applying the plan again resumes it." },
+                    clock, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await beating.CancelAsync().ConfigureAwait(false);
+                await beater.ConfigureAwait(false);
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Extends the run's lease every third of it while this worker works on the run. A failed beat (the database briefly
+    /// out of reach) is logged and tried again on the next one; a lost lease (another worker took the run over) stops the
+    /// beats, and the fenced checkpoint write rolls this worker's chunk back. The beats keep a fixed schedule (a periodic
+    /// timer, not a delay after each write), so a beat that comes due while the previous one is still writing isn't lost.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A failed heartbeat is logged and retried; it never faults the run.")]
+    private async Task BeatAsync(RunRow run, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(Lease / 3, clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                try
+                {
+                    await using var session = await executor.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+                    var held = await session.Operations.HeartbeatRunAsync(run.Id, run.Attempts, clock.GetUtcNow() + Lease, cancellationToken).ConfigureAwait(false);
+                    await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    if (!held)
+                    {
+                        return;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LogHeartbeatFailed(logger, ex, run.Id);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The worker is done with the run (or stopping).
+        }
+    }
+
+    /// <summary>
+    /// Declared maintenance (docs/spec/05-storage.md#retention-and-maintenance), run by the worker loop: idempotency keys
+    /// past their 24 hours and confirm tokens past their expiry are deleted. Not destructive: both are useless once expired.
+    /// </summary>
+    public async Task<int> PruneExpiredAsync(CancellationToken cancellationToken = default)
+    {
+        await using var session = await executor.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+        var pruned = await session.Operations.PruneExpiredAsync(clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return pruned;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Run {Run}: a heartbeat failed; the run continues and beats again")]
+    private static partial void LogHeartbeatFailed(ILogger logger, Exception exception, Guid run);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Run {Run} was interrupted by the database; it resumes from its last checkpoint when its lease runs out")]
+    private static partial void LogRunInterrupted(ILogger logger, Exception exception, Guid run);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Run {Run} failed unexpectedly")]
+    private static partial void LogRunFailed(ILogger logger, Exception exception, Guid run);
+}

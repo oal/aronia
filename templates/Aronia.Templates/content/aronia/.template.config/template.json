@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Aronia contributors",
+  "classifications": ["Web", "CMS", "Aronia", "Aspire"],
+  "identity": "Aronia.Templates.Project",
+  "groupIdentity": "Aronia.Templates.Project",
+  "name": "Aronia project",
+  "description": "An Aronia project: the ASP.NET Core host, the content model, integration tests, an Aspire AppHost, the seed plan, and a TanStack Start or Astro front end with preview and revalidation.",
+  "shortName": "aronia",
+  "sourceName": "AroniaStarter",
+  "preferNameDirectory": true,
+  "guids": ["3f2a9c6e-1d4b-4e8a-9b7c-5a6d2e1f0c3b"],
+  "tags": { "language": "C#", "type": "solution" },
+  "symbols": {
+    "frontend": {
+      "type": "parameter",
+      "datatype": "choice",
+      "defaultValue": "tanstack",
+      "description": "The front-end starter.",
+      "choices": [
+        { "choice": "tanstack", "description": "TanStack Start: the catch-all route, templates, preview and revalidation." },
+        { "choice": "astro", "description": "Astro: the catch-all page, templates, preview and revalidation, rendered on demand on Node." },
+        { "choice": "none", "description": "No front end: the host, the model and the tests." }
+      ]
+    },
+    "tanstack": { "type": "computed", "value": "(frontend == \"tanstack\")" },
+    "astro": { "type": "computed", "value": "(frontend == \"astro\")" },
+    "web": { "type": "computed", "value": "(frontend == \"tanstack\" || frontend == \"astro\")" },
+    "projectIdentifier": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "identifierChars",
+      "replaces": "AroniaStarterIdentifier",
+      "description": "The name as Aspire spells it in Projects.* (dots and other non-identifier characters become underscores)."
+    },
+    "skill": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Add the Aronia skill for coding agents (.claude/skills/aronia)."
+    },
+    "cmsPort": {
+      "type": "parameter",
+      "datatype": "integer",
+      "defaultValue": "5180",
+      "description": "The CMS host's local port: aronia.json's local environment (which aronia dev and the AppHost use), the host's launch profile, .mcp.json and the front end's default ARONIA_URL."
+    },
+    "webPort": {
+      "type": "parameter",
+      "datatype": "integer",
+      "defaultValue": "5181",
+      "description": "The front end's local port: aronia.json's dev.webPort and preview URL (aronia dev and the AppHost use it)."
+    },
+    "cmsAddress": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": { "symbols": [{ "type": "const", "value": "localhost:" }, { "type": "ref", "value": "cmsPort" }], "separator": "" },
+      "replaces": "localhost:5180"
+    },
+    "webAddress": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": { "symbols": [{ "type": "const", "value": "localhost:" }, { "type": "ref", "value": "webPort" }], "separator": "" },
+      "replaces": "localhost:5181"
+    },
+    "webPortSetting": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": { "symbols": [{ "type": "const", "value": "\"webPort\": " }, { "type": "ref", "value": "webPort" }], "separator": "" },
+      "replaces": "\"webPort\": 5181"
+    }
+  },
+  "forms": {
+    "identifierChars": { "identifier": "replace", "pattern": "[^A-Za-z0-9_]", "replacement": "_" }
+  },
+  "sources": [
+    {
+      "modifiers": [
+        { "condition": "(!tanstack)", "exclude": ["web/**"] },
+        { "condition": "(!astro)", "exclude": ["web-astro/**"] },
+        { "condition": "(astro)", "rename": { "web-astro/": "web/" } },
+        { "condition": "(!skill)", "exclude": [".claude/**"] }
+      ]
+    }
+  ],
+  "postActions": []
+}

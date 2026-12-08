@@ -1,0 +1,254 @@
+using System.Net;
+using System.Text.Json.Nodes;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>Route history, manual redirects (the built-in redirect type) and their loops.</summary>
+public sealed class RedirectTests
+{
+    private static JsonObject Redirect(string from, JsonObject to, int? status = null) => new()
+    {
+        ["type"] = "redirect",
+        ["site"] = "main",
+        ["fields"] = new JsonObject { ["from"] = from, ["to"] = to, ["status"] = status },
+    };
+
+    private static JsonObject To(string entry) => new() { ["kind"] = "internal", ["ref"] = entry };
+
+    private static JsonObject Href(string href) => new() { ["kind"] = "external", ["href"] = href };
+
+    [Fact]
+    public async Task A_slug_change_keeps_the_old_url_as_a_redirect_and_an_unpublished_page_is_gone()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var page = await Routes.PageAsync(host, "old", root);
+        (await Routes.SlugAsync(host, page, "new")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, page);
+        Assert.Equal(("/new", 301), await Routes.RedirectAsync(host, "/old"));
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.routes WHERE kind = 'redirect' AND path = '/old' AND expires_at > now() + interval '1000 days'"));
+
+        // Unpublished: both URLs report that the page is gone (a 404 with reason gone).
+        (await host.Authoring.PostJson($"entries/{page}/unpublish")).Expect(HttpStatusCode.OK);
+        (await Routes.ResolveAsync(host, "/new")).Problem(HttpStatusCode.NotFound, "not_found", "gone");
+        (await Routes.ResolveAsync(host, "/old")).Problem(HttpStatusCode.NotFound, "not_found", "gone");
+        (await Routes.ResolveAsync(host, "/never")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+
+        // Published again elsewhere: the old URLs redirect to it again.
+        (await Routes.SlugAsync(host, page, "newer")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, page);
+        Assert.Equal(("/newer", 301), await Routes.RedirectAsync(host, "/new"));
+        Assert.Equal(("/newer", 301), await Routes.RedirectAsync(host, "/old"));
+
+        // An expired redirect doesn't resolve.
+        host.Clock.Advance(TimeSpan.FromDays(3 * 365 + 1));
+        (await Routes.ResolveAsync(host, "/old")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+    }
+
+    [Fact]
+    public async Task A_manual_redirect_points_at_a_page_or_a_url_and_a_prefix_redirect_keeps_the_rest()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+
+        var toPage = await Entries.CreateAndPublishAsync(host, Redirect("/campaign", To(news), 302));
+        Assert.Equal(("/news", 302), await Routes.RedirectAsync(host, "/campaign"));
+        await Entries.CreateAndPublishAsync(host, Redirect("/elsewhere", Href("https://example.com/landing")));
+        Assert.Equal(("https://example.com/landing", 301), await Routes.RedirectAsync(host, "/elsewhere"));
+        await Entries.CreateAndPublishAsync(host, Redirect("/old-blog/*", To(news)));
+        Assert.Equal(("/news/2026/a-post", 301), await Routes.RedirectAsync(host, "/old-blog/2026/a-post"));
+
+        // It follows the page's current URL.
+        (await Routes.SlugAsync(host, news, "updates")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, news);
+        Assert.Equal(("/updates", 302), await Routes.RedirectAsync(host, "/campaign"));
+
+        // Unpublishing the redirect entry removes the route.
+        (await host.Authoring.PostJson($"entries/{toPage}/unpublish")).Expect(HttpStatusCode.OK);
+        (await Routes.ResolveAsync(host, "/campaign")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+    }
+
+    [Fact]
+    public async Task A_redirect_that_loops_or_shadows_a_page_is_refused()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+
+        // From the target's own URL.
+        var self = await Entries.CreateAsync(host, Redirect("/news", To(news)));
+        (await host.Authoring.PostJson($"entries/{self}/publish")).Problem(HttpStatusCode.Conflict, "conflict", "routeTaken");
+        var below = await Entries.CreateAsync(host, Redirect("/news/*", To(news)));
+        (await host.Authoring.PostJson($"entries/{below}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+
+        // Through another redirect.
+        await Entries.CreateAndPublishAsync(host, Redirect("/a", Href("/b")));
+        var back = await Entries.CreateAsync(host, Redirect("/b", Href("/a")));
+        (await host.Authoring.PostJson($"entries/{back}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "redirectLoop");
+
+        // A from-path that isn't a path, and a status that isn't a redirect.
+        var bad = await Entries.CreateAsync(host, Redirect("old", To(news)));
+        (await host.Authoring.PostJson($"entries/{bad}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        var status = await Entries.CreateAsync(host, Redirect("/c", To(news), 304));
+        (await host.Authoring.PostJson($"entries/{status}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        // Redirects belong to a site.
+        (await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "redirect", ["fields"] = new JsonObject() })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+}
+
+/// <summary>Singletons: one per site (per key for menus), found with entries.singleton, never deleted.</summary>
+public sealed class SingletonTests
+{
+    [Fact]
+    public async Task A_site_has_one_singleton_of_a_type_found_by_type_and_never_deleted()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var settings = await Routes.SettingsAsync(host, root);
+
+        var second = (await host.Authoring.PostJson("entries", new JsonObject { ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject() }))
+            .Problem(HttpStatusCode.Conflict, "conflict", "singletonExists");
+        Assert.Equal(settings, (string?)second["entry"]);
+        // Another site has its own.
+        var docs = await Entries.CreateAsync(host, new JsonObject { ["type"] = "settings", ["site"] = "docs", ["fields"] = new JsonObject() });
+        Assert.NotEqual(settings, docs);
+
+        var found = (await host.Authoring.GetJson("singletons/settings?site=main")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(settings, (string?)found["id"]);
+        Assert.Equal(docs, (string?)(await host.Authoring.GetJson("singletons/settings?site=docs")).Json["id"]);
+        (await host.Authoring.GetJson("singletons/settings?site=redirecting")).Problem(HttpStatusCode.NotFound, "not_found", "singleton");
+        (await host.Authoring.GetJson("singletons/landingPage?site=main")).Problem(HttpStatusCode.BadRequest, "usage", "unknownType");
+
+        (await host.Authoring.PostJson($"entries/{settings}/delete")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "singleton");
+        var cs = await Cs.CreateAsync(host);
+        (await host.Authoring.PostJson($"entries/{settings}/delete", new JsonObject { ["changeset"] = cs })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "singleton");
+    }
+
+    [Fact]
+    public async Task Menus_are_singletons_per_key_and_the_key_is_set_when_created()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        JsonObject Menu(string key) => new()
+        {
+            ["type"] = "menu",
+            ["site"] = "main",
+            ["fields"] = new JsonObject
+            {
+                ["key"] = key,
+                ["items"] = new JsonArray(new JsonObject
+                {
+                    ["type"] = "menuItem",
+                    ["fields"] = new JsonObject
+                    {
+                        ["label"] = "Home",
+                        ["link"] = new JsonObject { ["kind"] = "internal", ["ref"] = root },
+                        ["items"] = new JsonArray(new JsonObject { ["type"] = "menuItem", ["fields"] = new JsonObject { ["label"] = "Nested" } }),
+                    },
+                }),
+            },
+        };
+        var main = await Entries.CreateAndPublishAsync(host, Menu("main"));
+        var footer = await Entries.CreateAndPublishAsync(host, Menu("footer"));
+        (await host.Authoring.PostJson("entries", Menu("main"))).Problem(HttpStatusCode.Conflict, "conflict", "singletonExists");
+        (await host.Authoring.PostJson("entries", Menu("").With("site", "main"))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+
+        Assert.Equal(footer, (string?)(await host.Authoring.GetJson("singletons/menu?site=main&key=footer")).Json["id"]);
+        var read = (await host.Authoring.GetJson("singletons/menu?site=main&key=main")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(main, (string?)read["id"]);
+        Assert.Equal("/", (string?)read["fields"]!["items"]![0]!["fields"]!["link"]!["url"]);
+        Assert.Equal("Nested", (string?)read["fields"]!["items"]![0]!["fields"]!["items"]![0]!["fields"]!["label"]);
+
+        (await host.Authoring.PatchJson($"entries/{main}", new JsonObject { ["set"] = new JsonObject { ["key"] = "header" } }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+}
+
+/// <summary>A site's fallback-routing mode: none (404), redirect (302 to the fallback's URL), or canonical (served there).</summary>
+public sealed class FallbackRoutingTests
+{
+    private static JsonObject Article(string site, string slug, string author, string? parent = null) =>
+        Entries.Article(slug, "Heading " + slug, author, parent).With("site", site);
+
+    [Fact]
+    public async Task Without_a_mode_a_locale_where_the_page_isnt_live_is_a_404()
+    {
+        await using var host = await Routes.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Article("docs", "home", author));
+        await Entries.CreateAndPublishAsync(host, Article("docs", "guide", author, root));
+        Assert.NotNull(await Routes.EntryAtAsync(host, "/en/guide", "docs"));
+        (await Routes.ResolveAsync(host, "/nb/guide", "docs")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+    }
+
+    [Fact]
+    public async Task In_redirect_mode_the_locale_redirects_to_the_fallbacks_url()
+    {
+        await using var host = await Routes.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Article("redirecting", "home", author));
+        var guide = await Entries.CreateAndPublishAsync(host, Article("redirecting", "guide", author, root));
+        Assert.Equal(("/en/guide", 302), await Routes.RedirectAsync(host, "/nb/guide", "redirecting"));
+        Assert.Equal(("/en", 302), await Routes.RedirectAsync(host, "/nb", "redirecting"));
+
+        // Once the page is live in nb, its own route replaces the fallback.
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["heading"] = "Hjem" } }))
+            .Expect(HttpStatusCode.Created);
+        await Routes.PublishAsync(host, root, new JsonObject { ["locales"] = new JsonArray("nb") });
+        Assert.NotNull(await Routes.EntryAtAsync(host, "/nb", "redirecting"));
+        Assert.Equal(("/en/guide", 302), await Routes.RedirectAsync(host, "/nb/guide", "redirecting"));
+        _ = guide;
+    }
+
+    [Fact]
+    public async Task In_canonical_mode_the_fallbacks_content_is_served_with_a_canonical_url()
+    {
+        await using var host = await Routes.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Article("canonical", "home", author));
+        var guide = await Entries.CreateAndPublishAsync(host, Article("canonical", "guide", author, root));
+
+        var served = (await Routes.ResolveAsync(host, "/nb/guide", "canonical")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("entry", (string?)served["kind"]);
+        Assert.Equal(guide, (string?)served["entry"]!["id"]);
+        Assert.Equal("en", (string?)served["entry"]!["locale"]);
+        Assert.Equal("nb", (string?)served["route"]!["locale"]);
+        Assert.Equal("/nb/guide", (string?)served["route"]!["path"]);
+        Assert.Equal("/guide", (string?)served["route"]!["canonical"]);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.routes WHERE kind = 'fallback' AND entry_id = $1::uuid AND locale = 'nb'", guide));
+    }
+}
+
+/// <summary>Draft routes per layer for mounted collections: a layer that moves the mount, and draft-only pages below it.</summary>
+public sealed class DraftRouteTests
+{
+    [Fact]
+    public async Task A_changeset_that_moves_the_mount_routes_its_pages_in_its_layer()
+    {
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var news = await Routes.PageAsync(host, "news", root);
+        await Routes.SettingsAsync(host, news);
+        var published = await Entries.CreateAndPublishAsync(host, Routes.Story("published"));
+        var cs = await Cs.CreateAsync(host);
+        var draftOnly = (await host.Authoring.PostJson("entries", Routes.Story("draft").With("changeset", cs))).Expect(HttpStatusCode.Created).Json;
+        var draftId = (string)draftOnly["entry"]!["id"]!;
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.draft_routes WHERE layer_id = $1::uuid AND entry_id = $2::uuid AND path = '/news/2027/draft'", cs, draftId));
+
+        (await Routes.SlugAsync(host, news, "blog", cs)).Expect(HttpStatusCode.OK);
+        // The layer has its own mount path; its draft-only story follows it; the published one resolves through it in preview.
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.draft_routes WHERE layer_id = $1::uuid AND kind = 'mount' AND path = '/blog'", cs));
+        Assert.Equal(1, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.draft_routes WHERE layer_id = $1::uuid AND entry_id = $2::uuid AND path = '/blog/2027/draft'", cs, draftId));
+        Assert.Equal(published, await Routes.EntryAtAsync(host, "/news/2027/published"));
+
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(draftId, await Routes.EntryAtAsync(host, "/blog/2027/draft"));
+        Assert.Equal(published, await Routes.EntryAtAsync(host, "/blog/2027/published"));
+    }
+}

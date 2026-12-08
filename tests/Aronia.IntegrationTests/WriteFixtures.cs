@@ -1,0 +1,286 @@
+using Microsoft.Extensions.DependencyInjection;
+using System.Net;
+using System.Text.Json.Nodes;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// For each write operation, a call whose dry run and real run can be compared: each case sets up fresh content and
+/// returns the request. A new write operation needs a case here (the dry-run consistency test checks every write has one).
+/// </summary>
+internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
+{
+    private AroniaTestHost? _syncSource;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_syncSource is not null)
+        {
+            await _syncSource.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Another host with a published author, configured on this one as the sync source <c>prod</c>, its change feed showing
+    /// the author: what sync.pull's dry run and real call both read.
+    /// </summary>
+    private async Task<string> SyncSourceAsync()
+    {
+        _syncSource = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>(), listen: true);
+        // The token first: its event commits before the author's, so once the feed shows the author nothing the source
+        // wrote can still turn up between the dry run and the real call (the feed reads in transaction order).
+        var token = (await _syncSource.ExecuteAsync(new Operations.Tokens.CreateToken { Name = "Sync", Scopes = ["content:read"] })).Secret;
+        var author = await Entries.CreateAndPublishAsync(_syncSource, Entries.Author(Next("Synced")));
+        host.Services.GetRequiredService<Sync.SyncOptions>().Sources["prod"] = new Sync.SyncSourceOptions { Url = _syncSource.Address!.ToString(), Token = token };
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!(await _syncSource.ExecuteAsync(new Sync.GetSyncChanges { Limit = 500 })).Items.Any(i => i.Entry == Guid.Parse(author) && i.Live))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the source's change feed shows the author");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        return author;
+    }
+
+    public static async Task<WriteFixtures> CreateAsync(AroniaTestHost host)
+    {
+        var fixtures = new WriteFixtures(host);
+        // The main site's root page: every page below hangs off it.
+        fixtures._root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        return fixtures;
+    }
+
+    private string _root = "";
+
+    private (string Author, string Root)? _docs;
+
+    private async Task<(string Author, string Root)> DocsAsync() => _docs ??= await Entries.DocsRootAsync(host);
+
+    private int _n;
+
+    private string Next(string prefix) => $"{prefix}-{++_n}";
+
+    private Task<string> PageAsync(bool publish = true, string? parent = null) =>
+        publish
+            ? Entries.CreateAndPublishAsync(host, Entries.LandingPage(Next("page"), site: "main", parent: parent ?? _root))
+            : Entries.CreateAsync(host, Entries.LandingPage(Next("page"), site: "main", parent: parent ?? _root));
+
+    private async Task<string> ChangesetAsync(string? withPage = null)
+    {
+        var id = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = Next("Changeset") })).Expect(HttpStatusCode.Created).Json["id"]!;
+        if (withPage is not null)
+        {
+            (await host.Authoring.PatchJson($"entries/{withPage}", new JsonObject { ["changeset"] = id, ["set"] = new JsonObject { ["heading"] = "In a changeset" } }))
+                .Expect(HttpStatusCode.OK);
+        }
+        return id;
+    }
+
+    private async Task<string> WebhookAsync() =>
+        (string)(await host.Authoring.PostJson("webhooks", new JsonObject { ["name"] = Next("hook"), ["url"] = "https://hooks.example.com/aronia", ["kind"] = "revalidate" }))
+            .Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
+
+    private async Task<string> InviteeAsync()
+    {
+        var email = Next("invitee") + "@example.com";
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = email, ["roles"] = new JsonArray("viewer") })).Expect(HttpStatusCode.Created);
+        return email;
+    }
+
+    private async Task<string> ServiceClientAsync() =>
+        (string)(await host.Authoring.PostJson("clients", new JsonObject { ["name"] = Next("Pipeline"), ["roles"] = new JsonArray("viewer") }))
+            .Expect(HttpStatusCode.Created).Json["client"]!["id"]!;
+
+    /// <summary>A connection of the local developer's (as the consent page records one) to revoke.</summary>
+    private async Task<Guid> ConnectionAsync()
+    {
+        var storage = host.Services.GetRequiredService<Storage.IStorage>();
+        var now = host.Clock.GetUtcNow();
+        var id = Guid.CreateVersion7(now);
+        await using var session = await storage.BeginAsync(default);
+        await session.Identity.InsertUserAsync(new Storage.UserRow(Operations.Actor.LocalDeveloperId, null, "Local developer", now, now), default);
+        await session.Identity.InsertAuthorizationAsync(new Storage.AuthorizationRow(id, Operations.Actor.LocalDeveloperId, "https://assistant.example.com/client.json",
+            "Example Assistant (assistant.example.com)", ["content:read"], "mcp", now, now.AddDays(90), null, "http://localhost", false), default);
+        await session.CommitAsync(default);
+        return id;
+    }
+
+    public IEnumerable<(string Operation, Func<Task<(string Path, JsonObject? Body)>> Setup)> Cases =>
+    [
+        ("users.invite", () => Task.FromResult(("users", (JsonObject?)new JsonObject { ["email"] = Next("new") + "@example.com", ["name"] = "Ola", ["roles"] = new JsonArray("author") }))),
+        // The fixtures' actor is the local developer, which has no stored user until it signs in on the host's pages:
+        // refused alike, dry or real (AdminFoundationTests'
+        // A_person_sets_their_language_an_invitation_sets_the_invitees_and_actors_without_a_user_are_refused covers a person setting theirs).
+        ("users.setPreferences", () => Task.FromResult(("users/me/preferences", (JsonObject?)new JsonObject { ["language"] = "nb" }))),
+        ("users.setRoles", async () => ($"users/{await InviteeAsync()}/roles", new JsonObject { ["roles"] = new JsonArray("author") })),
+        ("users.disable", async () => ($"users/{await InviteeAsync()}/disable", null)),
+        ("users.enable", async () =>
+        {
+            var email = await InviteeAsync();
+            (await host.Authoring.PostJson($"users/{email}/disable")).Expect(HttpStatusCode.OK);
+            return ($"users/{email}/enable", null);
+        }),
+        ("users.delete", async () => ($"users/{await InviteeAsync()}/delete", null)),
+        ("users.revokeInvitation", async () => ($"users/{await InviteeAsync()}/invitation/revoke", null)),
+        ("entries.create", () => Task.FromResult(("entries", (JsonObject?)Entries.LandingPage(Next("new"), site: "main", parent: _root)))),
+        ("entries.update", async () => ($"entries/{await PageAsync()}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Changed", ["promos"] = new JsonArray(new JsonObject { ["key"] = "p1", ["type"] = "promo", ["fields"] = new JsonObject { ["text"] = "Hi" } }) } })),
+        ("entries.replacePart", async () =>
+        {
+            var id = await PageAsync();
+            var read = (await host.Authoring.GetJson($"entries/{id}")).Json;
+            return ($"entries/{id}/parts/invariant", new JsonObject { ["fields"] = new JsonObject { ["slug"] = Next("replaced"), ["heading"] = "Replaced", ["publishedOn"] = "2027-03-02" }, ["baseRevision"] = read["sys"]!["revision"]!.DeepClone() });
+        }),
+        ("entries.publish", async () => ($"entries/{await PageAsync(publish: false)}/publish", null)),
+        ("entries.addLocale", async () =>
+        {
+            var author = await Entries.CreateAndPublishAsync(host, Entries.Author(Next("Author"), "Bio"));
+            return ($"entries/{author}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en", ["fields"] = new JsonObject { ["bio"] = "Biografi" } });
+        }),
+        ("entries.unpublish", async () => ($"entries/{await PageAsync()}/unpublish", null)),
+        ("entries.delete", async () => ($"entries/{await PageAsync()}/delete", null)),
+        ("entries.restore", async () =>
+        {
+            var id = await PageAsync();
+            (await host.Authoring.PostJson($"entries/{id}/delete")).Expect(HttpStatusCode.OK);
+            return ($"entries/{id}/restore", null);
+        }),
+        ("entries.move", async () =>
+        {
+            var parent = await PageAsync();
+            var child = await PageAsync();
+            return ($"entries/{child}/move", new JsonObject { ["parent"] = parent });
+        }),
+        ("drafts.checkpoint", async () =>
+        {
+            var page = await PageAsync();
+            (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["summary"] = "Draft" } })).Expect(HttpStatusCode.OK);
+            return ($"entries/{page}/checkpoints", new JsonObject { ["note"] = "Saved" });
+        }),
+        ("entries.restoreVersion", async () =>
+        {
+            var page = await PageAsync();
+            var version = (string)(await host.Authoring.GetJson($"entries/{page}/versions")).Expect(HttpStatusCode.OK).Json["items"]![0]!["id"]!;
+            (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Changed" } })).Expect(HttpStatusCode.OK);
+            return ($"entries/{page}/versions/{version}/restore", new JsonObject { ["target"] = "shared" });
+        }),
+        ("drafts.resolveConflicts", async () =>
+            ($"entries/{await PageAsync()}/conflicts", new JsonObject { ["resolutions"] = new JsonArray(new JsonObject { ["field"] = "heading", ["take"] = "mine" }) })),
+        ("changesets.create", () => Task.FromResult(("changesets", (JsonObject?)new JsonObject { ["title"] = Next("New changeset") }))),
+        ("changesets.update", async () => ($"changesets/{await ChangesetAsync()}", new JsonObject { ["title"] = "Renamed" })),
+        ("changesets.addEntry", async () => ($"changesets/{await ChangesetAsync()}/entries", new JsonObject { ["entry"] = await PageAsync(), ["from"] = "published" })),
+        // move: the shared draft goes into the changeset (a checkpoint keeps it first).
+        ("changesets.addEntry", async () =>
+        {
+            var page = await PageAsync();
+            (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Shared draft" } })).Expect(HttpStatusCode.OK);
+            return ($"changesets/{await ChangesetAsync()}/entries", new JsonObject { ["entry"] = page, ["move"] = true });
+        }),
+        ("entries.duplicate", async () => ($"entries/{await PageAsync()}/duplicate", null)),
+        ("drafts.discard", async () =>
+        {
+            var page = await PageAsync();
+            (await host.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "To discard" } })).Expect(HttpStatusCode.OK);
+            return ($"entries/{page}/drafts/discard", null);
+        }),
+        ("drafts.lease", async () => ($"entries/{await PageAsync()}/leases", new JsonObject { ["takeOver"] = true })),
+        ("drafts.releaseLease", async () =>
+        {
+            var page = await PageAsync();
+            (await host.Authoring.PostJson($"entries/{page}/leases")).Expect(HttpStatusCode.OK);
+            return ($"entries/{page}/leases/release", null);
+        }),
+        ("changesets.removeEntry", async () =>
+        {
+            var page = await PageAsync();
+            return ($"changesets/{await ChangesetAsync(page)}/entries/{page}/remove", null);
+        }),
+        ("changesets.publish", async () => ($"changesets/{await ChangesetAsync(await PageAsync())}/publish", null)),
+        ("changesets.schedule", async () =>
+            ($"changesets/{await ChangesetAsync(await PageAsync())}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(1).ToString("O") })),
+        ("changesets.unschedule", async () =>
+        {
+            var changeset = await ChangesetAsync(await PageAsync());
+            (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddDays(2).ToString("O") }))
+                .Expect(HttpStatusCode.OK);
+            return ($"changesets/{changeset}/unschedule", null);
+        }),
+        ("changesets.abandon", async () => ($"changesets/{await ChangesetAsync(await PageAsync())}/abandon", null)),
+        ("changesets.requestReview", async () => ($"changesets/{await ChangesetAsync(await PageAsync())}/request-review", new JsonObject { ["comment"] = "Ready" })),
+        // The development token is no person in a session: both answer refused/personRequired (ApprovalTests covers approving).
+        ("changesets.approve", async () => ($"changesets/{await ChangesetAsync(await PageAsync())}/approve", new JsonObject { ["contentHash"] = "sha256:reviewed" })),
+        ("changesets.reject", async () =>
+        {
+            var changeset = await ChangesetAsync(await PageAsync());
+            (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
+            return ($"changesets/{changeset}/reject", new JsonObject { ["comment"] = "Not yet" });
+        }),
+        ("schema.approve", () => Task.FromResult(("schema/plan/approve", (JsonObject?)new JsonObject { ["planHash"] = "sha256:reviewed" }))),
+        ("schema.apply", () => Task.FromResult(("schema/apply", (JsonObject?)new JsonObject()))),
+        ("plans.apply", () => Task.FromResult(("plans/apply", (JsonObject?)new JsonObject
+        {
+            ["plan"] = new JsonObject
+            {
+                ["version"] = 1, ["namespace"] = Guid.NewGuid().ToString(), ["changeset"] = new JsonObject { ["title"] = "Seed" }, ["publish"] = true,
+                ["steps"] = new JsonArray(new JsonObject { ["create"] = "author", ["key"] = "kari", ["fields"] = new JsonObject { ["name"] = Next("Kari") } }),
+            },
+        }))),
+        ("migrations.run", () => Task.FromResult(("migrations/2027-unknown/run", (JsonObject?)new JsonObject()))),
+        ("tokens.create", () => Task.FromResult(("tokens", (JsonObject?)new JsonObject { ["name"] = Next("Token"), ["scopes"] = new JsonArray("content:read") }))),
+        ("tokens.revoke", async () =>
+        {
+            var created = (await host.Authoring.PostJson("tokens", new JsonObject { ["name"] = Next("Token") })).Expect(HttpStatusCode.Created).Json;
+            return ($"tokens/{created["token"]!["id"]}/revoke", null);
+        }),
+        ("connections.revoke", async () => ($"connections/{await ConnectionAsync()}/revoke", null)),
+        // A person's own passkeys change only from a session on the host's pages: these calls are refused alike, dry or real.
+        ("passkeys.beginRegistration", () => Task.FromResult(("passkeys/options", (JsonObject?)null))),
+        ("passkeys.register", () => Task.FromResult(("passkeys", (JsonObject?)new JsonObject { ["credential"] = "{}" }))),
+        ("passkeys.delete", () => Task.FromResult(("passkeys/q83vEjRWeJA/delete", (JsonObject?)null))),
+        ("clients.create", () => Task.FromResult(("clients", (JsonObject?)new JsonObject { ["name"] = Next("Pipeline"), ["roles"] = new JsonArray("author"), ["scopes"] = new JsonArray("content:read") }))),
+        ("graphql.registerDocuments", () => Task.FromResult(("graphql/documents", (JsonObject?)new JsonObject
+        {
+            ["documents"] = new JsonArray($"query {Next("Page").Replace("-", "", StringComparison.Ordinal)}($path: String!) {{ resolve(path: $path) {{ __typename }} }}"),
+        }))),
+        ("clients.rotateSecret", async () => ($"clients/{await ServiceClientAsync()}/rotate-secret", null)),
+        ("clients.delete", async () => ($"clients/{await ServiceClientAsync()}/delete", null)),
+        ("preview.createToken", async () => ("preview-tokens", new JsonObject { ["site"] = "main", ["changesets"] = new JsonArray(await ChangesetAsync()), ["shared"] = true })),
+        ("runs.cancel", () => Task.FromResult(($"runs/{Guid.NewGuid()}/cancel", (JsonObject?)null))),
+        ("components.extract", async () =>
+        {
+            var (author, root) = await DocsAsync();
+            var article = await Entries.CreateAndPublishAsync(host, Entries.Article(Next("article"), "Article", author, parent: root,
+                extra: new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["key"] = "h1", ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "H" } }) }));
+            return ($"entries/{article}/components/h1/extract", new JsonObject { ["locale"] = "en" });
+        }),
+        ("components.inline", async () =>
+        {
+            var (author, root) = await DocsAsync();
+            var hero = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "hero", ["locale"] = "en", ["fields"] = new JsonObject { ["headline"] = "Shared" } });
+            var article = await Entries.CreateAndPublishAsync(host, Entries.Article(Next("article"), "Article", author, parent: root,
+                extra: new JsonObject { ["sections"] = new JsonArray(new JsonObject { ["key"] = "s1", ["type"] = "hero", ["ref"] = hero }) }));
+            return ($"entries/{article}/components/s1/inline", new JsonObject { ["locale"] = "en" });
+        }),
+        // JSON has no file: both answer usage/badUpload (MediaTests covers real uploads).
+        ("uploads.create", () => Task.FromResult(("uploads", (JsonObject?)new JsonObject()))),
+        ("jobs.run", () => Task.FromResult(("jobs/retention.expired/run", (JsonObject?)null))),
+        ("webhooks.create", () => Task.FromResult(("webhooks", (JsonObject?)new JsonObject
+        {
+            ["name"] = Next("hook"), ["url"] = "https://hooks.example.com/aronia", ["events"] = new JsonArray("entry.*"),
+            ["secret"] = "whsec_" + Convert.ToBase64String(new byte[32]),
+        }))),
+        ("webhooks.update", async () => ($"webhooks/{await WebhookAsync()}", new JsonObject { ["events"] = new JsonArray("entry.published"), ["enabled"] = false })),
+        ("webhooks.delete", async () => ($"webhooks/{await WebhookAsync()}/delete", null)),
+        ("webhooks.test", () => Task.FromResult(($"webhooks/{Guid.NewGuid()}/test", (JsonObject?)null))),
+        ("webhooks.redeliver", () => Task.FromResult(($"webhooks/deliveries/{Guid.NewGuid()}/redeliver", (JsonObject?)null))),
+        ("testModule.echo", () => Task.FromResult(("test-module/echo", (JsonObject?)new JsonObject { ["message"] = "Hello" }))),
+        // Last: it deletes the content the cases above made (and the fixtures they share).
+        ("system.reset", () => Task.FromResult(("system/reset", (JsonObject?)null))),
+        ("environment.adopt", () => Task.FromResult(("environment/adopt", (JsonObject?)null))),
+        ("sync.pull", async () =>
+        {
+            await SyncSourceAsync();
+            return ("sync/pull", new JsonObject { ["source"] = "prod" });
+        }),
+        ("sync.push", async () => ("sync/push", new JsonObject { ["changes"] = (await host.Authoring.GetJson("sync/changes")).Expect(HttpStatusCode.OK).Json.DeepClone() })),
+    ];
+}

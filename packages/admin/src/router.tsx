@@ -1,0 +1,187 @@
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, type RouterHistory } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
+import { Loading } from "./components/Problem.js";
+import { NotFound, Shell } from "./components/Shell.js";
+import { readEditorSearch, type EditorSearch } from "./editor/search.js";
+import { useI18n } from "./i18n/i18n.js";
+import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
+import { ChangesetReview } from "./pages/ChangesetReview.js";
+import { ContentLayout, useContentModel, useSiteLocale } from "./pages/content/ContentLayout.js";
+import { ContentTree, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
+import { hasTree } from "./pages/content/rules.js";
+import { readTypeListSearch, TypeList, type TypeListSearch } from "./pages/content/TypeList.js";
+import { readAssetSearch, type AssetSearch } from "./pages/assets/search.js";
+import { useSite, useWorkingIn } from "./app.js";
+import { EmptyState, PageHeader } from "./components/ui.js";
+import { Connections } from "./pages/Connections.js";
+import { Home } from "./pages/Home.js";
+import { Passkeys } from "./pages/Passkeys.js";
+import { SchemaPlan } from "./pages/SchemaPlan.js";
+import { GeneralSettings, SettingsLayout } from "./pages/Settings.js";
+
+const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
+
+/** Home: where signing in lands. */
+const home = createRoute({ getParentRoute: () => root, path: "/", component: Home });
+
+/** The list, its filters in the URL (`?show=review&state=…&kind=…`). */
+const changesets = createRoute({
+  getParentRoute: () => root,
+  path: "/changesets",
+  validateSearch: (search: Record<string, unknown>): ChangesetFilters => readFilters(search),
+  component: function ChangesetsRoute() {
+    return <ChangesetList filters={changesets.useSearch()} />;
+  },
+});
+
+/** `?resume=<nonce>`: back from the step-up page, approve what this tab asked to approve (if the content is still that). */
+const changeset = createRoute({
+  getParentRoute: () => root,
+  path: "/changesets/$id",
+  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
+  component: function ChangesetRoute() {
+    const { id } = changeset.useParams();
+    const { resume } = changeset.useSearch();
+    return <ChangesetReview id={id} resume={resume ?? null} />;
+  },
+});
+
+/** The Content section: its index beside the tree and the type lists. */
+const content = createRoute({ getParentRoute: () => root, path: "/content", component: ContentLayout });
+
+/** The page tree, `?deleted=1` for the deleted pages. */
+const contentTree = createRoute({
+  getParentRoute: () => content,
+  path: "/",
+  validateSearch: (search: Record<string, unknown>): ContentSearch => readContentSearch(search),
+  component: function ContentTreeRoute() {
+    const { t } = useI18n();
+    const { model } = useContentModel();
+    const { site } = useSite();
+    const locale = useSiteLocale();
+    const search = contentTree.useSearch();
+    if (!model || site === null) return null;
+    if (!hasTree(model)) {
+      return (
+        <>
+          <PageHeader title={t("content.tree.title")} />
+          <div className="card">
+            <EmptyState icon="tree" title={t("content.tree.none")} />
+          </div>
+        </>
+      );
+    }
+    return <ContentTree model={model} site={site} locale={locale} search={search} />;
+  },
+});
+
+/** A type's entries, the filters and sort in the URL. */
+const typeList = createRoute({
+  getParentRoute: () => content,
+  path: "/types/$type",
+  validateSearch: (search: Record<string, unknown>): TypeListSearch => readTypeListSearch(search),
+  component: function TypeListRoute() {
+    const { t } = useI18n();
+    const { type: key } = typeList.useParams();
+    const search = typeList.useSearch();
+    const { model } = useContentModel();
+    const { site } = useSite();
+    const { changeset } = useWorkingIn();
+    const type = model?.types.get(key);
+    if (!model) return null;
+    if (!type || type.kind === "component") return <NotFound />;
+    return <TypeList key={`${key}|${site ?? ""}|${changeset ?? ""}`} model={model} type={type} search={search} />;
+  },
+});
+
+function EditorLoading() {
+  const { t } = useI18n();
+  return <Loading label={t("common.loading")} />;
+}
+
+/** The entry editor loads when first opened (its own chunk). */
+const EntryEditorPage = lazy(() => import("./editor/EntryEditor.js").then((m) => ({ default: m.EntryEditorPage })));
+
+/** `?locale=nb` the variant, `?changeset=…` the layer the form writes into, `?field=…` a field to focus. */
+const entry = createRoute({
+  getParentRoute: () => root,
+  path: "/entries/$id",
+  validateSearch: (search: Record<string, unknown>): EditorSearch => readEditorSearch(search),
+  component: function EntryRoute() {
+    const { id } = entry.useParams();
+    const search = entry.useSearch();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <EntryEditorPage id={id} search={search} />
+      </Suspense>
+    );
+  },
+});
+
+/** The media library loads when first opened (its own chunk). */
+const AssetLibraryPage = lazy(() => import("./pages/assets/AssetLibrary.js").then((m) => ({ default: m.AssetLibraryPage })));
+
+/** The media library, its filters, search and view in the URL. */
+const assets = createRoute({
+  getParentRoute: () => root,
+  path: "/assets",
+  validateSearch: (search: Record<string, unknown>): AssetSearch => readAssetSearch(search),
+  component: function AssetsRoute() {
+    const search = assets.useSearch();
+    const { changeset } = useWorkingIn();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <AssetLibraryPage key={changeset ?? ""} search={search} />
+      </Suspense>
+    );
+  },
+});
+
+/** People loads when first opened (its own chunk). */
+const PeoplePage = lazy(() => import("./pages/People.js").then((m) => ({ default: m.PeoplePage })));
+
+const people = createRoute({
+  getParentRoute: () => root,
+  path: "/people",
+  component: function PeopleRoute() {
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <PeoplePage />
+      </Suspense>
+    );
+  },
+});
+
+const schemaPlan = createRoute({
+  getParentRoute: () => root,
+  path: "/schema/plans/$hash",
+  component: function SchemaPlanRoute() {
+    const { hash } = schemaPlan.useParams();
+    return <SchemaPlan hash={hash} />;
+  },
+});
+
+const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsLayout });
+
+const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
+
+const passkeys = createRoute({ getParentRoute: () => settings, path: "/passkeys", component: Passkeys });
+
+const connections = createRoute({ getParentRoute: () => settings, path: "/connections", component: Connections });
+
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, entry, people, schemaPlan, settings.addChildren([general, passkeys, connections])]);
+
+/** The admin's router under /admin (a test passes a memory history). */
+export function createAdminRouter(history?: RouterHistory) {
+  return createRouter({ routeTree, basepath: "/admin", ...(history ? { history } : {}), defaultPreload: false });
+}
+
+export function memoryRouter(path: string) {
+  return createAdminRouter(createMemoryHistory({ initialEntries: [path] }));
+}
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof createAdminRouter>;
+  }
+}
