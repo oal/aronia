@@ -548,8 +548,8 @@ var rows = await (
   (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) are refused, while `Contains` on a collection works.
   Enums, lists, components, assets and rich text are refused when the query compiles (select `Entry`), and so is a
   lambda that casts the property to anything but its nullable form. The property names its field by the generator's
-  rule (camel case), checked against the schema. Like the Query API's filters, it reads the current key: a renamed
-  field's documents not yet rebuilt hold the earlier one.
+  rule (camel case), checked against the schema. Like the Query API's filters, it reads the current key; a field
+  rename projects the type's documents again under it (04), so documents published before the rename are found.
 - **`d.Entry`** is the entry as its C# type: the stored fields brought to the code's manifest's shape (renamed keys,
   defaults: `ContentTypeSchema.Upgrade`), then the generated reader (`FromFields`). The code's shape even while a plan
   is pending, when queries read with the applied manifest: the generated reader reads the code's. It is read in
@@ -560,10 +560,18 @@ var rows = await (
   so the bridge suits the app's own screens, reports and APIs, and the Query API what the front end renders.
   Reacting to entries being unpublished or deleted (to tidy the app's rows) waits for host event consumers
   ([modules](#modules)).
+- **Migrations and compiled models.** The published-document types are in the DbContext's model (queries need them),
+  mapped to no table or view: `dotnet ef migrations add` creates nothing of Aronia's, and the model snapshot lists
+  them as unmapped entity types (so it gains one when the content model gains an entry type, with no migration
+  operation and no pending model change). A compiled model (`dotnet ef dbcontext optimize`) holds the content types
+  it was compiled with: optimize again after adding an entry type.
 - The tests (`EntityFrameworkBridgeTests`) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
   documents, that a field's filter and sort use its index and a join from the app's rows uses
   `published_documents_key`; and null tests on JSON nulls, collections and joins between two `Published<T>`, the
-  refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending.
+  refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending. `scripts/e2e-efcore.sh`
+  proves it end to end: an app from `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over
+  its own endpoints while content is edited, published in a changeset, unpublished and renamed, and on a compiled
+  model.
 
 ## Observability
 
