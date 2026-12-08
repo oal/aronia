@@ -23,20 +23,22 @@ public static class ShopEndpoints
 
         // Reviews joined to the published articles (a review of an article that isn't published doesn't join), and
         // left-joined to the articles' authors (a shared type), newest article first.
-        shop.MapGet("/reviews", async (string? locale, ShopDb db) => await (
-            from r in db.Reviews
-            join d in db.Published<Article>("main", locale ?? "en") on r.Article equals d.Id
-            join au in db.Published<Author>("main", locale ?? "en") on d.Field(a => a.Author) equals au.Id into authors
-            from au in authors.DefaultIfEmpty()
-            orderby d.Field(a => a.PublishedOn) descending, r.Id
-            select new
+        shop.MapGet("/reviews", async (string? locale, ShopDb db) => await db.Reviews
+            .Join(db.Published<Article>("main", locale ?? "en"), r => r.Article, d => d.Id, (r, d) => new { r, d })
+            // .NET 10's LeftJoin; the author is null where an article has none (au is null only in SQL, never in memory).
+            .LeftJoin(db.Published<Author>("main", locale ?? "en"), x => x.d.Field(a => a.Author), au => au.Id,
+                (x, au) => new { x.r, x.d, Author = au!.Field(a => a.Name) })
+            .OrderByDescending(x => x.d.Field(a => a.PublishedOn))
+            .ThenBy(x => x.r.Id)
+            .Select(x => new
             {
-                article = d.Id.Id,
-                heading = d.Field(a => a.Heading),
-                locale = d.Locale,
-                rating = r.Rating,
-                author = au.Field(x => x.Name),
-            }).ToListAsync());
+                article = x.d.Id.Id,
+                heading = x.d.Field(a => a.Heading),
+                locale = x.d.Locale,
+                rating = x.r.Rating,
+                author = x.Author,
+            })
+            .ToListAsync());
 
         // Filtered and sorted on fields, on the pooled context.
         shop.MapGet("/articles", async (DateOnly? since, string? locale, ReadDb db) => await db.Published<Article>("main", locale ?? "en")
