@@ -5,13 +5,9 @@
     <AroniaVersion>0.0.0-aronia</AroniaVersion>
   </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="Aronia" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Abstractions" Version="$(AroniaVersion)" />
-    <PackageVersion Include="Aronia.AspNetCore" Version="$(AroniaVersion)" />
-    <PackageVersion Include="Aronia.Postgres" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Media.NetVips" Version="$(AroniaVersion)" />
-    <PackageVersion Include="Aronia.Identity" Version="$(AroniaVersion)" />
-    <PackageVersion Include="Aronia.Mcp" Version="$(AroniaVersion)" />
-    <PackageVersion Include="Aronia.Admin" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Testing" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Aspire.Hosting" Version="$(AroniaVersion)" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />

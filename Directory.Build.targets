@@ -18,8 +18,8 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags Condition="'$(PackageTags)' == ''">aronia;cms;headless-cms;postgresql;aspnetcore</PackageTags>
     <Copyright>Copyright (c) Aronia contributors</Copyright>
-    <!-- Symbols for everything with assemblies (a template package has none). -->
-    <IncludeSymbols Condition="'$(PackageType)' != 'Template'">true</IncludeSymbols>
+    <!-- Symbols for everything with assemblies (the template and the metapackage have none). -->
+    <IncludeSymbols Condition="'$(IncludeBuildOutput)' != 'false'">true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>

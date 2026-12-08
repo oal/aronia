@@ -19,8 +19,12 @@ Astro front end. The CLI is a .NET tool: `dotnet tool install -g Aronia.Cli`.
 
 ## Packages
 
+A host references `Aronia` and the optional packages it uses; a content-model project references
+`Aronia.Abstractions`.
+
 | Package | What it is |
 | --- | --- |
+| `Aronia` | The host's packages in one reference (the packages from Core to Mcp below) |
 | `Aronia.Abstractions` | Attributes and field types for content models, with the source generator |
 | `Aronia.Core` | The domain core: entries, drafts, changesets, publishing, the operation catalog |
 | `Aronia.Postgres` | PostgreSQL storage |

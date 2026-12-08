@@ -83,6 +83,7 @@ app.Run();
 
 | Package | Contents | Depends on |
 |---|---|---|
+| `Aronia` | The metapackage a host installs (2026-12-08): no assembly, only dependencies on the packages every site runs together, so a host references `Aronia` plus the optional packages it uses. The layers stay separate packages so their boundaries hold. | Core, Postgres, AspNetCore, GraphQL, Identity, Admin, Mcp |
 | `Aronia.Abstractions` | Attributes, field value types (`Ref<T>`, `RichText`, `Components<T>`, `Asset<T>`, …), extension interfaces. Ships the source generator and analyzers. This is what a content-model project references. | – |
 | `Aronia.Core` | Domain: schema registry, entries, variants, versions, changesets, validation, policies, operation catalog and executor, plans. No ASP.NET, no Npgsql. | Abstractions |
 | `Aronia.Postgres` | Storage, system-schema migrations, read-model projection, event log, job queue | Core, Npgsql |

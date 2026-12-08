@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Aronia/Aronia.csproj" />
     <Project Path="src/Aronia.Abstractions/Aronia.Abstractions.csproj" />
     <Project Path="src/Aronia.Generators/Aronia.Generators.csproj" />
     <Project Path="src/Aronia.Core/Aronia.Core.csproj" />

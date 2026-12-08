@@ -7,10 +7,7 @@
     <ProjectReference Include="../AroniaStarter.Model/AroniaStarter.Model.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Aronia.AspNetCore" />
-    <PackageReference Include="Aronia.Postgres" />
+    <PackageReference Include="Aronia" />
     <PackageReference Include="Aronia.Media.NetVips" />
-    <PackageReference Include="Aronia.Mcp" />
-    <PackageReference Include="Aronia.Admin" />
   </ItemGroup>
 </Project>

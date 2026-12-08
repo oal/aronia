@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The metapackage a host installs: the packages every Aronia site runs together, as package dependencies only (no
+    assembly of its own). The layers stay separate packages so their boundaries hold (Core has no ASP.NET and no
+    Npgsql); the optional ones (Media.NetVips, Blobs.S3, Blobs.Azure, Search.Vector) and the tooling (Abstractions for
+    model projects, Testing, Aspire.Hosting, the CLI, the template) are installed beside it.
+  -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Aronia</PackageId>
+    <Description>Aronia, a headless CMS on .NET and PostgreSQL: the host's packages in one reference (Core, Postgres, AspNetCore with the Authoring and Query APIs, GraphQL, Identity, the admin at /admin and the remote MCP server).</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <!-- A dependency-only package has no lib/ folder for its framework (NU5128). -->
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+    <ProjectReference Include="../Aronia.Postgres/Aronia.Postgres.csproj" />
+    <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+    <ProjectReference Include="../Aronia.GraphQL/Aronia.GraphQL.csproj" />
+    <ProjectReference Include="../Aronia.Identity/Aronia.Identity.csproj" />
+    <ProjectReference Include="../Aronia.Admin/Aronia.Admin.csproj" />
+    <ProjectReference Include="../Aronia.Mcp/Aronia.Mcp.csproj" />
+  </ItemGroup>
+</Project>
