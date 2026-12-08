@@ -1,0 +1,98 @@
+name: NuGet
+
+# Packs every Aronia NuGet package (the library packages, the Aronia.Cli tool and the Aronia.Templates template) at one
+# version and pushes them to nuget.org with trusted publishing: the publish job trades the workflow's OIDC token for a
+# short-lived API key (NuGet/login), so no NuGet key is stored anywhere. Setup, once, on nuget.org: a trusted publishing
+# policy for owner `oal`, repository `aronia`, workflow `nuget.yml`, environment `nuget`; and here: the repository
+# variable NUGET_USER (the nuget.org account name) and the `nuget` environment (add yourself as a required reviewer so
+# a push waits for a click).
+#
+# Manual only: Actions tab → NuGet → Run workflow, or
+#   gh workflow run nuget.yml -f version=0.1.0-preview.1
+# A version nuget.org already has is skipped (--skip-duplicate), so a failed run can be run again.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (SemVer, no leading v)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Inputs reach scripts only through environment variables, always quoted (see release.yml). Actions are pinned by
+# commit SHA (their version in a comment).
+env:
+  VERSION: ${{ inputs.version }}
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  ContinuousIntegrationBuild: "true"
+  MSBUILDDISABLENODEREUSE: "1"
+  DOTNET_CLI_USE_MSBUILD_SERVER: "0"
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check the version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { printf "'%s' isn't a SemVer version\n" "$VERSION"; exit 1; }
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+
+      - name: Restore (locked)
+        run: dotnet restore Aronia.slnx
+
+      # The packable projects one by one (packing the solution trips over the samples, which aren't packable).
+      - name: Pack
+        run: |
+          for project in $(grep -l -E '<IsPackable>true|<PackAsTool>true' src/*/*.csproj templates/*/*.csproj); do
+            dotnet pack "$project" -c Release --no-restore -warnaserror "-p:Version=$VERSION" -o nupkgs
+          done
+
+      - name: List the packages
+        run: ls -l nupkgs
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nupkgs
+          path: nupkgs/
+          if-no-files-found: error
+
+  publish:
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: nuget
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nupkgs
+          path: nupkgs
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Log in to nuget.org (trusted publishing)
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      # The .snupkg symbol packages go up with their .nupkg.
+      - name: Push
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: >
+          dotnet nuget push "nupkgs/*.nupkg" --api-key "$NUGET_API_KEY"
+          --source https://api.nuget.org/v3/index.json --skip-duplicate

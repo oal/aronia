@@ -42,6 +42,8 @@
     <ItemGroup>
       <_AroniaTemplateFile Include="$(_StampedContent)**/*" />
       <_PackageFiles Include="@(_AroniaTemplateFile)" PackagePath="content" BuildAction="None" />
+      <!-- IncludeContentInPack=false leaves out None items too: add the shared icon and readme (Directory.Build.targets). -->
+      <_PackageFiles Include="@(None)" Condition="'%(None.Pack)' == 'true'" BuildAction="None" />
     </ItemGroup>
   </Target>
 </Project>

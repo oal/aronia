@@ -96,8 +96,10 @@ Nothing is published to a registry until these are settled; the code doesn't dec
   ([ADR 0027](../adr/0027-mpl-2-0-with-mit-0-templates.md)).
 - **npm names: decided.** The scope is `@aronia-cms` and the npx wrapper is the unscoped `aronia-cms` (its command is
   `aronia`); the unscoped `aronia` package belongs to an unrelated project ([ADR 0028](../adr/0028-names.md)).
-- **The other package names**: reserving the `Aronia.*` ids on NuGet, the Homebrew tap and the winget package id
-  (`Aronia.Cli`).
+- **NuGet names: decided (2026-12-08).** The `Aronia.*` ids (every package id was free); `.github/workflows/nuget.yml`
+  packs them at one version and pushes them with nuget.org's trusted publishing (no stored key). Reserving the
+  `Aronia.*` prefix is asked of nuget.org once the first packages are up.
+- **The other package names**: the Homebrew tap and the winget package id (`Aronia.Cli`).
 - **Code signing**: an Apple Developer ID with notarization for the macOS binary, and Windows signing (Azure Trusted
   Signing or a certificate), wired into the release workflow's documented signing hook as secrets. Until then a
   downloaded macOS binary is quarantined on first run ([08](08-agents.md#install-and-connect)).

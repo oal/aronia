@@ -10,4 +10,21 @@
   </ItemGroup>
   <Import Project="$(RepoRoot)src/Aronia.Abstractions/build/Aronia.Abstractions.targets"
           Condition="'$(AroniaModelProject)' == 'true'" />
+
+  <!-- Package metadata shared by every packable project (IsPackable is set in the project, after the props). -->
+  <PropertyGroup Condition="'$(IsPackable)' == 'true'">
+    <PackageProjectUrl>https://github.com/oal/aronia</PackageProjectUrl>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags Condition="'$(PackageTags)' == ''">aronia;cms;headless-cms;postgresql;aspnetcore</PackageTags>
+    <Copyright>Copyright (c) Aronia contributors</Copyright>
+    <!-- Symbols for everything with assemblies (a template package has none). -->
+    <IncludeSymbols Condition="'$(PackageType)' != 'Template'">true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsPackable)' == 'true'">
+    <None Include="$(RepoRoot)packaging/nuget/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="$(RepoRoot)packaging/nuget/README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
 </Project>

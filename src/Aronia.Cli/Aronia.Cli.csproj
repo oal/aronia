@@ -15,7 +15,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>aronia</ToolCommandName>
     <PackageId>Aronia.Cli</PackageId>
-    <Description>The aronia CLI: codegen from the schema manifest, and (later) every Aronia operation from the terminal, for people and coding agents.</Description>
+    <Description>The aronia CLI: codegen from the schema manifest, and every Aronia operation from the terminal, for people and coding agents.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <InvariantGlobalization>true</InvariantGlobalization>
