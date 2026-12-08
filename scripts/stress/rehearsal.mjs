@@ -7,7 +7,7 @@
 //
 // Node's fetch stalls about 500 ms per request after short gaps on this machine: node:http/node:https only.
 import { spawn, execFile } from "node:child_process";
-import { createHmac, randomUUID, X509Certificate, createHash } from "node:crypto";
+import { createHmac, randomUUID, randomBytes, X509Certificate, createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -43,10 +43,9 @@ const shots = join(work, "shots");
 const projectDir = join(work, "project");
 const cliConfig = join(work, "cli-config");
 const S3 = { bucket: "aronia", key: "rehearsal", secret: "rehearsal-secret-key" };
-const hookSecrets = {
-  front: "whsec_cmVoZWFyc2FsLWZyb250LWVuZC1yZXZhbGlkYXRlLTMyYg==",
-  events: "whsec_cmVoZWFyc2FsLWV2ZW50cy13ZWJob29rLXNlY3JldC0zMg==",
-};
+// Webhook secrets are made per run, so no secret-shaped value is committed.
+const hookSecret = () => "whsec_" + randomBytes(32).toString("base64");
+const hookSecrets = { front: hookSecret(), events: hookSecret() };
 const bootstrapScopes = ["admin", "content:read", "content:write", "content:publish"];
 
 function die(message) {

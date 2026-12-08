@@ -106,6 +106,9 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 
+# Webhook secrets are made per run, so no secret-shaped value is committed.
+HOOK_SECRET="whsec_$(head -c 32 /dev/urandom | base64 -w0)"
+REVALIDATE_SECRET="whsec_$(head -c 32 /dev/urandom | base64 -w0)"
 # The host's configuration: environment variables only (env, because the grant's key has '@' and '.').
 HOST_ENV=(
   "ASPNETCORE_ENVIRONMENT=Production"
@@ -116,10 +119,10 @@ HOST_ENV=(
   "Aronia__Access__Grants__stress__User=stress@example.com" "Aronia__Access__Grants__stress__Roles__0=admin"
   "Aronia__Webhooks__AllowPrivateTargets=true"
   "Aronia__Webhooks__Endpoints__stress__Url=http://127.0.0.1:$RECEIVER_PORT/events"
-  "Aronia__Webhooks__Endpoints__stress__Secret=whsec_c3RyZXNzLWhhcm5lc3Mtd2ViaG9vay1zZWNyZXQtMzI="
+  "Aronia__Webhooks__Endpoints__stress__Secret=$HOOK_SECRET"
   "Aronia__Webhooks__Endpoints__stress__Events__0=*"
   "Aronia__Webhooks__Endpoints__stressRevalidate__Url=http://127.0.0.1:$RECEIVER_PORT/revalidate"
-  "Aronia__Webhooks__Endpoints__stressRevalidate__Secret=whsec_c3RyZXNzLWhhcm5lc3MtcmV2YWxpZGF0ZS1zZWNyZXQ="
+  "Aronia__Webhooks__Endpoints__stressRevalidate__Secret=$REVALIDATE_SECRET"
   "Aronia__Webhooks__Endpoints__stressRevalidate__Kind=revalidate"
   "Blobs__Root=$WORK/blobs"
   "Aronia__Media__StagingDirectory=$WORK/staging"
