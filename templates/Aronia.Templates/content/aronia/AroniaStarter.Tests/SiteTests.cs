@@ -17,9 +17,9 @@ public sealed class SiteTests
     {
         await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>());
         // The first page of a site is its front page ("/"); the next goes under it.
-        var home = await host.CreateAsync(new Page { Heading = "Home" }, slug: "home", site: "main");
+        var home = await host.CreateAsync(new Page { Heading = "Home" }, slug: "home", site: MainSite.Definition);
         await host.PublishAsync(home.Entry.Id);
-        var created = await host.CreateAsync(new Page { Heading = "Hello" }, slug: "hello", parent: home.Entry.Id, site: "main");
+        var created = await host.CreateAsync(new Page { Heading = "Hello" }, slug: "hello", parent: home.Entry.Id, site: MainSite.Definition);
         await host.PublishAsync(created.Entry.Id);
 
         var resolved = JsonNode.Parse(await host.Query.GetStringAsync(new Uri("sites/main/resolve?path=/hello", UriKind.Relative), Ct))!;

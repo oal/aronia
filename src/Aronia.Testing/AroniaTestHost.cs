@@ -257,7 +257,17 @@ public sealed class AroniaTestHost : IAsyncDisposable
     public Task<TResult> ExecuteAsync<TResult>(IOperation<TResult> operation, bool dryRun = false) =>
         Executor.ExecuteAsync(operation, new ExecutionOptions(Actor, dryRun));
 
-    /// <summary>Creates an entry from a typed value, through the executor.</summary>
+    /// <summary>Creates an entry from a typed value in a site, named by its class's generated definition (<c>site: MainSite.Definition</c>), through the executor.</summary>
+    public Task<EntryWriteResult> CreateAsync<T>(T value, SiteDefinition site, string? slug = null, Guid? parent = null) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return CreateAsync(value, slug, parent, site.Id);
+    }
+
+    /// <summary>
+    /// Creates an entry from a typed value, through the executor. A site-scoped entry names its <paramref name="site"/>
+    /// by id here; prefer the <see cref="SiteDefinition"/> overload when the code names one site.
+    /// </summary>
     public Task<EntryWriteResult> CreateAsync<T>(T value, string? slug = null, Guid? parent = null, string? site = null) where T : class
     {
         var model = Services.GetRequiredService<Schema.SchemaRegistry>().Model;

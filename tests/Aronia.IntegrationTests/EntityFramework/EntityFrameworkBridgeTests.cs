@@ -75,7 +75,7 @@ public sealed class EntityFrameworkBridgeTests
         var query =
             from r in db.Reviews
             where r.Rating >= 4
-            join d in db.Published<Article>("main", "en") on r.Article equals d.Id
+            join d in db.Published<Article>(MainSite.Definition, "en") on r.Article equals d.Id
             where d.Field(a => a.PublishedOn) >= new DateOnly(2027, 1, 1)
             orderby d.Field(a => a.PublishedOn) descending
             select new { r.Rating, Heading = d.Field(a => a.Heading), On = d.Field(a => a.PublishedOn), Author = d.Field(a => a.Author), d.Locale };
@@ -90,7 +90,7 @@ public sealed class EntityFrameworkBridgeTests
         Assert.All(rows, r => Assert.Equal("en", r.Locale));
 
         // Equality on a text field compares JSON with JSON, as the Query API's where does.
-        Assert.Equal(Plans, (await db.Published<Article>("main", "en").Where(d => d.Field(a => a.Heading) == "A guide to plans").SingleAsync(Ct)).Id.Id);
+        Assert.Equal(Plans, (await db.Published<Article>(MainSite.Definition, "en").Where(d => d.Field(a => a.Heading) == "A guide to plans").SingleAsync(Ct)).Id.Id);
         // References on the app's rows filter as uuids.
         Assert.Single(await db.Reviews.Where(r => r.Reviewer == new Ref<Author>(Kari)).ToListAsync(Ct));
     }
@@ -102,21 +102,21 @@ public sealed class EntityFrameworkBridgeTests
         await using var db = await ShopAsync(host);
 
         var hello = new Ref<Article>(Hello);
-        var article = (await db.Published<Article>("main", "en").SingleAsync(d => d.Id == hello, Ct)).Entry;
+        var article = (await db.Published<Article>(MainSite.Definition, "en").SingleAsync(d => d.Id == hello, Ct)).Entry;
         Assert.Equal("Hello world", article.Heading);
         Assert.Equal(new DateOnly(2027, 3, 2), article.PublishedOn);
         Assert.Equal(Kari, article.Author!.Id);
         Assert.Equal(2, article.Sections.Count);
 
         // In a projection too (the document is read and materialized in memory).
-        var projected = await db.Published<Article>("main", "en")
+        var projected = await db.Published<Article>(MainSite.Definition, "en")
             .OrderBy(d => d.Field(a => a.PublishedOn))
             .Select(d => new { d.Id, d.Entry })
             .ToListAsync(Ct);
         Assert.Equal(["An older one", "A guide to plans", "Hello world"], projected.Select(p => p.Entry.Heading));
 
         // A shared type (authors have no site).
-        var author = await db.Published<Author>("main", "en").SingleAsync(Ct);
+        var author = await db.Published<Author>(MainSite.Definition, "en").SingleAsync(Ct);
         Assert.Equal("Kari Nordmann", author.Entry.Name);
         Assert.Null(author.SiteId);
     }
@@ -128,18 +128,21 @@ public sealed class EntityFrameworkBridgeTests
         await using var db = await ShopAsync(host);
 
         // Nothing is published in nb: each article reads in en, the next locale of nb's chain.
-        var nb = await db.Published<Article>("main", "nb").ToListAsync(Ct);
+        var nb = await db.Published<Article>(MainSite.Definition, "nb").ToListAsync(Ct);
         Assert.Equal(3, nb.Count);
         Assert.All(nb, d => Assert.Equal("en", d.Locale));
 
         await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET visibility = 'signedIn' WHERE entry_id = '{Older}'");
-        Assert.Equal(2, await db.Published<Article>("main", "en").CountAsync(Ct));
-        Assert.Equal(3, await db.Published<Article>("main", "en", Reader.WithGroups([])).CountAsync(Ct));
-        Assert.Equal(3, await db.Published<Article>("main", "en", Reader.Preview).CountAsync(Ct));
+        Assert.Equal(2, await db.Published<Article>(MainSite.Definition, "en").CountAsync(Ct));
+        Assert.Equal(3, await db.Published<Article>(MainSite.Definition, "en", Reader.WithGroups([])).CountAsync(Ct));
+        Assert.Equal(3, await db.Published<Article>(MainSite.Definition, "en", Reader.Preview).CountAsync(Ct));
 
-        Assert.Throws<ArgumentException>(() => db.Published<Article>("main", "de"));
+        Assert.Throws<ArgumentException>(() => db.Published<Article>(MainSite.Definition, "de"));
         Assert.Throws<ArgumentException>(() => db.Published<Article>("elsewhere", "en"));
-        await Assert.ThrowsAsync<NotSupportedException>(() => db.Published<Article>("main", "en").Select(d => d.Field(a => a.Tags)).ToListAsync(Ct));
+        // A site named by its definition must be one this host serves too; a runtime id reads the same as the definition.
+        Assert.Throws<ArgumentException>(() => db.Published<Article>(Model.DocsSite.Definition, "en"));
+        Assert.Equal(2, await db.Published<Article>("main", "en").CountAsync(Ct));
+        await Assert.ThrowsAsync<NotSupportedException>(() => db.Published<Article>(MainSite.Definition, "en").Select(d => d.Field(a => a.Tags)).ToListAsync(Ct));
     }
 
     [Fact]
@@ -163,7 +166,7 @@ public sealed class EntityFrameworkBridgeTests
         await Database.ExecuteAsync(host, "ANALYZE aronia.published_documents");
         await Database.ExecuteAsync(host, "ANALYZE shop.reviews");
 
-        var sorted = await ExplainAsync(db, db.Published<Article>("main", "en")
+        var sorted = await ExplainAsync(db, db.Published<Article>(MainSite.Definition, "en")
             .Where(d => d.Field(a => a.PublishedOn) >= new DateOnly(2027, 2, 1))
             .OrderByDescending(d => d.Field(a => a.PublishedOn))
             .Take(20)
@@ -172,7 +175,7 @@ public sealed class EntityFrameworkBridgeTests
 
         var joined = await ExplainAsync(db,
             from r in db.Reviews
-            join d in db.Published<Article>("main", "en") on r.Article equals d.Id
+            join d in db.Published<Article>(MainSite.Definition, "en") on r.Article equals d.Id
             select new { r.Rating, Heading = d.Field(a => a.Heading) });
         Assert.Contains("published_documents_key", joined, StringComparison.Ordinal);
     }
@@ -188,7 +191,7 @@ public sealed class EntityFrameworkBridgeTests
             $"SELECT count(*) FROM aronia.published_documents WHERE entry_id = '{Plans}' AND doc -> 'fields' -> 'summary' = 'null'::jsonb"));
         await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET doc = doc #- '{{fields,summary}}' WHERE entry_id = '{Older}'");
 
-        var articles = db.Published<Article>("main", "en");
+        var articles = db.Published<Article>(MainSite.Definition, "en");
         Assert.Equal(Sorted(Older, Plans), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) == null).Select(d => d.Id).ToListAsync(Ct)]));
         Assert.Equal(Sorted(Hello), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) != null).Select(d => d.Id).ToListAsync(Ct)]));
         Assert.Equal(Sorted(Older, Plans), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) != "A first article.").Select(d => d.Id).ToListAsync(Ct)]));
@@ -204,7 +207,7 @@ public sealed class EntityFrameworkBridgeTests
     {
         await using var host = await SampleContent.StartAsync();
         await using var db = await ShopAsync(host);
-        var articles = db.Published<Article>("main", "en");
+        var articles = db.Published<Article>(MainSite.Definition, "en");
 
         var headings = new[] { "Hello world", "An older one" };
         Assert.Equal(2, await articles.CountAsync(d => headings.Contains(d.Field(a => a.Heading)), Ct));
@@ -216,8 +219,8 @@ public sealed class EntityFrameworkBridgeTests
         Assert.Equal(3, await articles.CountAsync(d => d.Field(a => (DateOnly?)a.PublishedOn) != null, Ct));
 
         var bylines = await (
-            from a in db.Published<Article>("main", "en")
-            join au in db.Published<Author>("main", "en") on a.Field(x => x.Author) equals au.Id
+            from a in db.Published<Article>(MainSite.Definition, "en")
+            join au in db.Published<Author>(MainSite.Definition, "en") on a.Field(x => x.Author) equals au.Id
             orderby a.Field(x => x.PublishedOn)
             select new { Heading = a.Field(x => x.Heading), Name = au.Field(x => x.Name) }).ToListAsync(Ct);
         Assert.Equal(["A guide to plans", "Hello world"], bylines.Select(b => b.Heading));
@@ -229,7 +232,7 @@ public sealed class EntityFrameworkBridgeTests
     {
         await using var host = await SampleContent.StartAsync();
         await using var db = await ShopAsync(host);
-        var articles = db.Published<Article>("main", "en");
+        var articles = db.Published<Article>(MainSite.Definition, "en");
 
         // The stored value is JSON, not text: string functions would fail in Postgres (jsonb ~~ unknown).
         Assert.Throws<NotSupportedException>(() => articles.Where(d => d.Field(a => a.Heading).StartsWith("Hello")).ToQueryString());
@@ -249,7 +252,7 @@ public sealed class EntityFrameworkBridgeTests
         await using (var db = await ShopAsync(host))
         {
             var hello = new Ref<Article>(Hello);
-            document = await db.Published<Article>("main", "en").SingleAsync(d => d.Id == hello, Ct);
+            document = await db.Published<Article>(MainSite.Definition, "en").SingleAsync(d => d.Id == hello, Ct);
         }
         Assert.Equal("Hello world", document.Entry.Heading);
     }
@@ -269,7 +272,7 @@ public sealed class EntityFrameworkBridgeTests
         await using var host = await Hosts.StartAsync();
         await Entries.CreateAndPublishAsync(host, LandingPage("home", "Home", "19.900"));
         await using var db = TestModelDb(host);
-        var pages = db.Published<Model.LandingPage>("main", "en");
+        var pages = db.Published<Model.LandingPage>(Model.MainSite.Definition, "en");
 
         // Decimals are stored as JSON strings ("19.9"): equality holds, order doesn't (as in the Query API).
         Assert.Equal(1, await pages.CountAsync(d => d.Field(p => p.Price) == 19.9m, Ct));
@@ -295,8 +298,8 @@ public sealed class EntityFrameworkBridgeTests
         Assert.Single(await pages.OrderBy(d => d.Field(p => p.ReadingMinutes)).ToListAsync(Ct));
 
         // Legal pages are allowed in the main site only, as the Query API's types are.
-        Assert.Equal(0, await db.Published<Model.LegalPage>("main", "en").CountAsync(Ct));
-        Assert.Throws<ArgumentException>(() => db.Published<Model.LegalPage>("docs", "en"));
+        Assert.Equal(0, await db.Published<Model.LegalPage>(Model.MainSite.Definition, "en").CountAsync(Ct));
+        Assert.Throws<ArgumentException>(() => db.Published<Model.LegalPage>(Model.DocsSite.Definition, "en"));
     }
 
     [Fact]
@@ -328,7 +331,7 @@ public sealed class EntityFrameworkBridgeTests
             Assert.True((bool)(await host.Authoring.GetJson("meta")).Expect(HttpStatusCode.OK).Json["schemaPending"]!);
 
             await using var db = TestModelDb(host);
-            var document = await db.Published<Model.LandingPage>("main", "en").SingleAsync(Ct);
+            var document = await db.Published<Model.LandingPage>(Model.MainSite.Definition, "en").SingleAsync(Ct);
             Assert.Equal("Welcome", document.Entry.Heading);
         }
         finally

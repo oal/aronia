@@ -200,7 +200,8 @@ exit code is 5 when one is an error.
   and has the test model's schema applied. **Each test gets its own database cloned from the template**
   (`CREATE DATABASE … TEMPLATE`, in milliseconds), so tests run in parallel with no shared state (the pgtestdb approach).
 - An in-memory host (`AroniaTestHost`) has a fake `TimeProvider` and an in-memory blob store, and gives typed access
-  to the Authoring and Query APIs as HTTP clients, plus the operation executor. It runs the `web` role only, so
+  to the Authoring and Query APIs as HTTP clients, plus the operation executor (`CreateAsync(value, MainSite.Definition,
+  slug: …)` creates a typed entry in a site named by its definition, or by id with `site: "…"`). It runs the `web` role only, so
   nothing happens in the background: a test publishes due changesets with `ScheduledPublisher.RunDueAsync()` after
   advancing the clock, or passes `Aronia:Roles = web,worker` in the host's configuration to run the worker loop on
   the fake clock.

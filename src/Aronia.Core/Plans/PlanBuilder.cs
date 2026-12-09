@@ -44,8 +44,21 @@ public sealed class PlanBuilder
     public Guid IdOf(string key) => DeterministicId.Create(Namespace, key);
 
     /// <summary>
+    /// Creates an entry in a site, named by its class's generated definition (<c>site: MainSite.Definition</c>), or
+    /// updates the one an earlier application created (upsert by the deterministic id of <paramref name="key"/>).
+    /// Pages take a <paramref name="slug"/> and, in the tree, a <paramref name="parent"/>.
+    /// </summary>
+    public PlanRef<T> Create<T>(string key, T value, SiteDefinition site, Guid? parent = null, string? slug = null, string? locale = null) where T : class, IEntry
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return Create(key, value, site.Id, parent, slug, locale);
+    }
+
+    /// <summary>
     /// Creates an entry, or updates the one an earlier application created (upsert by the deterministic id of
     /// <paramref name="key"/>). Pages take a <paramref name="slug"/> and, in the tree, a <paramref name="parent"/>.
+    /// A site-scoped entry names its <paramref name="site"/> by id here: use this form for an id known only at runtime,
+    /// and the <see cref="SiteDefinition"/> overload when the code names one site.
     /// </summary>
     public PlanRef<T> Create<T>(string key, T value, string? site = null, Guid? parent = null, string? slug = null, string? locale = null) where T : class, IEntry
     {
