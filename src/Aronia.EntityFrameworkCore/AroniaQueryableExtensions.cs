@@ -1,0 +1,65 @@
+using Aronia.Postgres;
+using Aronia.Query;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+
+namespace Aronia.EntityFrameworkCore;
+
+public static class AroniaQueryableExtensions
+{
+    /// <summary>
+    /// The published documents of <typeparamref name="T"/> entries for a site and locale, as a query to compose with
+    /// your own tables (join on <see cref="PublishedDocument{T}.Id"/>, filter and sort with
+    /// <see cref="PublishedDocument{T}.Field{TValue}"/>). It reads what the Query API's listings read: the site's
+    /// documents (or the shared ones, for a shared type), each entry in the first locale of
+    /// <paramref name="locale"/>'s fallback chain it is live in, and only what <paramref name="reader"/> may see
+    /// (public documents by default). Published content only: previews, routes, reference expansion and cache tags are
+    /// the Query API's (<c>QueryEngine</c>).
+    /// </summary>
+    public static IQueryable<PublishedDocument<T>> Published<T>(this DbContext db, string site, string locale, Reader? reader = null)
+        where T : class, IEntry
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentException.ThrowIfNullOrEmpty(site);
+        ArgumentException.ThrowIfNullOrEmpty(locale);
+        var bridge = db.GetService<IDbContextOptions>().FindExtension<AroniaOptionsExtension>()
+            ?? throw new InvalidOperationException("The DbContext isn't configured with UseAronia().");
+        var (_, type) = bridge.Types.Find(typeof(T));
+        var definition = bridge.Registry.FindServedSite(site)
+            ?? throw new ArgumentException($"'{site}' isn't a site this host serves.", nameof(site));
+        if (!definition.Locales.Contains(locale))
+        {
+            throw new ArgumentException($"'{locale}' isn't a locale of the site '{site}'.", nameof(locale));
+        }
+        if (type.AllowedSites is { } sites && !sites.Contains(site))
+        {
+            throw new ArgumentException($"'{type.Key}' isn't allowed in the site '{site}'.", nameof(site));
+        }
+        var chain = definition.FallbackChain(locale);
+        var table = $"\"{bridge.Schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\".published_documents";
+        const string columns = "pd.entry_id, pd.site_id, pd.locale, pd.visibility, pd.published_at, pd.doc";
+        // The schema name (quoted) and the type key (a manifest identifier, ARN0008) are inlined, so the planner matches
+        // the fields' partial indexes; the site and the locales are parameters ({0}, {1}). A shared type's documents
+        // have no site.
+        var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND " + (type.SiteScoped ? "pd.site_id = {1}" : "pd.site_id IS NULL");
+        object[] parameters = chain.Count == 1 ? [chain[0], site] : [chain.ToArray(), site];
+        var set = db.Set<PublishedDocument<T>>();
+#pragma warning disable EF1002
+        var documents = chain.Count == 1
+            ? set.FromSqlRaw($"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}", type.SiteScoped ? parameters : parameters[..1])
+            : set.FromSqlRaw($$"""
+                SELECT DISTINCT ON (pd.entry_id) {{columns}}
+                FROM {{table}} pd JOIN unnest({0}::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
+                WHERE {{where}}
+                ORDER BY pd.entry_id, chain.n
+                """, type.SiteScoped ? parameters : parameters[..1]);
+#pragma warning restore EF1002
+        reader ??= Reader.Anonymous;
+        if (reader.Filter is { } visible)
+        {
+            var allowed = visible.ToArray();
+            documents = documents.Where(d => allowed.Contains(d.Visibility));
+        }
+        return documents.AsNoTracking();
+    }
+}

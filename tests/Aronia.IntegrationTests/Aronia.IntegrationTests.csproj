@@ -12,6 +12,7 @@
     <ProjectReference Include="../../src/Aronia.Blobs.S3/Aronia.Blobs.S3.csproj" />
     <ProjectReference Include="../../src/Aronia.Blobs.Azure/Aronia.Blobs.Azure.csproj" />
     <ProjectReference Include="../../src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
+    <ProjectReference Include="../../src/Aronia.EntityFrameworkCore/Aronia.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../Aronia.TestModel/Aronia.TestModel.csproj" />
     <!-- The test module's operation catalog (TestModule.cs) is generated like a real module's. -->
     <ProjectReference Include="../../src/Aronia.Generators/Aronia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />

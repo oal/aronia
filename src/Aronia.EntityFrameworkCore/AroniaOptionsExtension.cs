@@ -1,0 +1,93 @@
+using Aronia.Postgres;
+using Aronia.Schema;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions.Infrastructure;
+using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Query;
+
+namespace Aronia.EntityFrameworkCore;
+
+/// <summary>The bridge's options on a DbContext: the host's content model and the schema Aronia's tables live in.</summary>
+internal sealed class AroniaOptionsExtension(SchemaRegistry registry, string schema) : IDbContextOptionsExtension
+{
+    public SchemaRegistry Registry { get; } = registry;
+
+    /// <summary>The Postgres schema of Aronia's tables (<see cref="PostgresStorageOptions.Schema"/>).</summary>
+    public string Schema { get; } = schema;
+
+    public ContentTypes Types { get; } = new(registry);
+
+    public DbContextOptionsExtensionInfo Info => new ExtensionInfo(this);
+
+    public void ApplyServices(IServiceCollection services)
+    {
+        // The decimal guard wraps Npgsql's postprocessor, whichever extension applied its services first (Npgsql's are
+        // TryAdd, so a registration already there is Npgsql's own and goes).
+        services.RemoveAll<IQueryTranslationPostprocessorFactory>();
+        new EntityFrameworkRelationalServicesBuilder(services)
+            .TryAdd<IQueryTranslationPostprocessorFactory, DecimalGuardFactory>()
+            .TryAdd<IRelationalTypeMappingSourcePlugin, RefTypeMappingPlugin>()
+            .TryAdd<IMethodCallTranslatorPlugin, FieldTranslatorPlugin>()
+            .TryAdd<IConventionSetPlugin, PublishedDocumentConventions>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IInterceptor, FieldRewriter>());
+    }
+
+    public void Validate(IDbContextOptions options)
+    {
+        // The field expressions are Npgsql's (jsonb traversal): another provider would fail late and obscurely.
+        if (options.Extensions.OfType<RelationalOptionsExtension>().FirstOrDefault() is not { } provider
+            || provider.GetType().Assembly != typeof(NpgsqlSqlExpressionFactory).Assembly)
+        {
+            throw new InvalidOperationException("UseAronia() needs Npgsql: call UseNpgsql on the same DbContext options.");
+        }
+    }
+
+    private sealed class ExtensionInfo(AroniaOptionsExtension extension) : DbContextOptionsExtensionInfo(extension)
+    {
+        private new AroniaOptionsExtension Extension => (AroniaOptionsExtension)base.Extension;
+
+        public override bool IsDatabaseProvider => false;
+
+        public override string LogFragment => "using Aronia ";
+
+        // The model (one entity type per content type) depends on the content model, so contexts over different ones
+        // get different service providers and models.
+        public override int GetServiceProviderHashCode() => HashCode.Combine(Extension.Registry, Extension.Schema);
+
+        public override bool ShouldUseSameServiceProvider(DbContextOptionsExtensionInfo other) =>
+            other is ExtensionInfo info && ReferenceEquals(info.Extension.Registry, Extension.Registry) && info.Extension.Schema == Extension.Schema;
+
+        public override void PopulateDebugInfo(IDictionary<string, string> debugInfo) => debugInfo["Aronia:Schema"] = Extension.Schema;
+    }
+}
+
+/// <summary>The model's entry types by CLR type, with their generated readers and current schemas.</summary>
+internal sealed class ContentTypes(SchemaRegistry registry)
+{
+    private readonly Dictionary<Type, IContentTypeInfo> _byClr = registry.Model.Types.ToDictionary(t => t.ClrType);
+
+    public IEnumerable<IContentTypeInfo> All => _byClr.Values;
+
+    /// <summary>The generated reader and the schema reads use (the applied manifest, or the pending view of it).</summary>
+    public (IContentTypeInfo Info, ContentTypeSchema Schema) Find(Type clr)
+    {
+        if (!_byClr.TryGetValue(clr, out var info))
+        {
+            throw new InvalidOperationException($"{clr.Name} isn't a content type of the model this DbContext was configured with.");
+        }
+        var schema = registry.ReadSchema.FindType(info.Key)
+            ?? throw new InvalidOperationException($"The content type '{info.Key}' isn't in the applied schema.");
+        return (info, schema);
+    }
+
+    /// <summary>The generated reader and the code's own schema for it: the shape the reader reads, pending plan or not.</summary>
+    public (IContentTypeInfo Info, ContentTypeSchema Schema) Current(Type clr)
+    {
+        var (info, _) = Find(clr);
+        return (info, registry.Schema.FindType(info.Key)!);
+    }
+}

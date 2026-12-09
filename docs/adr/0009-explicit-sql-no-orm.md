@@ -9,4 +9,7 @@ so the SQL lives in C# where it can be composed when needed.
 ## Consequences
 
 - SQL is covered by integration tests against real Postgres, not by compile-time checks.
-- Host apps can still use EF Core for their own tables, beside Aronia's schema.
+- Host apps can still use EF Core for their own tables, beside Aronia's schema. Since 2026-12-08
+  `Aronia.EntityFrameworkCore` lets such a DbContext read published documents in the same statements, read-only, through
+  the read model's field expressions (`DocumentSql`), which makes those expressions and the columns it reads a contract
+  between the two packages (released together; [10](../spec/10-platform.md#ef-core-beside-aronia)). The core still has no ORM.

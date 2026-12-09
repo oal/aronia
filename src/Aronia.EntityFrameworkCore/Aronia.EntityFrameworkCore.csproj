@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.EntityFrameworkCore</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>EF Core beside Aronia: Ref&lt;T&gt; as a uuid column on your own entities, and published content as a read-only, typed query source you can join, filter and sort on in one SQL statement, on the same indexes the Query API uses.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Core/Aronia.Core.csproj" />
+    <ProjectReference Include="../Aronia.Postgres/Aronia.Postgres.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+</Project>

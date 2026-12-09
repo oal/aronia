@@ -111,6 +111,9 @@ jobs:
           ASPIRE_CLI_TELEMETRY_OPTOUT: "true"
         run: scripts/e2e-template.sh
 
+      - name: EF Core beside Aronia end to end (the packed bridge in an app from dotnet new aronia, dotnet ef, content changing under it)
+        run: scripts/e2e-efcore.sh
+
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -125,5 +128,6 @@ jobs:
             artifacts/e2e-testing/*.log
             artifacts/e2e-template/*.log
             artifacts/e2e-cli-dist/*.log
+            artifacts/e2e-efcore/*.log
             artifacts/e2e-template/*.json
           if-no-files-found: ignore

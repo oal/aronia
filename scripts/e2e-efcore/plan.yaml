@@ -1,0 +1,67 @@
+# scripts/e2e-efcore.sh's seed: a front page, three articles (one with a Norwegian variant), a shared author and a product.
+version: 1
+namespace: 6f0b7a52-3c1e-4d8a-9e2f-1a4b5c6d7e8f
+changeset:
+  title: Seed the shop
+publish: true
+steps:
+  - create: author
+    key: kari
+    fields:
+      name: Kari Nordmann
+  - create: page
+    key: home
+    site: main
+    locale: en
+    fields:
+      slug: home
+      heading: Welcome
+  - set: { $key: home }
+    locale: nb
+    fields:
+      slug: hjem
+      heading: Velkommen
+  - create: article
+    key: hello
+    site: main
+    locale: en
+    parent: { $key: home }
+    fields:
+      slug: hello
+      heading: Hello world
+      summary: A first article.
+      publishedOn: 2027-03-02
+      author: { $key: kari }
+  - set: { $key: hello }
+    locale: nb
+    fields:
+      slug: hei
+      heading: Hei verden
+      summary: En første artikkel.
+  - create: article
+    key: plans
+    site: main
+    locale: en
+    parent: { $key: home }
+    fields:
+      slug: plans
+      heading: A guide to plans
+      publishedOn: 2027-02-20
+      author: { $key: kari }
+  - create: article
+    key: older
+    site: main
+    locale: en
+    parent: { $key: home }
+    fields:
+      slug: older
+      heading: An older one
+      publishedOn: 2026-11-01
+  - create: product
+    key: mug
+    site: main
+    parent: { $key: home }
+    fields:
+      slug: mug
+      name: Mug
+      price: "19.90"

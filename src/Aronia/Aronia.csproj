@@ -2,7 +2,8 @@
   <!--
     The metapackage a host installs: the packages every Aronia site runs together, as package dependencies only (no
     assembly of its own). The layers stay separate packages so their boundaries hold (Core has no ASP.NET and no
-    Npgsql); the optional ones (Media.NetVips, Blobs.S3, Blobs.Azure, Search.Vector) and the tooling (Abstractions for
+    Npgsql); the optional ones (Media.NetVips, Blobs.S3, Blobs.Azure, Search.Vector,
+    EntityFrameworkCore) and the tooling (Abstractions for
     model projects, Testing, Aspire.Hosting, the CLI, the template) are installed beside it.
   -->
   <PropertyGroup>

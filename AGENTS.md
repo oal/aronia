@@ -111,7 +111,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
   `build-storybook`, and the
-  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`). Run the same locally before a large change.
+  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`). Run the same locally before a large change.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
@@ -268,6 +268,16 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (frames, decoded bytes); keep new decoding paths behind it. AVIF encodes take an `AvifBudget` slot (non-blocking for
   requests, which fall back to WebP with `no-store`; blocking for the `transforms.avif` job). Tests: `MediaAvifTests`
   (hold the budget with `AvifBudget.TryEnter()` to force the fallback; run the job with `JobScheduler.RunPendingAsync`).
+- The EF Core bridge (`src/Aronia.EntityFrameworkCore`, [10](docs/spec/10-platform.md#ef-core-beside-aronia)) reads the
+  read model and never writes Aronia's tables. Field expressions are defined by `Aronia.Postgres.DocumentSql` (the
+  schema plan's indexes and `QuerySql` use it); `FieldTranslatorPlugin` builds the same SQL as an EF Core expression tree
+  (it can't call `DocumentSql`), so a change to `DocumentSql.Scalar` is a change to the plugin too. Decimal fields are
+  refused in ordering comparisons, sorts and `MIN`/`MAX` on the translated SQL (`DecimalGuardFactory`, which wraps
+  Npgsql's postprocessor), not on LINQ shapes. `Published<T>` mirrors
+  `QuerySql.From` (site or shared, the fallback chain's `DISTINCT ON`, visibility after it); a change to how listings
+  read documents changes both. `EntityFrameworkBridgeTests` check the SQL shape and, with `EXPLAIN`, the indexes;
+  `d.Field(...)` is rewritten before compilation (`FieldRewriter`) and translated by `FieldTranslatorPlugin`, whose
+  nested `JsonTraversal` calls must keep rendering as chained `->` (the test fails otherwise).
 - Vector search (M10-A, `src/Aronia.Search.Vector`): the package makes its own tables at startup (`VectorStartup`, an
   `IAroniaStartupTask`), never in the system migrations; the SQL that ranks lives in `Aronia.Postgres`' `SearchSql`
   (`Nearest`, and the fusion in `Compile`) beside full text, so read sources and visibility stay in one place. Its
@@ -382,9 +392,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   into `artifacts/stress/<mode>-<time>/summary.md`. Defaults: load 10 min at 200 reads/s on 100 000 pages, soak 30 min
   at 50 reads/s on 10 000; `STRESS_DURATION` and the rest are in the script's header. Ports 55450, 5200 and 5201
   (`STRESS_*_PORT`).
-- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `b1cdf25`, the last
-  v0 commit; `65ded68` is the end of M8; since the migrations were squashed into one baseline before the first public release, no earlier
-  commit works as a starting point until the default moves to a later one) into a git worktree under `artifacts/upgrade/`, fills a database with the old
+- `scripts/stress/upgrade.sh` is the upgrade-path harness: it checks out `UPGRADE_FROM` (default `869df03`, main
+  with the NuGet previews published; the migrations were squashed into one baseline and the project renamed without
+  compatibility before that, so no earlier commit works as a starting point) into a git worktree under `artifacts/upgrade/`, fills a database with the old
   host and CLI (the seed plus shared drafts, an open and two scheduled changesets, versions, an asset, two uploads
   nobody titled, a moved page's redirect, tokens, an invitation where the version has them), then starts HEAD over it
   in Development and in Production and compares reads, drafts, tokens, redirects, the asset, the untitled uploads'
@@ -425,6 +435,16 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   archive with its SHA-256, `npx aronia-cms` from the packed wrapper and platform package, and the Homebrew and winget
   manifests (`scripts/packaging.mjs`). The other RIDs build only in `.github/workflows/release.yml` (manual; a draft
   release, nothing published). It writes under `artifacts/e2e-cli-dist` only.
+- `scripts/e2e-efcore.sh` is the EF Core bridge's proof (`Aronia.EntityFrameworkCore`): it packs the packages the app
+  uses into `artifacts/e2e-efcore/feed`, runs `dotnet new aronia --frontend none` and writes the app in
+  `scripts/e2e-efcore/` over the starter (a model with localized articles, a shared author and a product allowed in one
+  of two sites; the host with `ShopDb` and a pooled `ReadDb`; the app's endpoints; the seed), then `dotnet ef migrations
+  add` and `database update` (the migration holds the app's table only; the snapshot lists the published-document types
+  mapped to no table), seeds with the CLI, and checks the app's endpoints over HTTP: joins, the fallback chain, fields,
+  JSON nulls, `Entry` after its context, decimals, `[AllowedIn]`, the refusals, an edit, a changeset and an unpublish
+  under the running app, a field rename plus a new content type (no pending EF model changes), and `dotnet ef dbcontext
+  optimize`. It needs nuget.org (dotnet-ef, EF Core's design package) and ports 55496 and 5260 (`ARONIA_E2E_EF_*`). A
+  change to the bridge's surface changes the app's endpoints there.
 - `scripts/e2e-template.sh` is the M6 proof: it packs every NuGet package (one `0.1.0-e2e.*` version) into
   `artifacts/e2e-template/feed` and the npm packages as tarballs, runs `dotnet new aronia` from the packed template (a
   private template hive), wires the project to the feed and tarballs (a `nuget.config` with the user's package cache as

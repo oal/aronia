@@ -181,17 +181,9 @@ internal sealed class QuerySql
             """;
     }
 
-    /// <summary>A manifest identifier as a SQL literal (identifiers never contain quotes; doubled anyway).</summary>
-    private static string Literal(string identifier) => "'" + identifier.Replace("'", "''", StringComparison.Ordinal) + "'";
+    private static string Literal(string identifier) => DocumentSql.Literal(identifier);
 
-    /// <summary>A content field's value as stored (references, assets and lists: what their GIN indexes cover).</summary>
-    private static string FieldExpression(string key) => $"(d.doc -> 'fields' -> {Literal(key)})";
-
-    /// <summary>
-    /// A scalar content field's value with JSON null as SQL NULL, the expression schema plans index (btree): a field
-    /// that is null and one that is missing are the same, and both sort last ascending and first descending.
-    /// </summary>
-    public static string ScalarExpression(string key, string document = "d.doc") => $"NULLIF({document} -> 'fields' -> {Literal(key)}, 'null'::jsonb)";
+    private static string FieldExpression(string key) => DocumentSql.Field(key);
 
     private sealed record SortExpression(string Expression, string Cast, bool Descending);
 
@@ -202,7 +194,7 @@ internal sealed class QuerySql
         SystemField.CreatedAt => new("((d.doc -> 'sys' ->> 'createdAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.FirstPublishedAt => new("((d.doc -> 'sys' ->> 'firstPublishedAt')::timestamptz)", "timestamptz", key.Descending),
         SystemField.Title => new("(d.doc -> 'sys' ->> 'title')", "text", key.Descending),
-        null => new(ScalarExpression(key.Field.Content!.Key), "jsonb", key.Descending),
+        null => new(DocumentSql.Scalar(key.Field.Content!.Key), "jsonb", key.Descending),
         _ => throw new InvalidOperationException($"'{key.Field.Name}' isn't sortable."),
     };
 
@@ -285,7 +277,7 @@ internal sealed class QuerySql
             }
             default:
             {
-                e = ScalarExpression(field.Key);
+                e = DocumentSql.Scalar(field.Key);
                 string Value(JsonNode? v) => Param(Sql.Jsonb(v?.ToJsonString() ?? "null"));
                 return c.Operator switch
                 {

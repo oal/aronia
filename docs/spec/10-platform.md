@@ -499,6 +499,81 @@ same source generator) and the source-generated JSON contract of its inputs and 
 the executor with Aronia's own (authorization, validation, dry runs, idempotency, confirm tokens, events), and appear
 on HTTP, in `GET /operations` and in OpenAPI.
 
+## EF Core beside Aronia
+
+A host keeps its own tables beside Aronia's in the same database (05: Aronia's live in their own schema), and often
+with EF Core ([ADR 0009](../adr/0009-explicit-sql-no-orm.md)). The optional `Aronia.EntityFrameworkCore` package
+(2026-12-08) lets such a DbContext refer to entries and read published content in the same statements. It reads
+Aronia's read model and writes nothing of Aronia's: entries change only through operations, and the bridge's tables
+never appear in the app's migrations.
+
+```csharp
+builder.Services.AddDbContext<ShopDb>((sp, o) => o.UseNpgsql(connectionString).UseAronia(sp));
+
+public sealed class Review
+{
+    public int Id { get; set; }
+    public Ref<Article> Article { get; set; } = null!;   // a uuid column
+    public int Rating { get; set; }
+}
+
+var rows = await (
+    from r in db.Reviews
+    join d in db.Published<Article>("main", "en") on r.Article equals d.Id
+    where d.Field(a => a.PublishedOn) >= since
+    orderby d.Field(a => a.PublishedOn) descending
+    select new { r.Rating, Heading = d.Field(a => a.Heading), Article = d.Entry }).ToListAsync();
+```
+
+- **References on the app's rows.** `Ref<T>` maps to `uuid` (a scalar property, never a navigation). There is no
+  foreign key into Aronia's schema: deleting an entry is a lifecycle change it can be restored from, an entry created
+  in a changeset is removed outright when the changeset drops it, and a database synced from another environment may
+  lack the row. A row's reference to an entry that isn't published simply doesn't join.
+- **`db.Published<T>(site, locale, reader?)`** is a query over the published documents of `T`, keyless and never
+  tracked (`PublishedDocument<T>`: `Id` as `Ref<T>`, `SiteId`, `Locale`, `Visibility`, `PublishedAt`, `Document`). It
+  reads what the Query API's listings read: the site's documents, or the shared ones for a shared type; with a
+  fallback chain, each entry in the first locale of the chain it is live in (`DISTINCT ON`, as `QuerySql.From`); and
+  only the visibilities the reader sees (`Reader.Anonymous` by default: public). A site the host doesn't serve, a
+  locale the site lacks, or a type not allowed in the site (`[AllowedIn]`) is an `ArgumentException`. The type key is
+  inlined, so the planner matches the fields' partial indexes; site and locales are parameters. The context must use
+  Npgsql (`UseAronia` refuses another provider).
+- **`d.Field(x => x.Property)`** reads a field in a query as the read model's own expression,
+  `NULLIF(doc -> 'fields' -> 'key', 'null'::jsonb)` (defined by `Aronia.Postgres.DocumentSql`, which the schema plan's
+  indexes and the Query API's listings use; the bridge builds the same expression as an EF Core SQL tree), with parameters written as the stored JSON, so
+  filters and sorts compare as the Query API's `where` and `sort` and use the `aronia_f_{type}_{field}` indexes. A
+  stored JSON null and a missing key both read as null (`== null`, `!= value`). It takes scalar fields (text, slug,
+  number, boolean, date, time, instant; a decimal compares for equality only, since it is stored as a JSON string, so
+  `<`, `>`, sorts, `Min` and `Max` on it are refused, as the Query API refuses them; the check runs on the translated
+  SQL, so a `let`, `??`, `CompareTo` or `Order()` that reaches one is refused too) and reference fields, which read
+  as the target's `Ref<T>` (for joins; not indexed). The value is the stored JSON, not text: string functions
+  (`StartsWith`, `Contains` on the string, `EF.Functions.Like`) are refused, while `Contains` on a collection works.
+  Enums, lists, components, assets and rich text are refused when the query compiles (select `Entry`), and so is a
+  lambda that casts the property to anything but its nullable form. The property names its field by the generator's
+  rule (camel case), checked against the schema. Like the Query API's filters, it reads the current key; a field
+  rename projects the type's documents again under it (04), so documents published before the rename are found.
+- **`d.Entry`** is the entry as its C# type: the stored fields brought to the code's manifest's shape (renamed keys,
+  defaults: `ContentTypeSchema.Upgrade`), then the generated reader (`FromFields`). The code's shape even while a plan
+  is pending, when queries read with the applied manifest: the generated reader reads the code's. It is read in
+  memory, so a list that needs a few fields selects them with `Field`. A document keeps no reference to its DbContext
+  and reads `Entry` after the context is disposed.
+- **Not in the bridge:** previews, routes and URLs, reference expansion, field fallback and cache tags are the Query
+  API's (`QueryEngine` in process, or HTTP). A page rendered from a bridge query has no cache tags to revalidate by,
+  so the bridge suits the app's own screens, reports and APIs, and the Query API what the front end renders.
+  Reacting to entries being unpublished or deleted (to tidy the app's rows) waits for host event consumers
+  ([modules](#modules)).
+- **Migrations and compiled models.** The published-document types are in the DbContext's model (queries need them),
+  mapped to no table or view: `dotnet ef migrations add` creates nothing of Aronia's, and the model snapshot lists
+  them as unmapped entity types (so it gains one when the content model gains an entry type, with no migration
+  operation and no pending model change). A compiled model (`dotnet ef dbcontext optimize`) holds the content types
+  it was compiled with: optimize again after adding an entry type.
+- The tests (`EntityFrameworkBridgeTests`) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
+  documents, that a field's filter and sort use its index and a join from the app's rows uses
+  `published_documents_key`; and null tests on JSON nulls, collections and joins between two `Published<T>`, the
+  refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending. `scripts/e2e-efcore.sh`
+  proves it end to end: an app from `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over
+  its own endpoints while content is edited, published in a changeset, unpublished and renamed, and on a compiled
+  model.
+
 ## Observability
 
 - **OpenTelemetry** traces, metrics and logs:

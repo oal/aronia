@@ -14,6 +14,7 @@
     <Project Path="src/Aronia.Admin/Aronia.Admin.csproj" />
     <Project Path="src/Aronia.GraphQL/Aronia.GraphQL.csproj" />
     <Project Path="src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
+    <Project Path="src/Aronia.EntityFrameworkCore/Aronia.EntityFrameworkCore.csproj" />
     <Project Path="src/Aronia.Testing/Aronia.Testing.csproj" />
     <Project Path="src/Aronia.Cli/Aronia.Cli.csproj" />
     <Project Path="src/Aronia.Aspire.Hosting/Aronia.Aspire.Hosting.csproj" />

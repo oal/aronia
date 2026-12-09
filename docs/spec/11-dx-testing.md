@@ -674,7 +674,7 @@ aronia/
 ├── templates/           # dotnet new templates and front-end starters (Aronia.Templates; scripts/e2e-template.sh)
 ├── tests/               # .NET tests; E2E for each starter
 ├── scripts/             # end-to-end scripts (e2e-m1.sh, e2e-template.sh, e2e-mcp.sh, e2e-admin.sh, e2e-sync.sh,
-│                        #   e2e-testing.sh, e2e-cli-dist.sh) and the pack scripts
+│                        #   e2e-testing.sh, e2e-cli-dist.sh, e2e-efcore.sh) and the pack scripts
 ├── packaging/           # Homebrew and winget templates the release workflow fills
 ├── docs/                # spec (now), reference and guides (later)
 └── samples/             # one reference site used by E2E and docs: aronia.json, Example.Model, Example.Cms, web/
