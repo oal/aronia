@@ -66,22 +66,7 @@ internal static class DevCommand
             log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
             await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
 
-            var hostEnvironment = new Dictionary<string, string>
-            {
-                ["ASPNETCORE_ENVIRONMENT"] = "Development",
-                ["DOTNET_WATCH_RESTART_ON_RUDE_EDIT"] = "true",
-                ["ConnectionStrings__aronia"] = $"Host=127.0.0.1;Port={pgPort};Username=postgres;Password=postgres;Database=aronia",
-                ["Aronia__Authoring__DevelopmentToken"] = token,
-                ["Aronia__Media__BaseUrl"] = baseUrl,
-            };
-            if (web is not null)
-            {
-                hostEnvironment["Aronia__Webhooks__Endpoints__web__Url"] = $"{webUrl}/__aronia/revalidate";
-                hostEnvironment["Aronia__Webhooks__Endpoints__web__Secret"] = secret;
-                hostEnvironment["Aronia__Webhooks__Endpoints__web__Kind"] = "revalidate";
-                // The admin's preview pane and the remote MCP server's preview_link open the front end's preview route.
-                hostEnvironment["Aronia__Mcp__PreviewUrl"] = $"{webUrl}/__aronia/preview?path=/#token={{token}}";
-            }
+            var hostEnvironment = HostEnvironment(pgPort, token, baseUrl, web is null ? null : webUrl, secret);
             log.Note($"Host: dotnet watch in {context.Display(host)} at {baseUrl}");
             children.Add(Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, hostEnvironment));
             await WaitForHostAsync(baseUrl, children[0], stop.Token).ConfigureAwait(false);
@@ -163,6 +148,34 @@ internal static class DevCommand
         }
         output.Result(new JsonObject { ["stopped"] = true, ["container"] = name, ["volume"] = $"{name}-pgdata" }, "stopped");
         return 0;
+    }
+
+    /// <summary>
+    /// The environment the host runs in under <c>dotnet watch</c>: development, the container's database, the development
+    /// token, and (with a front end) the revalidate webhook and the preview URL, wired as Aspire does.
+    /// </summary>
+    internal static Dictionary<string, string> HostEnvironment(int pgPort, string token, string baseUrl, string? webUrl, string secret)
+    {
+        var environment = new Dictionary<string, string>
+        {
+            ["ASPNETCORE_ENVIRONMENT"] = "Development",
+            ["DOTNET_WATCH_RESTART_ON_RUDE_EDIT"] = "true",
+            // dotnet watch would inject its browser-refresh script and WebSocket into every HTML response; the host's own
+            // pages (the admin, sign-in) refuse both by their CSP, and nothing on them needs it (the admin is prebuilt).
+            ["DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH"] = "1",
+            ["ConnectionStrings__aronia"] = $"Host=127.0.0.1;Port={pgPort};Username=postgres;Password=postgres;Database=aronia",
+            ["Aronia__Authoring__DevelopmentToken"] = token,
+            ["Aronia__Media__BaseUrl"] = baseUrl,
+        };
+        if (webUrl is not null)
+        {
+            environment["Aronia__Webhooks__Endpoints__web__Url"] = $"{webUrl}/__aronia/revalidate";
+            environment["Aronia__Webhooks__Endpoints__web__Secret"] = secret;
+            environment["Aronia__Webhooks__Endpoints__web__Kind"] = "revalidate";
+            // The admin's preview pane and the remote MCP server's preview_link open the front end's preview route.
+            environment["Aronia__Mcp__PreviewUrl"] = $"{webUrl}/__aronia/preview?path=/#token={{token}}";
+        }
+        return environment;
     }
 
     /// <summary>

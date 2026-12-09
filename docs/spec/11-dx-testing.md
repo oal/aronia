@@ -155,7 +155,7 @@ As built (M6-B):
   `usage`/`noContainerRuntime`; on Linux with rootless Podman it runs on the host's network with `-c port=… -c
   listen_addresses=127.0.0.1`, because rootless Podman's published ports stall results of about 8 to 32 KB for a
   delayed-ACK interval, about 40 ms a read; `ARONIA_DEV_HOST_NETWORK=0` or `1` decides instead), the host under `dotnet watch` at the `local` environment's URL with a development
-  token, the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
+  token (and `DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH=1`: the refresh script and its WebSocket would trip the CSP of the host's own pages), the seed once it is ready (`--no-seed`), `codegen --watch` (when `aronia.json` has `codegen.output`), and the front end's `npm run dev` (after `npm install` when needed; `--no-web`) on
   `dev.webPort` with `ARONIA_URL`, the revalidate webhook and the preview URL (`Aronia:Mcp:PreviewUrl`, which the admin's
   preview pane falls back to) wired as Aspire does. Child output is prefixed (`[host]`,
   `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume.
