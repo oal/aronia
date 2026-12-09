@@ -3,14 +3,14 @@
 // package's version is stamped with the version given, the same one `dotnet pack -p:Version=` stamps on the NuGet
 // packages and the template pins, and `pnpm pack` turns each `workspace:*` dependency into that version. The
 // package.json files are restored afterwards, so no tracked file changes. Each package gets the repository's LICENSE
-// (MPL-2.0) for the pack and loses it again. A package whose source maps don't carry their sources (`inlineSources` in its
-// tsconfig.build.json) isn't packed: only `dist` is published, so a map pointing at `src/` would point at nothing. The
-// CLI's wrapper (`aronia-cms`) gets its platform
-// packages as optional dependencies. Build the packages first (`pnpm build`).
+// (MPL-2.0) for the pack and loses it again. Nothing is packed while a package has no `dist` or one of its source maps
+// doesn't carry its sources (`inlineSources` in its tsconfig.build.json): only `dist` is published, so a map pointing
+// at `src/` would point at nothing. The CLI's wrapper (`aronia-cms`) gets its platform packages as optional
+// dependencies. Build the packages first (`pnpm build`).
 //
 //   node scripts/pack-npm.mjs <version> <output folder>
 import { execFileSync } from "node:child_process";
-import { copyFileSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 const [version, out] = process.argv.slice(2);
@@ -24,13 +24,18 @@ const packages = readdirSync(join(root, "packages"), { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => join(root, "packages", d.name, "package.json"))
   .filter((file) => JSON.parse(readFileSync(file, "utf8")).private !== true);
+const unbuilt = packages.filter((file) => !existsSync(join(file, "..", "dist")));
+if (unbuilt.length > 0) {
+  console.error(`These packages have no dist (run pnpm build first):\n${unbuilt.map((file) => `  ${relative(root, join(file, ".."))}`).join("\n")}`);
+  process.exit(1);
+}
 // Every source map in a package's dist must carry its sources: an app's bundler reads them from node_modules.
 const mapsWithoutSources = packages.flatMap((file) => {
   const dist = join(file, "..", "dist");
-  let names;
-  try { names = readdirSync(dist, { recursive: true }); } catch { return []; }
-  return names.filter((name) => String(name).endsWith(".map")).map((name) => join(dist, String(name))).filter((map) => {
-    const { sources = [], sourcesContent = [] } = JSON.parse(readFileSync(map, "utf8"));
+  return readdirSync(dist, { recursive: true }).filter((name) => String(name).endsWith(".map")).map((name) => join(dist, String(name))).filter((map) => {
+    const json = JSON.parse(readFileSync(map, "utf8"));
+    const sources = json.sources ?? [];
+    const sourcesContent = json.sourcesContent ?? [];
     return sources.length > 0 && (sourcesContent.length !== sources.length || sourcesContent.some((text) => typeof text !== "string"));
   });
 });
