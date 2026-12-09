@@ -1,0 +1,41 @@
+using Aronia.Cli.Commands;
+
+namespace Aronia.Cli.Tests;
+
+/// <summary>The environment <c>aronia dev</c> starts the host in.</summary>
+public sealed class DevEnvironmentTests
+{
+    private static readonly Dictionary<string, string> HostOnly = new()
+    {
+        ["ASPNETCORE_ENVIRONMENT"] = "Development",
+        ["DOTNET_WATCH_RESTART_ON_RUDE_EDIT"] = "true",
+        // The refresh script and its WebSocket would be refused by the CSP of the host's own pages (the admin, sign-in).
+        ["DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH"] = "1",
+        ["ConnectionStrings__aronia"] = "Host=127.0.0.1;Port=55432;Username=postgres;Password=postgres;Database=aronia",
+        ["Aronia__Authoring__DevelopmentToken"] = "aru_dev_token",
+        ["Aronia__Media__BaseUrl"] = "http://localhost:5180",
+    };
+
+    [Fact]
+    public void Without_a_front_end_the_host_gets_its_database_token_and_no_browser_refresh()
+    {
+        var environment = DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", null, "secret");
+
+        Assert.Equal(HostOnly, environment);
+    }
+
+    [Fact]
+    public void With_a_front_end_the_revalidate_webhook_and_preview_url_are_wired_too()
+    {
+        var environment = DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", "http://localhost:5181", "secret");
+
+        var expected = new Dictionary<string, string>(HostOnly)
+        {
+            ["Aronia__Webhooks__Endpoints__web__Url"] = "http://localhost:5181/__aronia/revalidate",
+            ["Aronia__Webhooks__Endpoints__web__Secret"] = "secret",
+            ["Aronia__Webhooks__Endpoints__web__Kind"] = "revalidate",
+            ["Aronia__Mcp__PreviewUrl"] = "http://localhost:5181/__aronia/preview?path=/#token={token}",
+        };
+        Assert.Equal(expected, environment);
+    }
+}
