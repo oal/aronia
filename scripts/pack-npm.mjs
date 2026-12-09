@@ -3,13 +3,15 @@
 // package's version is stamped with the version given, the same one `dotnet pack -p:Version=` stamps on the NuGet
 // packages and the template pins, and `pnpm pack` turns each `workspace:*` dependency into that version. The
 // package.json files are restored afterwards, so no tracked file changes. Each package gets the repository's LICENSE
-// (MPL-2.0) for the pack and loses it again. The CLI's wrapper (`aronia-cms`) gets its platform
+// (MPL-2.0) for the pack and loses it again. A package whose source maps don't carry their sources (`inlineSources` in its
+// tsconfig.build.json) isn't packed: only `dist` is published, so a map pointing at `src/` would point at nothing. The
+// CLI's wrapper (`aronia-cms`) gets its platform
 // packages as optional dependencies. Build the packages first (`pnpm build`).
 //
 //   node scripts/pack-npm.mjs <version> <output folder>
 import { execFileSync } from "node:child_process";
 import { copyFileSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 const [version, out] = process.argv.slice(2);
 if (!version || !out || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(version)) {
@@ -22,6 +24,20 @@ const packages = readdirSync(join(root, "packages"), { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => join(root, "packages", d.name, "package.json"))
   .filter((file) => JSON.parse(readFileSync(file, "utf8")).private !== true);
+// Every source map in a package's dist must carry its sources: an app's bundler reads them from node_modules.
+const mapsWithoutSources = packages.flatMap((file) => {
+  const dist = join(file, "..", "dist");
+  let names;
+  try { names = readdirSync(dist, { recursive: true }); } catch { return []; }
+  return names.filter((name) => String(name).endsWith(".map")).map((name) => join(dist, String(name))).filter((map) => {
+    const { sources = [], sourcesContent = [] } = JSON.parse(readFileSync(map, "utf8"));
+    return sources.length > 0 && (sourcesContent.length !== sources.length || sourcesContent.some((text) => typeof text !== "string"));
+  });
+});
+if (mapsWithoutSources.length > 0) {
+  console.error(`These source maps don't carry their sources (set "inlineSources": true in the package's tsconfig.build.json and build again):\n${mapsWithoutSources.map((map) => `  ${relative(root, map)}`).join("\n")}`);
+  process.exit(1);
+}
 const originals = new Map(packages.map((file) => [file, readFileSync(file, "utf8")]));
 mkdirSync(resolve(out), { recursive: true });
 try {
