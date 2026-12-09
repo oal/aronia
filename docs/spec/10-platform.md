@@ -519,7 +519,7 @@ public sealed class Review
 
 var rows = await (
     from r in db.Reviews
-    join d in db.Published<Article>("main", "en") on r.Article equals d.Id
+    join d in db.Published<Article>(MainSite.Definition, "en") on r.Article equals d.Id
     where d.Field(a => a.PublishedOn) >= since
     orderby d.Field(a => a.PublishedOn) descending
     select new { r.Rating, Heading = d.Field(a => a.Heading), Article = d.Entry }).ToListAsync();
@@ -529,7 +529,10 @@ var rows = await (
   foreign key into Aronia's schema: deleting an entry is a lifecycle change it can be restored from, an entry created
   in a changeset is removed outright when the changeset drops it, and a database synced from another environment may
   lack the row. A row's reference to an entry that isn't published simply doesn't join.
-- **`db.Published<T>(site, locale, reader?)`** is a query over the published documents of `T`, keyless and never
+- **`db.Published<T>(site, locale, reader?)`** names the site by its class's generated definition
+  (`MainSite.Definition`, from `ISite`), so the compiler and find-references follow it; an overload takes the site's id
+  for one known only at runtime (taken from the request, say). Locales are strings, checked against the site. It is a
+  query over the published documents of `T`, keyless and never
   tracked (`PublishedDocument<T>`: `Id` as `Ref<T>`, `SiteId`, `Locale`, `Visibility`, `PublishedAt`, `Document`). It
   reads what the Query API's listings read: the site's documents, or the shared ones for a shared type; with a
   fallback chain, each entry in the first locale of the chain it is live in (`DISTINCT ON`, as `QuerySql.From`); and

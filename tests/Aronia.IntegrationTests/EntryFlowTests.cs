@@ -216,7 +216,7 @@ public sealed class EntryFlowTests
             Links = [new TestModel.LinkItem { Label = "Example", Target = Link.External("https://example.com") }, new TestModel.LinkItem { Label = "None" }],
         };
 
-        var created = await host.CreateAsync(page, slug: "typed", site: "main");
+        var created = await host.CreateAsync(page, TestModel.MainSite.Definition, slug: "typed");
         await host.PublishAsync(created.Entry.Id);
 
         var resolved = (await host.Query.GetJson("sites/main/resolve?path=/")).Expect(HttpStatusCode.OK);

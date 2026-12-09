@@ -14,7 +14,20 @@ public static class AroniaQueryableExtensions
     /// documents (or the shared ones, for a shared type), each entry in the first locale of
     /// <paramref name="locale"/>'s fallback chain it is live in, and only what <paramref name="reader"/> may see
     /// (public documents by default). Published content only: previews, routes, reference expansion and cache tags are
-    /// the Query API's (<c>QueryEngine</c>).
+    /// the Query API's (<c>QueryEngine</c>). Name the site by its class's generated definition
+    /// (<c>db.Published&lt;Article&gt;(MainSite.Definition, "en")</c>); it must be a site this host serves.
+    /// </summary>
+    public static IQueryable<PublishedDocument<T>> Published<T>(this DbContext db, SiteDefinition site, string locale, Reader? reader = null)
+        where T : class, IEntry
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        return db.Published<T>(site.Id, locale, reader);
+    }
+
+    /// <summary>
+    /// <see cref="Published{T}(DbContext, SiteDefinition, string, Reader?)"/> for a site whose id is known only at
+    /// runtime (taken from the request, say). Prefer the site's definition when the code names one site: the compiler
+    /// and find-references follow it, and a mistyped id throws only here, at runtime.
     /// </summary>
     public static IQueryable<PublishedDocument<T>> Published<T>(this DbContext db, string site, string locale, Reader? reader = null)
         where T : class, IEntry

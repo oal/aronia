@@ -441,7 +441,8 @@ chunked run (ADR 0020, M3), and YAML plan files, `@file` paths and export came w
 in one transaction, and a dry run is the real run rolled back.
 
 The C# builder as built: `new PlanBuilder(model, title, ns)` (or `host.Plan(title)` in `Aronia.Testing`), `Create(key,
-instance, site, parent, slug, locale)` returning a `PlanRef<T>` that converts to `Ref<T>` and `Guid`, `Update<T>(id, p =>
+instance, site, parent, slug, locale)` (the site as its class's generated definition, `site: MainSite.Definition`, or
+by id for one known only at runtime) returning a `PlanRef<T>` that converts to `Ref<T>` and `Guid`, `Update<T>(id, p =>
 p.Set(x => x.Field, value))` (merged into the create step when the plan creates that entry), `Move`, `Delete`,
 `Unpublish`, `Publish()` and `Build()` (the plan document). Values go through the generated serializers (`Set` writes
 primitives, dates, enums, slugs, rich text, references, links, components and lists; `Replace(instance)` writes every

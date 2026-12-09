@@ -24,9 +24,9 @@ public static class ShopEndpoints
         // Reviews joined to the published articles (a review of an article that isn't published doesn't join), and
         // left-joined to the articles' authors (a shared type), newest article first.
         shop.MapGet("/reviews", async (string? locale, ShopDb db) => await db.Reviews
-            .Join(db.Published<Article>("main", locale ?? "en"), r => r.Article, d => d.Id, (r, d) => new { r, d })
+            .Join(db.Published<Article>(MainSite.Definition, locale ?? "en"), r => r.Article, d => d.Id, (r, d) => new { r, d })
             // .NET 10's LeftJoin; the author is null where an article has none (au is null only in SQL, never in memory).
-            .LeftJoin(db.Published<Author>("main", locale ?? "en"), x => x.d.Field(a => a.Author), au => au.Id,
+            .LeftJoin(db.Published<Author>(MainSite.Definition, locale ?? "en"), x => x.d.Field(a => a.Author), au => au.Id,
                 (x, au) => new { x.r, x.d, Author = au!.Field(a => a.Name) })
             .OrderByDescending(x => x.d.Field(a => a.PublishedOn))
             .ThenBy(x => x.r.Id)
@@ -41,13 +41,13 @@ public static class ShopEndpoints
             .ToListAsync());
 
         // Filtered and sorted on fields, on the pooled context.
-        shop.MapGet("/articles", async (DateOnly? since, string? locale, ReadDb db) => await db.Published<Article>("main", locale ?? "en")
+        shop.MapGet("/articles", async (DateOnly? since, string? locale, ReadDb db) => await db.Published<Article>(MainSite.Definition, locale ?? "en")
             .Where(d => since == null || d.Field(a => a.PublishedOn) >= since)
             .OrderByDescending(d => d.Field(a => a.PublishedOn))
             .Select(d => new { id = d.Id.Id, heading = d.Field(a => a.Heading), summary = d.Field(a => a.Summary), publishedOn = d.Field(a => a.PublishedOn), locale = d.Locale })
             .ToListAsync());
 
-        shop.MapGet("/articles/without-summary", async (ShopDb db) => (await db.Published<Article>("main", "en")
+        shop.MapGet("/articles/without-summary", async (ShopDb db) => (await db.Published<Article>(MainSite.Definition, "en")
             .Where(d => d.Field(a => a.Summary) == null)
             .Select(d => d.Id)
             .ToListAsync()).Select(r => r.Id).Order());
@@ -59,7 +59,7 @@ public static class ShopEndpoints
             using (var scope = services.CreateScope())
             {
                 var article = new Ref<Article>(id);
-                document = await scope.ServiceProvider.GetRequiredService<ShopDb>().Published<Article>("main", "en").SingleOrDefaultAsync(d => d.Id == article);
+                document = await scope.ServiceProvider.GetRequiredService<ShopDb>().Published<Article>(MainSite.Definition, "en").SingleOrDefaultAsync(d => d.Id == article);
             }
             if (document is null)
             {
@@ -89,8 +89,8 @@ public static class ShopEndpoints
         // What the bridge refuses, as a real app meets it.
         shop.MapGet("/refused/{what}", (string what, ShopDb db) =>
         {
-            var articles = db.Published<Article>("main", "en");
-            var products = db.Published<Product>("main", "en");
+            var articles = db.Published<Article>(MainSite.Definition, "en");
+            var products = db.Published<Product>(MainSite.Definition, "en");
             try
             {
                 var sql = what switch

@@ -30,7 +30,7 @@ public sealed class PlanTests
     {
         var plan = host.Plan("Seed the main site", Seed);
         var kari = plan.Create("kari", new Author { Name = "Kari Nordmann" });
-        var home = plan.Create("home", new LandingPage { Heading = "Home", PublishedOn = new DateOnly(2027, 3, 1) }, site: "main", slug: "home");
+        var home = plan.Create("home", new LandingPage { Heading = "Home", PublishedOn = new DateOnly(2027, 3, 1) }, site: MainSite.Definition, slug: "home");
         plan.Create("about", new LandingPage
         {
             Heading = "About",
