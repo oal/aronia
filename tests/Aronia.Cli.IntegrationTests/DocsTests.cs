@@ -152,13 +152,13 @@ public sealed partial class DocsTests
     {
         await using var host = await SampleHost.StartAsync(module: false);
         using var cli = new CliSession(host, Repo.PathOf("samples"));
+        // Signed out, on a development host over loopback: it signs in as the local developer by itself, as every command does.
         var signedOut = await cli.RunAsync("doctor", "--env", "local");
         Assert.Equal(0, signedOut.Exit);
         var signIn = signedOut.Data!["findings"]!.AsArray().Single(f => (string?)f!["check"] == "signedIn")!;
-        Assert.Equal("warning", (string?)signIn["severity"]);
-        Assert.Equal("aronia login --env local", (string?)signIn["fix"]!["command"]);
+        Assert.Equal("ok", (string?)signIn["severity"]);
+        Assert.Contains("Signed in to local as the local developer.", signedOut.Error);
 
-        await cli.LoginAsync();
         (await cli.RunAsync("seed")).Ok();
         var run = (await cli.RunAsync("doctor", "--env", "local")).Ok();
         var findings = run.Data!["findings"]!.AsArray().Select(f => f!.AsObject()).ToList();

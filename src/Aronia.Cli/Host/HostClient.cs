@@ -40,8 +40,36 @@ internal sealed class HostClient : IDisposable
     /// <summary>The bearer token sent with each request (null: none).</summary>
     public string? Token { get; set; }
 
+    /// <summary>
+    /// Called when a request is answered <c>unauthenticated</c>/<c>invalidToken</c>, with the token it carried: true when
+    /// the client now has another token to send the request again with (once). The connection sets it to sign in again
+    /// with the local developer on a development host over loopback (<see cref="Connection"/>).
+    /// </summary>
+    public Func<string, CancellationToken, Task<bool>>? SignInAgain { get; set; }
+
     /// <summary>A request to a path under the host (<c>api/authoring/v1/entries</c>, or a path from <c>GET /operations</c>).</summary>
-    public async Task<HostResponse> SendAsync(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+    public Task<HostResponse> SendAsync(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken) =>
+        RetryingAsync(() => SendOnceAsync(method, path, body, headers, cancellationToken), cancellationToken);
+
+    /// <summary>A request sent again once, with a new token, when its token isn't valid on the host and <see cref="SignInAgain"/> gets another.</summary>
+    private async Task<HostResponse> RetryingAsync(Func<Task<HostResponse>> send, CancellationToken cancellationToken)
+    {
+        var token = Token;
+        try
+        {
+            return await send().ConfigureAwait(false);
+        }
+        catch (CliProblemException e) when (e.Problem.Reason == "invalidToken" && token is not null && SignInAgain is not null)
+        {
+            if (!await SignInAgain(token, cancellationToken).ConfigureAwait(false))
+            {
+                throw;
+            }
+        }
+        return await send().ConfigureAwait(false);
+    }
+
+    private async Task<HostResponse> SendOnceAsync(HttpMethod method, string path, JsonNode? body, IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
     {
         var url = new Uri(BaseUrl, path.TrimStart('/'));
         if (!CatalogPaths.IsOnHost(BaseUrl, url))
@@ -105,7 +133,10 @@ internal sealed class HostClient : IDisposable
     /// A file streamed as multipart/form-data (one part named <c>file</c>), never read into memory whole: the upload
     /// endpoint (<c>uploads.create</c>) takes it this way.
     /// </summary>
-    public async Task<HostResponse> UploadAsync(string path, string file, CancellationToken cancellationToken)
+    public Task<HostResponse> UploadAsync(string path, string file, CancellationToken cancellationToken) =>
+        RetryingAsync(() => UploadOnceAsync(path, file, cancellationToken), cancellationToken);
+
+    private async Task<HostResponse> UploadOnceAsync(string path, string file, CancellationToken cancellationToken)
     {
         var url = new Uri(BaseUrl, path.TrimStart('/'));
         if (!CatalogPaths.IsOnHost(BaseUrl, url))

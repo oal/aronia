@@ -119,7 +119,10 @@ Then the loop is:
   rewrites `aronia.schema.json`. `aronia codegen --watch` (run by the AppHost) regenerates `aronia.gen.ts`, and the
   front end hot-reloads with the new types.
 - **Sign-in locally is free.** In a `development` environment reached over loopback, `aronia login --env local`
-  issues a developer identity without a passkey. This is refused in every other environment kind. As built (M8-A), an
+  issues a developer identity without a passkey. This is refused in every other environment kind. There, any command
+  signs in by itself when nothing is stored, and replaces a stored token the host doesn't know (a token from an earlier
+  project on the same URL), so `aronia dev` followed by `aronia create …` just works
+  ([08](08-agents.md#install-and-connect)). As built (M8-A), an
   MCP host's sign-in in development without an identity provider shows the sign-in page with "Continue as the local
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
   invitation and recovery emails go to the host's log (the development sender).
@@ -190,7 +193,10 @@ fields, and whether a loopback host runs the manifest here), each event consumer
 1,000 events or an event older than five minutes), whether the host runs the worker role, the skill (current, stale or
 edited), and the preview URL in aronia.json. Since M10-B the `restored` finding reads `system.status`: `ok` when the
 database is this environment's, a `warning` with the fix `aronia env adopt` when it was restored from another (`info`
-when the host checks no identity). Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
+when the host checks no identity). A stored token the host answers `invalidToken` to is named for what it usually is,
+a token from an earlier project on the same URL (tokens are kept per URL, and every project starts on
+`http://localhost:5180`), with the fix `aronia login --env <name>`; on a development host over loopback the CLI has
+already replaced it with the local developer's, and the `signedInAgain` finding (`info`) says so. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
 exit code is 5 when one is an error.
 
 ## Testing

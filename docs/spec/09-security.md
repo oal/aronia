@@ -260,7 +260,10 @@ below). The principles below hold in both.
     the token's client; the self-reported `Aronia-Client`/`Aronia-Agent` headers count only with the development token.
   - The local developer identity: `Aronia:Authoring:DevelopmentToken` (development, loopback), and
     `POST /api/authoring/v1/auth/local`, which in development over loopback issues a personal access token for the
-    local developer (for `aronia login --env local`, M5). Elsewhere it is `refused`/`localIdentityNotAllowed`.
+    local developer (for `aronia login --env local`, M5, and for the CLI signing in by itself on a loopback host,
+    [08](08-agents.md#install-and-connect)). Elsewhere it is `refused`/`localIdentityNotAllowed`, which is also all
+    that keeps the CLI from replacing a stored token there: the CLI never decides on its own that a host is a
+    development host.
     **Nothing created by or acting as the local developer works outside development** (M10-C1, completed in M10-C2), so
     a development database restored on a staging or production host grants nothing through it: every token that is the
     local developer's (personal, agent, OAuth, preview), that it made (service and read tokens) or that was made through

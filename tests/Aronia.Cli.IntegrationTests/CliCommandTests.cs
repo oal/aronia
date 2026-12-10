@@ -29,7 +29,6 @@ public sealed class CliCommandTests
     {
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host);
-        (await cli.RunAsync("whoami")).Problem.Let(p => Assert.Equal("unauthenticated", (string?)p["code"]));
         var login = (await cli.RunAsync("login")).Ok();
         Assert.Equal("local", (string?)login.Envelope["meta"]!["environment"]!["name"]);
         Assert.Equal("development", (string?)login.Envelope["meta"]!["environment"]!["kind"]);
@@ -46,9 +45,7 @@ public sealed class CliCommandTests
 
         var logout = (await cli.RunAsync("logout")).Ok();
         Assert.True((bool)logout.Data!["removed"]![0]!["revoked"]!);
-        var refused = await cli.RunAsync("whoami");
-        Assert.Equal(8, refused.Exit);
-        Assert.Equal("aronia login --env local", (string?)refused.Problem["fix"]!["command"]);
+        Assert.False(File.Exists(credentials) && File.ReadAllText(credentials).Contains(token, StringComparison.Ordinal));
         // The revoked token no longer signs in.
         using var client = host.CreateAuthoringClient(token);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("meta", TestContext.Current.CancellationToken)).StatusCode);
