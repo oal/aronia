@@ -140,7 +140,7 @@ public sealed class MarkdownInputTests
         Assert.Contains("Step 0", (string?)missing["detail"], StringComparison.Ordinal);
         // Refused before any step runs, but named like a step's own problem: the step, the field and the place in the Markdown.
         // Escaped (aronia:\$, aronia\:) it is the same key link, so it is refused the same way.
-        foreach (var unresolvable in new[] { "See [x](aronia:$team#members).", "See [x](<aronia:$the team>).", "See [x](aronia:\\$team#members).", "See [x](aronia\\:$team#top)." })
+        foreach (var unresolvable in new[] { "See [x](aronia:$team#members).", "See [x](<aronia:$the team>).", "See [x](aronia:\\$team#members).", "See [x](aronia\\:$team#top).", "See [x](aronia:$)." })
         {
             var refused = (await host.Authoring.PostJson("plans/apply", Plan("About.", unresolvable))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
             Assert.Contains("Step 1 (create 'team')", (string?)refused["detail"], StringComparison.Ordinal);
