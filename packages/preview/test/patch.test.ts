@@ -77,13 +77,26 @@ describe("aronia:patch", () => {
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     send(patch("heading", "Hello world", "Hello t"), ADMIN, parent);
+    send(patch("heading", "Hello t", "Hello th"), ADMIN, parent);
     // A refresh renders the autosaved value into the same node (as React does), while the form is further on.
     const h1 = document.querySelector("h1")!.firstChild as Text;
-    h1.data = m("Hello th", "e1:en:heading");
-    send(patch("heading", "Hello the", "Hello ther"), ADMIN, parent);
+    h1.data = m("Hello t", "e1:en:heading");
+    send(patch("heading", "Hello th", "Hello ther"), ADMIN, parent);
     expect(text("h1")).toBe("Hello ther");
     // A node it never took (cut) still waits.
     expect(text(".cut")).toBe("Hello w…");
+  });
+
+  it("leaves a node it patched alone once a render filled it with something the field never had", () => {
+    const { parent } = frame();
+    page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(patch("heading", "Hello world", "Hello t"), ADMIN, parent);
+    // The front end reformats the saved value (upper case) into the same node: not the field's text any more.
+    const h1 = document.querySelector("h1")!.firstChild as Text;
+    h1.data = `\n  ${m("HELLO T", "e1:en:heading")}\n`;
+    send(patch("heading", "Hello t", "Hello th"), ADMIN, parent);
+    expect(text("h1")).toBe("HELLO T");
   });
 
   it("patches a data-aronia element whose only content is the previous value, and an empty value", () => {

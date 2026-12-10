@@ -3,7 +3,8 @@
 // hydration is untouched). A marked text node's region is its parent element (a formatting element that starts a block,
 // as rich text's first text often sits in, gives way to the block: `regionElement`); an element with several marks has
 // a region per mark, told apart by the marked text's own box. Marks in `alt`, `title` and `aria-label` make the element
-// itself a region.
+// itself a region. A rich-text block's mark opens its first text (the engine writes it before the text), a plain value's
+// follows it: only the first climbs from a formatting element to its block.
 
 import { parseEditableRef } from "./editable.js";
 import { hasStega, stegaClean, stegaSplit } from "./stega.js";
@@ -40,16 +41,26 @@ function firstContent(element: Element): Node | null {
 }
 
 /**
- * The element a marked text node makes a region of: its parent, or, where the parent is a formatting element that starts
- * a block (rich text's first text node in `<p><strong>Bold</strong> and more</p>`), that block, so the region is the
- * paragraph rather than its first bold words. A plain value inside a link in a list item (`<li><a>Home</a></li>`) climbs
- * to the item, which has the link's box; a link among others (`<nav><a>…</a><a>…</a></nav>`) stays itself.
+ * Whether a text node opens with a mark (whitespace aside): how the engine marks a rich-text block's first text
+ * (`stegaEncodeBefore`), where a plain value's mark is appended.
+ */
+export function opensWithMark(data: string): boolean {
+  const first = stegaSplit(data)[0];
+  return first !== undefined && first.address !== null && first.text.trim().length === 0 && parseEditableRef(first.address) !== null;
+}
+
+/**
+ * The element a marked text node makes a region of: its parent, or, for a rich-text block's mark (one that opens the
+ * text, `opensWithMark`) whose parent is a formatting element that starts a block (`<p><strong>Bold</strong> and
+ * more</p>`), that block, so the region is the paragraph rather than its first bold words. A plain value's mark (appended)
+ * never climbs: in `<p><a>{author.name}</a> wrote this</p>` the author's name is the link, not the paragraph.
  */
 export function regionElement(node: Text): Element | null {
-  let element = node.parentElement;
+  let element: Element | null = node.parentElement;
+  if (element === null || !FORMATTING.has(element.tagName) || !opensWithMark(node.data)) return element;
   let child: Node = node;
   for (let depth = 0; depth < 8 && element !== null && FORMATTING.has(element.tagName) && firstContent(element) === child; depth++) {
-    const block = element.parentElement;
+    const block: Element | null = element.parentElement;
     if (block === null || firstContent(block) !== element) break;
     if (BLOCKS.has(block.tagName)) return block;
     if (!FORMATTING.has(block.tagName)) break;

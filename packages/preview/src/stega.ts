@@ -77,6 +77,16 @@ export function stegaEncode(value: string, address: string): string {
 }
 
 /**
+ * Puts the mark for `address` before `value`: how the engine marks a rich-text block's first text, so the overlay makes
+ * the block the region of a mark that opens a text (a plain value's mark is appended, and its region is the element
+ * holding it). An empty value, or one that already carries a mark, comes back as it is.
+ */
+export function stegaEncodeBefore(value: string, address: string): string {
+  if (value.length === 0 || value.includes(DELIMITER)) return value;
+  return markOf(address) + value;
+}
+
+/**
  * Splits a marked string into its pieces, each the text up to a mark and the mark's address; text after the last mark
  * is a piece with a null address. Marks that don't decode to an address are removed and don't end a piece.
  */

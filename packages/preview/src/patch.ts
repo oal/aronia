@@ -9,9 +9,11 @@
 // - an element whose `data-aronia` names the address and whose only child is a text node without marks holding the
 //   previous value (a front end that marks with `editable()`, or with stega off): that text changes.
 //
-// A node patched once keeps taking patches for its address (a refresh that rendered a saved value into it in place, as
-// React does, leaves it the field's), so typing on after an autosave keeps the page following. Anything else (the value
-// cut to a length, formatted, inside a longer text, in an attribute) waits for the server's render.
+// A node patched once keeps taking patches for its address while it holds the previous value or a value the field has
+// had in this page's patches (a refresh that rendered an autosaved value into it in place, as React does), so typing on
+// after an autosave keeps the page following; a node a later render filled with something else (the value reformatted,
+// cut) is left alone. Anything else (the value cut to a length, formatted, inside a longer text, in an attribute) waits
+// for the server's render.
 
 import { parseEditableRef } from "./editable.js";
 import type { MarkIndex } from "./marks.js";
@@ -40,8 +42,41 @@ export interface PatchedNode {
   trail: string;
 }
 
-/** The nodes patched so far. */
-export type PatchedNodes = WeakMap<Text, PatchedNode>;
+/** How many of a field's values the page remembers (the values a node it patched may hold after a refresh). */
+const REMEMBERED = 64;
+
+/** The nodes patched so far, and the values each field has had in the patches (and edits) this page took. */
+export class PatchMemory {
+  readonly nodes = new WeakMap<Text, PatchedNode>();
+  private readonly values = new Map<string, string[]>();
+
+  /** Notes values a field has had (by address, `entry:locale:path` with `*` for any locale). */
+  remember(address: string, ...values: string[]): void {
+    const list = this.values.get(address) ?? [];
+    for (const value of values) {
+      const at = list.indexOf(value);
+      if (at >= 0) list.splice(at, 1);
+      list.push(value);
+    }
+    if (list.length > REMEMBERED) list.splice(0, list.length - REMEMBERED);
+    this.values.set(address, list);
+  }
+
+  /** Whether the field had the value in this page's patches. */
+  had(address: string, value: string): boolean {
+    return this.values.get(address)?.includes(value) ?? false;
+  }
+
+  /** A node now holding the field's value (patched, or edited in place), with the page's own whitespace around it. */
+  take(node: Text, address: string, lead: string, trail: string): void {
+    this.nodes.set(node, { address, lead, trail });
+  }
+}
+
+/** The address patches for a field use: any locale (`*`) for an entry without variants. */
+export function patchAddress(entry: string, locale: string | null, path: string): string {
+  return `${entry}:${locale ?? "*"}:${path}`;
+}
 
 /**
  * The whitespace around `previous` in `text` that is the page's own (a template's line breaks), not the value's: null
@@ -62,13 +97,24 @@ function names(ref: { entry: string; locale: string; path: string } | null, mess
   return ref !== null && ref.entry === message.entry && ref.path === message.path && (message.locale === null || ref.locale === message.locale);
 }
 
-/** The page's own whitespace around the field's value in a node: as recorded when it was first patched, else found. */
-function wrapping(text: string, message: PatchMessage, known: PatchedNode | undefined, address: string): { lead: string; trail: string } | null {
-  return known?.address === address ? { lead: known.lead, trail: known.trail } : surrounding(text, message.previous);
+/**
+ * The page's own whitespace around the field's value in a node: as recorded when it was first patched, while the node
+ * still holds the previous value or one the field has had; else found around the previous value.
+ */
+function wrapping(text: string, message: PatchMessage, known: PatchedNode | undefined, address: string, memory: PatchMemory): { lead: string; trail: string } | null {
+  if (known?.address === address) {
+    // The whitespace recorded, or (a render wrote the node with other whitespace) the whitespace it has now.
+    const same = text.startsWith(known.lead) && text.endsWith(known.trail) && text.length >= known.lead.length + known.trail.length;
+    const lead = same ? known.lead : /^\s*/.exec(text)![0];
+    const trail = same ? known.trail : text.length > lead.length ? /\s*$/.exec(text)![0] : "";
+    const core = text.slice(lead.length, text.length - trail.length);
+    if (core === message.previous || memory.had(address, core)) return { lead, trail };
+  }
+  return surrounding(text, message.previous);
 }
 
 /** The new data for a marked text node and its own whitespace, or null when it doesn't hold exactly the field's value. */
-function patchedMarkedText(node: Text, message: PatchMessage, known: PatchedNode | undefined, address: string): { data: string; lead: string; trail: string } | null {
+function patchedMarkedText(node: Text, message: PatchMessage, known: PatchedNode | undefined, address: string, memory: PatchMemory): { data: string; lead: string; trail: string } | null {
   const data = node.data;
   const segments = stegaSplit(data);
   const marked = segments.filter((segment) => segment.address !== null);
@@ -78,20 +124,22 @@ function patchedMarkedText(node: Text, message: PatchMessage, known: PatchedNode
   // The mark: the last U+2064 that opens one before the segment's end (its closing delimiter is the last character).
   const markStart = data.lastIndexOf(DELIMITER, segment.end - 2);
   if (markStart < segment.start) return null;
-  const around = wrapping(stegaClean(data.slice(segment.start, markStart)), message, known, address);
+  const around = wrapping(stegaClean(data.slice(segment.start, markStart)), message, known, address, memory);
   if (around === null) return null;
   return { data: around.lead + message.value + around.trail + data.slice(markStart), ...around };
 }
 
 /**
  * Applies a patch to the page: the marked text nodes (from the overlay's index) and the `data-aronia` elements that
- * hold exactly the field's value. Returns how many nodes it changed.
+ * hold exactly the field's value, except nodes `skip` names (the region being edited in place). Returns how many nodes
+ * it changed.
  */
-export function applyPatch(doc: Document, marks: MarkIndex, message: PatchMessage, patched: PatchedNodes): number {
-  const address = `${message.entry}:${message.locale ?? "*"}:${message.path}`;
+export function applyPatch(doc: Document, marks: MarkIndex, message: PatchMessage, memory: PatchMemory, skip: (node: Text) => boolean = () => false): number {
+  const address = patchAddress(message.entry, message.locale, message.path);
+  memory.remember(address, message.previous);
   let changed = 0;
   const write = (node: Text, data: string, around: { lead: string; trail: string }) => {
-    patched.set(node, { address, lead: around.lead, trail: around.trail });
+    memory.take(node, address, around.lead, around.trail);
     if (node.data !== data) {
       node.data = data;
       changed++;
@@ -100,18 +148,19 @@ export function applyPatch(doc: Document, marks: MarkIndex, message: PatchMessag
   const seen = new Set<Text>();
   for (const region of marks.all()) {
     const node = region.node;
-    if (node === null || seen.has(node) || !names(region.ref, message)) continue;
+    if (node === null || seen.has(node) || !names(region.ref, message) || skip(node)) continue;
     seen.add(node);
-    const next = patchedMarkedText(node, message, patched.get(node), address);
+    const next = patchedMarkedText(node, message, memory.nodes.get(node), address, memory);
     if (next !== null) write(node, next.data, next);
   }
   for (const element of doc.querySelectorAll("[data-aronia]")) {
     if (!names(parseEditableRef(element.getAttribute("data-aronia")), message) || element.childNodes.length !== 1) continue;
     const node = element.firstChild as Text;
-    if (node.nodeType !== 3 || hasStega(node.data)) continue;
-    const around = wrapping(node.data, message, patched.get(node), address);
+    if (node.nodeType !== 3 || hasStega(node.data) || skip(node)) continue;
+    const around = wrapping(node.data, message, memory.nodes.get(node), address, memory);
     if (around === null) continue;
     write(node, around.lead + message.value + around.trail, around);
   }
+  memory.remember(address, message.value);
   return changed;
 }

@@ -4,8 +4,8 @@
 // with several marks a region per mark (by the text's own box), lets a `data-aronia` attribute win, follows the page as
 // it renders anew, outlines and highlights in a layer of its own, and copies text without marks.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mountPreviewOverlay, stegaEncode, type PreviewSession } from "../src/index.js";
-import { MarkIndex } from "../src/marks.js";
+import { mountPreviewOverlay, stegaEncode, stegaEncodeBefore, type PreviewSession } from "../src/index.js";
+import { MarkIndex, regionElement } from "../src/marks.js";
 
 const ADMIN = "https://cms.example.com";
 const session = (adminOrigin: string | null): PreviewSession => ({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin });
@@ -217,7 +217,7 @@ describe("the M17-A findings", () => {
     document.body.innerHTML = "";
     const p = document.createElement("p");
     const strong = document.createElement("strong");
-    strong.append(m("Bold start", "e1:en:body"));
+    strong.append(stegaEncodeBefore("Bold start", "e1:en:body"));
     p.append(strong, " and the rest of the paragraph.");
     const nav = document.createElement("nav");
     const first = document.createElement("a");
@@ -236,6 +236,27 @@ describe("the M17-A findings", () => {
       { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "body" },
       { type: "aronia:focus", version: 2, entry: "s1", locale: "en", path: "menu[k:about].label" },
     ]);
+  });
+
+  it("never climbs from a plain value's mark: a name in a link stays the link, not the sentence's paragraph", () => {
+    document.body.innerHTML = "";
+    const p = document.createElement("p");
+    const a = document.createElement("a");
+    a.append(m("Kari", "a1:en:name"));
+    p.append(a, " wrote this");
+    const q = document.createElement("p");
+    const em = document.createElement("em");
+    em.append(stegaEncodeBefore("Rich", "e1:en:body"));
+    q.append(em, " text");
+    document.body.append(p, q);
+    expect(regionElement(a.firstChild as Text)).toBe(a);
+    expect(regionElement(em.firstChild as Text)).toBe(q);
+    const { posted } = frame();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    // The sentence's own words aren't the author's region.
+    p.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(focusOf(posted)).toEqual([{ type: "aronia:focus", version: 2, entry: "a1", locale: "en", path: "name" }]);
   });
 
   it("watches the page only in the admin's pane or once it had marks", async () => {

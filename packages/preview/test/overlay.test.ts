@@ -41,7 +41,7 @@ describe("the overlay in the admin's pane", () => {
     const { posted } = frame();
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    expect(posted).toEqual([{ data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/", features: ["stega", "patch"] }, origin: ADMIN }]);
+    expect(posted).toEqual([{ data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/", features: ["stega", "patch", "edit"] }, origin: ADMIN }]);
     click('[data-aronia="e1:en:sections[k:a].headline"]');
     expect(posted[1]).toEqual({ data: { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "sections[k:a].headline" }, origin: ADMIN });
   });
@@ -233,7 +233,7 @@ describe("the frame's slot and its page (M14-A)", () => {
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     history.pushState(null, "", "/en/news?page=2");
-    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ data: { type: "aronia:ready", version: 2, path: "/en/news?page=2", features: ["stega", "patch"] }, origin: ADMIN }));
+    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ data: { type: "aronia:ready", version: 2, path: "/en/news?page=2", features: ["stega", "patch", "edit"] }, origin: ADMIN }));
     history.replaceState(null, "", "/en/news?page=2");
     history.pushState(null, "", "/en/about");
     await vi.waitFor(() => expect(posted.filter((p) => (p.data as { type: string }).type === "aronia:ready").map((p) => (p.data as { path: string }).path)).toEqual(["/", "/en/news?page=2", "/en/about"]));

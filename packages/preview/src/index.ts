@@ -36,7 +36,7 @@ export { editableAttributes, editableComponentAttributes, editableRef, parseEdit
 export type { ComponentField, ComponentIn, EditableAttributes, EditableComponent, EditableEntry, FieldPath } from "./editable.js";
 export { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, withSlotParam, withoutSlotParam } from "./slot.js";
 export type { SlotState } from "./slot.js";
-export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, describeStack, mountPreviewOverlay, pathWithin, readHighlight, readPatch, startPreviewBridge } from "./bridge.js";
-export type { BridgeOptions, FocusMessage, HighlightMessage, OverlayOptions, PatchMessage, ReadyMessage } from "./bridge.js";
-export { hasStega, previewWantsStega, stegaClean, stegaDecode, stegaEncode, stegaSplit } from "./stega.js";
+export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, describeStack, holdRefreshes, mountPreviewOverlay, pathWithin, readHighlight, readPatch, startPreviewBridge } from "./bridge.js";
+export type { BridgeOptions, EditMessage, EditMessages, EditableField, FieldsMessage, FocusMessage, HighlightMessage, OverlayOptions, PatchMessage, ReadyMessage } from "./bridge.js";
+export { hasStega, previewWantsStega, stegaClean, stegaDecode, stegaEncode, stegaEncodeBefore, stegaSplit } from "./stega.js";
 export type { StegaSegment } from "./stega.js";

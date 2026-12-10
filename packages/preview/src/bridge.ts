@@ -7,11 +7,15 @@
 // from stega marks in the page's text (docs/spec/07-frontend.md#stega), which the overlay finds without writing to the
 // DOM the framework renders: their outlines are drawn in a layer of the overlay's own. Since M17-B the protocol is
 // version 2: `aronia:ready` names the overlay's features, and `aronia:patch` from the admin writes a plain text field's
-// value into the page as the editor types (docs/spec/07-frontend.md#editing-on-the-page; `patch.ts`).
+// value into the page as the editor types (docs/spec/07-frontend.md#editing-on-the-page; `patch.ts`). Since M17-C a
+// double-click on a plain text field's region edits it in place (`edit.ts`): `aronia:fields` from the admin says which
+// fields it takes from the page, and `aronia:edit` carries each change to the admin's editor session; refreshes wait
+// while a region is being edited.
 
 import { parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
-import { applyPatch, type PatchMessage, type PatchedNodes } from "./patch.js";
+import { InPlaceEdit, findEditTarget, readFields, type EditMessage, type FieldsMessage } from "./edit.js";
+import { PatchMemory, applyPatch, patchAddress, type PatchMessage } from "./patch.js";
 import type { PreviewSession } from "./server.js";
 import { claimPreviewSlot, installSlotTransport, reloadPreview, withoutSlotParam } from "./slot.js";
 
@@ -40,25 +44,75 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   const Source = options.EventSource ?? globalThis.EventSource;
   if (!Source) return () => {};
   const doc = options.document ?? (typeof document === "undefined" ? undefined : document);
+  const hold = doc ? holdOf(doc) : null;
   const slot = claimPreviewSlot(doc);
   const uninstall = installSlotTransport(doc);
   const base = options.streamUrl ?? "/__aronia/preview/stream";
   const source = new Source(slot !== null ? `${base}${base.includes("?") ? "&" : "?"}slot=${slot}` : base, { withCredentials: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
-  source.addEventListener("change", () => {
+  const debounce = options.debounceMs ?? 150;
+  const later = (ms: number) => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      void options.refresh();
-    }, options.debounceMs ?? 150);
-  });
+      // A region is being edited in place: the refresh waits until the edit ends (then runs once).
+      if (hold && hold.count > 0) hold.pending = true;
+      else void options.refresh();
+    }, ms);
+  };
+  source.addEventListener("change", () => later(debounce));
+  // After an edit in place the held refresh runs, a moment later, so the commit's own write (its change event resets
+  // the timer) is one refresh with it.
+  const released = () => later(Math.max(debounce, RELEASE_MS));
+  hold?.listeners.add(released);
   source.addEventListener("expired", () => {
     source.close();
     (options.onExpired ?? (() => reloadPreview(doc)))();
   });
   return () => {
     clearTimeout(timer);
+    hold?.listeners.delete(released);
     source.close();
     uninstall();
+  };
+}
+
+/** How long after an edit in place ends the refresh it held back runs (unless a change event comes first). */
+const RELEASE_MS = 400;
+
+/** Refreshes held back while a region of the document is being edited in place (shared by the bridge and the overlay). */
+interface RefreshHold {
+  count: number;
+  pending: boolean;
+  listeners: Set<() => void>;
+}
+
+const holds = new WeakMap<Document, RefreshHold>();
+
+function holdOf(doc: Document): RefreshHold {
+  let hold = holds.get(doc);
+  if (!hold) {
+    hold = { count: 0, pending: false, listeners: new Set() };
+    holds.set(doc, hold);
+  }
+  return hold;
+}
+
+/**
+ * Holds back the bridge's refreshes for a document (a region of it is being edited in place) until the returned
+ * function is called; a refresh asked for meanwhile runs once then.
+ */
+export function holdRefreshes(doc: Document): () => void {
+  const hold = holdOf(doc);
+  hold.count++;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    hold.count--;
+    if (hold.count === 0 && hold.pending) {
+      hold.pending = false;
+      for (const listener of hold.listeners) listener();
+    }
   };
 }
 
@@ -80,8 +134,11 @@ export interface OverlayOptions {
  */
 export const PREVIEW_PROTOCOL_VERSION = 2;
 
-/** What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`. */
-export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch"];
+/**
+ * What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`,
+ * edits plain text in place (`aronia:fields`, `aronia:edit`).
+ */
+export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit"];
 
 /** Preview to admin: a region was clicked; the admin focuses the field. */
 export interface FocusMessage {
@@ -101,6 +158,7 @@ export interface ReadyMessage {
 }
 
 export type { PatchMessage } from "./patch.js";
+export type { EditMessage, EditMessages, EditableField, FieldsMessage } from "./edit.js";
 
 /**
  * Admin to preview: outline the regions of a field (`path`), or of the whole entry (no `path`); `entry: null` clears
@@ -158,6 +216,9 @@ html[data-aronia-settled] #aronia-regions>.aronia-mark-hover{transition:opacity 
 #aronia-regions>.aronia-mark-hover[data-on]{opacity:1;transition-duration:var(--aronia-region-fade-in,.12s);transition-delay:var(--aronia-region-delay,80ms)}
 #aronia-regions>.aronia-mark-highlight{outline-width:calc(var(--aronia-region-width,2px) + 1px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
 html[data-aronia-overlay][data-aronia-mark-hover],html[data-aronia-overlay][data-aronia-mark-hover] *{cursor:pointer}
+html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-aronia-editing] *{cursor:text}
+[data-aronia-editing]{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb)!important;outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
+#aronia-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (prefers-reduced-motion:reduce){#aronia-regions>div{transition:none!important}}
 #aronia-preview-badge{position:fixed;z-index:2147483647;right:12px;bottom:12px;display:flex;gap:.6em;align-items:center;
 padding:.45em .8em;border-radius:999px;background:#111;color:#fff;font:13px/1.3 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)}
@@ -301,11 +362,24 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     drawHover();
   };
   const onClick = (event: MouseEvent) => {
+    // A click inside the region being edited moves the caret (a link there doesn't navigate).
+    if (editing && event.target instanceof Node && editing.element.contains(event.target)) {
+      if ((event.target as Element).closest?.("a") || editing.element.closest("a")) event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     // An attributed region (the innermost `data-aronia` around the target), else one found from a stega mark.
     const target = (event.target as Element | null)?.closest?.("[data-aronia]");
     const ref = target ? parseEditableRef(target.getAttribute("data-aronia")) : (markAt(event)?.ref ?? null);
     if (!ref) return;
     if (linked) {
+      // The second click of a double-click on a region that can be edited: the first focused the field already, and
+      // the double-click edits it here (focusing the form again would take the focus from the page).
+      if (event.detail >= 2 && editTargetAt(event.target as Element, event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       // A disclosure (`<summary>`) still opens and closes; links and buttons don't act in the admin's pane.
       if (!(event.target as Element).closest?.("summary")) event.preventDefault();
       event.stopPropagation();
@@ -317,6 +391,77 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       const command = `aronia get ${ref.entry} --locale ${ref.locale} --path ${ref.path}`;
       void win.navigator.clipboard?.writeText(command);
       label.textContent = `Copied: ${command}`;
+    }
+  };
+
+  // Editing on the page (M17-C, `edit.ts`): the fields the admin takes from the page (its last `aronia:fields`), the
+  // edit in place under way, and the live region that says when one starts and ends.
+  let fields: FieldsMessage | null = null;
+  let editing: InPlaceEdit | null = null;
+  const live = doc.createElement("div");
+  live.id = "aronia-live";
+  live.setAttribute("data-aronia-ui", "");
+  live.setAttribute("role", "status");
+  live.setAttribute("aria-live", "polite");
+  doc.body.appendChild(live);
+  const announce = (text: string) => {
+    live.textContent = "";
+    win.setTimeout(() => (live.textContent = text), 50);
+  };
+  /** The region at an element that can be edited in place (a region found from a mark under the pointer, or at the element). */
+  const editTargetAt = (element: Element | null, event?: MouseEvent) => {
+    if (!linked || element === null || ignored(element)) return null;
+    const region = element.closest?.("[data-aronia]") ? null : event ? markAt(event) : marks.at(element, 0, 0);
+    return findEditTarget(element, region, fields);
+  };
+  const startEdit = (element: Element, event?: MouseEvent): boolean => {
+    if (editing !== null) return false;
+    const target = editTargetAt(element, event);
+    if (!target) return false;
+    const address = patchAddress(target.ref.entry, fields?.locale ?? null, target.ref.path);
+    const release = holdRefreshes(doc);
+    const edit = new InPlaceEdit({
+      doc,
+      target,
+      messages: fields?.messages ?? {},
+      announce,
+      ...(event ? { point: { x: event.clientX, y: event.clientY } } : {}),
+      post: (phase, value) => {
+        const message: EditMessage = { type: "aronia:edit", version: PREVIEW_PROTOCOL_VERSION, entry: target.ref.entry, locale: target.ref.locale, path: target.ref.path, value, phase };
+        win.parent.postMessage(message, adminOrigin!);
+      },
+      onEnd: ({ value, node, lead, trail }) => {
+        editing = null;
+        // The node holds the field's value: it follows the form's patches from here, as one patched does.
+        memory.remember(address, edit.startValue, value);
+        memory.take(node, address, lead, trail);
+        release();
+        marks.scan(node);
+        redraw();
+      },
+    });
+    editing = edit;
+    hovered = null;
+    drawHover();
+    edit.start();
+    return true;
+  };
+  const onDoubleClick = (event: MouseEvent) => {
+    if (!linked || editing !== null) return;
+    const target = event.target as Element | null;
+    if (target && startEdit(target, event)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  // Enter on a region with keyboard focus (a link holding a field's text) edits it in place, rather than clicking it.
+  const onEnterKey = (event: KeyboardEvent) => {
+    if (!linked || editing !== null || event.key !== "Enter" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+    const active = doc.activeElement;
+    if (!active || active === doc.body || ignored(active)) return;
+    if (startEdit(active)) {
+      event.preventDefault();
+      event.stopPropagation();
     }
   };
 
@@ -370,14 +515,20 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const first = matched[0]?.element as (Element & { scrollIntoView?: (o?: ScrollIntoViewOptions) => void }) | undefined;
     if (scroll && first?.scrollIntoView) first.scrollIntoView({ block: "nearest", behavior: "smooth" });
   };
-  // The nodes `aronia:patch` wrote, by address (they keep taking patches for it).
-  const patched: PatchedNodes = new WeakMap();
+  // The nodes `aronia:patch` wrote, by address (they keep taking patches for it), and the values each field had.
+  const memory = new PatchMemory();
   const onMessage = (event: MessageEvent) => {
     // Only the admin the session names, from the window this page is framed in.
     if (!linked || event.origin !== adminOrigin || event.source !== win.parent) return;
     const patch = readPatch(event.data);
     if (patch) {
-      applyPatch(doc, marks, patch, patched);
+      // Never into the region being edited in place (its text is the person's, and the admin's patch came from it).
+      applyPatch(doc, marks, patch, memory, (node) => editing !== null && editing.element.contains(node));
+      return;
+    }
+    const received = readFields(event.data, PREVIEW_PROTOCOL_VERSION);
+    if (received) {
+      fields = received;
       return;
     }
     const message = readHighlight(event.data);
@@ -453,6 +604,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   }
   win.addEventListener("popstate", later);
   doc.addEventListener("click", onClick, true);
+  doc.addEventListener("dblclick", onDoubleClick, true);
+  doc.addEventListener("keydown", onEnterKey, true);
   doc.addEventListener("mousemove", onPointerMove, true);
   doc.addEventListener("mouseout", onPointerOut, true);
   doc.addEventListener("copy", onCopy, true);
@@ -475,7 +628,10 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       history.replaceState = replaceState;
     }
     win.removeEventListener("popstate", later);
+    editing?.end("cancel");
     doc.removeEventListener("click", onClick, true);
+    doc.removeEventListener("dblclick", onDoubleClick, true);
+    doc.removeEventListener("keydown", onEnterKey, true);
     doc.removeEventListener("mousemove", onPointerMove, true);
     doc.removeEventListener("mouseout", onPointerOut, true);
     doc.removeEventListener("copy", onCopy, true);
@@ -496,6 +652,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     uninstall();
     badge.remove();
     layer.remove();
+    live.remove();
     style.remove();
   };
 }
