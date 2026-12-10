@@ -238,7 +238,10 @@ export interface FocusRequest {
   path: string;
 }
 
-/** A region's text edited in place on the page (`aronia:edit`): `start`, each `input`, then `commit` or `cancel`. */
+/**
+ * A region's text edited in place on the page (`aronia:edit`): `start`, each `input`, then `commit` (carrying the final
+ * value, M17-C2) or `cancel`.
+ */
 export interface PageEdit {
   entry: string;
   locale: string;

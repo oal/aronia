@@ -171,6 +171,8 @@ interface PaneSpec {
   /** The form's fields the page may edit in place (M17-C), and what an edit from the page does. */
   fields: PageFields | null;
   onEdit: (edit: PageEdit, active: boolean) => void;
+  /** The pane's page loaded again, or its frame went away: an edit open on the page ends there. */
+  onPageLoad: () => void;
 }
 
 function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
@@ -187,7 +189,8 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
     a.onFocus === b.onFocus &&
     a.onFollow === b.onFollow &&
     a.fields === b.fields &&
-    a.onEdit === b.onEdit
+    a.onEdit === b.onEdit &&
+    a.onPageLoad === b.onPageLoad
   );
 }
 
@@ -336,6 +339,7 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
                   onFollow={pane.onFollow}
                   fields={pane.fields}
                   onEdit={pane.onEdit}
+                  onPageLoad={pane.onPageLoad}
                   headingId="editor-preview-heading"
                   end={sheet ? <Button size="sm" variant="quiet" icon="close" aria-label={t("preview.close")} onPress={() => closeSheet(true)} data-testid="preview-close" /> : null}
                 />
@@ -614,55 +618,60 @@ function Editor({
     }),
     [target.entry, pageLocale, pageListKey, t],
   );
-  // Each edit from the page: the value its field had when it started, and the last value it set.
-  const pageEdits = useRef(new Map<string, { start: string; last: string | null }>());
+  // The one edit open on the page (M17-C2): its field, the value the field had when it started, and the last value it set.
+  const pageEdit = useRef<{ path: string; start: string; last: string | null } | null>(null);
+  // The edit on the page ended without its end arriving (the page loaded again, the frame went away): its state goes,
+  // and the row is no longer marked. What it set stays (a draft like any other, in the history).
+  const endPageEdit = useLatest(() => {
+    if (pageEdit.current === null) return;
+    pageEdit.current = null;
+    setOnPage(null);
+    void session.flush();
+  });
   // An edit from the page (the pane checked it is for one of these fields): set through the session as typing in the
   // field does (the slug following the title, autosave as patches, the core's warnings, leases and conflicts), the other
-  // places on the page showing the field following. What needs the person's activation in the frame: starting, a new
-  // value. Ending needs none: a commit only writes now what was typed, a cancel sets back the value the form had.
+  // places on the page showing the field following. Bound to one edit (M17-C2): only a `start` following the person's
+  // activation in the frame opens one (closing any other), new values need the activation too and are taken only for
+  // that edit's field, and its end needs none: a commit writes its last value and a cancel sets back the start, each
+  // only while the field still holds what the page last set (the person may have typed in the form since).
   const editFromPage = useLatest((edit: PageEdit, active: boolean) => {
     const def = pageFieldDefs.current.get(edit.path);
     if (!def || readOnly) return;
     const valueNow = session.valueAt(edit.path);
     const current = typeof valueNow === "string" ? valueNow : "";
-    const state = pageEdits.current.get(edit.path);
     const setText = (value: string) => {
       if (value === current) return;
       channel?.patch({ entry: target.entry, locale: pageLocale, path: edit.path, previous: current, value });
       // As the text editor does: an emptied nullable field is null.
       ctx.set(edit.path, value.length === 0 && def.field.nullable ? null : value);
     };
-    const begin = () => {
-      pageEdits.current.set(edit.path, { start: current, last: null });
+    if (edit.phase === "start") {
+      if (!active) return;
+      endPageEdit();
+      pageEdit.current = { path: edit.path, start: current, last: null };
       setOnPage(edit.path);
       // The row shown (its list item opened), without taking the focus from the page.
       document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: edit.path }));
       requestAnimationFrame(() => document.querySelector(`.form-field[data-path="${CSS.escape(edit.path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
-    };
-    const finish = () => {
-      pageEdits.current.delete(edit.path);
-      setOnPage((at) => (at === edit.path ? null : at));
-      void session.flush();
-    };
+      return;
+    }
+    const state = pageEdit.current;
+    if (state === null || state.path !== edit.path) return;
+    // The field as the page left it: what it set last, or the start before it set anything.
+    const untouched = current === (state.last ?? state.start);
     switch (edit.phase) {
-      case "start":
-        if (active) begin();
-        return;
       case "input":
         if (!active) return;
-        if (!state) begin();
         setText(edit.value);
-        pageEdits.current.get(edit.path)!.last = edit.value;
+        state.last = edit.value;
         return;
       case "commit":
-        if (!state) return;
-        if (active || edit.value === state.last) setText(edit.value);
-        finish();
+        if (untouched) setText(edit.value);
+        endPageEdit();
         return;
       case "cancel":
-        if (!state) return;
-        setText(state.start);
-        finish();
+        if (untouched) setText(state.start);
+        endPageEdit();
         return;
     }
   });
@@ -867,9 +876,10 @@ function Editor({
             onFollow: follow,
             fields: pageFields,
             onEdit: editFromPage,
+            onPageLoad: endPageEdit,
           }
         : null,
-    [previewable, previewSite, target.entry, target.locale, target.changeset, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage],
+    [previewable, previewSite, target.entry, target.locale, target.changeset, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit],
   );
   useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane }), [setChrome, ownLayout, translating, pane]);
 

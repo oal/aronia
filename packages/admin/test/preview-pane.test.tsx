@@ -942,6 +942,91 @@ describe("editing on the page (M17-C)", () => {
     expect(heading.closest(".form-field")!.hasAttribute("data-on-page")).toBe(false);
   });
 
+  it("takes new values only for the one edit a person started on the page: none without a start, none for another field (M17-C2 finding)", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    const summary = screen.getByRole("textbox", { name: /^Summary/ });
+    const summaryBefore = (summary as HTMLInputElement).value;
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    // A script in the site, while the person's activation in the frame lasts, writes no field without a start.
+    fromSite(iframe, edit("input", "Scripted"));
+    fromSite(iframe, edit("commit", "Scripted"));
+    expect(heading).toHaveProperty("value", "Hello");
+    expect(heading.closest(".form-field")!.hasAttribute("data-on-page")).toBe(false);
+    // Nor, while the person edits the heading, another field.
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Scripted", { path: "summary" }));
+    fromSite(iframe, edit("commit", "Scripted", { path: "summary" }));
+    fromSite(iframe, edit("cancel", "Scripted", { path: "summary" }));
+    expect(summary).toHaveProperty("value", summaryBefore);
+    fromSite(iframe, edit("input", "Hello you"));
+    expect(heading).toHaveProperty("value", "Hello you");
+    // A start without an activation opens nothing.
+    act(() => screen.getByRole("button", { name: "Reload the preview" }).focus());
+    fromSite(iframe, edit("start", summaryBefore, { path: "summary" }), SITE_ORIGIN, siteOf(iframe), false);
+    expect(summary.closest(".form-field")!.hasAttribute("data-on-page")).toBe(false);
+    expect(heading.closest(".form-field")!.hasAttribute("data-on-page")).toBe(true);
+    // One edit at a time: a new start (activated) ends the last.
+    fromSite(iframe, edit("start", summaryBefore, { path: "summary" }));
+    expect(summary.closest(".form-field")!.hasAttribute("data-on-page")).toBe(true);
+    expect(heading.closest(".form-field")!.hasAttribute("data-on-page")).toBe(false);
+    fromSite(iframe, edit("input", "Scripted"));
+    expect(heading).toHaveProperty("value", "Hello you");
+  });
+
+  it("takes the final value a commit carries after the focus left the frame (M17-C2 finding)", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Hello th"));
+    // The person clicked into the admin: the page's blur commits, with the value the last input didn't carry.
+    act(() => screen.getByRole("button", { name: "Reload the preview" }).focus());
+    fromSite(iframe, edit("commit", "Hello there"), SITE_ORIGIN, siteOf(iframe), false);
+    expect(heading).toHaveProperty("value", "Hello there");
+    await waitFor(() => expect(updates(fake).at(-1)?.body).toMatchObject({ set: { heading: "Hello there" } }));
+    expect(heading.closest(".form-field")!.hasAttribute("data-on-page")).toBe(false);
+  });
+
+  it("ends an edit whose end never came when the page loads again, and a late end overwrites no typing in the form (M17-C2 finding)", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    const row = heading.closest(".form-field")!;
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Hello page"));
+    // The person typed in the form meanwhile: a late cancel (or commit) leaves their typing.
+    fireEvent.change(heading, { target: { value: "Typed in the form" } });
+    fromSite(iframe, edit("cancel", "Hello"), SITE_ORIGIN, siteOf(iframe), false);
+    expect(heading).toHaveProperty("value", "Typed in the form");
+    expect(row.hasAttribute("data-on-page")).toBe(false);
+    fromSite(iframe, edit("start", "Typed in the form"));
+    fireEvent.change(heading, { target: { value: "Typed again" } });
+    fromSite(iframe, edit("commit", "From the page"), SITE_ORIGIN, siteOf(iframe), false);
+    expect(heading).toHaveProperty("value", "Typed again");
+    // A new load of the page ends the open edit: the row is no longer marked, and nothing of it is taken after.
+    fromSite(iframe, edit("start", "Typed again"));
+    fromSite(iframe, edit("input", "Half typed"));
+    expect(row.hasAttribute("data-on-page")).toBe(true);
+    // (the same page: a reload inside the frame, the overlay mounted again)
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    expect(row.hasAttribute("data-on-page")).toBe(false);
+    fromSite(iframe, edit("cancel", "Typed again"), SITE_ORIGIN, siteOf(iframe), false);
+    fromSite(iframe, edit("input", "Too late"));
+    expect(heading).toHaveProperty("value", "Half typed");
+    // So does a reload of the frame.
+    fromSite(iframe, edit("start", "Half typed"));
+    expect(row.hasAttribute("data-on-page")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Reload the preview" }));
+    await waitFor(() => expect(row.hasAttribute("data-on-page")).toBe(false));
+  });
+
   it("ignores edits for another path, entry or locale, from elsewhere, and new values without a person's activation in the frame", async () => {
     const fake = host();
     await open(fake);
