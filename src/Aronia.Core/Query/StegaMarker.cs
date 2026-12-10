@@ -7,7 +7,8 @@ namespace Aronia.Query;
 /// <summary>
 /// Marks an entry's values with their fields' addresses for the admin's preview pane (docs/spec/07-frontend.md#stega),
 /// as the shaper projects them: only text a person reads. Text fields without a <c>[Format]</c> and not
-/// <c>[Unique]</c>, the items of a list of such text, and the first text node of each top-level block of rich text;
+/// <c>[Unique]</c>, the items of a list of such text, and the first text node of each top-level block of rich text
+/// (not in a code block);
 /// the same inside objects and embedded components (by key). Never slugs, links, enums, numbers, dates, references,
 /// keys, assets, <c>[Hidden]</c> or <c>[Stega(false)]</c> fields, a keyed singleton's key, computed values or
 /// <c>sys</c>. Expanded references are entries of their own, marked with their own addresses when they are shaped.
@@ -99,7 +100,7 @@ internal static class StegaMarker
         }
 
         /// <summary>
-        /// Rich text: the first text node of each top-level block carries the field's address; an embedded component's
+        /// Rich text: the first text node of each top-level block (code blocks aside) carries the field's address; an embedded component's
         /// fields carry theirs (<c>body[k:7Hq2].text</c>, the path the form gives them).
         /// </summary>
         private void RichText(JsonObject doc, string path)
@@ -126,11 +127,20 @@ internal static class StegaMarker
             }
         }
 
+        /// <summary>
+        /// The first text node in a block, outside code blocks: code is copied and run, so it carries no mark (a quote or
+        /// list holding only code has none).
+        /// </summary>
         private static JsonObject? FirstText(JsonObject node)
         {
-            if ((string?)node["type"] == "text")
+            var type = (string?)node["type"];
+            if (type == "text")
             {
                 return node;
+            }
+            if (type == "codeBlock")
+            {
+                return null;
             }
             if (node["content"] is JsonArray children)
             {

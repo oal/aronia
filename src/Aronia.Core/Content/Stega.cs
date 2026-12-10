@@ -121,6 +121,42 @@ public static class Stega
         return text.ToString();
     }
 
+    /// <summary>
+    /// The value without its well-formed marks (those that decode to an address), for writes: text dragged or pasted out
+    /// of the preview pane mustn't carry addresses into stored content. Anything else, junk marks included, is left as
+    /// written (it may be text someone meant). Linear, and free for a value without U+2064.
+    /// </summary>
+    public static string Unmark(string value)
+    {
+        if (!value.Contains(Delimiter, StringComparison.Ordinal))
+        {
+            return value;
+        }
+        var text = new StringBuilder(value.Length);
+        var i = 0;
+        while (i < value.Length)
+        {
+            if (value[i] != Delimiter)
+            {
+                text.Append(value[i++]);
+                continue;
+            }
+            var j = i + 1;
+            while (j < value.Length && Digit(value[j]) >= 0)
+            {
+                j++;
+            }
+            if (j < value.Length && value[j] == Delimiter && AddressOf(value.AsSpan(i + 1, j - i - 1)) is not null)
+            {
+                i = j + 1;
+                continue;
+            }
+            // Not a mark: keep the delimiter and look again from the next character (another mark may start in the run).
+            text.Append(value[i++]);
+        }
+        return text.ToString();
+    }
+
     private static int Digit(char c) => c switch
     {
         '​' => 0,

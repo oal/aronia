@@ -2,6 +2,8 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.IntegrationTests.GraphQL;
+using Aronia.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.IntegrationTests;
 
@@ -151,5 +153,143 @@ public sealed class StegaTests
         var reply = (await host.Query.GetJson("sites/main/resolve?path=/news/2027/hello-world", Marked(token))).Expect(HttpStatusCode.OK);
         Assert.Equal(0, CountMarks(reply.Json));
         Assert.Null(reply.Header("Aronia-Stega"));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // The M17-A verifier's findings: what is never marked, on the test model's field kinds and every read surface
+    // -----------------------------------------------------------------------------------------------------------------
+
+    private static JsonObject Doc(params JsonNode[] blocks) => new() { ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = new JsonArray(blocks) };
+
+    private static JsonObject Block(string type, string text, JsonObject? attrs = null)
+    {
+        var block = new JsonObject { ["type"] = type, ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }) };
+        if (attrs is not null)
+        {
+            block["attrs"] = attrs;
+        }
+        return block;
+    }
+
+    private static async Task<(Guid Author, Guid Page)> SeedTestModelAsync(AroniaTestHost host)
+    {
+        var author = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "author",
+            ["fields"] = new JsonObject { ["name"] = "Kari", ["bio"] = "Writes.", ["internalNote"] = "Pays late", ["handle"] = "kari" },
+        })).Expect(HttpStatusCode.Created).Json;
+        var page = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "landingPage", ["site"] = "main",
+            ["fields"] = new JsonObject
+            {
+                ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["keywords"] = new JsonArray("red", "green"),
+                ["body"] = Doc(Block("codeBlock", "dotnet run", new JsonObject { ["language"] = "sh" }), Block("paragraph", "After the code.")),
+                ["content"] = Doc(Block("paragraph", "Intro."),
+                    new JsonObject { ["type"] = "component", ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "top", ["fields"] = new JsonObject { ["headline"] = "Big" } } },
+                    new JsonObject { ["type"] = "blockquote", ["content"] = new JsonArray(Block("codeBlock", "quoted code")) }),
+            },
+        })).Expect(HttpStatusCode.Created).Json;
+        var ids = (Guid.Parse((string)author["entry"]!["id"]!), Guid.Parse((string)page["entry"]!["id"]!));
+        (await host.Authoring.PostJson($"entries/{ids.Item1}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{ids.Item2}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        return ids;
+    }
+
+    [Fact]
+    public async Task Hidden_unique_unmarked_and_formatted_text_and_code_blocks_are_never_marked()
+    {
+        await using var host = await AroniaTestHost.StartAsync<Aronia.TestModel.TestModel>(cms => cms.AddSite<Aronia.TestModel.MainSite>());
+        var (author, page) = await SeedTestModelAsync(host);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+
+        var authorFields = (await host.Query.GetJson($"entries/{author}?site=main", Marked(token))).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal($"{author}:en:bio", Stega.Decode((string)authorFields["bio"]!));
+        Assert.Equal("Kari", (string?)authorFields["name"]);          // [Unique]: an identifier
+        Assert.Equal("Pays late", (string?)authorFields["internalNote"]); // [Hidden]
+        Assert.Equal("kari", (string?)authorFields["handle"]);       // [Stega(false)]
+
+        var fields = (await host.Query.GetJson($"entries/{page}?site=main", Marked(token))).Expect(HttpStatusCode.OK).Json["fields"]!;
+        // A list of text: each item with the list's path (its items have no keys).
+        Assert.All(fields["keywords"]!.AsArray(), item => Assert.Equal($"{page}:en:keywords", Stega.Decode((string)item!)));
+        // Rich text: a code block carries no mark, the next block does; inside a quote, code stays unmarked too.
+        Assert.Equal("dotnet run", (string?)fields["body"]!["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal($"{page}:en:body", Stega.Decode((string)fields["body"]!["content"]![1]!["content"]![0]!["text"]!));
+        Assert.Equal($"{page}:en:content", Stega.Decode((string)fields["content"]!["content"]![0]!["content"]![0]!["text"]!));
+        // A component embedded in rich text: its fields by its key, the path the form gives them.
+        Assert.Equal($"{page}:en:content[k:top].headline", Stega.Decode((string)fields["content"]!["content"]![1]!["attrs"]!["fields"]!["headline"]!));
+        Assert.Equal("quoted code", (string?)fields["content"]!["content"]![2]!["content"]![0]!["content"]![0]!["text"]);
+        // Never numbers, dates, slugs; nor the computed heading.
+        Assert.Equal("home", (string?)fields["slug"]);
+        Assert.Equal(0, CountMarks(fields["headingUpper"]) + CountMarks(fields["publishedOn"]));
+    }
+
+    [Fact]
+    public async Task Formatted_text_is_never_marked_and_a_read_token_never_gets_marks()
+    {
+        await using var host = await SampleContent.StartAsync();
+        (await host.Authoring.PatchJson($"entries/{Author}", new JsonObject { ["set"] = new JsonObject { ["email"] = "kari@example.com" } })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+        var author = (await host.Query.GetJson($"entries/{Author}?site=main&select=name,email", Marked(token))).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal(Addr(Author, "name"), Stega.Decode((string)author["name"]!));
+        Assert.Equal("kari@example.com", (string?)author["email"]); // [Format(Email)]
+
+        // A read token is a published read: the header means nothing.
+        var read = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Front end", ["site"] = "main" }))
+            .Expect(HttpStatusCode.Created).Json["secret"]!;
+        var reply = (await host.Query.GetJson("sites/main/resolve?path=/news/2027/hello-world", Marked(read))).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, CountMarks(reply.Json));
+        Assert.Null(reply.Header("Aronia-Stega"));
+    }
+
+    [Fact]
+    public async Task Search_tree_and_routes_carry_marks_only_in_the_fields_they_select()
+    {
+        await using var host = await SampleContent.StartAsync();
+        await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RunAsync(TestContext.Current.CancellationToken);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+
+        // Routes are addressing: never marked.
+        var routes = (await host.Query.GetJson("sites/main/routes", Marked(token))).Expect(HttpStatusCode.OK);
+        Assert.NotEmpty(routes.Json["items"]!.AsArray());
+        Assert.Equal(0, CountMarks(routes.Json));
+
+        // The tree: an item's sys (title, path, url) never; a field it selects is the entry's own.
+        var tree = (await host.Query.GetJson("sites/main/tree?select=heading", Marked(token))).Expect(HttpStatusCode.OK);
+        var items = tree.Json["items"]!.AsArray();
+        Assert.NotEmpty(items);
+        Assert.All(items, item =>
+        {
+            Assert.Equal(0, CountMarks(item!["sys"]));
+            Assert.Equal($"{item["id"]}:en:heading", Stega.Decode((string)item["fields"]!["heading"]!));
+        });
+
+        // Search finds by the unmarked text; snippets and sys never carry marks, a selected field does.
+        var found = (await host.Query.GetJson("search?site=main&q=hello&select=heading", Marked(token))).Expect(HttpStatusCode.OK);
+        var hit = Assert.Single(found.Json["items"]!.AsArray(), i => (string?)i!["id"] == Article.ToString());
+        Assert.Equal(Addr(Article, "heading"), Stega.Decode((string)hit!["fields"]!["heading"]!));
+        Assert.Equal(0, CountMarks(hit["sys"]) + CountMarks(hit["snippet"]) + CountMarks(hit["snippets"]));
+    }
+
+    [Fact]
+    public async Task Marks_dragged_or_pasted_into_a_draft_are_never_stored()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var mark = Stega.Encode(Addr(Author, "name"));
+        var junk = "\u2064\u200b\u2064"; // not an address: left as written
+        var body = new JsonObject
+        {
+            ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "paragraph", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = $"Dragged{mark} in" }) }),
+        };
+        (await host.Authoring.PatchJson($"entries/{Article}", new JsonObject
+        {
+            ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = $"By Kari{mark}", ["summary"] = $"Odd{junk}", ["body"] = body },
+        })).Expect(HttpStatusCode.OK);
+        var draft = (await host.Authoring.GetJson($"entries/{Article}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        var fields = draft["fields"] ?? draft["entry"]?["fields"];
+        Assert.Equal("By Kari", (string?)fields!["heading"]);
+        Assert.Equal($"Odd{junk}", (string?)fields["summary"]);
+        Assert.Equal("Dragged in", (string?)fields["body"]!["content"]![0]!["content"]![0]!["text"]);
     }
 }

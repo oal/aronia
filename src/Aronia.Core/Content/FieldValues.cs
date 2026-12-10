@@ -391,7 +391,8 @@ public static partial class FieldValues
         {
             throw Invalid(field, pointer, "must be a string");
         }
-        var text = value.GetValue<string>();
+        // Stega marks (07) a value dragged or pasted out of the preview pane brought along are dropped, never stored.
+        var text = Stega.Unmark(value.GetValue<string>());
         // Postgres can't store U+0000 in jsonb, and no text needs it.
         return text.Contains('\0', StringComparison.Ordinal) ? throw Invalid(field, pointer, "can't contain the NUL character (U+0000)") : text;
     }

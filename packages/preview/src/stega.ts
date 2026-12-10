@@ -27,7 +27,8 @@ function digit(char: string): number {
 }
 
 const utf8 = new TextEncoder();
-const strict = new TextDecoder("utf-8", { fatal: true });
+// `ignoreBOM`: a byte order mark at the address's start is part of it, as the engine's decoder keeps it.
+const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** A piece of a marked string: its text (marks removed) up to a mark, and that mark's address (null for text after the last). */
 export interface StegaSegment {

@@ -1,3 +1,4 @@
+import { withoutMarks } from "./marks.js";
 import { AroniaError, toProblem, type ProblemDetails } from "./errors.js";
 import { isProduction } from "./env.js";
 import { nestTree } from "./navigation.js";
@@ -604,15 +605,6 @@ function normalize<S extends SchemaShape>(options: ClientOptions<S>): Config {
 }
 
 const BATCH_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
-
-/**
- * A path or URL without stega marks (docs/spec/07-frontend.md#stega), in case one was built from a marked value: the
- * mark's characters (U+2064, then U+200B–U+200D and U+2060, then U+2064), as `@aronia-cms/preview`'s `stegaClean`
- * removes them.
- */
-function withoutMarks(value: string): string {
-  return value.includes("\u2064") ? value.replace(/\u2064[\u200b\u200c\u200d\u2060]*\u2064?/g, "") : value;
-}
 
 /**
  * A query's arguments: the defined members of `base`, then those of an options object, leaving out request options,

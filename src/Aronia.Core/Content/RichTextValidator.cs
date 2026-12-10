@@ -296,6 +296,12 @@ public static class RichTextValidator
         if (type == "text")
         {
             CheckKeys(fieldKey, path, obj, ["type", "text", "marks"]);
+            // Stega marks (07) brought along from the preview pane are dropped, never stored (the node is the copy's).
+            if (obj["text"] is JsonValue marked && marked.GetValueKind() == JsonValueKind.String && marked.GetValue<string>() is var raw &&
+                raw.Contains(Stega.Delimiter, StringComparison.Ordinal))
+            {
+                obj["text"] = Stega.Unmark(raw);
+            }
             if (obj["text"] is not JsonValue text || text.GetValueKind() != JsonValueKind.String || text.GetValue<string>().Length == 0)
             {
                 throw Invalid(fieldKey, path + "/text", "has a text node without text (text nodes must not be empty)");

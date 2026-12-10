@@ -35,6 +35,21 @@ public sealed class StegaFixtureTests
     }
 
     [Fact]
+    public void Unmark_drops_the_marks_that_are_addresses_and_keeps_anything_else()
+    {
+        foreach (var c in Load()["decode"]!.AsArray())
+        {
+            var unmarked = Stega.Unmark((string)c!["input"]!);
+            Assert.Null(Stega.Decode(unmarked));
+            Assert.Equal((string)c["clean"]!, Stega.Clean(unmarked));
+        }
+        // Junk is text someone may have meant: writes keep it.
+        Assert.Equal("a\u2064\u200b\u2064b", Stega.Unmark("a\u2064\u200b\u2064b"));
+        Assert.Equal("By Kari on Monday", Stega.Unmark($"By {Stega.Mark("Kari", "e1:en:author")} on {Stega.Mark("Monday", "e1:en:day")}"));
+        Assert.Same("plain", Stega.Unmark("plain"));
+    }
+
+    [Fact]
     public void Round_trips_every_address()
     {
         foreach (var c in Load()["encode"]!.AsArray())

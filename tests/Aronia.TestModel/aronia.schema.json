@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:4f016cbe24f8589d37be306bd5d043dd74db1caa8d2221e8b2cc20687acb390a",
+  "hash": "sha256:e219fde6e22232ab0e85d1d5c10a22f2fc19da3464318fab01f64bde163c4320",
   "sites": [
     {
       "id": "canonical",
@@ -296,6 +296,30 @@
           "constraints": {},
           "builtIn": false,
           "retired": true
+        },
+        {
+          "key": "internalNote",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "hidden": true
+        },
+        {
+          "key": "handle",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "stega": false
         }
       ]
     },
