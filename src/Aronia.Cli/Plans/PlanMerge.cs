@@ -61,6 +61,7 @@ internal static class PlanMerge
             _ => null,
         };
         var keyOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var idOf = new Dictionary<string, string>(StringComparer.Ordinal);
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var originals = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         var originalSets = new Dictionary<(string, string), JsonObject>();
@@ -74,6 +75,7 @@ internal static class PlanMerge
                 {
                     keys.Add(key);
                     keyOf.TryAdd(entry, key);
+                    idOf.TryAdd(key, entry);
                 }
             }
             else if (step.ContainsKey("set") && entry is not null && (string?)step["locale"] is { } locale)
@@ -126,8 +128,15 @@ internal static class PlanMerge
             var key = NewKey(export.Entries[id], id, keys);
             keys.Add(key);
             keyOf[id] = key;
+            idOf[key] = id;
             added.Add(key);
         }
+
+        // Rich text's links to the plan's entries are key links (aronia:$routes), read back as the host's plan apply reads
+        // them: a key the plan names is its entry, any other UUIDv5(namespace, key).
+        var links = new PlanLinks(
+            key => Guid.Parse(idOf.TryGetValue(key, out var id) ? id : IdOfKey(key)),
+            id => keyOf.TryGetValue(id, out var key) ? key : null);
 
         // Each exported entry's steps, written again.
         var written = new List<string>();
@@ -152,13 +161,13 @@ internal static class PlanMerge
                 {
                     continue;
                 }
-                if (field?.Kind == "richText" && value is JsonObject doc && (string?)doc["type"] == "doc" && ToMarkdown(doc, export.Schema) is { } markdown)
+                if (field?.Kind == "richText" && value is JsonObject doc && (string?)doc["type"] == "doc" && ToMarkdown(doc, export.Schema, links) is { } markdown)
                 {
                     if (texts.TryGetValue((id, name, key), out var file))
                     {
                         // A file that already says the same (another table separator, say) is left as it is.
                         var path = PlanFile.ResolveReference(file, folder, display);
-                        if (!File.Exists(path) || !ReadsAs(File.ReadAllText(path), doc, export.Schema))
+                        if (!File.Exists(path) || !ReadsAs(File.ReadAllText(path), doc, export.Schema, links))
                         {
                             File.WriteAllText(path, markdown + "\n", new UTF8Encoding(false));
                             written.Add(file[1..]);
@@ -286,7 +295,7 @@ internal static class PlanMerge
         // A step that says what the plan's step said (the read shape's nulls, defaults and empty sys aside, inline Markdown
         // that reads as the document) is the plan's step.
         (JsonObject, int?) Settle(JsonObject step, int? original) =>
-            original is { } m && Equivalent(step, steps[m], export.Schema, folder, display) ? (steps[m], m) : (step, original);
+            original is { } m && Equivalent(step, steps[m], export.Schema, folder, display, links) ? (steps[m], m) : (step, original);
         var final = sequence.SelectMany(item => item is string id
             ? units[id].Select(s => Settle(s, s.ContainsKey("create") ? IndexOf(originals.GetValueOrDefault(id))
                 : IndexOf(originalSets.GetValueOrDefault((id, (string)s["locale"]!)))))
@@ -414,18 +423,18 @@ internal static class PlanMerge
     /// A rich-text document as Markdown when it reads back as the same document (internal links as <c>aronia:</c> refs, a
     /// directive's body in its component type's first rich-text field), else null.
     /// </summary>
-    internal static string? ToMarkdown(JsonObject doc, SchemaManifest schema)
+    internal static string? ToMarkdown(JsonObject doc, SchemaManifest schema, PlanLinks? links = null)
     {
         string markdown;
         try
         {
-            markdown = MarkdownWriter.Write(doc, new MarkdownWriteOptions { InternalLinksAsRefs = true });
+            markdown = MarkdownWriter.Write(doc, new MarkdownWriteOptions { InternalLinksAsRefs = true, KeyOf = links?.KeyOf });
         }
         catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
         {
             return null;
         }
-        return ReadsAs(markdown, doc, schema) ? markdown : null;
+        return ReadsAs(markdown, doc, schema, links) ? markdown : null;
     }
 
     /// <summary>
@@ -433,7 +442,7 @@ internal static class PlanMerge
     /// false, "" and an empty list or object (or one of only those, as a component's <c>{ sys: { ref: null } }</c>) all
     /// the same, lists item by item, and the plan's <c>$markdown</c> (inline, or a file) equal to a document it reads as.
     /// </summary>
-    internal static bool Equivalent(JsonNode? written, JsonNode? plan, SchemaManifest schema, string folder, string display)
+    internal static bool Equivalent(JsonNode? written, JsonNode? plan, SchemaManifest schema, string folder, string display, PlanLinks? links = null)
     {
         if (IsEmpty(written) && IsEmpty(plan))
         {
@@ -445,13 +454,13 @@ internal static class PlanMerge
                 if (PlanFile.IsFileReference(source))
                 {
                     var path = PlanFile.ResolveReference(source, folder, display);
-                    return File.Exists(path) && ReadsAs(File.ReadAllText(path), doc, schema);
+                    return File.Exists(path) && ReadsAs(File.ReadAllText(path), doc, schema, links);
                 }
-                return ReadsAs(source, doc, schema);
+                return ReadsAs(source, doc, schema, links);
             case (JsonObject a, JsonObject b):
-                return a.Select(p => p.Key).Union(b.Select(p => p.Key)).All(key => Equivalent(a[key], b[key], schema, folder, display));
+                return a.Select(p => p.Key).Union(b.Select(p => p.Key)).All(key => Equivalent(a[key], b[key], schema, folder, display, links));
             case (JsonArray a, JsonArray b):
-                return a.Count == b.Count && a.Zip(b).All(p => Equivalent(p.First, p.Second, schema, folder, display));
+                return a.Count == b.Count && a.Zip(b).All(p => Equivalent(p.First, p.Second, schema, folder, display, links));
             default:
                 return JsonNode.DeepEquals(written, plan);
         }
@@ -508,12 +517,12 @@ internal static class PlanMerge
     };
 
     /// <summary>Whether Markdown reads back as the document (nothing it can't express, the same nodes).</summary>
-    internal static bool ReadsAs(string markdown, JsonObject doc, SchemaManifest schema)
+    internal static bool ReadsAs(string markdown, JsonObject doc, SchemaManifest schema, PlanLinks? links = null)
     {
         MarkdownResult parsed;
         try
         {
-            parsed = Markdown.ToRichText(markdown);
+            parsed = Markdown.ToRichText(markdown, keys: links is null ? null : key => links.IdOf(key));
         }
         catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
         {
@@ -574,6 +583,12 @@ internal static class PlanMerge
         }
     }
 }
+
+/// <summary>
+/// A plan's keys for rich text's links: <see cref="IdOf"/> reads a key link (<c>aronia:$routes</c>) as the host's plan apply
+/// does, and <see cref="KeyOf"/> names an entry the plan has a key for, so export writes its links as key links.
+/// </summary>
+internal sealed record PlanLinks(Func<string, Guid> IdOf, Func<string, string?> KeyOf);
 
 /// <summary>UUIDv5 ids from a namespace and a name, as the host's <c>Aronia.Plans.DeterministicId</c> derives a plan's ids.</summary>
 internal static class DeterministicIds

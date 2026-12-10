@@ -2788,6 +2788,21 @@
    "unsupported": []
   },
   {
+   "name": "keyLinks",
+   "description": "14 000 key links (aronia:$key) with no keys to resolve them",
+   "parts": [
+    [
+     "[a](aronia:$k)",
+     14000
+    ]
+   ],
+   "blocks": 1,
+   "depth": 3,
+   "unsupported": [
+    "keyLink"
+   ]
+  },
+  {
    "name": "nestedImages",
    "description": "images nested 50 000 deep",
    "parts": [

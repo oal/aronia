@@ -18,7 +18,7 @@ internal static class EntryWrites
     public static async ValueTask<PatchOutcome> PatchAsync(OperationContext ctx, ContentTypeSchema type, JsonObject current, JsonObject? set, IReadOnlyList<string>? unset,
         string? siteId, CancellationToken ct, Guid? layer = null)
     {
-        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes };
+        var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys };
         var prepared = Drafts.Prepare(type, current, set, unset, normalizer);
         await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, ct, layer, siteId).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);

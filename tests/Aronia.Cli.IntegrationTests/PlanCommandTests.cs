@@ -200,8 +200,8 @@ public sealed class PlanCommandTests
         var folder = Directory.CreateDirectory(Path.Combine(cli.Home, "seed")).FullName;
         Directory.CreateDirectory(Path.Combine(folder, "texts"));
         File.WriteAllText(Path.Combine(folder, "texts", "front.md"), $"Hello, see [page a](aronia:{Id("a")}).\n");
-        // Says what the export would, in other words (* for -): left as it is.
-        File.WriteAllText(Path.Combine(folder, "texts", "b.md"), "* one\n* two\n");
+        // Says what the export would, in other words (* for -), with a key link to the plan's front page: left as it is.
+        File.WriteAllText(Path.Combine(folder, "texts", "b.md"), "* one, see [front](aronia:$front)\n* two\n");
         var byId = "0195f0c4-7d2e-7a10-8b3c-4d5e6f708192";
         var plan = Path.Combine(folder, "plan.yaml");
         File.WriteAllText(plan, $$"""
@@ -294,7 +294,7 @@ public sealed class PlanCommandTests
                 locale: nb
                 fields: { slug: a-nb, heading: A på norsk }
               - set: {{Id("front")}}
-                fields: { body: { $markdown: "New **body** with [a](aronia:{{Id("a")}})." } }
+                fields: { body: { $markdown: "New **body** with [a](aronia:{{Id("a")}}) and [c](aronia:{{added}})." } }
               - create: landingPage
                 id: {{added}}
                 site: main
@@ -329,9 +329,10 @@ public sealed class PlanCommandTests
         Assert.Contains(original[settings..original.IndexOf("publish: true", settings, StringComparison.Ordinal)], yaml, StringComparison.Ordinal);
         Assert.EndsWith("publish: true\n", yaml, StringComparison.Ordinal);
         Assert.DoesNotContain("A comment inside a step that changes", yaml, StringComparison.Ordinal);
-        Assert.Equal("* one\n* two\n", File.ReadAllText(Path.Combine(folder, "texts", "b.md")));
+        Assert.Equal("* one, see [front](aronia:$front)\n* two\n", File.ReadAllText(Path.Combine(folder, "texts", "b.md")));
         Assert.StartsWith("# The seed: written with keys.\n", yaml, StringComparison.Ordinal);
-        Assert.Equal($"New **body** with [a](aronia:{Id("a")}).\n", File.ReadAllText(Path.Combine(folder, "texts", "front.md")));
+        // Links to the plan's entries come back as key links, the new page's by the key it was given.
+        Assert.Equal("New **body** with [a](aronia:$a) and [c](aronia:$landingPage-c).\n", File.ReadAllText(Path.Combine(folder, "texts", "front.md")));
         Assert.Contains("$markdown: \"@texts/front.md\"", yaml, StringComparison.Ordinal);
         Assert.Contains("heading: A changed", yaml, StringComparison.Ordinal);
         Assert.Contains("heading: A på norsk", yaml, StringComparison.Ordinal);

@@ -27,7 +27,14 @@ interface MarkdownFixture {
   issues?: MarkdownIssue[];
   /** `toMarkdown(doc)` (internal links as `aronia:` refs) gives `markdown` back. */
   roundTrip: boolean;
+  /** A plan's keys and their ids: key links (`aronia:$key`) resolve with them, and are written back with them. */
+  keys?: Record<string, string>;
 }
+
+const keysOf = (fixture: MarkdownFixture) =>
+  fixture.keys === undefined ? {} : { keys: (key: string) => (Object.hasOwn(fixture.keys!, key) ? fixture.keys![key] : undefined) };
+const keyOfOf = (fixture: MarkdownFixture) =>
+  fixture.keys === undefined ? {} : { keyOf: (id: string) => Object.entries(fixture.keys!).find(([, v]) => v.toLowerCase() === id.toLowerCase())?.[0] };
 
 const markdown = readdirSync(join(root, "markdown"))
   .filter((f) => f.endsWith(".json"))
@@ -58,18 +65,18 @@ describe("shared Markdown fixtures", () => {
   });
 
   it.each(markdown)("%s parses to the expected document", (_, fixture) => {
-    const result = fromMarkdown(fixture.markdown);
+    const result = fromMarkdown(fixture.markdown, keysOf(fixture));
     expect(result.doc).toEqual(fixture.doc);
     expect(result.unsupported).toEqual(fixture.unsupported);
     if (fixture.issues) expect(result.issues).toEqual(fixture.issues);
   });
 
   it.each(markdown.filter(([, f]) => f.roundTrip))("%s round-trips Markdown → AST → Markdown", (_, fixture) => {
-    expect(toMarkdown(fixture.doc, { internalLinks: "ref" })).toBe(fixture.markdown);
+    expect(toMarkdown(fixture.doc, { internalLinks: "ref", ...keyOfOf(fixture) })).toBe(fixture.markdown);
   });
 
   it.each(markdown)("%s: what toMarkdown writes parses back to the same document", (_, fixture) => {
-    const again = fromMarkdown(toMarkdown(fixture.doc, { internalLinks: "ref" }));
+    const again = fromMarkdown(toMarkdown(fixture.doc, { internalLinks: "ref", ...keyOfOf(fixture) }), keysOf(fixture));
     expect(again.doc).toEqual(fixture.doc);
   });
 });

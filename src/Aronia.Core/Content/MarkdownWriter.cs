@@ -15,6 +15,12 @@ public sealed record MarkdownWriteOptions
     /// <summary>Internal links as <c>aronia:&lt;id&gt;</c>, which <see cref="Markdown.ToRichText"/> reads back as the same link, instead of their resolved URL.</summary>
     public bool InternalLinksAsRefs { get; init; }
 
+    /// <summary>
+    /// With <see cref="InternalLinksAsRefs"/>: the key an entry's id has in a plan, so its links are written
+    /// <c>aronia:$key</c>, which <see cref="Markdown.ToRichText"/> given the plan's keys reads back as the same link (null: <c>aronia:&lt;id&gt;</c>).
+    /// </summary>
+    public Func<string, string?>? KeyOf { get; init; }
+
     /// <summary>Markdown for a component node (its <c>attrs</c> given); null writes it as a directive when one can say it.</summary>
     public Func<JsonObject, string?>? Component { get; init; }
 }
@@ -257,7 +263,9 @@ public static class MarkdownWriter
             if (options.InternalLinksAsRefs)
             {
                 var id = reference is JsonObject r ? (string?)r["id"] : reference is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : null;
-                return id is null ? null : Markdown.InternalLinkScheme + id;
+                return id is null ? null
+                    : options.KeyOf?.Invoke(id) is { } key && Markdown.IsLinkableKey(key) ? Markdown.KeyLinkPrefix + key
+                    : Markdown.InternalLinkScheme + id;
             }
             var url = reference is JsonObject read && read["sys"] is JsonObject sys ? (string?)sys["url"] : null;
             return url is not null && Markdown.IsSafeHref(url) ? url : null;

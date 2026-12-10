@@ -50,6 +50,9 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
     /// <summary>The most rich-text nodes a part may have (<see cref="RichTextOptions.MaxNodes"/>), Markdown input's converted documents included.</summary>
     public int MaxRichTextNodes { get; init; } = RichTextValidator.DefaultMaxNodes;
 
+    /// <summary>A plan's keys while it applies: Markdown's key links (<c>aronia:$routes</c>) resolve with them; without them they keep their text (<c>keyLink</c>).</summary>
+    public Func<string, Guid?>? MarkdownKeys { get; init; }
+
     /// <summary>
     /// The node budget of the part the values normalised from here on go into (<see cref="Drafts.Prepare"/> sets it per
     /// change); when null, each rich-text value has <see cref="MaxRichTextNodes"/> of its own.
@@ -124,7 +127,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                     try
                     {
                         // What is left of the part's budget: the conversion stops as soon as its document passes it.
-                        converted = Markdown.ToRichText(source, (int)Math.Clamp(budget.Remaining, 0, int.MaxValue));
+                        converted = Markdown.ToRichText(source, (int)Math.Clamp(budget.Remaining, 0, int.MaxValue), MarkdownKeys);
                     }
                     catch (MarkdownTooLargeException ex) when (ex.TooManyNodes)
                     {
@@ -146,7 +149,8 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                 return RichTextValidator.CheckAllowed(field, RichTextValidator.Validate(field.Key, value, pointer,
                     (node, at) => References.Add(new PendingReference(node, at, field.Key, ReferenceKind.RichTextLink, null)
                     {
-                        Source = converted?.Links.FirstOrDefault(l => l.Id == (string?)node["id"]) is { } link ? $"Markdown line {link.Line}, column {link.Column}" : null,
+                        Source = converted?.Links.FirstOrDefault(l => l.Id == (string?)node["id"]) is { } link
+                            ? $"Markdown line {link.Line}, column {link.Column}{(link.Key is null ? "" : $", {Markdown.KeyLinkPrefix}{link.Key}")}" : null,
                     }),
                     field.Components.Count == 0 ? null : (node, at) => RichTextComponent(field, node, at, depth), budget), pointer);
             case FieldKind.Blob:

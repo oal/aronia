@@ -53,7 +53,7 @@ export interface MarkdownDocument {
 /** What `fromMarkdown` returns: the document, and what the Markdown had that the schema can't express. */
 export interface MarkdownResult {
   doc: MarkdownDocument;
-  /** One entry per kind of construct that was kept as text or dropped: `directive`, `html`, `image`, `nesting`, `tableAlignment`, `unsafeLink`. */
+  /** One entry per kind of construct that was kept as text or dropped: `directive`, `html`, `image`, `keyLink`, `nesting`, `tableAlignment`, `unsafeLink`. */
   unsupported: string[];
   /** Each of them with its place in the source (at most `MARKDOWN_MAX_ISSUES`). */
   issues: MarkdownIssue[];
@@ -69,6 +69,30 @@ export class MarkdownTooLargeError extends RangeError {
 
 /** The URL scheme of an internal link in Markdown: `[the guide](aronia:0195f3a2-…)`. */
 export const INTERNAL_LINK_SCHEME = "aronia:";
+
+/**
+ * What starts an internal link that names its entry by a plan's key: `[routes](aronia:$routes)`. Only a conversion given
+ * the keys (`fromMarkdown`'s `keys`, a plan's apply on the server) resolves one; anything else keeps its text and reports
+ * `keyLink`. A `#` after the key (an anchor) isn't taken yet.
+ */
+export const KEY_LINK_PREFIX = "aronia:$";
+
+/** The key of a key link (`aronia:$routes` is `routes`), or null when `href` isn't one. */
+export function keyOfLink(href: string): string | null {
+  return href.length > KEY_LINK_PREFIX.length && href.slice(0, KEY_LINK_PREFIX.length).toLowerCase() === KEY_LINK_PREFIX ? href.slice(KEY_LINK_PREFIX.length) : null;
+}
+
+/**
+ * Whether a key can be a key link: no whitespace or control characters, and none of `#` (an anchor, later), `<`, `>`,
+ * `\`, brackets, parentheses or backticks, so it is written bare and reads back as itself.
+ */
+export function isLinkableKey(key: string): boolean {
+  if (key.length === 0) return false;
+  for (const ch of key) {
+    if (isMarkdownSpace(ch) || ch < " " || (ch >= "\u007f" && ch <= "\u009f") || "#<>\\()[]`".includes(ch)) return false;
+  }
+  return true;
+}
 
 /** The longest `$markdown` value the server takes, in UTF-16 code units (06). `fromMarkdown` itself doesn't limit it. */
 export const MARKDOWN_MAX_LENGTH = 200_000;
@@ -90,6 +114,8 @@ export const MARKDOWN_MAX_NODES = 50_000;
 export interface FromMarkdownOptions {
   /** The most nodes the document may have (`MARKDOWN_MAX_NODES` by default); more throws `MarkdownTooLargeError`. */
   maxNodes?: number;
+  /** Resolves a key link's key (`aronia:$routes`) to its entry's id; without it, or when it returns undefined, the link keeps its text (`keyLink`). */
+  keys?: (key: string) => string | undefined;
 }
 
 /** The most issues reported with a place. */
@@ -128,7 +154,7 @@ const lineFrom = (line: Line, offset: number): Line => ({ text: line.text.slice(
  * soon as it would.
  */
 export function fromMarkdown(markdown: string, options: FromMarkdownOptions = {}): MarkdownResult {
-  const parser = new Parser(options.maxNodes ?? MARKDOWN_MAX_NODES);
+  const parser = new Parser(options.maxNodes ?? MARKDOWN_MAX_NODES, options.keys);
   const lines = markdown
     .replace(/\r\n?/g, "\n")
     .replace(/\t/g, "    ")
@@ -476,7 +502,15 @@ type Origin = { at: number; line: number; column: number }[];
 
 /** One conversion: what it reported, how many nodes it made and how much of the output budget it used. */
 class Parser {
-  constructor(private readonly maxNodes: number) {}
+  constructor(
+    private readonly maxNodes: number,
+    private readonly keys?: (key: string) => string | undefined,
+  ) {}
+
+  /** Resolves a key link's key to its entry's id (undefined: the conversion has no keys, or not this one). */
+  resolve(key: string): string | undefined {
+    return this.keys !== undefined && isLinkableKey(key) ? this.keys(key) : undefined;
+  }
 
   readonly unsupported = new Set<string>();
   readonly issues: MarkdownIssue[] = [];
@@ -902,7 +936,7 @@ class InlineParser {
         if (auto || email) {
           const target = auto ? auto[1]! : `mailto:${email![1]!}`;
           const mark = this.linkMark(target, "");
-          if (mark === null) this.report("unsafeLink", i);
+          if (mark === null) this.report(keyOfLink(target) === null ? "unsafeLink" : "keyLink", i);
           this.pieces.push({ kind: "text", text: auto ? auto[1]! : email![1]!, marks: mark === null ? [] : [mark] });
           i += (auto ?? email)![0].length;
           continue;
@@ -979,7 +1013,7 @@ class InlineParser {
     opener.matched = true;
     this.emphasis(openIndex + 1, this.pieces.length);
     if (mark === null) {
-      this.report("unsafeLink", opener.at);
+      this.report(keyOfLink(destination.href) === null ? "unsafeLink" : "keyLink", opener.at);
     } else {
       for (let k = openIndex + 1; k < this.pieces.length; k++) {
         const piece = this.pieces[k]!;
@@ -1032,6 +1066,14 @@ class InlineParser {
   private linkMark(href: string, title: string): LinkMark | null {
     if (href.toLowerCase().startsWith(INTERNAL_LINK_SCHEME) && UUID.test(href.slice(INTERNAL_LINK_SCHEME.length))) {
       const attrs = { kind: "internal", ref: { id: href.slice(INTERNAL_LINK_SCHEME.length).toLowerCase() }, ...(title.length > 0 ? { title } : {}) };
+      return { type: "link", attrs } as unknown as LinkMark;
+    }
+    const key = keyOfLink(href);
+    if (key !== null) {
+      // A key link: the entry the plan's key names, or kept as text (keyLink) where nothing resolves it.
+      const id = this.parser.resolve(key);
+      if (id === undefined) return null;
+      const attrs = { kind: "internal", ref: { id: id.toLowerCase() }, ...(title.length > 0 ? { title } : {}) };
       return { type: "link", attrs } as unknown as LinkMark;
     }
     if (!isSafeHref(href)) return null;
@@ -1276,6 +1318,8 @@ export interface ToMarkdownOptions<C extends ComponentLike = never> {
    * `fromMarkdown` reads back as the same internal link (for agents editing content).
    */
   internalLinks?: "url" | "ref";
+  /** With `internalLinks: "ref"`: the key an entry's id has in a plan, so its links are written `aronia:$key` (undefined: `aronia:<id>`). */
+  keyOf?: (id: string) => string | undefined;
 }
 
 /**
@@ -1424,7 +1468,10 @@ function expressible(node: TextNode, options: ToMarkdownOptions<ComponentLike>):
 
 function linkTarget(mark: LinkMark, options: ToMarkdownOptions<ComponentLike>): string | null {
   if (mark.attrs.kind === "internal") {
-    if (options.internalLinks === "ref") return INTERNAL_LINK_SCHEME + mark.attrs.ref.id;
+    if (options.internalLinks === "ref") {
+      const key = options.keyOf?.(mark.attrs.ref.id);
+      return key !== undefined && isLinkableKey(key) ? KEY_LINK_PREFIX + key : INTERNAL_LINK_SCHEME + mark.attrs.ref.id;
+    }
     const url = mark.attrs.ref.sys?.url ?? null;
     return url !== null && isSafeHref(url) ? url : null;
   }

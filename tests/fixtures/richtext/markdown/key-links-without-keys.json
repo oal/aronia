@@ -1,0 +1,39 @@
+{
+  "description": "Without a plan's keys (an entries.update, say) a key link keeps its text and is reported as keyLink, not as an unsafe link.",
+  "markdown": "See [Pages and routes](aronia:$routes) and <aronia:$plans>.",
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "See Pages and routes and aronia:$plans."
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "keyLink"
+  ],
+  "issues": [
+    {
+      "kind": "keyLink",
+      "line": 1,
+      "column": 5,
+      "block": 0
+    },
+    {
+      "kind": "keyLink",
+      "line": 1,
+      "column": 44,
+      "block": 0
+    }
+  ],
+  "roundTrip": false
+}

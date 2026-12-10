@@ -220,6 +220,12 @@ public sealed class OperationContext
     /// <summary>Set by the publishing pipeline when the operation changes published state.</summary>
     public bool ChangedPublishedState { get; internal set; }
 
+    /// <summary>
+    /// While a plan applies: its keys, so Markdown's key links (<c>aronia:$routes</c>) in its <c>$markdown</c> values
+    /// resolve to the entries they name (docs/spec/08-agents.md#plans). Null for every other write.
+    /// </summary>
+    internal Func<string, Guid?>? MarkdownKeys { get; set; }
+
     /// <summary>Whether this run asked for confirmation (its dry run then returns a confirm token).</summary>
     public bool ConfirmationRequested { get; private set; }
 

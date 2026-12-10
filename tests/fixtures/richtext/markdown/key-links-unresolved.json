@@ -1,0 +1,76 @@
+{
+  "description": "Key links the keys don't resolve keep their text (keyLink): a key the plan lacks, an anchor (not taken yet), a key with a space; one in inline code stays code.",
+  "markdown": "[Routes](aronia:$routes), [missing](aronia:$nowhere), [an anchor](aronia:$routes#collections), [spaced](<aronia:$a b>) and `[code](aronia:$routes)`.",
+  "keys": {
+    "routes": "5c9a8f43-2b7e-5d10-9c4f-6a1b2c3d4e5f"
+  },
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Routes",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "5c9a8f43-2b7e-5d10-9c4f-6a1b2c3d4e5f"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", missing, an anchor, spaced and "
+          },
+          {
+            "type": "text",
+            "text": "[code](aronia:$routes)",
+            "marks": [
+              {
+                "type": "code"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "."
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [
+    "keyLink"
+  ],
+  "issues": [
+    {
+      "kind": "keyLink",
+      "line": 1,
+      "column": 27,
+      "block": 0
+    },
+    {
+      "kind": "keyLink",
+      "line": 1,
+      "column": 55,
+      "block": 0
+    },
+    {
+      "kind": "keyLink",
+      "line": 1,
+      "column": 96,
+      "block": 0
+    }
+  ],
+  "roundTrip": false
+}
