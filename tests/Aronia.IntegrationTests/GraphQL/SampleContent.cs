@@ -12,9 +12,9 @@ internal static class SampleContent
 
     public static Guid Id(string key) => Aronia.Plans.DeterministicId.Create(Namespace, key);
 
-    public static async Task<AroniaTestHost> StartAsync()
+    public static async Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null)
     {
-        var host = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>());
+        var host = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>(), configuration: configuration);
         var plan = JsonNode.Parse($$"""
             {
               "version": 1, "namespace": "{{Namespace}}", "changeset": { "title": "Seed" }, "publish": true,

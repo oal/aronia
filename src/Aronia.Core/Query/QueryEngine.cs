@@ -59,6 +59,18 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
     /// (<see cref="Media.PreviewAssetUrls"/>), so the preview shows assets that aren't published.
     /// </summary>
     public Media.IAssetUrls? AssetUrls { get; init; }
+
+    private readonly bool _stega;
+
+    /// <summary>
+    /// Whether the values a person reads carry stega marks (docs/spec/07-frontend.md#stega): asked for by the admin's
+    /// preview pane, and only ever for a preview stack (set on a published read, it stays off).
+    /// </summary>
+    public bool Stega
+    {
+        get => _stega && Preview;
+        init => _stega = value;
+    }
 }
 
 /// <summary>Referenced documents loaded during one request (keyed by source, site, locale chain and id), so a batch's sub-queries load each once.</summary>

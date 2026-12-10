@@ -882,9 +882,11 @@ public static class SchemaPlanner
     private static bool Same<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b) =>
         (a is null && b is null) || (a is not null && b is not null && a.Count == b.Count && a.Zip(b).All(p => EqualityComparer<T>.Default.Equals(p.First, p.Second)));
 
+    // What the read model's shape doesn't depend on (the admin's [Hidden], [Stega(false)]) is left out of the comparison.
     private static bool SameShape(ObjectSchema a, ObjectSchema b) =>
         a.Fields.Count == b.Fields.Count && a.Fields.All(f => b.FindField(f.Key) is { } other &&
-            JsonNode.DeepEquals(JsonSerializer.SerializeToNode(f.Manifest, AroniaJson.Context.ManifestField), JsonSerializer.SerializeToNode(other.Manifest, AroniaJson.Context.ManifestField)));
+            JsonNode.DeepEquals(JsonSerializer.SerializeToNode(f.Manifest with { Hidden = false, Stega = null }, AroniaJson.Context.ManifestField),
+                JsonSerializer.SerializeToNode(other.Manifest with { Hidden = false, Stega = null }, AroniaJson.Context.ManifestField)));
 
     private static string Tokens(ContentTypeSchema type) => "[" + string.Join(", ", type.Manifest.Route?.Tokens ?? ["parent", "slug"]) + "]";
 

@@ -492,6 +492,18 @@ public sealed class HiddenAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class ReadOnlyAttribute : Attribute;
 
+/// <summary>
+/// Whether the field's values carry stega marks in the admin's preview (docs/spec/07-frontend.md#stega): text, rich
+/// text and lists of text do by default; <c>[Stega(false)]</c> turns it off for text a front end compares or computes
+/// with. On a field that is never marked it is ARN0033.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class StegaAttribute(bool enabled) : Attribute
+{
+    /// <summary>Whether the field is marked (only <c>false</c> changes anything).</summary>
+    public bool Enabled { get; } = enabled;
+}
+
 /// <summary>A text field the admin edits in a textarea rather than a one-line input.</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class MultiLineAttribute : Attribute;

@@ -194,7 +194,17 @@ internal static class GraphQLEndpoint
             await WriteErrorAsync(context, ex.Problem).ConfigureAwait(false);
             return;
         }
-        var response = await executor.ExecuteAsync(request, site => new ValueTask<ReadScope>(QueryEndpoints.ResolveScopeAsync(context, site)), context.RequestAborted)
+        // Whether any root field read with stega marks (a preview token with Aronia-Stega: 1), so the response says so.
+        var stega = false;
+        var response = await executor.ExecuteAsync(request, async site =>
+            {
+                var scope = await QueryEndpoints.ResolveScopeAsync(context, site).ConfigureAwait(false);
+                if (scope.Stega)
+                {
+                    stega = true;
+                }
+                return scope;
+            }, context.RequestAborted)
             .ConfigureAwait(false);
         var mediaType = MediaType(context.Request);
         if (response.RequestError)
@@ -206,7 +216,7 @@ internal static class GraphQLEndpoint
         // A request that carries a token is personal, whatever it returned: what it gets depends on who asks.
         var personal = !get || response.Restricted || context.Request.Headers.Authorization.Count > 0;
         var cacheControl = QueryEndpoints.CacheControl(queryOptions, get && (response.Cacheable || response.Preview), response.Preview, personal);
-        await QueryEndpoints.WriteBodyAsync(context, queryOptions, response.Body, response.CacheTags, cacheControl, mediaType).ConfigureAwait(false);
+        await QueryEndpoints.WriteBodyAsync(context, queryOptions, response.Body, response.CacheTags, cacheControl, mediaType, stega: stega).ConfigureAwait(false);
     }
 
     private static bool SameDocumentId(string a, string b) =>

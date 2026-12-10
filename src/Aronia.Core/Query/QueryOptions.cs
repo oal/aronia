@@ -239,3 +239,13 @@ public static class QueryCursor
         return Convert.FromBase64String(padded + new string('=', (4 - padded.Length % 4) % 4));
     }
 }
+
+/// <summary><c>Aronia:Preview</c>: how the Query API serves preview reads.</summary>
+public sealed class PreviewOptions
+{
+    /// <summary>
+    /// Whether a preview read that sends <c>Aronia-Stega: 1</c> gets stega marks (docs/spec/07-frontend.md#stega), for
+    /// the admin's preview pane. Default true; <c>false</c> ignores the header.
+    /// </summary>
+    public bool Stega { get; set; } = true;
+}

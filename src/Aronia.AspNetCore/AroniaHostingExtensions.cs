@@ -132,6 +132,12 @@ public static class AroniaHostingExtensions
             builder.Configuration.GetSection("Aronia:Cache").Bind(query);
             return query;
         });
+        services.TryAddSingleton(sp =>
+        {
+            var preview = new Aronia.Query.PreviewOptions();
+            builder.Configuration.GetSection("Aronia:Preview").Bind(preview);
+            return preview;
+        });
         services.TryAddSingleton<Aronia.Query.QueryEngine>();
         services.TryAddSingleton(sp =>
         {
