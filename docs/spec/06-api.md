@@ -1411,7 +1411,10 @@ after selection and before the response is written, so every Query API surface (
 routes' entries, `batch`, search hits, GraphQL) marks the same values, and `where`, `sort`, search and cache tags see
 the values unmarked. The response says `Aronia-Stega: on` and `Vary: Aronia-Stega`. The header is ignored without a
 preview token and when `Aronia:Preview:Stega` is `false` (default `true`). The fields marked, the mark's form and the
-codec are in [07](07-frontend.md#stega); the engine's encoder is `Aronia.Content.Stega`.
+codec are in [07](07-frontend.md#stega); the engine's encoder is `Aronia.Content.Stega`. *As built (M17-A)*: the
+header must be exactly `1`; the scope carries it (`ReadScope.Stega`, never true outside a preview stack), and
+`DocumentShaper` marks with `StegaMarker`. A batch or GraphQL response says `Aronia-Stega: on` when any of its reads
+marked. Tests: `StegaTests`.
 
 ### Caching
 

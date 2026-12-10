@@ -663,6 +663,37 @@ frame without a confirmed admin origin never carry it.
   which are `private, no-store` already. `stegaClean` is linear; the overlay's scan is bounded by the text nodes the
   page has and runs again only for nodes a mutation added or changed.
 
+*As built (M17-A)*:
+
+- **The codec.** `stegaEncode(value, address)` appends the mark (an empty value, or one holding any `U+2064`, comes
+  back as it is); `stegaDecode(value)` is the first mark's address that is one (`parseEditableRef`'s rule: an entry, a
+  locale and a non-empty path), else null; `stegaSplit(value)` gives the pieces `{ text, address, start, end }` (the
+  text up to each mark, marks removed, with its UTF-16 span in the marked string; text after the last mark is a piece
+  with a null address); `stegaClean` removes every `U+2064` with the run of mark characters after it and a closing
+  `U+2064`, so a mark that doesn't decode, or one cut short by a `slice`, goes too, while a zero-width joiner in an
+  emoji stays. A mark that doesn't decode is junk: removed by all three, never an address. The C# side is
+  `Aronia.Content.Stega` (`Mark`, `Encode`, `Decode`, `Split`, `Clean`); both suites run the fixtures
+  (`StegaFixtureTests`, `stega.test.ts`).
+- **The engine.** `ReadScope.Stega` (only ever true for a preview stack) is set from the header and
+  `Aronia:Preview:Stega` (`PreviewOptions`) where the endpoints resolve the scope; `DocumentShaper` marks each entry
+  after selection and before deprecated aliases are copied (`StegaMarker`), so an expanded reference is marked with its
+  own entry's addresses as it is shaped, a GraphQL field reads the marked value, and the cache tags, filters and sorts
+  never see a mark. Besides the list above, an asset's own fields (an image's `alt`), a keyed singleton's key, a shared
+  component's fields (they belong to another entry) and computed values aren't marked; a list of text marks each item
+  with the list's path (`tags`), as its items have no keys.
+- **The adapters.** `previewWantsStega(session, enabled)` (`@aronia-cms/preview`) decides; the TanStack Start adapter
+  (`withRequest`'s `stega` option, so `loadPage` too) and Astro's middleware (`stega`) bind the client with
+  `withStega(true)`, which sends `Aronia-Stega: 1` with a token only. `pageHead`, `seoHead` (both adapters) and both
+  `Image` components clean what they return; the client removes marks from paths and URLs it resolves. There is no
+  JSON-LD helper yet; one would clean too. The sample front end cleans the body before cutting the description to a
+  length; the starters compare nothing, and their templates say where to clean.
+- **The overlay.** `MarkIndex` (`packages/preview/src/marks.ts`) keeps the regions in a `WeakMap` by element (and a
+  set of the elements, pruned of those that left the page, for highlighting). The outlines of regions found from marks
+  (hover, and the admin's highlight) are boxes in a layer of the overlay's own (`#aronia-regions`, in page
+  coordinates, placed again on scroll and resize), with the same custom properties as attributed regions; the pointer
+  cursor comes from an attribute on `<html>`, as the overlay's other state does. The overlay's own nodes carry
+  `data-aronia-ui` and are never read for marks. A copy puts the selection on the clipboard as cleaned text and HTML.
+
 ### Editing on the page
 
 *M17-B, M17-C*: in the admin's pane the page follows the form as an editor types, and plain text can be edited on
