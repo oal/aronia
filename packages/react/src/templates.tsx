@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode } from "react";
 import type { EntryOf, ResolvedEntry, SchemaShape } from "@aronia-cms/client";
+import { stegaClean } from "@aronia-cms/preview";
 
 /** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
 export interface TemplateProps<S extends SchemaShape, K extends S["pageTypes"]> {
@@ -46,8 +47,11 @@ export function PageTemplate<S extends SchemaShape>({ templates, page }: { templ
   return <Template entry={page.entry} page={page} />;
 }
 
-/** The page's head data: the template's `head`, over the entry's title. Works for every page type. */
+/**
+ * The page's head data: the template's `head`, over the entry's title. Works for every page type. What it returns goes
+ * outside the body, so it carries no stega marks (docs/spec/07-frontend.md#stega).
+ */
 export function pageHead<S extends SchemaShape>(templates: Templates<S>, page: ResolvedEntry<EntryOf<S, S["pageTypes"]>>): { title: string | null; description: string | null } {
   const own = templateFor(templates, page.entry.type).head?.(page.entry) ?? {};
-  return { title: own.title ?? page.entry.sys.title, description: own.description ?? null };
+  return stegaClean({ title: own.title ?? page.entry.sys.title, description: own.description ?? null });
 }

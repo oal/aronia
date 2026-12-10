@@ -1,5 +1,6 @@
 import type { ImgHTMLAttributes, ReactNode } from "react";
 import { pictureOf, type AssetStub, type ImageFormat, type NamedPreset } from "@aronia-cms/client";
+import { stegaClean } from "@aronia-cms/preview";
 
 export interface ImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src" | "srcSet" | "width" | "height" | "alt" | "sizes"> {
   /** The asset stub (or null, which renders nothing). */
@@ -38,7 +39,8 @@ export function Image({ asset, sizes, preset, widths, formats, alt, priority, st
   const { img } = picture;
   const common = {
     ...rest,
-    alt: img.alt,
+    // Alternative text without stega marks (docs/spec/07-frontend.md#stega).
+    alt: stegaClean(img.alt),
     ...(img.width !== undefined ? { width: img.width } : {}),
     ...(img.height !== undefined ? { height: img.height } : {}),
     loading: img.loading,

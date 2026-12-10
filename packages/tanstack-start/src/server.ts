@@ -15,7 +15,15 @@ import {
   type SchemaShape,
   type TagCache,
 } from "@aronia-cms/client";
-import { handlePreviewRequest, previewSessionOf, previewTokenOfRequest, readsPreviewSelector, requestedPreviewSlot, type PreviewSession } from "@aronia-cms/preview";
+import {
+  handlePreviewRequest,
+  previewSessionOf,
+  previewTokenOfRequest,
+  previewWantsStega,
+  readsPreviewSelector,
+  requestedPreviewSlot,
+  type PreviewSession,
+} from "@aronia-cms/preview";
 
 export { createTagCache } from "@aronia-cms/client";
 export type { TagCache } from "@aronia-cms/client";
@@ -37,6 +45,12 @@ export interface RequestOptions {
   fetch?: typeof fetch;
   /** `Cache-Control` for published pages. Default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`: a CDN (or the page cache) keeps them until a publish purges them. */
   cacheControl?: string;
+  /**
+   * Stega marks in the admin's preview pane (docs/spec/07-frontend.md#stega): reads ask for them while the session has
+   * a confirmed admin origin, so the overlay maps text to its fields without `editable()`. `false` for a front end that
+   * can't take marked strings. Default true.
+   */
+  stega?: boolean;
 }
 
 /** Environment variables where the runtime has them (Node, Bun, Deno's Node compatibility), none on others. */
@@ -72,7 +86,7 @@ export async function withRequest<S extends SchemaShape, T>(
   const selector = readsPreviewSelector(request);
   const preview = await previewSessionOf(getRequestHeader("cookie"), { baseUrl: cmsUrl(options), slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) });
   const tags = createTagCollector();
-  const client = (preview ? cms.withToken(preview.token) : cms).withTags(tags);
+  const client = (preview ? cms.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : cms).withTags(tags);
   // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is (each
   // tagged, so a publish purges it).
   let failed = false;

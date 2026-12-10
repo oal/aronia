@@ -202,3 +202,44 @@ describe("seoHead", () => {
     });
   });
 });
+
+describe("stega marks in the admin's pane (M17-A)", () => {
+  const admin = "https://cms.example.com";
+  const asked: (string | null)[] = [];
+  /** The CMS, confirming the admin's origin, and recording whether reads ask for marks. */
+  const stegaCms: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).pathname === "/api/query/v1/preview") {
+      if (request.headers.get("authorization") !== `Bearer ${token}`) return cms(input, init);
+      return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: admin });
+    }
+    asked.push(request.headers.get("aronia-stega"));
+    return cms(input, init);
+  };
+  const stegaClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: stegaCms });
+  const stegaOptions = { baseUrl: "https://cms.example.com", fetch: stegaCms };
+
+  beforeEach(() => {
+    headers.clear();
+    asked.length = 0;
+  });
+
+  it("asks for marks only in a preview with a confirmed admin origin, unless the front end turns them off", async () => {
+    cookie = `aronia_preview=${token}; aronia_preview_admin=${encodeURIComponent(admin)}`;
+    await loadPage(stegaClient, "/", stegaOptions);
+    await loadPage(stegaClient, "/", { ...stegaOptions, stega: false });
+    // A preview tab of its own (no admin origin from the link), and a published read.
+    cookie = `aronia_preview=${token}`;
+    await loadPage(stegaClient, "/", stegaOptions);
+    cookie = undefined;
+    await loadPage(stegaClient, "/", stegaOptions);
+    expect(asked).toEqual(["1", null, null, null]);
+  });
+
+  it("writes the head without marks", () => {
+    const mark = "⁤​⁠​​⁤";
+    const page = { kind: "entry", entry: { id: "0195-home", type: "landingPage", locale: "en", sys: { ...sys, title: `Home${mark}` }, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] } as unknown as ResolvedEntry<Page>;
+    const head = seoHead(page, { description: `About${mark}` });
+    expect(head.meta).toEqual([{ title: "Home" }, { name: "description", content: "About" }]);
+  });
+});

@@ -38,5 +38,5 @@ export { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, w
 export type { SlotState } from "./slot.js";
 export { PREVIEW_PROTOCOL_VERSION, describeStack, mountPreviewOverlay, pathWithin, readHighlight, startPreviewBridge } from "./bridge.js";
 export type { BridgeOptions, FocusMessage, HighlightMessage, OverlayOptions, ReadyMessage } from "./bridge.js";
-export { hasStega, stegaClean, stegaDecode, stegaEncode, stegaSplit } from "./stega.js";
+export { hasStega, previewWantsStega, stegaClean, stegaDecode, stegaEncode, stegaSplit } from "./stega.js";
 export type { StegaSegment } from "./stega.js";

@@ -151,3 +151,11 @@ export function stegaClean<T>(value: T): T {
 export function hasStega(value: string | null | undefined): boolean {
   return typeof value === "string" && value.includes(DELIMITER);
 }
+
+/**
+ * Whether a preview's reads ask for stega marks (docs/spec/07-frontend.md#stega): only inside the admin's pane, while
+ * the session has a confirmed admin origin, and unless the front end turned it off (an adapter's `stega: false`).
+ */
+export function previewWantsStega(session: { adminOrigin?: string | null } | null | undefined, enabled: boolean | undefined = true): boolean {
+  return enabled !== false && typeof session?.adminOrigin === "string" && session.adminOrigin.length > 0;
+}

@@ -3,9 +3,13 @@
 // preview badge with the stack and expiry and an exit link, and the overlay that outlines editable regions. Inside the
 // admin's preview pane (the origin the session names, which the link carried and the CMS confirmed), clicking one posts
 // `aronia:focus` to the admin and `aronia:highlight` from the admin outlines a field's regions; standing alone,
-// Alt-click copies the `aronia get` command for the field.
+// Alt-click copies the `aronia get` command for the field. Regions come from `data-aronia` attributes and, since M17-A,
+// from stega marks in the page's text (docs/spec/07-frontend.md#stega), which the overlay finds without writing to the
+// DOM the framework renders: their outlines are drawn in a layer of the overlay's own.
 
 import { parseEditableRef } from "./editable.js";
+import { MARKED_ATTRIBUTES, MarkIndex, type MarkRegion } from "./marks.js";
+import { hasStega, stegaClean } from "./stega.js";
 import type { PreviewSession } from "./server.js";
 import { claimPreviewSlot, installSlotTransport, reloadPreview, withoutSlotParam } from "./slot.js";
 
@@ -125,6 +129,14 @@ html[data-aronia-overlay] [data-aronia]:is(:hover:not(:has([data-aronia]:hover))
 html[data-aronia-overlay] [data-aronia]:has([data-aronia]):hover:not(:has([data-aronia]:hover)){outline-color:color-mix(in srgb,var(--aronia-region-color,#2563eb) var(--aronia-region-group-strength,40%),transparent)}
 @media (prefers-reduced-motion:reduce){html[data-aronia-overlay] [data-aronia]{transition:none!important}}
 [data-aronia].aronia-highlight{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb);outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
+#aronia-regions{position:absolute;top:0;left:0;width:0;height:0;overflow:visible;z-index:2147483646;pointer-events:none}
+#aronia-regions>div{position:absolute;box-sizing:border-box;pointer-events:none;border-radius:1px;outline:var(--aronia-region-width,2px) var(--aronia-region-style,solid) var(--aronia-region-color,#2563eb);outline-offset:var(--aronia-region-offset,4px)}
+#aronia-regions>.aronia-mark-hover{opacity:0}
+html[data-aronia-settled] #aronia-regions>.aronia-mark-hover{transition:opacity var(--aronia-region-fade-out,.25s) ease-out}
+#aronia-regions>.aronia-mark-hover[data-on]{opacity:1;transition-duration:var(--aronia-region-fade-in,.12s);transition-delay:var(--aronia-region-delay,80ms)}
+#aronia-regions>.aronia-mark-highlight{outline-width:calc(var(--aronia-region-width,2px) + 1px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
+html[data-aronia-overlay][data-aronia-mark-hover],html[data-aronia-overlay][data-aronia-mark-hover] *{cursor:pointer}
+@media (prefers-reduced-motion:reduce){#aronia-regions>div{transition:none!important}}
 #aronia-preview-badge{position:fixed;z-index:2147483647;right:12px;bottom:12px;display:flex;gap:.6em;align-items:center;
 padding:.45em .8em;border-radius:999px;background:#111;color:#fff;font:13px/1.3 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #aronia-preview-badge a{color:#8ab4f8}
@@ -153,6 +165,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
 
   const badge = doc.createElement("div");
   badge.id = "aronia-preview-badge";
+  badge.setAttribute("data-aronia-ui", "");
   badge.setAttribute("role", "status");
   const label = doc.createElement("span");
   const expires = options.session.expiresAt ? ` · until ${new Date(options.session.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "";
@@ -164,6 +177,72 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   exit.textContent = "Exit";
   badge.append(label, exit);
   doc.body.appendChild(badge);
+
+  // The layer the outlines of regions found from stega marks are drawn in: the overlay never writes to the page's own
+  // elements for them (a framework renders those, and hydration must find them as it rendered them).
+  const layer = doc.createElement("div");
+  layer.id = "aronia-regions";
+  layer.setAttribute("data-aronia-ui", "");
+  layer.setAttribute("aria-hidden", "true");
+  const hoverBox = doc.createElement("div");
+  hoverBox.className = "aronia-mark-hover";
+  layer.appendChild(hoverBox);
+  doc.body.appendChild(layer);
+  const ignored = (node: Node): boolean => {
+    const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
+    return element?.closest?.("[data-aronia-ui],script,style,noscript,template") != null;
+  };
+  const marks = new MarkIndex(doc, ignored);
+  marks.scan(doc.body);
+  /** The region found from a mark under the pointer; none where a `data-aronia` attribute holds the element (it wins). */
+  const markAt = (event: MouseEvent): MarkRegion | null => {
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== "function" || target.closest("[data-aronia]") || ignored(target)) return null;
+    return marks.at(target, event.clientX, event.clientY);
+  };
+  /** Places a box over the rects (in page coordinates, so it scrolls with the page). */
+  const place = (box: HTMLElement, rects: readonly DOMRect[]) => {
+    const left = Math.min(...rects.map((r) => r.left));
+    const top = Math.min(...rects.map((r) => r.top));
+    const right = Math.max(...rects.map((r) => r.right));
+    const bottom = Math.max(...rects.map((r) => r.bottom));
+    box.style.left = `${left + win.scrollX}px`;
+    box.style.top = `${top + win.scrollY}px`;
+    box.style.width = `${right - left}px`;
+    box.style.height = `${bottom - top}px`;
+  };
+  let hovered: MarkRegion | null = null;
+  const drawHover = () => {
+    const on = hovered !== null && hovered.element.isConnected && root.hasAttribute("data-aronia-overlay");
+    if (on) place(hoverBox, marks.boxes(hovered!));
+    hoverBox.toggleAttribute("data-on", on);
+    root.toggleAttribute("data-aronia-mark-hover", on);
+  };
+  const onPointerMove = (event: MouseEvent) => {
+    const region = markAt(event);
+    if (region === hovered) return;
+    hovered = region;
+    drawHover();
+  };
+  const onPointerOut = (event: MouseEvent) => {
+    if (event.relatedTarget === null && hovered !== null) {
+      hovered = null;
+      drawHover();
+    }
+  };
+  // Text copied out of the frame goes to the clipboard without its marks.
+  const onCopy = (event: ClipboardEvent) => {
+    const selection = win.getSelection();
+    const text = selection?.toString() ?? "";
+    if (!event.clipboardData || !hasStega(text)) return;
+    event.clipboardData.setData("text/plain", stegaClean(text));
+    if (selection && selection.rangeCount > 0) {
+      const holder = doc.createElement("div");
+      for (let i = 0; i < selection.rangeCount; i++) holder.appendChild(selection.getRangeAt(i).cloneContents());
+      event.clipboardData.setData("text/html", stegaClean(holder.innerHTML));
+    }
+    event.preventDefault();
+  };
 
   const inFrame = win.parent !== win;
   const adminOrigin = options.adminOrigin !== undefined ? options.adminOrigin : (options.session.adminOrigin ?? null);
@@ -182,13 +261,16 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   });
   const onAlt = (event: KeyboardEvent) => {
     if (!linked) showRegions(event.altKey);
+    drawHover();
   };
   const onBlur = () => {
     if (!linked) showRegions(false);
+    drawHover();
   };
   const onClick = (event: MouseEvent) => {
+    // An attributed region (the innermost `data-aronia` around the target), else one found from a stega mark.
     const target = (event.target as Element | null)?.closest?.("[data-aronia]");
-    const ref = parseEditableRef(target?.getAttribute("data-aronia"));
+    const ref = target ? parseEditableRef(target.getAttribute("data-aronia")) : (markAt(event)?.ref ?? null);
     if (!ref) return;
     if (linked) {
       // A disclosure (`<summary>`) still opens and closes; links and buttons don't act in the admin's pane.
@@ -207,13 +289,37 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
 
   // The admin's last highlight, applied again when the page renders anew (a refresh replaces elements).
   let current: HighlightMessage | null = null;
+  // The regions found from marks that are highlighted, outlined in the layer (placed again on scroll and resize).
+  let lit: MarkRegion[] = [];
+  const drawLit = () => {
+    const boxes = [...layer.querySelectorAll(".aronia-mark-highlight")];
+    lit = lit.filter((region) => region.element.isConnected);
+    lit.forEach((region, i) => {
+      let box = boxes[i] as HTMLElement | undefined;
+      if (!box) {
+        box = doc.createElement("div");
+        box.className = "aronia-mark-highlight";
+        layer.appendChild(box);
+      }
+      place(box, marks.boxes(region));
+    });
+    for (const box of boxes.slice(lit.length)) box.remove();
+  };
   const apply = (scroll: boolean) => {
     for (const element of doc.querySelectorAll(".aronia-highlight")) element.classList.remove("aronia-highlight");
-    if (current === null || current.entry === null) return;
-    const regions: { element: Element; path: string }[] = [];
+    lit = [];
+    if (current === null || current.entry === null) {
+      drawLit();
+      return;
+    }
+    const regions: { element: Element; path: string; mark?: MarkRegion }[] = [];
     for (const element of doc.querySelectorAll("[data-aronia]")) {
       const ref = parseEditableRef(element.getAttribute("data-aronia"));
       if (ref && ref.entry === current.entry) regions.push({ element, path: ref.path });
+    }
+    // Regions found from marks, where no attribute holds them (an attribute wins for its element and what it holds).
+    for (const mark of marks.all()) {
+      if (mark.ref.entry === current.entry && !mark.element.closest("[data-aronia]")) regions.push({ element: mark.element, path: mark.ref.path, mark });
     }
     const field = current.path;
     let matched = field === undefined ? regions : regions.filter((r) => pathWithin(r.path, field));
@@ -223,7 +329,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       const longest = Math.max(0, ...around.map((r) => r.path.length));
       matched = around.filter((r) => r.path.length === longest);
     }
-    for (const { element } of matched) element.classList.add("aronia-highlight");
+    for (const { element, mark } of matched) {
+      if (mark) lit.push(mark);
+      else element.classList.add("aronia-highlight");
+    }
+    drawLit();
     const first = matched[0]?.element as (Element & { scrollIntoView?: (o?: ScrollIntoViewOptions) => void }) | undefined;
     if (scroll && first?.scrollIntoView) first.scrollIntoView({ block: "nearest", behavior: "smooth" });
   };
@@ -235,19 +345,37 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     current = message;
     apply(true);
   };
+  // The page renders anew (a refresh, a client-side navigation): the marks it added or changed are read, and the
+  // admin's highlight and the hovered region are drawn again. The overlay's own nodes are left out.
   let pending = false;
+  const redraw = () => {
+    if (pending) return;
+    pending = true;
+    win.requestAnimationFrame(() => {
+      pending = false;
+      if (current !== null) apply(false);
+      if (hovered !== null && !hovered.element.isConnected) hovered = null;
+      drawHover();
+    });
+  };
   const observer =
-    linked && typeof win.MutationObserver === "function"
-      ? new win.MutationObserver(() => {
-          if (pending || current === null) return;
-          pending = true;
-          win.requestAnimationFrame(() => {
-            pending = false;
-            apply(false);
-          });
+    typeof win.MutationObserver === "function"
+      ? new win.MutationObserver((records) => {
+          const relevant = records.filter((record) => !ignored(record.target));
+          if (relevant.length === 0) return;
+          marks.update(relevant);
+          redraw();
         })
       : null;
-  observer?.observe(doc.body, { childList: true, subtree: true });
+  observer?.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [...MARKED_ATTRIBUTES] });
+  // Boxes are in page coordinates: a scroll inside the page (or of a fixed element) or a resize moves what they cover.
+  const onScroll = () => {
+    if (lit.length === 0 && hovered === null) return;
+    win.requestAnimationFrame(() => {
+      drawLit();
+      drawHover();
+    });
+  };
   // `aronia:ready` after the page loads and after every navigation inside it that keeps the page (a client-side
   // router's), so the admin knows which page the frame shows; the exit link follows the page too.
   let posted: string | null = null;
@@ -284,6 +412,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   }
   win.addEventListener("popstate", later);
   doc.addEventListener("click", onClick, true);
+  doc.addEventListener("mousemove", onPointerMove, true);
+  doc.addEventListener("mouseout", onPointerOut, true);
+  doc.addEventListener("copy", onCopy, true);
+  win.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  win.addEventListener("resize", onScroll);
   win.addEventListener("message", onMessage);
   doc.addEventListener("keydown", onAlt, true);
   doc.addEventListener("keyup", onAlt, true);
@@ -301,6 +434,12 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     }
     win.removeEventListener("popstate", later);
     doc.removeEventListener("click", onClick, true);
+    doc.removeEventListener("mousemove", onPointerMove, true);
+    doc.removeEventListener("mouseout", onPointerOut, true);
+    doc.removeEventListener("copy", onCopy, true);
+    win.removeEventListener("scroll", onScroll, { capture: true });
+    win.removeEventListener("resize", onScroll);
+    root.removeAttribute("data-aronia-mark-hover");
     win.removeEventListener("message", onMessage);
     doc.removeEventListener("keydown", onAlt, true);
     doc.removeEventListener("keyup", onAlt, true);
@@ -313,6 +452,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.removeEventListener("pageshow", claim);
     uninstall();
     badge.remove();
+    layer.remove();
     style.remove();
   };
 }

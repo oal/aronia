@@ -5,7 +5,7 @@
 
 import type { MiddlewareHandler } from "astro";
 import { createRevalidateHandler, createTagCache, createTagCollector, type AroniaClient, type SchemaShape, type TagCache } from "@aronia-cms/client";
-import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest } from "@aronia-cms/preview";
+import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega } from "@aronia-cms/preview";
 import { setAronia } from "./locals.js";
 
 export interface AroniaMiddlewareOptions {
@@ -38,6 +38,12 @@ export interface AroniaMiddlewareOptions {
   stream?: boolean;
   /** A fetch implementation for the preview check and stream. Defaults to the global `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * Stega marks in the admin's preview pane (docs/spec/07-frontend.md#stega): reads ask for them while the session has
+   * a confirmed admin origin, so the overlay maps text to its fields without `editable()`. `false` for a front end that
+   * can't take marked strings. Default true.
+   */
+  stega?: boolean;
 }
 
 const PUBLIC = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
@@ -114,7 +120,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     const render = async (): Promise<Response> => {
       const session = await previewSessionOfRequest(request, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
       const tags = createTagCollector();
-      const client = (session ? cms.withToken(session.token) : cms).withTags(tags);
+      const client = (session ? cms.withToken(session.token).withStega(previewWantsStega(session.session, options.stega)) : cms).withTags(tags);
       setAronia(context.locals, { client, preview: session?.session ?? null, tags });
       const response = await next();
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
