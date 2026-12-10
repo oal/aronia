@@ -1,5 +1,5 @@
 // The demonstration journal's article page, drawn from the draft the admin demo holds: it asks for the article in its
-// preview token's layer and its address's locale over the demo's BroadcastChannel ("aronia-demo:preview", not part of
+// preview token's layer and its address's locale over the demo's BroadcastChannel ("aronia-demo:preview:<the fragment's channel>", not part of
 // any protocol), and asks again whenever the admin says a write happened. To the pane that frames it, it speaks the
 // preview protocol as a site's bridge would (version 1): aronia:ready after loading, aronia:focus when a region is
 // clicked, and it outlines the region aronia:highlight names. Demonstration content only.
@@ -38,7 +38,7 @@
       if (mark.type === "link") {
         el = document.createElement("a");
         var attrs = mark.attrs || {};
-        el.href = attrs.kind === "external" && typeof attrs.href === "string" ? attrs.href : "#";
+        el.href = attrs.kind === "external" && typeof attrs.href === "string" && /^(https?:|mailto:)/i.test(attrs.href) ? attrs.href : "#";
       } else if (tag) {
         el = document.createElement(tag);
       } else {
@@ -87,7 +87,7 @@
 
   // ---- The draft, from the admin demo ----
   if (typeof BroadcastChannel !== "undefined") {
-    var channel = new BroadcastChannel("aronia-demo:preview");
+    var channel = new BroadcastChannel("aronia-demo:preview:" + (hash.get("channel") || ""));
     var ask = function () { channel.postMessage({ type: "ask", token: token, locale: locale }); };
     channel.addEventListener("message", function (event) {
       var m = event.data || {};

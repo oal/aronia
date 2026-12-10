@@ -52,12 +52,14 @@ const sessionFetch: typeof fetch = async (input, init) => {
 };
 const demo: FakeHost = { ...host, fetch: sessionFetch, env: { ...host.env, fetch: sessionFetch, now: () => Date.now() } };
 
-const previewUrl = new URL("preview/index.html#token={token}", window.location.href).toString().replace("%7Btoken%7D", "{token}");
+// Each load of the demo has its own store, so its preview pages talk on a channel of their own (a second tab is another demo).
+const channelId = crypto.randomUUID();
+const previewUrl = new URL(`preview/index.html#channel=${channelId}&token={token}`, window.location.href).toString();
 const services = servicesFor(demo, { previewUrl, languages: ["en"], browserLanguages: ["en"] });
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 0, retry: false, refetchOnWindowFocus: false } } });
 const router = createAdminRouter(createMemoryHistory({ initialEntries: [`/admin${editorPath}`] }));
 
-servePreview(store);
+servePreview(store, channelId);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -7,9 +7,10 @@ import type { DemoStore } from "./host.js";
 
 export const PREVIEW_CHANNEL = "aronia-demo:preview";
 
-export function servePreview(store: DemoStore): void {
+/** `id` is this page load's own: a second tab of the demo (its own store) answers only its own preview pages. */
+export function servePreview(store: DemoStore, id: string): void {
   if (typeof BroadcastChannel === "undefined") return;
-  const channel = new BroadcastChannel(PREVIEW_CHANNEL);
+  const channel = new BroadcastChannel(`${PREVIEW_CHANNEL}:${id}`);
   channel.addEventListener("message", (event: MessageEvent) => {
     const data: unknown = event.data;
     if (typeof data !== "object" || data === null) return;
