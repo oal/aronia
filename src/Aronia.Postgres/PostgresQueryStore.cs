@@ -179,17 +179,19 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await ListAsync(
             $"""
             WITH RECURSIVE ancestors AS (
-                SELECT CASE WHEN $4 THEN $1 ELSE {ParentOf(source, "$1")} END AS id, 0 AS depth
+                SELECT CASE WHEN $4 THEN $1 ELSE {ParentOf(source, "$1")} END AS id, 0 AS depth, ARRAY[$1]::uuid[] AS seen
                 UNION ALL
-                SELECT {ParentOf(source, "a.id")}, a.depth + 1 FROM ancestors a WHERE a.id IS NOT NULL AND a.depth < 64
+                SELECT {ParentOf(source, "a.id")}, a.depth + 1, a.seen || a.id FROM ancestors a
+                WHERE a.id IS NOT NULL AND a.depth < 64 AND (a.depth = 0 OR NOT a.id = ANY(a.seen))
             )
             SELECT a.id, d.type, d.doc -> 'sys' ->> 'title', r.path, d.visibility
             FROM ancestors a
+            -- A cycle of moves in a stack's layers (each accepted on its own): every page once.
             JOIN LATERAL (SELECT dv.type, dv.doc, dv.visibility FROM {QuerySql.Relation(source)} dv
                           WHERE dv.entry_id = a.id AND dv.site_id = $2 AND dv.locale = $3 LIMIT 1) d ON true
             LEFT JOIN LATERAL (SELECT rv.path FROM {RouteSql.Effective(source)} rv
                                WHERE rv.entry_id = a.id AND rv.site_id = $2 AND rv.locale = $3 LIMIT 1) r ON true
-            WHERE a.id IS NOT NULL
+            WHERE a.id IS NOT NULL AND (a.depth = 0 OR NOT a.id = ANY(a.seen))
             ORDER BY a.depth DESC
             """,
             r => new BreadcrumbRow(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetText(3)) { Visibility = r.GetString(4) },

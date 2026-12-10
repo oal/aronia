@@ -19,7 +19,7 @@ internal sealed class QuerySql
 {
     private readonly List<NpgsqlParameter> _parameters = [];
 
-    private ReadSource _source = new PublishedSource();
+    private DocumentQuery? _query;
 
     public IReadOnlyList<NpgsqlParameter> Parameters => _parameters;
 
@@ -137,7 +137,7 @@ internal sealed class QuerySql
     /// <summary>The page query (one more row than the limit, to know whether there is a next page) and, with count, the count query.</summary>
     public static (string Page, string? Count, IReadOnlyList<NpgsqlParameter> Parameters) Compile(DocumentQuery query)
     {
-        var sql = new QuerySql { _source = query.Source };
+        var sql = new QuerySql { _query = query };
         var from = sql.From(query);
         var where = query.Where is null ? "true" : sql.Predicate(query.Where);
         var filter = query.Visibility is { } seen ? $"{where} AND d.visibility = ANY({sql.Param(Sql.TextArray(seen))})" : where;
@@ -316,6 +316,48 @@ internal sealed class QuerySql
         return exists ? present : $"NOT {present}";
     }
 
+    /// <summary>
+    /// The pages below <paramref name="ancestor"/> in the tree publishing a stack would leave (06, stack semantics), as
+    /// parent, trees and breadcrumbs read it, computed once, top down, level by level. A page's children are the published
+    /// placements below it that no layer drafts (a range of the sibling index, by site and parent) and the stack's drafted
+    /// documents whose parent it is (each entry's highest row, or the overlay's; read once). The ancestor counts only when
+    /// its own parents, walked up through the same documents, reach a root: a page in a cycle the layers' moves make
+    /// together (each move accepted on its own, the stack unpublishable) is in no tree, so it is no page's ancestor and
+    /// nothing is below it. Bounded at 64 levels, like breadcrumbs.
+    /// </summary>
+    private static string StackDescendants(StackSource stack, string ancestor, string site)
+    {
+        var relation = Relation(stack);
+        return $"""
+            WITH RECURSIVE up(id, seen) AS (
+                SELECT {ancestor}::uuid, ARRAY[]::uuid[]
+                UNION ALL
+                SELECT parent.id, up.seen || up.id
+                FROM up JOIN LATERAL (SELECT (sd.doc -> 'sys' ->> 'parent')::uuid AS id FROM {relation} sd
+                                      WHERE sd.entry_id = up.id AND sd.site_id = {site} ORDER BY sd.priority DESC LIMIT 1) parent ON true
+                WHERE up.id IS NOT NULL AND NOT up.id = ANY(up.seen) AND cardinality(up.seen) < 64
+            ),
+            drafted(id, parent) AS MATERIALIZED (
+                SELECT DISTINCT ON (sd.entry_id) sd.entry_id, (sd.doc -> 'sys' ->> 'parent')::uuid FROM {relation} sd
+                WHERE sd.priority > 0 AND sd.site_id = {site} ORDER BY sd.entry_id, sd.priority DESC
+            ),
+            down(id, seen) AS (
+                SELECT {ancestor}::uuid, ARRAY[{ancestor}::uuid] WHERE EXISTS (SELECT 1 FROM up WHERE up.id IS NULL)
+                UNION ALL
+                SELECT c.id, down.seen || c.id
+                FROM down CROSS JOIN LATERAL (
+                    SELECT p.entry_id AS id FROM placements p
+                    WHERE p.site_id = {site} AND p.parent_id = down.id
+                      AND NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({Layers(stack)}) AND x.entry_id = p.entry_id)
+                    UNION ALL
+                    SELECT dr.id FROM drafted dr WHERE dr.parent = down.id
+                ) c
+                WHERE NOT c.id = ANY(down.seen) AND cardinality(down.seen) < 64
+            )
+            SELECT id FROM down WHERE id <> {ancestor}::uuid
+            """;
+    }
+
     private string SystemComparison(SystemField system, Comparison c)
     {
         if (c.Operator == "exists")
@@ -346,7 +388,7 @@ internal sealed class QuerySql
             case SystemField.Ancestor:
             {
                 var ancestor = Param(Sql.Uuid(Guid.Parse(texts[0]!)));
-                if (_source is not StackSource)
+                if (_query?.Source is not StackSource stack)
                 {
                     // Published: the placements' materialised tree paths.
                     return $"""
@@ -354,19 +396,7 @@ internal sealed class QuerySql
                                 WHERE p.entry_id = d.entry_id AND p.tree_path LIKE a.tree_path || '/%')
                         """;
                 }
-                // A stack reads the tree publishing it would leave (06, stack semantics), as parent, trees and breadcrumbs
-                // do: walk up from the document's parent through the stack's documents (its highest row per entry; an
-                // untouched entry's published one), so pages created or moved in the stack count. Bounded like breadcrumbs.
-                return $"""
-                    EXISTS (WITH RECURSIVE up(id, depth) AS (
-                                SELECT (d.doc -> 'sys' ->> 'parent')::uuid, 1
-                                UNION ALL
-                                SELECT (SELECT (sd.doc -> 'sys' ->> 'parent')::uuid FROM {Relation(_source)} sd
-                                        WHERE sd.entry_id = up.id AND sd.site_id IS NOT DISTINCT FROM d.site_id ORDER BY sd.priority DESC LIMIT 1),
-                                       up.depth + 1
-                                FROM up WHERE up.id IS NOT NULL AND up.id <> {ancestor} AND up.depth < 64)
-                            SELECT 1 FROM up WHERE up.id = {ancestor})
-                    """;
+                return $"d.entry_id IN ({StackDescendants(stack, ancestor, Param(Sql.Text(_query.SiteId)))})";
             }
             default:
             {
