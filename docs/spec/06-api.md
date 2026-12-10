@@ -1416,7 +1416,9 @@ header must be exactly `1`; the scope carries it (`ReadScope.Stega`, never true 
 `DocumentShaper` marks with `StegaMarker`. A batch or GraphQL response says `Aronia-Stega: on` when any of its reads
 marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every surface) drop well-formed marks from text
 and rich text before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
-into content.
+into content. *Since M17-C*: a rich-text text node that held nothing but marks is dropped rather than refused as empty
+(its neighbours joined when their marks are the same), and a rich-text block's mark is written before its first text
+(`Stega.MarkBefore`), a plain value's after it ([07](07-frontend.md#stega)).
 
 ### Caching
 

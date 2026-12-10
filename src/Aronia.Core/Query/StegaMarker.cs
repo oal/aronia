@@ -100,7 +100,8 @@ internal static class StegaMarker
         }
 
         /// <summary>
-        /// Rich text: the first text node of each top-level block (code blocks aside) carries the field's address; an embedded component's
+        /// Rich text: the first text node of each top-level block (code blocks aside) carries the field's address, before its
+        /// text (<see cref="Stega.MarkBefore"/>: the overlay makes the block the region of a mark that opens a text); an embedded component's
         /// fields carry theirs (<c>body[k:7Hq2].text</c>, the path the form gives them).
         /// </summary>
         private void RichText(JsonObject doc, string path)
@@ -122,7 +123,7 @@ internal static class StegaMarker
                 }
                 if (FirstText(block) is { } node && node["text"] is JsonValue text && text.TryGetValue<string>(out var s))
                 {
-                    node["text"] = Stega.Mark(s, prefix + path);
+                    node["text"] = Stega.MarkBefore(s, prefix + path);
                 }
             }
         }

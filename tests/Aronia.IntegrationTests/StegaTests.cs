@@ -62,8 +62,12 @@ public sealed class StegaTests
         Assert.Equal(Addr(Article, "seo.title"), Stega.Decode((string)fields["seo"]!["title"]!));
         Assert.Equal(Addr(Article, "sections[k:start].headline"), Stega.Decode((string)fields["sections"]![0]!["fields"]!["headline"]!));
         Assert.Equal(Addr(Article, "sections[k:editor].attribution"), Stega.Decode((string)fields["sections"]![1]!["fields"]!["attribution"]!));
-        // Rich text: the first text node of each top-level block.
-        Assert.Equal(Addr(Article, "body"), Stega.Decode((string)fields["body"]!["content"]![0]!["content"]![0]!["text"]!));
+        // Rich text: the first text node of each top-level block, its mark before the text (a block's mark); a plain
+        // value's mark comes after it.
+        var firstText = (string)fields["body"]!["content"]![0]!["content"]![0]!["text"]!;
+        Assert.Equal(Addr(Article, "body"), Stega.Decode(firstText));
+        Assert.StartsWith(Stega.Encode(Addr(Article, "body")), firstText, StringComparison.Ordinal);
+        Assert.EndsWith(Stega.Encode(Addr(Article, "heading")), (string)fields["heading"]!, StringComparison.Ordinal);
         // Never: slugs, enums, dates, references, sys, keys.
         Assert.Equal("hello-world", (string?)fields["slug"]);
         Assert.Equal("guide", (string?)fields["kind"]);
@@ -291,5 +295,77 @@ public sealed class StegaTests
         Assert.Equal("By Kari", (string?)fields!["heading"]);
         Assert.Equal($"Odd{junk}", (string?)fields["summary"]);
         Assert.Equal("Dragged in", (string?)fields["body"]!["content"]![0]!["content"]![0]!["text"]);
+    }
+
+    [Fact]
+    public async Task A_text_node_of_only_a_mark_is_dropped_not_refused()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var mark = Stega.Encode(Addr(Author, "name"));
+        // Markdown: bold text, then a text node holding only the mark (M17-B finding: refused as an empty text node).
+        (await host.Authoring.PatchJson($"entries/{Article}", new JsonObject
+        {
+            ["locale"] = "en", ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = $"**Kari**{mark}" } },
+        })).Expect(HttpStatusCode.OK);
+        var body = (await DraftFieldsAsync(host))["body"]!;
+        var text = Assert.Single(body["content"]![0]!["content"]!.AsArray())!;
+        Assert.Equal("Kari", (string?)text["text"]);
+        Assert.Equal("bold", (string?)text["marks"]![0]!["type"]);
+
+        // A document: the neighbours a mark-only node stood between join when their marks are the same.
+        var bold = new JsonArray(new JsonObject { ["type"] = "bold" });
+        var doc = new JsonObject
+        {
+            ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "paragraph",
+                ["content"] = new JsonArray(
+                    new JsonObject { ["type"] = "text", ["text"] = "Ka", ["marks"] = bold.DeepClone() },
+                    new JsonObject { ["type"] = "text", ["text"] = mark },
+                    new JsonObject { ["type"] = "text", ["text"] = "ri", ["marks"] = bold.DeepClone() },
+                    new JsonObject { ["type"] = "text", ["text"] = mark }),
+            }),
+        };
+        (await host.Authoring.PatchJson($"entries/{Article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["body"] = doc } })).Expect(HttpStatusCode.OK);
+        text = Assert.Single((await DraftFieldsAsync(host))["body"]!["content"]![0]!["content"]!.AsArray())!;
+        Assert.Equal("Kari", (string?)text["text"]);
+
+        // A text node that was empty to begin with is still refused.
+        var empty = new JsonObject
+        {
+            ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "paragraph", ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "" }) }),
+        };
+        (await host.Authoring.PatchJson($"entries/{Article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["body"] = empty } })).Expect(HttpStatusCode.UnprocessableEntity);
+    }
+
+    [Fact]
+    public async Task Marks_in_markdown_and_list_item_ops_are_never_stored()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var mark = Stega.Encode(Addr(Article, "heading"));
+        (await host.Authoring.PatchJson($"entries/{Article}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = $"Pasted{mark} from the page\n\n## A heading{mark}" } },
+            ["ops"] = new JsonArray(new JsonObject
+            {
+                ["op"] = "insert", ["path"] = "sections", ["after"] = "start",
+                ["value"] = new JsonObject { ["key"] = "pasted", ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = $"Start{mark} again" } },
+            }),
+        })).Expect(HttpStatusCode.OK);
+        var fields = await DraftFieldsAsync(host);
+        Assert.Equal(0, CountMarks(fields));
+        Assert.Equal("Pasted from the page", (string?)fields["body"]!["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("A heading", (string?)fields["body"]!["content"]![1]!["content"]![0]!["text"]);
+        var pasted = fields["sections"]!.AsArray().Single(s => (string?)s!["key"] == "pasted")!;
+        Assert.Equal("Start again", (string?)pasted["fields"]!["headline"]);
+    }
+
+    private static async Task<JsonNode> DraftFieldsAsync(AroniaTestHost host)
+    {
+        var draft = (await host.Authoring.GetJson($"entries/{Article}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        return (draft["fields"] ?? draft["entry"]?["fields"])!;
     }
 }

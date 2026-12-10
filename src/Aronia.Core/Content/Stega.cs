@@ -48,6 +48,14 @@ public static class Stega
     public static string Mark(string value, string address) =>
         value.Length == 0 || value.Contains(Delimiter, StringComparison.Ordinal) ? value : value + Encode(address);
 
+    /// <summary>
+    /// <paramref name="value"/> with the mark for <paramref name="address"/> before it: how a rich-text block's first text
+    /// is marked, so the overlay can tell a block's mark (its region is the block) from a plain value's, which is appended
+    /// (its region is the element holding it). An empty value, or one already carrying a mark, comes back as it is.
+    /// </summary>
+    public static string MarkBefore(string value, string address) =>
+        value.Length == 0 || value.Contains(Delimiter, StringComparison.Ordinal) ? value : Encode(address) + value;
+
     /// <summary>A piece of a marked string: its text (marks removed) up to a mark, and the mark's address (null after the last).</summary>
     public readonly record struct Segment(string Text, string? Address);
 
