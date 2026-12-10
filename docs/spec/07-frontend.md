@@ -878,7 +878,7 @@ navigate. Now:
 - **Tests.** `overlay.test.ts` (a link followed, text beside it focusing, a button held, Alt-click on attributed and
   marked links; the hint and Alt), `edit.test.ts` (Enter follows a link, a double-click doesn't edit it, Alt+Enter
   focuses), `page-fields.test.ts`, and `pageEditFlow`'s links step (a breadcrumb followed and the form following it,
-  the hint, Alt-click opening a listed article's Heading with the pane left on its page).
+  the hint, Alt-click opening a listed article's Heading through `aronia:focus`).
 
 ## Rich text
 

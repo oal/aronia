@@ -323,6 +323,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // pointer position, so pressing or releasing Alt redraws without the pointer moving.
   let hoveredLink: Element | null = null;
   let pointer: Pick<MouseEvent, "target" | "clientX" | "clientY"> | null = null;
+  let altHeld = false;
   const drawLinkHint = () => {
     const on = hoveredLink !== null && hoveredLink.isConnected && root.hasAttribute("data-aronia-overlay");
     if (on) {
@@ -356,7 +357,21 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     hovered = region;
     drawHover();
   };
-  const onPointerMove = (event: MouseEvent) => updateHover(event, event.altKey);
+  const onPointerMove = (event: MouseEvent) => {
+    altHeld = event.altKey;
+    updateHover(event, event.altKey);
+  };
+  /** The page rendered anew under a resting pointer: what it is over is looked up again (the old link may be gone). */
+  const refreshHover = () => {
+    if (pointer === null) return;
+    const at = typeof doc.elementFromPoint === "function" ? doc.elementFromPoint(pointer.clientX, pointer.clientY) : null;
+    if (at !== null) updateHover({ target: at, clientX: pointer.clientX, clientY: pointer.clientY }, altHeld);
+    else if (hoveredLink !== null && !hoveredLink.isConnected) {
+      hoveredLink = null;
+      root.removeAttribute("data-aronia-link-hover");
+      drawLinkHint();
+    }
+  };
   const onPointerOut = (event: MouseEvent) => {
     if (event.relatedTarget === null) {
       pointer = null;
@@ -413,7 +428,10 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   });
   const onAlt = (event: KeyboardEvent) => {
     if (!linked) showRegions(event.altKey);
-    if (event.key === "Alt" && pointer !== null) updateHover(pointer, event.type === "keydown");
+    if (event.key === "Alt") {
+      altHeld = event.type === "keydown";
+      if (pointer !== null) updateHover(pointer, altHeld);
+    }
     drawHover();
   };
   const onBlur = () => {
@@ -435,7 +453,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     // An attributed region (the innermost `data-aronia` around the target), else one found from a stega mark.
     const target = (event.target as Element | null)?.closest?.("[data-aronia]");
     const ref = target ? parseEditableRef(target.getAttribute("data-aronia")) : (markAt(event)?.ref ?? null);
-    if (!ref) return;
+    if (!ref) {
+      // Alt-click on a link holding no field: taken anyway, so the browser doesn't download the linked page.
+      if (linked && event.altKey && linkAt(event.target) !== null) event.preventDefault();
+      return;
+    }
     if (linked) {
       // A region that can be edited: its field is focused once the double-click time has passed without a second
       // click (a double-click edits it here, and the form taking the focus meanwhile would end that edit at once).
@@ -634,6 +656,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       pending = false;
       if (current !== null) apply(false);
       if (hovered !== null && !hovered.element.isConnected) hovered = null;
+      refreshHover();
       drawHover();
     });
   };
@@ -652,10 +675,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   if (linked || marks.found) observer?.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [...MARKED_ATTRIBUTES] });
   // Boxes are in page coordinates: a scroll inside the page (or of a fixed element) or a resize moves what they cover.
   const onScroll = () => {
-    if (lit.length === 0 && hovered === null) return;
+    if (lit.length === 0 && hovered === null && hoveredLink === null) return;
     win.requestAnimationFrame(() => {
       drawLit();
       drawHover();
+      drawLinkHint();
     });
   };
   // `aronia:ready` after the page loads and after every navigation inside it that keeps the page (a client-side

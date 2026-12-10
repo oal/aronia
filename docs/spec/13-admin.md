@@ -787,7 +787,7 @@ layer's draft route, M15-B). A page
   carries labels in the admin's language), and the overlay announces the start and end of an edit in a live region.
   *As built (M17-C)*: the sentences come with `aronia:fields` (`preview.edit.start`, `startMultiLine`, `commit`,
   `cancel` with a `{label}` placeholder the overlay fills); the region also has `aria-multiline` for a multi-line field,
-  and Enter on a focused region (a link) starts an edit for a keyboard user. *Since M17-C3* a link follows on a
+  and Enter on a focused region that isn't a link starts an edit for a keyboard user. *Since M17-C3* a link follows on a
   plain click and on Enter, as on the site; Alt-click or Alt+Enter on any region opens its field, and the overlay's
   hint beside a link that holds a field is `preview.edit.linkHint` ("{key}-click to open its field", the key "Option"
   on a Mac, else "Alt"), sent with `aronia:fields` ([07](07-frontend.md#editing-on-the-page)).

@@ -105,9 +105,27 @@ describe("the overlay in the admin's pane", () => {
     expect(document.documentElement.hasAttribute("data-aronia-link-hover")).toBe(false);
     document.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", bubbles: true }));
     expect(hint.hasAttribute("data-on")).toBe(true);
-    // A link that holds no field gets no hint.
+    // A link that holds no field gets no hint, and Alt-click there is taken (no download of the linked page).
     move('a[href="/plain"]');
     expect(hint.hasAttribute("data-on")).toBe(false);
+    expect(document.querySelector('a[href="/plain"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }))).toBe(false);
+  });
+
+  it("drops the link's hint when a re-render takes the link away under a resting pointer (M17-C3)", async () => {
+    vi.useFakeTimers();
+    const { parent } = frame();
+    document.body.innerHTML = `<main><div data-aronia="e1:en:body"><p>Read the <a href="/news">news</a>.</p></div></main>`;
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send({ type: "aronia:fields", version: 2, entry: "e1", locale: "en", editable: [] }, ADMIN, parent);
+    const hint = document.querySelector<HTMLElement>("#aronia-regions > .aronia-link-hint")!;
+    document.querySelector('a[href="/news"]')!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    expect(hint.hasAttribute("data-on")).toBe(true);
+    // The page renders anew (a refresh, a client-side navigation): the link is gone.
+    document.querySelector("main")!.innerHTML = "<p>Another page.</p>";
+    await vi.advanceTimersByTimeAsync(50);
+    expect(hint.hasAttribute("data-on")).toBe(false);
+    expect(document.documentElement.hasAttribute("data-aronia-link-hover")).toBe(false);
+    vi.useRealTimers();
   });
 
   it("posts nothing without an admin origin the session confirmed, whatever the referrer says", () => {

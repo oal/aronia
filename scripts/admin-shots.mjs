@@ -2314,13 +2314,15 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   if (!/click to open its field$/.test((await hint.textContent()) ?? "")) fail(`the link's hint reads ${JSON.stringify(await hint.textContent())}`);
   await a.page.waitForTimeout(300);
   await shoot(a.page, "link-hint-en-light");
-  const before = await framePath();
   await listed.click({ modifiers: ["Alt"] });
   await until(async () => `Alt-click on the listed article didn't open its form (the admin is at ${a.page.url()})${await report(a.page, a.site)}`, async () => a.page.url().includes(listedEntry), 40);
   await headingInput(a.page).waitFor({ timeout: 15_000 });
   await until("Alt-click didn't focus the article's Heading", async () => await headingInput(a.page).evaluate((el) => el === document.activeElement), 20);
-  if ((await framePath()) !== before) fail(`Alt-click followed the link (the pane shows ${JSON.stringify(await framePath())})`);
-  ok("Alt-click on a link that holds a field opens that field in the form, and the pane stays on its page");
+  // The form opened through aronia:focus for the article's Heading, not by following the link (the pane may then load
+  // the article's own page, as opening any routed entry does).
+  const heard = await a.page.evaluate(() => window.__aroniaMessages);
+  if (!heard.some((m) => m.includes('"aronia:focus"') && m.includes(listedEntry) && m.includes('"heading"'))) fail(`Alt-click didn't send aronia:focus for the article's Heading; the admin heard ${JSON.stringify(heard.slice(-8))}`);
+  ok("Alt-click on a link that holds a field opens that field in the form through aronia:focus, not by following the link");
   await shoot(a.page, "link-alt-click-en-light");
   await axeCheck(a.page, "editing on the page (en, light)");
   await cspCheck(a.page, "editing on the page (en, light)", a.errors);
