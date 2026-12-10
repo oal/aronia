@@ -738,7 +738,8 @@ read-only ([13](13-admin.md#on-the-page)).
   origin, as a highlight is.
 - **The page to the form (M17-C).** A **double-click** on a region the overlay can edit, or Enter on one with keyboard
   focus, turns it into an editor in place (`contenteditable="plaintext-only"`); a single click still focuses the form
-  as before (in the pane a link inside a region doesn't navigate, as since M17-A). A region can be edited when it is a marked text node (or a
+  as before. A link is followed on a plain click, in the pane as on the site (since M17-C3), and its text isn't edited
+  in place; Alt-click (Option-click) or Alt+Enter on any region, a link included, focuses its field instead. A region can be edited when it is a marked text node (or a
   `data-aronia` element) holding exactly the field's text, its field is one the admin says it can take on the page
   (`aronia:ready`'s reply, below), and its entry and locale are the form's. Typing posts `{ type: "aronia:edit",
   version, entry, locale, path, value, phase: "input" }`; Enter (Ctrl/Cmd+Enter in a multi-line field, where Enter is
@@ -852,6 +853,32 @@ read-only ([13](13-admin.md#on-the-page)).
 - **Fixtures.** `tests/fixtures/stega/cases.json` has `encodeBefore` (`stegaEncodeBefore`, `Stega.MarkBefore`) and
   decode cases with a mark at a text's start, run by `StegaFixtureTests`, `stega.test.ts` and the client's
   `marks.test.ts`.
+- **An edit's end** (a review's finding): an edit in place ends, cancelled, when an `aronia:fields` no longer offers
+  its field (another entry or locale, read-only, a lease taken: `offers`, shared with `findEditTarget`), on a
+  client-side navigation, and when a re-render takes its element off the page; the held refreshes are released, and
+  a node that left the page isn't followed.
+
+*As built (M17-C3, links in the pane)*: with stega on, nearly every link sits in a region (menu labels, breadcrumbs,
+list headings, every rich-text paragraph), and since M13 a click in a region took the click: the pane couldn't
+navigate. Now:
+
+- **A plain click on a link follows it**, in the pane as on the site (`a[href]` around the target; the pane then
+  opens that page's form, as going to another page always did). Text beside the link still focuses the region's
+  field, and buttons in a region still don't act. Enter on a focused link follows it too.
+- **Alt-click** (Option-click on a Mac; the click is taken, so neither the link nor a download runs) on any region,
+  a link included, focuses its field at once; **Alt+Enter** does it for the region with keyboard focus.
+- **A link's text isn't edited in place** (a double-click's first click has followed it): it is edited in the form.
+  Plain text beside the link in the same region still edits on a double-click.
+- **The hint.** Over a link that holds a field (an attributed region around it or a mark in it), the overlay shows
+  a small label under the link instead of the region's outline, with the admin's words from `aronia:fields`
+  (`messages.linkHint`, "Option-click to open its field" on a Mac, "Alt-click …" elsewhere; plain English without
+  them); holding Alt shows the region's outline as for a click on it and hides the label. A link holding no field gets
+  neither.
+- **Shared components** are left out of the page's fields (`onPageFields`): their fields are their own entry's.
+- **Tests.** `overlay.test.ts` (a link followed, text beside it focusing, a button held, Alt-click on attributed and
+  marked links; the hint and Alt), `edit.test.ts` (Enter follows a link, a double-click doesn't edit it, Alt+Enter
+  focuses), `page-fields.test.ts`, and `pageEditFlow`'s links step (a breadcrumb followed and the form following it,
+  the hint, Alt-click opening a listed article's Heading with the pane left on its page).
 
 ## Rich text
 

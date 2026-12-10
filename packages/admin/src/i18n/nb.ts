@@ -331,6 +331,7 @@ export const nb: Catalog = {
   "preview.edit.startMultiLine": "Redigerer {label} på siden. Ctrl+Enter lagrer, Escape avbryter.",
   "preview.edit.commit": "{label} er endret på siden.",
   "preview.edit.cancel": "Redigeringen på siden er avbrutt.",
+  "preview.edit.linkHint": "{key}-klikk for å åpne feltet",
   "preview.edit.row": "Redigeres på siden",
   "editor.status": "Status",
   "editor.locales": "Språk",

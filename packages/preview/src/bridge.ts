@@ -14,7 +14,7 @@
 
 import { parseEditableRef } from "./editable.js";
 import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
-import { InPlaceEdit, findEditTarget, readFields, type EditMessage, type FieldsMessage } from "./edit.js";
+import { InPlaceEdit, findEditTarget, offers, readFields, type EditMessage, type EditTarget, type FieldsMessage } from "./edit.js";
 import { PatchMemory, applyPatch, patchAddress, type PatchMessage } from "./patch.js";
 import type { PreviewSession } from "./server.js";
 import { claimPreviewSlot, installSlotTransport, reloadPreview, withoutSlotParam } from "./slot.js";
@@ -210,6 +210,7 @@ html[data-aronia-overlay] [data-aronia]{cursor:pointer;outline:var(--aronia-regi
 html[data-aronia-overlay][data-aronia-settled] [data-aronia]{transition:outline-color var(--aronia-region-fade-out,.25s) ease-out}
 html[data-aronia-overlay] [data-aronia]:is(:hover:not(:has([data-aronia]:hover)),:focus-visible){outline-color:var(--aronia-region-color,#2563eb);transition-duration:var(--aronia-region-fade-in,.12s);transition-delay:var(--aronia-region-delay,80ms)}
 html[data-aronia-overlay] [data-aronia]:has([data-aronia]):hover:not(:has([data-aronia]:hover)){outline-color:color-mix(in srgb,var(--aronia-region-color,#2563eb) var(--aronia-region-group-strength,40%),transparent)}
+html[data-aronia-overlay][data-aronia-link-hover] [data-aronia]:hover:not(:has([data-aronia]:hover)){outline-color:transparent}
 @media (prefers-reduced-motion:reduce){html[data-aronia-overlay] [data-aronia]{transition:none!important}}
 [data-aronia].aronia-highlight{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb);outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
 #aronia-regions{position:absolute;top:0;left:0;width:0;height:0;overflow:visible;z-index:2147483646;pointer-events:none}
@@ -221,6 +222,8 @@ html[data-aronia-settled] #aronia-regions>.aronia-mark-hover{transition:opacity 
 html[data-aronia-overlay][data-aronia-mark-hover],html[data-aronia-overlay][data-aronia-mark-hover] *{cursor:pointer}
 html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-aronia-editing] *{cursor:text}
 [data-aronia-editing]{outline:calc(var(--aronia-region-width,2px) + 1px) solid var(--aronia-region-color,#2563eb)!important;outline-offset:var(--aronia-region-offset,4px);background-color:var(--aronia-highlight-fill,color-mix(in srgb,var(--aronia-region-color,#2563eb) 10%,transparent))}
+#aronia-regions>.aronia-link-hint{outline:none;border-radius:4px;padding:.2em .5em;background:#111;color:#fff;font:12px/1.3 system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3);opacity:0}
+#aronia-regions>.aronia-link-hint[data-on]{opacity:1;transition:opacity var(--aronia-region-fade-in,.12s) var(--aronia-region-delay,80ms)}
 #aronia-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (prefers-reduced-motion:reduce){#aronia-regions>div{transition:none!important}}
 #aronia-preview-badge{position:fixed;z-index:2147483647;right:12px;bottom:12px;display:flex;gap:.6em;align-items:center;
@@ -273,6 +276,10 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const hoverBox = doc.createElement("div");
   hoverBox.className = "aronia-mark-hover";
   layer.appendChild(hoverBox);
+  // Over a link that holds a field (M17-C3): a plain click follows the link, so the hint says how to reach the field.
+  const linkHint = doc.createElement("div");
+  linkHint.className = "aronia-link-hint";
+  layer.appendChild(linkHint);
   doc.body.appendChild(layer);
   const ignored = (node: Node): boolean => {
     const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
@@ -281,10 +288,24 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const marks = new MarkIndex(doc, ignored);
   marks.scan(doc.body);
   /** The region found from a mark under the pointer; none where a `data-aronia` attribute holds the element (it wins). */
-  const markAt = (event: MouseEvent): MarkRegion | null => {
+  const markAt = (event: Pick<MouseEvent, "target" | "clientX" | "clientY">): MarkRegion | null => {
     const target = event.target as Element | null;
     if (!target || typeof target.closest !== "function" || target.closest("[data-aronia]") || ignored(target)) return null;
     return marks.at(target, event.clientX, event.clientY);
+  };
+  /** The link a plain click follows (`a[href]` around the target), in the pane as on the site (M17-C3). */
+  const linkAt = (target: EventTarget | null): Element | null => {
+    const node = target as Node | null;
+    const element = node && typeof node.nodeType === "number" ? (node.nodeType === 1 ? (node as Element) : node.parentElement) : null;
+    if (!element || typeof element.closest !== "function" || ignored(element)) return null;
+    return element.closest("a[href]");
+  };
+  /** The address of the region at an element with keyboard focus: the innermost `data-aronia` around it, else a mark's. */
+  const refAt = (element: Element) => {
+    const attributed = element.closest?.("[data-aronia]");
+    if (attributed) return parseEditableRef(attributed.getAttribute("data-aronia"));
+    const box = element.getBoundingClientRect();
+    return marks.at(element, box.left + box.width / 2, box.top + box.height / 2)?.ref ?? null;
   };
   /** Places a box over the rects (in page coordinates, so it scrolls with the page). */
   const place = (box: HTMLElement, rects: readonly DOMRect[]) => {
@@ -298,22 +319,56 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     box.style.height = `${bottom - top}px`;
   };
   let hovered: MarkRegion | null = null;
+  // The link under the pointer that a plain click follows and that holds a field (its hint shows), and the last
+  // pointer position, so pressing or releasing Alt redraws without the pointer moving.
+  let hoveredLink: Element | null = null;
+  let pointer: Pick<MouseEvent, "target" | "clientX" | "clientY"> | null = null;
+  const drawLinkHint = () => {
+    const on = hoveredLink !== null && hoveredLink.isConnected && root.hasAttribute("data-aronia-overlay");
+    if (on) {
+      const rects = [...hoveredLink!.getClientRects()];
+      const last = rects[rects.length - 1] ?? hoveredLink!.getBoundingClientRect();
+      linkHint.textContent = fields?.messages?.linkHint ?? "Alt-click to open its field";
+      linkHint.style.left = `${last.left + win.scrollX}px`;
+      linkHint.style.top = `${last.bottom + win.scrollY + 6}px`;
+    }
+    linkHint.toggleAttribute("data-on", on);
+  };
   const drawHover = () => {
     const on = hovered !== null && hovered.element.isConnected && root.hasAttribute("data-aronia-overlay");
     if (on) place(hoverBox, marks.boxes(hovered!));
     hoverBox.toggleAttribute("data-on", on);
     root.toggleAttribute("data-aronia-mark-hover", on);
   };
-  const onPointerMove = (event: MouseEvent) => {
-    const region = markAt(event);
+  /** What the pointer is over: on a link a plain click follows (no Alt), no region shows, only the link's hint. */
+  const updateHover = (at: Pick<MouseEvent, "target" | "clientX" | "clientY">, alt: boolean) => {
+    pointer = at;
+    const link = linked && !alt && editing === null ? linkAt(at.target) : null;
+    const holdsField = link !== null && (link.closest("[data-aronia]") !== null || markAt(at) !== null || marks.at(link, at.clientX, at.clientY) !== null);
+    root.toggleAttribute("data-aronia-link-hover", link !== null);
+    const nextLink = holdsField ? link : null;
+    if (nextLink !== hoveredLink) {
+      hoveredLink = nextLink;
+      drawLinkHint();
+    }
+    const region = link !== null ? null : markAt(at);
     if (region === hovered) return;
     hovered = region;
     drawHover();
   };
+  const onPointerMove = (event: MouseEvent) => updateHover(event, event.altKey);
   const onPointerOut = (event: MouseEvent) => {
-    if (event.relatedTarget === null && hovered !== null) {
-      hovered = null;
-      drawHover();
+    if (event.relatedTarget === null) {
+      pointer = null;
+      root.removeAttribute("data-aronia-link-hover");
+      if (hoveredLink !== null) {
+        hoveredLink = null;
+        drawLinkHint();
+      }
+      if (hovered !== null) {
+        hovered = null;
+        drawHover();
+      }
     }
   };
   // Text copied or dragged out of the frame goes without its marks (a selection that starts inside a mark too), so
@@ -358,6 +413,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   });
   const onAlt = (event: KeyboardEvent) => {
     if (!linked) showRegions(event.altKey);
+    if (event.key === "Alt" && pointer !== null) updateHover(pointer, event.type === "keydown");
     drawHover();
   };
   const onBlur = () => {
@@ -369,6 +425,11 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     if (editing && event.target instanceof Node && editing.element.contains(event.target)) {
       if ((event.target as Element).closest?.("a") || editing.element.closest("a")) event.preventDefault();
       event.stopPropagation();
+      return;
+    }
+    // A link is followed, in the pane as on the site (M17-C3); Alt-click reaches the field it holds instead.
+    if (linked && !event.altKey && linkAt(event.target) !== null) {
+      win.clearTimeout(focusLater);
       return;
     }
     // An attributed region (the innermost `data-aronia` around the target), else one found from a stega mark.
@@ -384,7 +445,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       event.stopPropagation();
       win.clearTimeout(focusLater);
       const message: FocusMessage = { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, ...ref };
-      if (!editable) win.parent.postMessage(message, adminOrigin);
+      if (!editable || event.altKey) win.parent.postMessage(message, adminOrigin);
       else if (event.detail <= 1) focusLater = win.setTimeout(() => editing === null && win.parent.postMessage(message, adminOrigin!), DOUBLE_CLICK_MS);
     } else if (event.altKey) {
       // Outside the admin: the command a developer or an agent runs to edit the field.
@@ -401,6 +462,10 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // A click's focus on a region that can be edited, waiting out the double-click time.
   let focusLater: number | undefined;
   let editing: InPlaceEdit | null = null;
+  // The field the edit under way is for: an `aronia:fields` that no longer offers it ends the edit.
+  let editingTarget: EditTarget | null = null;
+  /** Ends the edit under way, cancelled: the page navigated, its element left the page, or the admin stopped taking it. */
+  const cancelEdit = () => editing?.end("cancel");
   const live = doc.createElement("div");
   live.id = "aronia-live";
   live.setAttribute("data-aronia-ui", "");
@@ -413,7 +478,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   };
   /** The region at an element that can be edited in place (a region found from a mark under the pointer, or at the element). */
   const editTargetAt = (element: Element | null, event?: MouseEvent) => {
-    if (!linked || element === null || ignored(element)) return null;
+    // A link's text isn't edited in place: a click on it follows it (M17-C3), so its field is edited in the form.
+    if (!linked || element === null || ignored(element) || linkAt(element) !== null) return null;
     const region = element.closest?.("[data-aronia]") ? null : event ? markAt(event) : marks.at(element, 0, 0);
     return findEditTarget(element, region, fields);
   };
@@ -435,15 +501,20 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       },
       onEnd: ({ value, node, lead, trail }) => {
         editing = null;
-        // The node holds the field's value: it follows the form's patches from here, as one patched does.
-        memory.remember(address, edit.startValue, value);
-        memory.take(node, address, lead, trail);
+        editingTarget = null;
         release();
-        marks.scan(node);
+        // The node holds the field's value: it follows the form's patches from here, as one patched does (unless a
+        // re-render took it off the page).
+        memory.remember(address, edit.startValue, value);
+        if (node.isConnected) {
+          memory.take(node, address, lead, trail);
+          marks.scan(node);
+        }
         redraw();
       },
     });
     editing = edit;
+    editingTarget = target;
     hovered = null;
     drawHover();
     edit.start();
@@ -458,11 +529,22 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       event.stopPropagation();
     }
   };
-  // Enter on a region with keyboard focus (a link holding a field's text) edits it in place, rather than clicking it.
+  // Enter on a region with keyboard focus edits it in place; on a link it follows the link, as on the site (M17-C3).
+  // Alt+Enter focuses the field of the region with keyboard focus (a link included) in the form.
   const onEnterKey = (event: KeyboardEvent) => {
-    if (!linked || editing !== null || event.key !== "Enter" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+    if (!linked || editing !== null || event.key !== "Enter" || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
     const active = doc.activeElement;
     if (!active || active === doc.body || ignored(active)) return;
+    if (event.altKey) {
+      const ref = refAt(active);
+      if (ref) {
+        event.preventDefault();
+        event.stopPropagation();
+        const message: FocusMessage = { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, ...ref };
+        win.parent.postMessage(message, adminOrigin!);
+      }
+      return;
+    }
     if (startEdit(active)) {
       event.preventDefault();
       event.stopPropagation();
@@ -533,6 +615,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const received = readFields(event.data, PREVIEW_PROTOCOL_VERSION);
     if (received) {
       fields = received;
+      // Another entry or locale, read-only, a lease taken: the admin drops edits for a field it no longer offers.
+      if (editingTarget !== null && !offers(received, editingTarget.ref)) cancelEdit();
       return;
     }
     const message = readHighlight(event.data);
@@ -556,6 +640,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   const observer =
     typeof win.MutationObserver === "function"
       ? new win.MutationObserver((records) => {
+          // A re-render that replaced the region being edited (without a focusout): the edit can't go on.
+          if (editing !== null && !editing.element.isConnected) cancelEdit();
           const relevant = records.filter((record) => !ignored(record.target));
           if (relevant.length === 0) return;
           marks.update(relevant);
@@ -579,6 +665,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const path = withoutSlotParam(win.location.pathname + win.location.search);
     exit.href = exitHref();
     if (!linked || path === posted) return;
+    // A client-side navigation: the region being edited belongs to the page that was.
+    if (posted !== null) cancelEdit();
     posted = path;
     const ready: ReadyMessage = { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path, features: [...PREVIEW_FEATURES] };
     win.parent.postMessage(ready, adminOrigin);
@@ -644,6 +732,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     win.removeEventListener("scroll", onScroll, { capture: true });
     win.removeEventListener("resize", onScroll);
     root.removeAttribute("data-aronia-mark-hover");
+    root.removeAttribute("data-aronia-link-hover");
     win.removeEventListener("message", onMessage);
     doc.removeEventListener("keydown", onAlt, true);
     doc.removeEventListener("keyup", onAlt, true);

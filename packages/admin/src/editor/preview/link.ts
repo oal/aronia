@@ -298,8 +298,9 @@ export interface PageFields {
   /** Null for an entry without variants (its fields read the same in every locale). */
   locale: string | null;
   editable: readonly PageField[];
-  /** What the overlay announces as an edit starts and ends, `{label}` the field's label. */
-  messages: { start: string; startMultiLine: string; commit: string; cancel: string };
+  /** What the overlay announces as an edit starts and ends, `{label}` the field's label, and its hint beside a link
+   * that holds a field (a plain click follows the link; Alt-click reaches the field). */
+  messages: { start: string; startMultiLine: string; commit: string; cancel: string; linkHint: string };
 }
 
 /** What the pane asks the site to outline: a field of an entry, the whole entry, or nothing (`entry: null`). */

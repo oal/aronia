@@ -2294,11 +2294,39 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   await a.page.waitForTimeout(2000);
   if ((await draft()).heading !== wanted) fail(`after Escape the draft's heading is ${JSON.stringify((await draft()).heading)}`);
   ok("Escape cancelled the edit: the page, the form and the draft keep the heading as it was");
+
+  // 4. Links in the pane (M17-C3): a plain click follows a link, as on the site, and the form follows the page; on a
+  // link that holds a field a hint says how to reach it, and Alt-click opens its field without following the link.
+  const framePath = () => a.page.locator('[data-testid="preview-pane"] .preview-path').textContent();
+  const crumb = a.site.locator("nav.breadcrumbs a").last();
+  const crumbHref = await crumb.getAttribute("href");
+  await crumb.click();
+  await until(async () => `a click on the breadcrumb (${crumbHref}) didn't follow it in the pane (the pane shows ${JSON.stringify(await framePath())})${await report(a.page, a.site)}`, async () => (await framePath())?.trim() === crumbHref, 40);
+  await until(async () => `the form didn't follow the page to ${crumbHref} (the admin is at ${a.page.url()})`, async () => !a.page.url().includes(article), 40);
+  ok(`a plain click on a breadcrumb in a region-filled page follows it (${crumbHref}), and the editor opens that page's form`);
+  const listed = a.site.locator("ul.latest a[data-aronia]").first();
+  await listed.waitFor({ timeout: 15_000 });
+  const listedRef = await listed.getAttribute("data-aronia");
+  const listedEntry = listedRef.split(":")[0];
+  await listed.hover();
+  const hint = a.site.locator("#aronia-regions > .aronia-link-hint[data-on]");
+  await until("no hint showed beside a link that holds a field", async () => (await hint.count()) === 1, 20);
+  if (!/click to open its field$/.test((await hint.textContent()) ?? "")) fail(`the link's hint reads ${JSON.stringify(await hint.textContent())}`);
+  await a.page.waitForTimeout(300);
+  await shoot(a.page, "link-hint-en-light");
+  const before = await framePath();
+  await listed.click({ modifiers: ["Alt"] });
+  await until(async () => `Alt-click on the listed article didn't open its form (the admin is at ${a.page.url()})${await report(a.page, a.site)}`, async () => a.page.url().includes(listedEntry), 40);
+  await headingInput(a.page).waitFor({ timeout: 15_000 });
+  await until("Alt-click didn't focus the article's Heading", async () => await headingInput(a.page).evaluate((el) => el === document.activeElement), 20);
+  if ((await framePath()) !== before) fail(`Alt-click followed the link (the pane shows ${JSON.stringify(await framePath())})`);
+  ok("Alt-click on a link that holds a field opens that field in the form, and the pane stays on its page");
+  await shoot(a.page, "link-alt-click-en-light");
   await axeCheck(a.page, "editing on the page (en, light)");
   await cspCheck(a.page, "editing on the page (en, light)", a.errors);
   await a.context.close();
 
-  // 4. Norwegian and dark.
+  // 5. Norwegian and dark.
   const b = await open({ theme: "dark", lang: "nb" });
   const nbHeading = b.site.locator("h1").first();
   const nbEditor = await startEditing(b.page, b.site, nbHeading, "the heading (Norwegian)");

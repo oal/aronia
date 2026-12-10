@@ -36,6 +36,8 @@ export interface EditMessages {
   startMultiLine?: string;
   commit?: string;
   cancel?: string;
+  /** Beside a link that holds a field (M17-C3): how to reach the field, since a plain click follows the link. */
+  linkHint?: string;
 }
 
 /** Admin to preview: the open form's entry, locale (null for an entry without variants) and the fields it takes from the page. */
@@ -75,7 +77,7 @@ export function readFields(data: unknown, version: number): FieldsMessage | null
   }
   const messages: EditMessages = {};
   if (typeof m.messages === "object" && m.messages !== null) {
-    for (const key of ["start", "startMultiLine", "commit", "cancel"] as const) {
+    for (const key of ["start", "startMultiLine", "commit", "cancel", "linkHint"] as const) {
       const text = (m.messages as Record<string, unknown>)[key];
       if (typeof text === "string") messages[key] = text;
     }
@@ -132,9 +134,14 @@ export function findEditTarget(target: Element | null, region: MarkRegion | null
     }
   }
   if (element === null || node === null || ref === null) return null;
-  if (ref.entry !== fields.entry || (fields.locale !== null && ref.locale !== fields.locale)) return null;
-  const field = fields.editable.find((f) => f.path === ref.path);
+  const field = offers(fields, ref);
   return field ? { element, node, ref, field } : null;
+}
+
+/** The field a fields message offers for a region's address (same entry and locale, any locale for an entry without variants), or null. */
+export function offers(fields: FieldsMessage, ref: EditableRef): EditableField | null {
+  if (ref.entry !== fields.entry || (fields.locale !== null && ref.locale !== fields.locale)) return null;
+  return fields.editable.find((f) => f.path === ref.path) ?? null;
 }
 
 /** The text a person sees in an element being edited: line breaks for `<br>` and the blocks an editor may insert. */

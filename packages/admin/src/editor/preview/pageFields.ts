@@ -30,10 +30,17 @@ function objectOwner(owner: FieldOwner, field: FieldDef): FieldOwner {
   return { object: field.object ?? "", usedIn };
 }
 
+/** A shared component (`sys.ref` its component entry, or `ref` as the form writes it): its fields are that entry's. */
+function shared(value: JsonObject): boolean {
+  const sys = value["sys"];
+  return typeof value["ref"] === "string" || (isObject(sys) && typeof sys["ref"] === "string");
+}
+
+/** A list's items with their own fields (shared components left out: the page edits them in their own entry's form). */
 function items(value: JsonValue | undefined): { key: string; type: string | null; fields: JsonObject }[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((v) =>
-    isObject(v) && typeof v["key"] === "string" ? [{ key: v["key"], type: typeof v["type"] === "string" ? v["type"] : null, fields: isObject(v["fields"]) ? v["fields"] : {} }] : [],
+    isObject(v) && typeof v["key"] === "string" && !shared(v) ? [{ key: v["key"], type: typeof v["type"] === "string" ? v["type"] : null, fields: isObject(v["fields"]) ? v["fields"] : {} }] : [],
   );
 }
 
@@ -54,7 +61,7 @@ export function onPageFields(model: FormModel, type: TypeDef, values: JsonObject
       } else if (field.kind === "objects") {
         const objectFields = model.objects.get(field.object ?? "")?.fields ?? [];
         for (const item of items(value)) walk(objectFields, objectOwner(owner, field), item.fields, itemPath(path, item.key), depth + 1);
-      } else if (field.kind === "component" && isObject(value) && typeof value["type"] === "string" && isObject(value["fields"])) {
+      } else if (field.kind === "component" && isObject(value) && !shared(value) && typeof value["type"] === "string" && isObject(value["fields"])) {
         const def = model.types.get(value["type"]);
         if (def) walk(def.fields, { type: def.key }, value["fields"], path, depth + 1);
       } else if (field.kind === "components") {

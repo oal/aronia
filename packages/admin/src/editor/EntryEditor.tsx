@@ -20,6 +20,7 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge, Notice, RelativeTime, SelectField } from "../components/ui.js";
 import { useBreadcrumbs, useFoldedRail } from "../components/frame.js";
 import { useWorkingState } from "../components/WorkingIn.js";
+import { isMac } from "../components/CommandPalette.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
@@ -614,6 +615,7 @@ function Editor({
         startMultiLine: t("preview.edit.startMultiLine", { label: "{label}" }),
         commit: t("preview.edit.commit", { label: "{label}" }),
         cancel: t("preview.edit.cancel"),
+        linkHint: t("preview.edit.linkHint", { key: isMac() ? "Option" : "Alt" }),
       },
     }),
     [target.entry, pageLocale, pageListKey, t],

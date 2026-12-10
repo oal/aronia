@@ -175,17 +175,19 @@ describe("editing a region in place", () => {
     expect(edits(posted).at(-1)).toBe("input:heading:Two lines marked");
   });
 
-  it("starts on Enter on a region with keyboard focus (a link holding the field's text) instead of following it", () => {
+  it("follows a link on Enter and doesn't edit its text in place; Alt+Enter focuses its field (M17-C3)", () => {
     const { parent, posted } = frame();
     const { link } = page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     send(fields(), parent);
     link.focus();
-    expect(key(link, { key: "Enter" })).toBe(false);
-    expect(link.getAttribute("contenteditable")).not.toBeNull();
-    expect(edits(posted)).toEqual(["start:heading:Hello world"]);
-    key(link, { key: "Escape" });
-    expect(link.getAttribute("href")).toBe("/en/hello");
+    expect(key(link, { key: "Enter" })).toBe(true);
+    expect(dbl(link)).toBe(true);
+    expect(link.getAttribute("contenteditable")).toBeNull();
+    expect(edits(posted)).toEqual([]);
+    expect(key(link, { key: "Enter", altKey: true })).toBe(false);
+    expect(posted.at(-1)?.data).toMatchObject({ type: "aronia:focus", entry: "e1", path: "heading" });
+    expect(link.getAttribute("contenteditable")).toBeNull();
   });
 
   it("edits a data-aronia element whose only content is its text", () => {
@@ -307,6 +309,79 @@ describe("editing a region in place", () => {
     // The edited node follows the form's patches from here.
     send({ type: "aronia:patch", version: PREVIEW_PROTOCOL_VERSION, entry: "e1", locale: "en", path: "heading", previous: "Hello there", value: "Hello again" }, parent);
     expect(stegaClean(h1.textContent ?? "").trim()).toBe("Hello again");
+  });
+});
+
+describe("an edit in place the page or the admin moves on from", () => {
+  it("ends, cancelled, when aronia:fields no longer offers its field, and goes on while it does", () => {
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    type(h1, "Hello there");
+    // The same field still offered (another field's lease, say): the edit goes on.
+    send(fields([{ path: "heading", label: "Heading", multiLine: false }]), parent);
+    expect(h1.hasAttribute("contenteditable")).toBe(true);
+    // The heading leased by someone else (or read-only, or another entry or locale): cancelled, the start value back.
+    send(fields([{ path: "summary", label: "Summary", multiLine: true }]), parent);
+    expect(edits(posted)).toEqual(["start:heading:Hello world", "input:heading:Hello there", "cancel:heading:Hello world"]);
+    expect(h1.hasAttribute("contenteditable")).toBe(false);
+    expect(stegaClean(h1.textContent ?? "")).toBe("\n  Hello world\n");
+    // Another locale's fields end it too.
+    send(fields(), parent);
+    dbl(h1);
+    send(fields(undefined, { locale: "nb" }), parent);
+    expect(edits(posted).at(-1)).toBe("cancel:heading:Hello world");
+  });
+
+  it("ends, cancelled, on a client-side navigation, and a double-click edits again", async () => {
+    vi.useFakeTimers();
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    window.history.pushState(null, "", "/en/elsewhere");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(edits(posted).at(-1)).toBe("cancel:heading:Hello world");
+    expect(h1.hasAttribute("contenteditable")).toBe(false);
+    window.history.replaceState(null, "", "/");
+    await vi.advanceTimersByTimeAsync(10);
+    send(fields(), parent);
+    dbl(h1);
+    expect(h1.hasAttribute("contenteditable")).toBe(true);
+  });
+
+  it("ends, cancelled, when a re-render takes its element off the page, releasing refreshes", async () => {
+    vi.useFakeTimers();
+    const { parent, posted } = frame();
+    const { h1, summary } = page();
+    const listeners = new Map<string, () => void>();
+    class FakeSource {
+      constructor(readonly url: string) {}
+      addEventListener(name: string, listener: () => void) {
+        listeners.set(name, listener);
+      }
+      close() {}
+    }
+    let refreshes = 0;
+    const stop = startPreviewBridge({ refresh: () => void refreshes++, debounceMs: 10, EventSource: FakeSource as unknown as typeof EventSource });
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    const fresh = document.createElement("h1");
+    fresh.append(m("Hello world", "e1:en:heading"));
+    h1.replaceWith(fresh);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(edits(posted).at(-1)).toBe("cancel:heading:Hello world");
+    listeners.get("change")!();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(1);
+    // Nothing is held: another region edits.
+    dbl(summary);
+    expect(summary.hasAttribute("contenteditable")).toBe(true);
+    stop();
   });
 });
 
