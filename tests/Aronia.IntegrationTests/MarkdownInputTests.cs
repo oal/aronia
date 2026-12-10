@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
 using Aronia.Testing;
 
@@ -95,6 +96,119 @@ public sealed class MarkdownInputTests
         (await host.Authoring.PostJson("plans/apply", Plan("@word"))).Expect(HttpStatusCode.OK);
         body = (await host.Query.GetJson("sites/main/resolve?path=/about&select=body")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["body"]!;
         Assert.Equal("@word", (string?)body["content"]![0]!["content"]![0]!["text"]);
+    }
+
+    [Fact]
+    public async Task A_plans_markdown_links_to_its_entries_by_key_forward_and_backward_and_nothing_else_resolves_keys()
+    {
+        await using var host = await Hosts.StartAsync();
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        const string ns = "6f1c2a7e-6c2e-4f1a-9a55-0f4f0f6d2b11";
+        JsonObject Plan(string aboutBody, string teamBody = "The team.") => new()
+        {
+            ["plan"] = JsonNode.Parse($$"""
+                { "version": 1, "namespace": "{{ns}}", "changeset": { "title": "Seed" }, "publish": true,
+                  "steps": [
+                    { "create": "landingPage", "key": "about", "site": "main", "parent": { "path": "/" },
+                      "fields": { "slug": "about", "heading": "About", "publishedOn": "2027-03-01", "body": { "$markdown": {{JsonValue.Create(aboutBody)!.ToJsonString()}} } } },
+                    { "create": "landingPage", "key": "team", "site": "main", "parent": { "path": "/" },
+                      "fields": { "slug": "team", "heading": "Team", "publishedOn": "2027-03-01", "body": { "$markdown": {{JsonValue.Create(teamBody)!.ToJsonString()}} } } } ] }
+                """),
+        };
+        var about = Aronia.Plans.DeterministicId.Create(Guid.Parse(ns), "about").ToString();
+        var team = Aronia.Plans.DeterministicId.Create(Guid.Parse(ns), "team").ToString();
+
+        // A link to a page a later step creates (forward), and one back to the page before it; `aronia:$x` in code stays code.
+        (await host.Authoring.PostJson("plans/apply", Plan("Meet [the team](aronia:$team \"Team\"). Write `aronia:$team` for it.", "Back to [about](aronia:$about)."))).Expect(HttpStatusCode.OK);
+        var body = (await host.Query.GetJson("sites/main/resolve?path=/about&select=body")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["body"]!;
+        var link = body["content"]![0]!["content"]!.AsArray().First(n => n!["marks"]?[0]?["type"]?.GetValue<string>() == "link")!["marks"]![0]!["attrs"]!;
+        Assert.Equal("internal", (string?)link["kind"]);
+        Assert.Equal(team, (string?)link["ref"]!["id"]);
+        Assert.Equal("Team", (string?)link["title"]);
+        Assert.Equal("/team", (string?)link["ref"]!["sys"]!["url"]);
+        Assert.Contains("aronia:$team", body.ToJsonString(), StringComparison.Ordinal);
+        // Key links are references like any other: where-used finds both directions.
+        Assert.Contains(about, (await host.Authoring.GetJson($"entries/{team}/references")).Expect(HttpStatusCode.OK).Json.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains(team, (await host.Authoring.GetJson($"entries/{about}/references")).Expect(HttpStatusCode.OK).Json.ToJsonString(), StringComparison.Ordinal);
+        // Applying it again changes nothing.
+        var again = (await host.Authoring.PostJson("plans/apply", Plan("Meet [the team](aronia:$team \"Team\"). Write `aronia:$team` for it.", "Back to [about](aronia:$about)."))).Expect(HttpStatusCode.OK).Json;
+        Assert.All(again["steps"]!.AsArray(), s => Assert.Equal("unchanged", (string?)s!["outcome"]));
+
+        // A key no entry has is refused like a $key to nothing, pointing into the Markdown; an anchor or a space isn't a key link yet.
+        var missing = (await host.Authoring.PostJson("plans/apply", Plan("See [x](aronia:$nowhere)."))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("Markdown line 1, column 5, aronia:$nowhere", (string?)missing["detail"], StringComparison.Ordinal);
+        Assert.Contains("Step 0", (string?)missing["detail"], StringComparison.Ordinal);
+        // Refused before any step runs, but named like a step's own problem: the step, the field and the place in the Markdown.
+        // Escaped (aronia:\$, aronia\:) it is the same key link, so it is refused the same way.
+        foreach (var unresolvable in new[] { "See [x](aronia:$team#members).", "See [x](<aronia:$the team>).", "See [x](aronia:\\$team#members).", "See [x](aronia\\:$team#top)." })
+        {
+            var refused = (await host.Authoring.PostJson("plans/apply", Plan("About.", unresolvable))).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+            Assert.Contains("Step 1 (create 'team')", (string?)refused["detail"], StringComparison.Ordinal);
+            Assert.Contains("'body' has a key link at Markdown line 1, column 5 that can't name a key", (string?)refused["detail"], StringComparison.Ordinal);
+        }
+
+        // Outside a plan there are no keys: the link keeps its text and is reported (keyLink), not taken for an unsafe link.
+        var reply = (await host.Authoring.PatchJson($"entries/{about}", new JsonObject { ["set"] = new JsonObject { ["body"] = new JsonObject { ["$markdown"] = "See [the team](aronia:$team)." } } }))
+            .Expect(HttpStatusCode.OK).Json;
+        var warning = Assert.Single(reply["warnings"]!.AsArray(), w => (string?)w!["code"] == "markdownUnsupported")!;
+        Assert.Contains("keyLink, at line 1, column 5", (string?)warning["message"], StringComparison.Ordinal);
+        Assert.Equal("See the team.", (string?)reply["entry"]!["fields"]!["body"]!["content"]![0]!["content"]![0]!["text"]);
+    }
+
+    [Fact]
+    public async Task A_chunked_plan_run_creates_the_entries_a_chunks_key_links_name_first()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?> { ["Aronia:Plans:DryRunStepLimit"] = "1", ["Aronia:Plans:ChunkSize"] = "1" });
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        const string ns = "6f1c2a7e-6c2e-4f1a-9a55-0f4f0f6d2b12";
+        var plan = new JsonObject
+        {
+            ["plan"] = JsonNode.Parse($$"""
+                { "version": 1, "namespace": "{{ns}}", "changeset": { "title": "Seed" }, "publish": false,
+                  "steps": [
+                    { "create": "landingPage", "key": "first", "site": "main", "parent": { "path": "/" },
+                      "fields": { "slug": "first", "heading": "First", "publishedOn": "2027-03-01", "body": { "$markdown": "Next: [last](aronia:$last)." } } },
+                    { "create": "landingPage", "key": "middle", "site": "main", "parent": { "path": "/" },
+                      "fields": { "slug": "middle", "heading": "Middle", "publishedOn": "2027-03-01", "body": { "$markdown": "Escaped: [last](aronia:\\$last), [last](aronia\\:$last)." } } },
+                    { "create": "landingPage", "key": "last", "site": "main", "parent": { "path": "/" }, "fields": { "slug": "last", "heading": "Last", "publishedOn": "2027-03-01" } } ] }
+                """),
+        };
+        var run = (await host.Authoring.PostJson("plans/apply", plan)).Expect(HttpStatusCode.Accepted).Json["run"]!;
+        await host.Services.GetRequiredService<Aronia.Plans.RunProcessor>().RunPendingAsync(TestContext.Current.CancellationToken);
+        var done = (await host.Authoring.GetJson($"runs/{run["id"]}")).Json;
+        Assert.True((string?)done["state"] == "succeeded", done.ToJsonString());
+        var last = Aronia.Plans.DeterministicId.Create(Guid.Parse(ns), "last").ToString();
+        var middle = (await host.Authoring.GetJson($"entries/{Aronia.Plans.DeterministicId.Create(Guid.Parse(ns), "middle")}?changeset={done["result"]!["changeset"]}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(2, middle["fields"]!["body"]!["content"]![0]!["content"]!.AsArray().Count(n => (string?)n!["marks"]?[0]?["attrs"]?["ref"]?["id"] == last));
+    }
+
+    [Fact]
+    public async Task Key_links_resolve_in_a_components_rich_text_and_in_a_localized_set_step()
+    {
+        await using var host = await Hosts.StartAsync();
+        const string ns = "6f1c2a7e-6c2e-4f1a-9a55-0f4f0f6d2b13";
+        string Id(string key) => Aronia.Plans.DeterministicId.Create(Guid.Parse(ns), key).ToString();
+        var plan = new JsonObject
+        {
+            ["plan"] = JsonNode.Parse($$"""
+                { "version": 1, "namespace": "{{ns}}", "changeset": { "title": "Seed" }, "publish": false,
+                  "steps": [
+                    { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } },
+                    { "create": "article", "key": "guide", "site": "docs", "locale": "en",
+                      "fields": { "slug": "guide", "heading": "Guide", "publishedOn": "2027-03-01", "author": { "$key": "kari" },
+                        "sections": [ { "type": "faq", "key": "faq", "fields": { "items": [
+                          { "type": "faqItem", "key": "q1", "fields": { "question": "Where next?", "answer": { "$markdown": "Read [the other](aronia:$other)." } } } ] } } ] } },
+                    { "set": { "$key": "guide" }, "locale": "nb", "fields": { "slug": "veiledning", "heading": "Veiledning", "body": { "$markdown": "Les [den andre](aronia:$other)." } } },
+                    { "create": "article", "key": "other", "site": "docs", "locale": "en",
+                      "fields": { "slug": "other", "heading": "Other", "publishedOn": "2027-03-01", "author": { "$key": "kari" } } } ] }
+                """),
+        };
+        var cs = (string?)(await host.Authoring.PostJson("plans/apply", plan)).Expect(HttpStatusCode.OK).Json["changeset"];
+        var en = (await host.Authoring.GetJson($"entries/{Id("guide")}?changeset={cs}")).Expect(HttpStatusCode.OK).Json;
+        var answer = en["fields"]!["sections"]![0]!["fields"]!["items"]![0]!["fields"]!["answer"]!;
+        Assert.Equal(Id("other"), (string?)answer["content"]![0]!["content"]![1]!["marks"]![0]!["attrs"]!["ref"]!["id"]);
+        var nb = (await host.Authoring.GetJson($"entries/{Id("guide")}?locale=nb&changeset={cs}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Id("other"), (string?)nb["fields"]!["body"]!["content"]![0]!["content"]![1]!["marks"]![0]!["attrs"]!["ref"]!["id"]);
     }
 
     [Fact]

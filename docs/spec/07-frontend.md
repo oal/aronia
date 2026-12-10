@@ -665,15 +665,22 @@ against it. TipTap's own export format is not the contract.
     the schema: ATX headings, paragraphs, hard breaks (`\` or two spaces at the end of a line; a soft break is a
     space), bullet and ordered lists (nested, with a start), block quotes, fenced code with a language, thematic
     breaks, pipe tables (the first row is the header), bold, italic, strike, inline code, links with titles,
-    autolinks, `[text](aronia:<entry id>)` for an internal link, and directives for components (below).
+    autolinks, `[text](aronia:<entry id>)` for an internal link, and directives for components (below). A **key
+    link**, `[text](aronia:$routes)`, names the entry by a plan's key: `fromMarkdown(md, { keys })` resolves it (a
+    function from key to id; on the server, a plan's apply, [08](08-agents.md#plans)), and without keys, or for a key
+    they don't resolve, it keeps its text and is reported as `keyLink`. A key link's key has no whitespace, control
+    characters or any of `#<>\()[]|` and the backtick (`isLinkableKey`); `#` is kept for anchors, which rich-text
+    links don't have yet.
     `fromMarkdown(md)` returns `{ doc, unsupported }`: raw HTML and images stay as text, unsafe links lose the link,
     table alignment is dropped, and each kind is named in `unsupported`. `toMarkdown(doc, { component, internalLinks })`
     writes what reads back as the same document; underline, sub- and superscript marks, heading ids and cell spans have
     no Markdown and are left out (their text stays), a component is a directive when one can say it (its key, fields
     that are one-line strings, numbers or booleans, and a body: `attrs.body` or its one field holding a document) and
     is otherwise left out unless a `component` renderer writes it (a shared one, list and object fields), and internal links are written as
-    their resolved URL, or as `aronia:` refs with `internalLinks: "ref"` for agents that edit and send back. The
-    shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`) are run by
+    their resolved URL, or as `aronia:` refs with `internalLinks: "ref"` for agents that edit and send back (with `keyOf`, a
+    function from id to key, an entry that has a key is written as a key link). The
+    shared fixtures (`tests/fixtures/richtext/markdown`: Markdown, document, `unsupported`, `roundTrip`, and `keys`
+    for the key links' ids) are run by
     the TS tests (parse, Markdown → AST → Markdown, and AST → Markdown → AST) and by the domain core's own parser, and
     the valid AST fixtures carry their expected Markdown too. `toHtml` renders components through `components`
     renderers and internal links by their resolved URL; `toPlainText` takes a `component` hook.

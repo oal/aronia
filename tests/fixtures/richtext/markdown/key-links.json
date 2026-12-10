@@ -1,0 +1,86 @@
+{
+  "description": "Key links (aronia:$key) given a plan's keys: each becomes an internal link to the key's entry, with a title; an aronia:<id> link to an entry without a key stays one.",
+  "markdown": "Read [Pages and routes](aronia:$routes \"Routes\"), [the release](aronia:$release-0.1.0-preview.1) and [an entry](aronia:0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90).",
+  "keys": {
+    "routes": "5c9a8f43-2b7e-5d10-9c4f-6a1b2c3d4e5f",
+    "release-0.1.0-preview.1": "7e2d4b61-0a3c-5f8e-b1d2-3c4d5e6f7a8b"
+  },
+  "doc": {
+    "type": "doc",
+    "attrs": {
+      "schemaVersion": 1
+    },
+    "content": [
+      {
+        "type": "paragraph",
+        "content": [
+          {
+            "type": "text",
+            "text": "Read "
+          },
+          {
+            "type": "text",
+            "text": "Pages and routes",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "5c9a8f43-2b7e-5d10-9c4f-6a1b2c3d4e5f"
+                  },
+                  "title": "Routes"
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", "
+          },
+          {
+            "type": "text",
+            "text": "the release",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "7e2d4b61-0a3c-5f8e-b1d2-3c4d5e6f7a8b"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "text",
+            "text": "an entry",
+            "marks": [
+              {
+                "type": "link",
+                "attrs": {
+                  "kind": "internal",
+                  "ref": {
+                    "id": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "."
+          }
+        ]
+      }
+    ]
+  },
+  "unsupported": [],
+  "issues": [],
+  "roundTrip": true
+}

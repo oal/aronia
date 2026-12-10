@@ -22,15 +22,16 @@ public sealed class RichTextFixtureTests
     public static TheoryData<string> MarkdownCases => [.. Names("markdown")];
 
     /// <summary>
-    /// <c>markdown/*.json</c> is <c>{ description, markdown, doc, unsupported, roundTrip }</c>: the server's Markdown parser
+    /// <c>markdown/*.json</c> is <c>{ description, markdown, doc, unsupported, roundTrip, keys? }</c>: the server's Markdown parser
     /// gives exactly the document <c>fromMarkdown</c> in <c>@aronia-cms/richtext</c> does, and the validator accepts it.
+    /// <c>keys</c> (a plan's keys and their ids) resolves key links (<c>aronia:$key</c>) and writes them back.
     /// </summary>
     [Theory]
     [MemberData(nameof(MarkdownCases))]
     public void Parses_the_markdown_fixture_like_the_front_end(string name)
     {
         var fixture = Load("markdown", name);
-        var result = Markdown.ToRichText((string)fixture["markdown"]!);
+        var result = Markdown.ToRichText((string)fixture["markdown"]!, keys: Keys(fixture));
         Assert.True(JsonNode.DeepEquals(fixture["doc"], result.Document), $"{name}:\nexpected {fixture["doc"]!.ToJsonString()}\nactual   {result.Document.ToJsonString()}");
         Assert.Equal(fixture["unsupported"]!.AsArray().Select(u => (string)u!), result.Unsupported);
         if (fixture["issues"] is JsonArray issues)
@@ -51,14 +52,22 @@ public sealed class RichTextFixtureTests
     {
         var fixture = Load("markdown", name);
         var doc = fixture["doc"]!.AsObject();
-        var written = MarkdownWriter.Write(doc, new MarkdownWriteOptions { InternalLinksAsRefs = true });
+        var keys = fixture["keys"] as JsonObject;
+        var written = MarkdownWriter.Write(doc, new MarkdownWriteOptions
+        {
+            InternalLinksAsRefs = true,
+            KeyOf = keys is null ? null : id => keys.FirstOrDefault(p => string.Equals((string?)p.Value, id, StringComparison.OrdinalIgnoreCase)).Key,
+        });
         if ((bool)fixture["roundTrip"]!)
         {
             Assert.Equal((string)fixture["markdown"]!, written);
         }
-        var again = Markdown.ToRichText(written).Document;
+        var again = Markdown.ToRichText(written, keys: Keys(fixture)).Document;
         Assert.True(JsonNode.DeepEquals(doc, again), $"{name}:\nwrote    {written}\nexpected {doc.ToJsonString()}\nactual   {again.ToJsonString()}");
     }
+
+    private static Func<string, Guid?>? Keys(JsonObject fixture) =>
+        fixture["keys"] is JsonObject keys ? key => Guid.TryParse((string?)keys[key], out var id) ? id : null : null;
 
     /// <summary>A valid fixture's document is written as the Markdown it carries (internal links by their URL), as <c>toMarkdown</c> writes it.</summary>
     [Theory]
@@ -105,6 +114,8 @@ public sealed class RichTextFixtureTests
         var quarter = Build(4);
         Assert.True(input.Length <= Markdown.MaxLength + 1, $"{name} is {input.Length} characters");
         var maxNodes = (int)(fixture["maxNodes"] ?? fixtures["maxNodes"])!;
+        // A case with keys resolves its key links with them (a plan's apply).
+        var keys = Keys(fixture.AsObject());
         MarkdownResult? result = null;
         // Each parse runs in a no-GC region where it can: collecting a growing document tree costs more than linear time
         // (the parse itself measured linear with the collector out of the way), and that cost is the runtime's, not the parser's.
@@ -115,7 +126,7 @@ public sealed class RichTextFixtureTests
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
-                parsed = Markdown.ToRichText(text, maxNodes);
+                parsed = Markdown.ToRichText(text, maxNodes, keys);
             }
             catch (MarkdownTooLargeException)
             {

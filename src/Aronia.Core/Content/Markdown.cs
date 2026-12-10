@@ -12,12 +12,12 @@ namespace Aronia.Content;
 /// <summary>A construct the Markdown had that rich text can't express, and where: a 1-based line and column of the source (a tab counts as four columns) and the top-level block it ended up in.</summary>
 public sealed record MarkdownIssue(string Kind, int Line, int Column, int Block);
 
-/// <summary>An internal link (<c>aronia:&lt;id&gt;</c>) and where it is in the Markdown, so a reference error can point into the source.</summary>
-public sealed record MarkdownLink(string Id, int Line, int Column);
+/// <summary>An internal link (<c>aronia:&lt;id&gt;</c>, or <c>aronia:$key</c> with the key it was written with) and where it is in the Markdown, so a reference error can point into the source.</summary>
+public sealed record MarkdownLink(string Id, int Line, int Column, string? Key = null);
 
 /// <summary>What <see cref="Markdown.ToRichText"/> returns: the document, and the constructs it couldn't express.</summary>
 /// <param name="Document">A rich-text document (schema version 1), still to be validated like any other input.</param>
-/// <param name="Unsupported">One entry per kind of construct kept as text or dropped, sorted: <c>directive</c>, <c>html</c>, <c>image</c>, <c>nesting</c>, <c>tableAlignment</c>, <c>unsafeLink</c>.</param>
+/// <param name="Unsupported">One entry per kind of construct kept as text or dropped, sorted: <c>directive</c>, <c>html</c>, <c>image</c>, <c>keyLink</c>, <c>nesting</c>, <c>tableAlignment</c>, <c>unsafeLink</c>.</param>
 public sealed record MarkdownResult(JsonObject Document, IReadOnlyList<string> Unsupported)
 {
     /// <summary>Each unsupported construct with its place in the source (at most <see cref="Markdown.MaxIssues"/>).</summary>
@@ -56,6 +56,23 @@ public static partial class Markdown
 {
     /// <summary>The URL scheme of an internal link: <c>[the guide](aronia:0195f3a2-…)</c>.</summary>
     public const string InternalLinkScheme = "aronia:";
+
+    /// <summary>
+    /// What starts an internal link that names its entry by a plan's key: <c>[routes](aronia:$routes)</c>. Only a
+    /// conversion given the keys (a plan's apply, <c>keys</c>) resolves one; anything else keeps its text and reports
+    /// <c>keyLink</c>. A <c>#</c> after the key (an anchor) isn't taken yet.
+    /// </summary>
+    public const string KeyLinkPrefix = "aronia:$";
+
+    /// <summary>The key of a key link (<c>aronia:$routes</c> is <c>routes</c>), or null when <paramref name="href"/> isn't one.</summary>
+    public static string? KeyOfLink(string href) =>
+        href.Length > KeyLinkPrefix.Length && href.StartsWith(KeyLinkPrefix, StringComparison.OrdinalIgnoreCase) ? href[KeyLinkPrefix.Length..] : null;
+
+    /// <summary>
+    /// Whether a key can be a key link: no whitespace or control characters, and none of <c>#</c> (an anchor, later),
+    /// <c>&lt;</c>, <c>&gt;</c>, <c>\</c>, brackets, parentheses, backticks or <c>|</c> (a table cell's end), so it is written bare and reads back as itself, in a table too.
+    /// </summary>
+    public static bool IsLinkableKey(string key) => key.Length > 0 && !key.Any(c => IsSpace(c) || char.IsControl(c) || c is '#' or '<' or '>' or '\\' or '(' or ')' or '[' or ']' or '`' or '|');
 
     /// <summary>The longest <c>$markdown</c> value a write takes, in UTF-16 code units (06).</summary>
     public const int MaxLength = 200_000;
@@ -146,11 +163,15 @@ public static partial class Markdown
         return n;
     }
 
-    /// <summary>Parses Markdown into a rich-text document of at most <paramref name="maxNodes"/> nodes.</summary>
+    /// <summary>
+    /// Parses Markdown into a rich-text document of at most <paramref name="maxNodes"/> nodes. <paramref name="keys"/>
+    /// resolves key links (<c>aronia:$routes</c>) to their entries' ids; without it, or when it returns null, a key link
+    /// keeps its text and is reported (<c>keyLink</c>).
+    /// </summary>
     /// <exception cref="MarkdownTooLargeException">The document would have more than <paramref name="maxNodes"/> nodes, or be larger than <see cref="MaxOutput"/>; thrown as soon as it would.</exception>
-    public static MarkdownResult ToRichText(string markdown, int maxNodes = DefaultMaxNodes)
+    public static MarkdownResult ToRichText(string markdown, int maxNodes = DefaultMaxNodes, Func<string, Guid?>? keys = null)
     {
-        var parser = new Parser(maxNodes);
+        var parser = new Parser(maxNodes, keys);
         var raw = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Replace("\t", "    ", StringComparison.Ordinal).Split('\n');
         var lines = new Line[raw.Length];
         for (var n = 0; n < raw.Length; n++)
@@ -700,8 +721,11 @@ public static partial class Markdown
     }
 
     /// <summary>One conversion: what it reported, how many nodes it made and how much of the output budget it used.</summary>
-    private sealed class Parser(int maxNodes)
+    private sealed class Parser(int maxNodes, Func<string, Guid?>? keys)
     {
+        /// <summary>Resolves a key link's key to its entry's id (null: the conversion has no keys, or not this one).</summary>
+        public Guid? Resolve(string key) => keys is not null && IsLinkableKey(key) ? keys(key) : null;
+
         public SortedSet<string> Unsupported { get; } = new(StringComparer.Ordinal);
 
         public List<MarkdownIssue> Issues { get; } = [];
@@ -1271,7 +1295,7 @@ public static partial class Markdown
                         var mark = LinkMark(target, "", i);
                         if (mark is null)
                         {
-                            Report("unsafeLink", i);
+                            Report(KeyOfLink(target) is null ? "unsafeLink" : "keyLink", i);
                         }
                         var piece = new TextPiece(auto.Success ? auto.Groups[1].Value : email.Groups[1].Value);
                         if (mark is not null)
@@ -1392,7 +1416,7 @@ public static partial class Markdown
             Emphasis(openIndex + 1, _pieces.Count);
             if (mark is null)
             {
-                Report("unsafeLink", opener.At);
+                Report(KeyOfLink(href) is null ? "unsafeLink" : "keyLink", opener.At);
             }
             else
             {
@@ -1490,6 +1514,18 @@ public static partial class Markdown
                 attrs = new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["id"] = id } };
                 var (line, column) = Where(at);
                 parser.Links.Add(new MarkdownLink(id, line, column));
+            }
+            else if (KeyOfLink(href) is { } key)
+            {
+                // A key link: the entry the plan's key names, or kept as text (keyLink) where nothing resolves it.
+                if (parser.Resolve(key) is not { } resolved)
+                {
+                    return null;
+                }
+                var id = resolved.ToString();
+                attrs = new JsonObject { ["kind"] = "internal", ["ref"] = new JsonObject { ["id"] = id } };
+                var (line, column) = Where(at);
+                parser.Links.Add(new MarkdownLink(id, line, column, key));
             }
             else if (IsSafeHref(href))
             {

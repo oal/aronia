@@ -143,18 +143,27 @@ internal static class PlanExecutor
         var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
-        for (var index = 0; index < plan.Steps.Count; index++)
+        // Markdown's key links (aronia:$routes) name the plan's entries as $key does.
+        ctx.MarkdownKeys = key => IdOf(key);
+        try
         {
-            var step = plan.Steps[index];
-            try
+            for (var index = 0; index < plan.Steps.Count; index++)
             {
-                results.Add(await ApplyStepAsync(ctx, step, index, changesetId, IdOf, warnings, names, createdFirst, ct).ConfigureAwait(false));
+                var step = plan.Steps[index];
+                try
+                {
+                    results.Add(await ApplyStepAsync(ctx, step, index, changesetId, IdOf, warnings, names, createdFirst, ct).ConfigureAwait(false));
+                }
+                catch (ProblemException ex)
+                {
+                    // The step is named, so the plan can be fixed and applied again.
+                    throw names.Annotate(ex, step, index);
+                }
             }
-            catch (ProblemException ex)
-            {
-                // The step is named, so the plan can be fixed and applied again.
-                throw names.Annotate(ex, step, index);
-            }
+        }
+        finally
+        {
+            ctx.MarkdownKeys = null;
         }
 
         var published = false;
@@ -200,17 +209,25 @@ internal static class PlanExecutor
         await LockAsync(ctx, chunk, IdOf, ct).ConfigureAwait(false);
         var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
-        for (var i = 0; i < chunk.Steps.Count; i++)
+        ctx.MarkdownKeys = key => IdOf(key);
+        try
         {
-            var step = chunk.Steps[i];
-            try
+            for (var i = 0; i < chunk.Steps.Count; i++)
             {
-                results.Add(await ApplyStepAsync(ctx, step, offset + i, changesetId, IdOf, [], names, created, ct).ConfigureAwait(false));
+                var step = chunk.Steps[i];
+                try
+                {
+                    results.Add(await ApplyStepAsync(ctx, step, offset + i, changesetId, IdOf, [], names, created, ct).ConfigureAwait(false));
+                }
+                catch (ProblemException ex)
+                {
+                    throw names.Annotate(ex, step, offset + i);
+                }
             }
-            catch (ProblemException ex)
-            {
-                throw names.Annotate(ex, step, offset + i);
-            }
+        }
+        finally
+        {
+            ctx.MarkdownKeys = null;
         }
         return results;
     }
@@ -228,7 +245,7 @@ internal static class PlanExecutor
         }
 
         var expanded = step.Fields is null ? null : (JsonObject?)await ExpandAssetsAsync(ctx, step.Fields, step.Locale, changeset, idOf, ct).ConfigureAwait(false);
-        var fields = expanded is null ? null : (JsonObject)ResolveKeys(expanded, idOf)!;
+        var fields = expanded is null ? null : (JsonObject)ResolveKeys(expanded, idOf, names, null)!;
         switch (step.Action)
         {
             case "create":
@@ -388,12 +405,20 @@ internal static class PlanExecutor
             {
                 wanted.Add(i);
             }
-            foreach (var referenced in Referenced(step, IdOf, creates))
+            try
             {
-                if (creates.TryGetValue(referenced, out var later) && later >= offset + count)
+                foreach (var referenced in Referenced(step, names, creates))
                 {
-                    wanted.Add(later);
+                    if (creates.TryGetValue(referenced, out var later) && later >= offset + count)
+                    {
+                        wanted.Add(later);
+                    }
                 }
+            }
+            catch (ProblemException ex)
+            {
+                // Before any step runs (a key link that can't name a key, a key without a namespace): named like a step's own.
+                throw names.Annotate(ex, step, i);
             }
         }
 
@@ -443,8 +468,9 @@ internal static class PlanExecutor
     /// The entries a step names: its target, parent and neighbours, the <c>$key</c> references in its fields, and the ids
     /// in its fields of entries the plan creates (<paramref name="created"/>; an export refers by id).
     /// </summary>
-    private static IEnumerable<Guid> Referenced(PlanStep step, Func<string, Guid> idOf, IReadOnlyDictionary<Guid, int> created)
+    private static IEnumerable<Guid> Referenced(PlanStep step, PlanNames names, IReadOnlyDictionary<Guid, int> created)
     {
+        Guid idOf(string key) => names.IdOf(key);
         foreach (var target in new[] { step.Set, step.Move, step.Delete, step.Unpublish, step.After, step.Before, step.Parent })
         {
             if (target is not null && !(target is JsonObject o && o.ContainsKey("path")))
@@ -452,17 +478,26 @@ internal static class PlanExecutor
                 yield return Target(target, idOf);
             }
         }
-        foreach (var id in Ids(step.Fields))
+        foreach (var (field, value) in step.Fields ?? new JsonObject())
         {
-            yield return id;
+            foreach (var id in Ids(value, field))
+            {
+                yield return id;
+            }
         }
 
-        IEnumerable<Guid> Ids(JsonNode? node)
+        IEnumerable<Guid> Ids(JsonNode? node, string field)
         {
             switch (node)
             {
                 case JsonObject o when o.Count == 1 && (string?)o["$key"] is { } key:
                     yield return idOf(key);
+                    break;
+                case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
+                    foreach (var id in names.KeyLinks(text, field))
+                    {
+                        yield return id;
+                    }
                     break;
                 case JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.String && Guid.TryParse(v.GetValue<string>(), out var id) && created.ContainsKey(id):
                     yield return id;
@@ -470,7 +505,7 @@ internal static class PlanExecutor
                 case JsonObject o:
                     foreach (var (_, value) in o)
                     {
-                        foreach (var id in Ids(value))
+                        foreach (var id in Ids(value, field))
                         {
                             yield return id;
                         }
@@ -479,7 +514,7 @@ internal static class PlanExecutor
                 case JsonArray a:
                     foreach (var item in a)
                     {
-                        foreach (var id in Ids(item))
+                        foreach (var id in Ids(item, field))
                         {
                             yield return id;
                         }
@@ -709,7 +744,7 @@ internal static class PlanExecutor
     /// (inline Markdown) on to the rich-text field; files (<c>@path</c>, <c>$asset</c>) are the CLI's to read, and a file
     /// reference that leaves the plan's folder is refused.
     /// </summary>
-    private static JsonNode? ResolveKeys(JsonNode? node, Func<string, Guid> idOf)
+    private static JsonNode? ResolveKeys(JsonNode? node, Func<string, Guid> idOf, PlanNames names, string? field)
     {
         switch (node)
         {
@@ -719,7 +754,9 @@ internal static class PlanExecutor
                 throw Fail.Usage(UsageReason.BadInput, $"The file reference '{path}' must be a relative path inside the plan's folder.",
                     "Write the path relative to the plan file, without '..', a leading '/' or a drive (texts/hello.md). For Markdown that is literally such a path, write \\@ instead of @.");
             case JsonObject o when o.Count == 1 && o["$markdown"] is JsonValue markdown && markdown.TryGetValue<string>(out var text) && !IsFileReference(text):
-                // Markdown for a rich-text field: the field's normaliser converts it (Aronia.Content.Markdown).
+                // Markdown for a rich-text field: the field's normaliser converts it (Aronia.Content.Markdown), its key
+                // links (aronia:$routes) with the plan's keys (OperationContext.MarkdownKeys); one it can't resolve is refused here.
+                _ = names.KeyLinks(text, field ?? "");
                 return o.DeepClone();
             case JsonObject o:
                 if (o.Select(p => p.Key).FirstOrDefault(k => k.StartsWith('$')) is { } directive)
@@ -729,11 +766,11 @@ internal static class PlanExecutor
                 var copy = new JsonObject();
                 foreach (var (k, v) in o)
                 {
-                    copy[k] = ResolveKeys(v, idOf);
+                    copy[k] = ResolveKeys(v, idOf, names, field ?? k);
                 }
                 return copy;
             case JsonArray a:
-                return new JsonArray([.. a.Select(i => ResolveKeys(i, idOf))]);
+                return new JsonArray([.. a.Select(i => ResolveKeys(i, idOf, names, field))]);
             default:
                 return node?.DeepClone();
         }
@@ -768,6 +805,45 @@ internal sealed class PlanNames
                 _explicit[key] = id;
             }
         }
+    }
+
+    /// <summary>The entries each <c>$markdown</c> value's key links name, parsed once per apply (planning and the steps share it).</summary>
+    private readonly Dictionary<string, Guid[]> _keyLinks = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The entries a <c>$markdown</c> value's key links (<c>[routes](aronia:$routes)</c>) name, by the same parser and keys
+    /// the write converts it with (<see cref="OperationContext.MarkdownKeys"/>), so the two can't disagree. A key link
+    /// that can't name a key (an anchor, <c>aronia:$routes#intro</c>, or a key with a space) is refused rather than kept
+    /// as text. A key the plan doesn't create resolves like <c>$key</c> (UUIDv5 in its namespace), and the write refuses
+    /// it unless that entry exists. Only Markdown with a <c>$</c> can hold one (escapes keep it; there are no entities).
+    /// </summary>
+    public IReadOnlyList<Guid> KeyLinks(string text, string field)
+    {
+        if (!text.Contains('$', StringComparison.Ordinal))
+        {
+            return [];
+        }
+        if (_keyLinks.TryGetValue(text, out var known))
+        {
+            return known;
+        }
+        MarkdownResult parsed;
+        try
+        {
+            parsed = Markdown.ToRichText(text, int.MaxValue, key => IdOf(key));
+        }
+        catch (Exception e) when (e is MarkdownTooLargeException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            // The write refuses it, with the field named.
+            return [];
+        }
+        if (parsed.Unsupported.Contains("keyLink"))
+        {
+            var place = parsed.Issues.FirstOrDefault(i => i.Kind == "keyLink") is { } issue ? $" at Markdown line {issue.Line}, column {issue.Column}" : "";
+            throw Fail.Usage(UsageReason.BadInput, $"'{field}' has a key link{place} that can't name a key.",
+                $"A key link is {Markdown.KeyLinkPrefix}<key>, and its key has no anchor (#…), whitespace, or any of <>\\()[]`|. Link to such an entry by {Markdown.InternalLinkScheme}<id>.");
+        }
+        return _keyLinks[text] = [.. parsed.Links.Where(l => l.Key is not null).Select(l => Guid.Parse(l.Id))];
     }
 
     public Guid IdOf(string key)
