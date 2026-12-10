@@ -268,8 +268,7 @@ describe("editing a region in place", () => {
     expect(edits(posted)).toEqual([]);
   });
 
-  it("focuses an editable region's field once the double-click time passed, never during a double-click; another entry's at once", async () => {
-    vi.useFakeTimers();
+  it("posts a region's focus at once (the admin waits out a double-click for a field the page edits), none for a double-click's second click (M17-C3)", () => {
     const { parent, posted } = frame();
     const { h1, author } = page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
@@ -277,21 +276,15 @@ describe("editing a region in place", () => {
     const click = (element: Element, detail: number) => element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
     const focus = () => posted.map((p) => p.data as { type: string; path?: string }).filter((d) => d.type === "aronia:focus").map((d) => d.path);
     click(author, 1);
-    expect(focus()).toEqual(["name"]);
     click(h1, 1);
-    expect(focus()).toEqual(["name"]);
-    // Still waiting at 400 ms (the double-click time is 500 ms, Windows' default: M17-C2).
-    await vi.advanceTimersByTimeAsync(400);
-    expect(focus()).toEqual(["name"]);
-    await vi.advanceTimersByTimeAsync(150);
     expect(focus()).toEqual(["name", "heading"]);
-    // A double-click: no focus, an edit.
+    // A double-click: its first click's focus (the admin drops it when the edit starts), nothing for the second, an edit.
     click(h1, 1);
     click(h1, 2);
     dbl(h1);
-    await vi.advanceTimersByTimeAsync(600);
-    expect(focus()).toEqual(["name", "heading"]);
+    expect(focus()).toEqual(["name", "heading", "heading"]);
     expect(h1.hasAttribute("contenteditable")).toBe(true);
+    expect(edits(posted)).toEqual(["start:heading:Hello world"]);
     key(h1, { key: "Escape" });
   });
 

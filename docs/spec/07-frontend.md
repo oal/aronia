@@ -846,7 +846,8 @@ read-only ([13](13-admin.md#on-the-page)).
   locale and layer, which drops it too.
 - **The commit carries the final value.** `InPlaceEdit.end("commit")` no longer posts a last `input` first (the admin
   would drop it after a blur into the admin, no activation left); the commit's value is what the admin writes.
-- **Double-click time** is 500 ms (`DOUBLE_CLICK_MS`, Windows' default), so a slower second click still edits.
+- **Double-click time** is 500 ms (`DOUBLE_CLICK_MS`, Windows' default), so a slower second click still edits. Since
+  M17-C3 the admin waits it out, not the frame (below).
 - **A block's mark has the block's box.** A mark that opens its text node (a rich-text block's, `MarkRegion.opens`)
   is boxed as its region's element (the block), not as the mark's zero-width span; where it and a mark's own text
   inside the block both hold a point (an inline component's appended mark), the inner one wins (`MarkIndex.at`).
@@ -874,6 +875,11 @@ navigate. Now:
   (`messages.linkHint`, "Option-click to open its field" on a Mac, "Alt-click …" elsewhere; plain English without
   them); holding Alt shows the region's outline as for a click on it and hides the label. A link holding no field gets
   neither.
+- **The double-click wait moved to the admin.** The frame posts a region's `aronia:focus` at once on a click (none for
+  a double-click's second click), while the click still counts as the person's; for a field the page can edit (the
+  overlay edits, and the field is in the last `aronia:fields`) the pane holds the focus for `DOUBLE_CLICK_MS` (500 ms)
+  and drops it when an edit's `start` arrives. When the frame waited, the admin could find the click no longer counting
+  (the frame without the focus: the preview sheet's, after it opened) and dropped the focus.
 - **Shared components** are left out of the page's fields (`onPageFields`): their fields are their own entry's.
 - **Tests.** `overlay.test.ts` (a link followed, text beside it focusing, a button held, Alt-click on attributed and
   marked links; the hint and Alt), `edit.test.ts` (Enter follows a link, a double-click doesn't edit it, Alt+Enter

@@ -892,6 +892,28 @@ describe("editing on the page (M17-C)", () => {
     expect(fieldsSent(post)).toHaveLength(2);
   });
 
+  it("waits out a double-click before a focus from the page takes a field the page edits, and drops it when an edit starts (M17-C3)", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const post = siteOf(iframe).postMessage;
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    await waitFor(() => expect(fieldsSent(post)).toHaveLength(1));
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    // A single click: the frame keeps the focus for the double-click time, then the field has it.
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(document.activeElement).toBe(iframe);
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    // A double-click: its first click's focus is dropped when the edit starts, and the frame keeps the focus.
+    act(() => iframe.focus());
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
+    fromSite(iframe, edit("start", "Hello"));
+    await new Promise((r) => setTimeout(r, 700));
+    expect(document.activeElement).toBe(iframe);
+    fromSite(iframe, edit("cancel", "Hello"));
+  });
+
   it("lists no field when the person can't write the entry", async () => {
     const fake = host({ operations: operations.filter((o) => o !== "entries.update") });
     await open(fake);

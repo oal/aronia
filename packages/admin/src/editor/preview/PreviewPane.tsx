@@ -146,6 +146,12 @@ export function usePreviewPages(target: EditorTarget, enabled: boolean) {
  * elsewhere in the admin takes it away), and the browser reports a user activation (a frame's reaches the page that
  * frames it) where it reports one.
  */
+/**
+ * How long a focus from the page waits when its field can be edited on the page: a double-click there edits the
+ * field in place, and the form taking the focus meanwhile would end that edit (M17-C3; Windows' default time).
+ */
+export const DOUBLE_CLICK_MS = 500;
+
 function activated(frame: HTMLIFrameElement | null): boolean {
   if (frame === null || document.activeElement !== frame) return false;
   const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
@@ -283,13 +289,24 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
         onPageLoadRef.current?.();
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
       } else if (message?.kind === "focus" && activated(channel.element)) {
-        onFocusRef.current(message.focus);
+        window.clearTimeout(focusLater);
+        const focus = message.focus;
+        // A field the page can edit in place (the overlay edits, and the field was offered to it).
+        if (channel.allowsEdit({ ...focus, value: "", phase: "start" })) focusLater = window.setTimeout(() => onFocusRef.current(focus), DOUBLE_CLICK_MS);
+        else onFocusRef.current(focus);
       } else if (message?.kind === "edit" && channel.allowsEdit(message.edit)) {
+        // A double-click started an edit in place: its first click's focus is dropped.
+        if (message.edit.phase === "start") window.clearTimeout(focusLater);
         onEditRef.current?.(message.edit, activated(channel.element));
       }
     };
+    // A focus waiting out the double-click time (for a field the page can edit).
+    let focusLater: number | undefined;
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => {
+      window.clearTimeout(focusLater);
+      window.removeEventListener("message", onMessage);
+    };
   }, [channel, resolvePreview]);
 
   const frameRef = useCallback(

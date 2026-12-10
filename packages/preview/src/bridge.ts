@@ -76,9 +76,6 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
   };
 }
 
-/** How long a click on a region that can be edited waits for a second click before it focuses the field. */
-const DOUBLE_CLICK_MS = 500;
-
 /** How long after an edit in place ends the refresh it held back runs (unless a change event comes first). */
 const RELEASE_MS = 400;
 
@@ -447,7 +444,6 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     }
     // A link is followed, in the pane as on the site (M17-C3); Alt-click reaches the field it holds instead.
     if (linked && !event.altKey && linkAt(event.target) !== null) {
-      win.clearTimeout(focusLater);
       return;
     }
     // An attributed region (the innermost `data-aronia` around the target), else one found from a stega mark.
@@ -459,16 +455,15 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       return;
     }
     if (linked) {
-      // A region that can be edited: its field is focused once the double-click time has passed without a second
-      // click (a double-click edits it here, and the form taking the focus meanwhile would end that edit at once).
-      const editable = editTargetAt(event.target as Element, event) !== null;
       // A disclosure (`<summary>`) still opens and closes; links and buttons don't act in the admin's pane.
       if (!(event.target as Element).closest?.("summary")) event.preventDefault();
       event.stopPropagation();
-      win.clearTimeout(focusLater);
+      // At once, while the click still counts as the person's (the admin takes a focus only then). For a field the
+      // page can edit, the admin waits out the double-click time itself and drops the focus when an edit starts
+      // (M17-C3; before, the frame waited, and the admin could find the click no longer counting by then). A
+      // double-click's second click sends nothing.
       const message: FocusMessage = { type: "aronia:focus", version: PREVIEW_PROTOCOL_VERSION, ...ref };
-      if (!editable || event.altKey) win.parent.postMessage(message, adminOrigin);
-      else if (event.detail <= 1) focusLater = win.setTimeout(() => editing === null && win.parent.postMessage(message, adminOrigin!), DOUBLE_CLICK_MS);
+      if (event.detail <= 1 || event.altKey) win.parent.postMessage(message, adminOrigin);
     } else if (event.altKey) {
       // Outside the admin: the command a developer or an agent runs to edit the field.
       event.preventDefault();
@@ -481,8 +476,6 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   // Editing on the page (M17-C, `edit.ts`): the fields the admin takes from the page (its last `aronia:fields`), the
   // edit in place under way, and the live region that says when one starts and ends.
   let fields: FieldsMessage | null = null;
-  // A click's focus on a region that can be edited, waiting out the double-click time.
-  let focusLater: number | undefined;
   let editing: InPlaceEdit | null = null;
   // The field the edit under way is for: an `aronia:fields` that no longer offers it ends the edit.
   let editingTarget: EditTarget | null = null;
@@ -544,7 +537,6 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   };
   const onDoubleClick = (event: MouseEvent) => {
     if (!linked || editing !== null) return;
-    win.clearTimeout(focusLater);
     const target = event.target as Element | null;
     if (target && startEdit(target, event)) {
       event.preventDefault();
@@ -744,7 +736,6 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       history.replaceState = replaceState;
     }
     win.removeEventListener("popstate", later);
-    win.clearTimeout(focusLater);
     editing?.end("cancel");
     doc.removeEventListener("click", onClick, true);
     doc.removeEventListener("dblclick", onDoubleClick, true);
