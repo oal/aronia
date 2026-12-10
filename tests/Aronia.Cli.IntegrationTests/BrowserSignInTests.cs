@@ -215,7 +215,10 @@ public sealed partial class BrowserSignInTests
             using var client = setup.Host.CreateAuthoringClient(token);
             Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(new Uri("meta", UriKind.Relative), Ct)).StatusCode);
         }
-        Assert.Equal(8, (await cli.RunAsync("whoami", "--env", "prod")).Exit);
+        // Signed out of a development host on loopback, the next command signs in as the local developer by itself.
+        var after = (await cli.RunAsync("whoami", "--env", "prod")).Ok();
+        Assert.NotEqual("kari@example.com", (string?)after.Data!["actor"]!["id"]);
+        Assert.Contains("as the local developer", after.Error, StringComparison.Ordinal);
     }
 
     [Fact]

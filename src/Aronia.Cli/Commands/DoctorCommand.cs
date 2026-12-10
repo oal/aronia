@@ -141,10 +141,23 @@ internal static class DoctorCommand
                 await connection.SignInAsync(ct).ConfigureAwait(false);
                 meta = await connection.MetaAsync(ct).ConfigureAwait(false);
             }
+            catch (CliProblemException e) when (e.Problem.Reason == "invalidToken" && context.GetEnvironmentVariable("ARONIA_TOKEN") is not { Length: > 0 })
+            {
+                // Tokens are stored per URL, and every project starts on http://localhost:5180.
+                add("signedIn", "warning",
+                    $"The stored token isn't valid on {connection.BaseUrl}: most likely a token from an earlier project on the same URL, whose database is gone. Sign in again to replace it.",
+                    Invocation.Command($"login --env {name}"), name);
+                return;
+            }
             catch (CliProblemException e)
             {
                 add("signedIn", e.Problem.Code == "unauthenticated" ? "warning" : "error", e.Problem.Message, Invocation.Command($"login --env {name}"), name);
                 return;
+            }
+            if (connection.SignedInAgain)
+            {
+                add("signedInAgain", "info",
+                    "The stored token wasn't valid here (a token from an earlier project on the same URL): it was replaced with the local developer's.", null, name);
             }
             add("signedIn", "ok", $"Signed in as {meta.ActorLabel} ({meta.Environment}).", null, name);
             if (Connection.VersionWarning(meta.Version) is { } versionWarning)

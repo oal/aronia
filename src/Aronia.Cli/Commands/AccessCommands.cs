@@ -31,7 +31,7 @@ internal static class AccessCommands
         var admin = new Option<bool>("--admin") { Description = "With a browser sign-in, also ask for the admin scope (users, roles, tokens, webhooks; as far as your roles allow)." };
         var device = new Option<bool>("--device") { Description = "Sign in with a code you enter on another device (the device flow), for a machine without a browser. Used on its own when no browser can be opened." };
         var command = new Command("login",
-            "Sign in to an environment. With a personal access token (--token); in a development environment over loopback, as the local developer (POST /auth/local); elsewhere through the browser (OAuth with PKCE on a loopback redirect, as the host's first-party CLI client), or with a code entered on another device (--device); the tokens are refreshed when they expire.")
+            "Sign in to an environment. With a personal access token (--token); in a development environment over loopback, as the local developer (POST /auth/local); elsewhere through the browser (OAuth with PKCE on a loopback redirect, as the host's first-party CLI client), or with a code entered on another device (--device); the tokens are refreshed when they expire. On a development host over loopback, other commands sign in as the local developer by themselves when no token is stored, or when the stored one isn't valid there (a token from an earlier project on the same URL).")
         {
             token, agent, browser, noBrowser, timeout, admin, device,
         };

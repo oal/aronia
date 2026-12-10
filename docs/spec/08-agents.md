@@ -95,7 +95,20 @@ Aronia enforces every rule in the domain core.
   two tokens: the person's, and the one coding agents use (an agent token, `agent: true`). When an agent runs the CLI
   (`ARONIA_AGENT=1`, or `CLAUDECODE`, `CODEX_SANDBOX`, `CURSOR_AGENT` or `GEMINI_CLI` set) and for `aronia mcp`, the
   agent's token is used; it comes from the local identity in development, or is minted with the person's token
-  (`tokens.create` with `agent: true`), or is stored with `aronia login --agent --token …`. Every command reads
+  (`tokens.create` with `agent: true`), or is stored with `aronia login --agent --token …`.
+  **Signing in by itself on a development host:** when the environment is reached over loopback and nothing is stored
+  for it (or a browser sign-in's refresh fails), the person's CLI signs in with the local developer identity
+  (`POST /auth/local`) as the agent's does, stores the token as `aronia login` would, and says so in one line on stderr
+  (`Signed in to local as the local developer.`; never in the JSON). Tokens are kept per host URL and every new project
+  starts on `http://localhost:5180`, so a token from an earlier project whose database is gone is answered
+  `unauthenticated`/`invalidToken`: on a loopback host the CLI then signs in again the same way, once per process,
+  replaces the stored token (the person's or the agent's, whichever was used), says so on stderr and sends the request
+  again, once. The server decides what is a development host: anywhere else `POST /auth/local` is
+  `refused`/`localIdentityNotAllowed`, the stored token stays and the command fails as before (`notSignedIn`, or the
+  host's `invalidToken`). A host that isn't on loopback is never asked, and a token from `ARONIA_TOKEN` or
+  `aronia login --token` is never replaced. Nothing here widens the local developer's reach: its tokens still sign in
+  only in development ([09](09-security.md#identity)). `aronia doctor` names a stored token the host doesn't know.
+  Every command reads
   `GET /meta` once: the environment's kind and the actor go into `meta`, and a server whose major.minor version differs
   from the CLI's gets a warning (operations still bind, from the server's catalog, cached per host and catalog hash).
   One sign-in runs at a time (the stdio MCP handles requests concurrently), so one agent token is minted, and it is

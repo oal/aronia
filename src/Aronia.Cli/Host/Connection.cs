@@ -31,7 +31,7 @@ internal sealed class Connection : IDisposable
         BaseUrl = baseUrl;
         Agent = agent;
         Credentials = new CredentialStore(context);
-        Client = new HostClient(context, baseUrl, null, agent ? AgentClient : CliClient, agent);
+        Client = new HostClient(context, baseUrl, null, agent ? AgentClient : CliClient, agent) { SignInAgain = SignInAgainAsync };
         output.Environment = new EnvironmentInfo(name, null);
     }
 
@@ -89,9 +89,10 @@ internal sealed class Connection : IDisposable
     }
 
     /// <summary>
-    /// Signs the connection in: <c>ARONIA_TOKEN</c>, else the stored token (the agent's when <see cref="Agent"/>). An agent
-    /// without one gets one: from the local developer identity in a development environment over loopback, or minted
-    /// with the person's token (<c>tokens.create</c> with <c>agent: true</c>).
+    /// Signs the connection in: <c>ARONIA_TOKEN</c>, else the stored token (the agent's when <see cref="Agent"/>). Without
+    /// one, a development environment over loopback signs in with the local developer identity, for the person as for an
+    /// agent (and says so on stderr for the person); elsewhere an agent's token is minted with the person's
+    /// (<c>tokens.create</c> with <c>agent: true</c>), and a person is asked to sign in.
     /// </summary>
     public async Task SignInAsync(CancellationToken cancellationToken)
     {
@@ -115,15 +116,21 @@ internal sealed class Connection : IDisposable
             }
             if (Credentials.Get(BaseUrl, Agent) is { } stored && await FreshAsync(stored, Agent, cancellationToken).ConfigureAwait(false) is { } fresh)
             {
-                Client.Token = fresh.Token;
+                Client.Token = _signedIn = fresh.Token;
                 return;
             }
             if (Agent)
             {
-                Client.Token = (await ObtainAgentTokenAsync(cancellationToken).ConfigureAwait(false)).Token;
+                Client.Token = _signedIn = (await ObtainAgentTokenAsync(cancellationToken).ConfigureAwait(false)).Token;
                 return;
             }
-            throw NotSignedIn();
+            if (await LocalSignInAsync(agent: false, cancellationToken).ConfigureAwait(false) is not { } local)
+            {
+                throw NotSignedIn();
+            }
+            await Credentials.SaveAsync(BaseUrl, agent: false, local, cancellationToken).ConfigureAwait(false);
+            Client.Token = _signedIn = local.Token;
+            await _context.Error.WriteLineAsync($"Signed in to {Name} as the local developer.").ConfigureAwait(false);
         }
         finally
         {
@@ -132,6 +139,80 @@ internal sealed class Connection : IDisposable
     }
 
     private readonly SemaphoreSlim _signIn = new(1, 1);
+
+    /// <summary>The token <see cref="SignInAsync"/> took from the credential store or got itself: the only one signed in again for.</summary>
+    private string? _signedIn;
+
+    private bool _triedSignInAgain;
+
+    /// <summary>Set when a stored token wasn't valid on the host and the connection signed in again (aronia doctor names it).</summary>
+    public bool SignedInAgain { get; private set; }
+
+    /// <summary>
+    /// A stored token the host answers <c>invalidToken</c> to, on a development environment reached over loopback, is
+    /// usually a token from an earlier project on the same URL (every project starts on http://localhost:5180), whose
+    /// database is gone. The connection signs in again with the local developer identity, once, replaces the stored
+    /// token (the person's, or the agent's), and the request goes again. Never elsewhere: a host that isn't on loopback
+    /// isn't asked, and one that isn't a development environment refuses the local developer
+    /// (<c>localIdentityNotAllowed</c>), so the stored token stays and the request fails as it did. A token from
+    /// <c>ARONIA_TOKEN</c>, or one a command set (<c>aronia login --token</c>), is never replaced.
+    /// </summary>
+    private async Task<bool> SignInAgainAsync(string failed, CancellationToken cancellationToken)
+    {
+        if (!IsLoopback)
+        {
+            return false;
+        }
+        await _signIn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_triedSignInAgain)
+            {
+                // Once per connection; a concurrent request that failed with the old token goes again with the new one.
+                return SignedInAgain && Client.Token is { } current && current != failed;
+            }
+            if (failed != _signedIn || Client.Token != failed)
+            {
+                return false;
+            }
+            _triedSignInAgain = true;
+            if (await LocalSignInAsync(Agent, cancellationToken).ConfigureAwait(false) is not { } token)
+            {
+                return false;
+            }
+            await Credentials.SaveAsync(BaseUrl, Agent, token, cancellationToken).ConfigureAwait(false);
+            Client.Token = _signedIn = token.Token;
+            SignedInAgain = true;
+            await _context.Error.WriteLineAsync($"The stored token isn't valid on {Name} (a token from an earlier project on the same URL): signed in again as the local developer.")
+                .ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            _signIn.Release();
+        }
+    }
+
+    /// <summary>
+    /// The local developer identity's token, from a development environment over loopback; null when the host isn't on
+    /// loopback or refuses it (<c>localIdentityNotAllowed</c>: not a development environment).
+    /// </summary>
+    private async Task<StoredToken?> LocalSignInAsync(bool agent, CancellationToken cancellationToken)
+    {
+        if (!IsLoopback)
+        {
+            return null;
+        }
+        try
+        {
+            return await LocalLoginAsync(agent ? AgentClient : CliClient, agent, cancellationToken).ConfigureAwait(false);
+        }
+        catch (CliProblemException e) when (e.Problem.Reason == "localIdentityNotAllowed")
+        {
+            return null;
+        }
+    }
+
     private readonly SemaphoreSlim _metaLock = new(1, 1);
     private readonly SemaphoreSlim _catalogLock = new(1, 1);
 
@@ -186,18 +267,8 @@ internal sealed class Connection : IDisposable
 
     private async Task<StoredToken> ObtainAgentTokenAsync(CancellationToken cancellationToken)
     {
-        StoredToken? token = null;
-        if (IsLoopback)
-        {
-            try
-            {
-                token = await LocalLoginAsync(AgentClient, agent: true, cancellationToken).ConfigureAwait(false);
-            }
-            catch (CliProblemException e) when (e.Problem.Reason == "localIdentityNotAllowed")
-            {
-                // Not a development environment: fall back to the person's token.
-            }
-        }
+        // The local developer in development over loopback; elsewhere minted with the person's token.
+        var token = await LocalSignInAsync(agent: true, cancellationToken).ConfigureAwait(false);
         if (token is null && Credentials.Get(BaseUrl, agent: false) is { } stored && await FreshAsync(stored, agent: false, cancellationToken).ConfigureAwait(false) is { } person)
         {
             token = await MintAgentTokenAsync(person, cancellationToken).ConfigureAwait(false);
