@@ -235,6 +235,14 @@ public sealed partial record Author : IEntry
     /// <summary>Retired: still served, read-only, until it is pruned.</summary>
     [Retired]
     public string? Nickname { get; init; }
+
+    /// <summary>Not shown in the admin (the API still reads and writes it); never carries stega marks.</summary>
+    [Hidden]
+    public string? InternalNote { get; init; }
+
+    /// <summary>Text a front end compares with: <c>[Stega(false)]</c> keeps marks off it.</summary>
+    [Stega(false)]
+    public string? Handle { get; init; }
 }
 
 /// <summary>The component types a section list allows.</summary>

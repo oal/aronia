@@ -5,10 +5,10 @@ import { useRouter } from "@tanstack/react-router";
 import { useCallback, type ReactNode } from "react";
 import { alternateLinks, canonicalUrl, type AnyEntry, type ResolvedEntry } from "@aronia-cms/client";
 import { PreviewBridge, PreviewProvider } from "@aronia-cms/react";
-import type { PreviewSession } from "@aronia-cms/preview";
+import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
 
-export { defineTemplates, Image, PageTemplate, pageHead, PreviewProvider, RichText, useEditable, usePreview } from "@aronia-cms/react";
-export type { Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
+export { defineTemplates, Image, PageTemplate, pageHead, PreviewProvider, RichText, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePreview } from "@aronia-cms/react";
+export type { Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
 export type { PreviewSession } from "@aronia-cms/preview";
 
 /**
@@ -36,15 +36,17 @@ export interface AroniaHead {
 /**
  * The page head for a resolved page (docs/spec/07-frontend.md#seo-and-i18n-helpers): the title and description, the
  * canonical URL, and `hreflang` alternates for every locale the page has a path in. Pages in preview are `noindex`.
+ * The head carries no stega marks (docs/spec/07-frontend.md#stega).
  */
 export function seoHead(
   page: ResolvedEntry<AnyEntry>,
   options: { title?: string | null; description?: string | null; baseUrl?: string; xDefault?: string; noIndex?: boolean } = {},
 ): AroniaHead {
   const meta: AroniaHead["meta"] = [];
-  const title = options.title ?? page.entry.sys.title;
+  const title = stegaClean(options.title ?? page.entry.sys.title);
+  const description = stegaClean(options.description);
   if (title) meta.push({ title });
-  if (options.description) meta.push({ name: "description", content: options.description });
+  if (description) meta.push({ name: "description", content: description });
   if (options.noIndex) meta.push({ name: "robots", content: "noindex" });
   const links: AroniaHead["links"] = [];
   const baseOptions = options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {};

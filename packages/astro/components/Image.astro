@@ -4,6 +4,7 @@
 // intrinsic size, the focal point as object-position, lazy loading and alt from the asset. SVG and other files render as
 // a plain <img>. Nothing is signed here.
 import { pictureOf, type AssetStub, type ImageFormat, type NamedPreset } from "@aronia-cms/client";
+import { stegaClean } from "@aronia-cms/preview";
 
 interface Props {
   asset: AssetStub | null | undefined;
@@ -21,7 +22,8 @@ interface Props {
 
 const { asset, class: className, "data-aronia": aronia, ...options } = Astro.props;
 const picture = pictureOf(asset, options);
-const img = picture?.img;
+// Alternative text without stega marks (docs/spec/07-frontend.md#stega).
+const img = picture ? { ...picture.img, alt: stegaClean(picture.img.alt) } : undefined;
 const style = img?.objectPosition ? `object-position:${img.objectPosition}` : undefined;
 ---
 {picture && img && (picture.transformable

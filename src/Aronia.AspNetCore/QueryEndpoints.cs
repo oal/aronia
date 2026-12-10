@@ -313,7 +313,27 @@ internal static class QueryEndpoints
             var key = Aronia.Media.PreviewAssets.DeriveKey(await server.SigningKeyAsync(context.RequestAborted).ConfigureAwait(false));
             assets = new Aronia.Media.PreviewAssetUrls(inner, key, grant);
         }
-        return new ReadScope(access.Source, site, access.Reader) { Personal = access.Personal, RateKeys = RateLimiting.CountedKeys(context), AssetUrls = assets };
+        return new ReadScope(access.Source, site, access.Reader)
+        {
+            Personal = access.Personal, RateKeys = RateLimiting.CountedKeys(context), AssetUrls = assets, Stega = StegaRequested(context),
+        };
+    }
+
+    /// <summary>The request header that asks for stega marks (docs/spec/06-api.md#stega-marks), and the response's answer.</summary>
+    public const string StegaHeader = "Aronia-Stega";
+
+    /// <summary>
+    /// Whether the request asks for stega marks and the host serves them (<c>Aronia:Preview:Stega</c>); the scope keeps
+    /// them to a preview stack (<see cref="ReadScope.Stega"/>), so the header means nothing on a published read.
+    /// </summary>
+    private static bool StegaRequested(HttpContext context) =>
+        context.Request.Headers[StegaHeader].ToString().Trim() == "1" && context.RequestServices.GetService<PreviewOptions>()?.Stega != false;
+
+    /// <summary>A response with stega marks says so (<c>Aronia-Stega: on</c>) and varies by the header that asked for them.</summary>
+    internal static void MarkStega(HttpContext context)
+    {
+        context.Response.Headers[StegaHeader] = "on";
+        context.Response.Headers.Vary = "Authorization, " + StegaHeader;
     }
 
     /// <summary>
@@ -345,7 +365,7 @@ internal static class QueryEndpoints
         AddSearchFallbackWarning(context, meta, result.SearchFallback);
         AddMeta(meta, result.Meta);
         body["meta"] = meta;
-        await WriteBodyAsync(context, options, body, tags, cacheControl).ConfigureAwait(false);
+        await WriteBodyAsync(context, options, body, tags, cacheControl, stega: scope.Stega).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -402,10 +422,14 @@ internal static class QueryEndpoints
 
     /// <summary>Writes a JSON body with its cache tags, <c>Cache-Control</c> and a strong ETag (304 on a match).</summary>
     internal static async Task WriteBodyAsync(HttpContext context, QueryOptions options, JsonObject body, IReadOnlyList<string> tags, string cacheControl,
-        string contentType = "application/json", bool conditional = true)
+        string contentType = "application/json", bool conditional = true, bool stega = false)
     {
         var response = context.Response;
         WriteTags(context, options, tags);
+        if (stega)
+        {
+            MarkStega(context);
+        }
         var buffer = new System.Buffers.ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer, AroniaJson.WriterOptions))
         {
@@ -573,7 +597,8 @@ internal static class BatchEndpoint
         var batchMeta = new JsonObject { ["cacheTags"] = new JsonArray([.. merged.Select(t => (JsonNode)t)]) };
         QueryEndpoints.AddOverlayWarning(context, batchMeta, items.Select(i => i.Scope?.Cache).OfType<QueryCache>().Distinct().Sum(c => c.OverlayLeftOut));
         body["meta"] = batchMeta;
-        await QueryEndpoints.WriteBodyAsync(context, options, body, merged, QueryEndpoints.CacheControl(options, storable, preview, personal)).ConfigureAwait(false);
+        await QueryEndpoints.WriteBodyAsync(context, options, body, merged, QueryEndpoints.CacheControl(options, storable, preview, personal),
+            stega: items.Any(i => i.Scope?.Stega == true)).ConfigureAwait(false);
     }
 }
 

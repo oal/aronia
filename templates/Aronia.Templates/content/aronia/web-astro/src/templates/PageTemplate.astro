@@ -1,5 +1,7 @@
 ---
-// A page in the site's tree. In preview, its fields carry visual-editing attributes.
+// A page in the site's tree. In preview, its fields carry visual-editing attributes; in the admin's preview pane its
+// text also carries invisible stega marks, so clean a value (stegaClean) before comparing it, cutting it or using it
+// as a key.
 import { editableFor, type TemplateProps } from "@aronia-cms/astro";
 import RichText from "@aronia-cms/astro/RichText.astro";
 import type { Schema } from "../aronia.gen";

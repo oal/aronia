@@ -274,6 +274,11 @@ _Avoid_: Overlay (for the stored unit), workspace, perspective
 An ordered set of layers read over published content. A preview token names one.
 _Avoid_: Perspective, release stack
 
+**Stega mark**:
+A field's address (`entryId:locale:path`) written in invisible characters at the end of a value in the admin's
+preview, so the page's text maps back to its field without `editable()` attributes. *M17*.
+_Avoid_: Watermark, steganography (for the feature), source map
+
 **Search document**:
 The full-text form of one published document (its title and `[Searchable]` fields, weighted, in its locale's
 text-search configuration), kept by the search indexer from the event log.

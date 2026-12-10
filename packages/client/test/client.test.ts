@@ -234,6 +234,18 @@ describe("resolve", () => {
     expect(calls.map((c) => c.headers["authorization"])).toEqual(["Bearer arp_preview", "Bearer arp_other", "Bearer arr_read"]);
   });
 
+  it("asks for stega marks with a token only, and resolves paths without marks", async () => {
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+
+    await cms.withToken("arp_preview").withStega(true).resolve("/a\u2064\u200b\u200c\u200d\u2060\u2064");
+    await cms.withStega(true).resolve("/b");
+    await cms.withToken("arp_preview").withStega(false).resolve("/c");
+
+    expect(calls.map((c) => c.headers["aronia-stega"] ?? null)).toEqual(["1", null, null]);
+    expect(new URL(calls[0]!.url).searchParams.get("path")).toBe("/a");
+  });
+
   it("describes queries logically, so batches encode them without URLs", () => {
     const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema });
     const query = cms.q.resolve("/en/news/hello");

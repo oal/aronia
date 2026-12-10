@@ -1886,6 +1886,475 @@ export async function m13bFlow({ browser, host, storageState, out, dev, article,
 }
 
 /**
+ * M17-A in the browser: stega marks (docs/spec/07-frontend.md#stega). The pane's preview reads are marked, so text the
+ * sample front end doesn't mark with `editable()` (the article's author card, from GraphQL) is still a region: hovered,
+ * it is outlined; clicked, the author's form opens with Name focused; focusing Name on the author outlines it on the
+ * article. The published site and a preview tab of its own carry no marks. Writes marked-response.txt (a resolve read
+ * with and without `Aronia-Stega: 1`, the marks shown as ⟦address⟧). Returns the paths written.
+ */
+export async function stegaFlow({ browser, host, storageState, out, dev, article, previewSite }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const MARK = /⁤[​‌‍⁠]*⁤?/g;
+  const editorUrl = (id, locale = "en") => `${host}/admin/entries/${id}?locale=${locale}`;
+  const open = async () => {
+    const context = await browser.newContext({ ...VIEWPORTS.desktop, colorScheme: "light", locale: "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (page, name) => {
+    const file = join(out, `${name}.png`);
+    await page.screenshot({ path: file });
+    written.push(file);
+  };
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const frameReady = async (page, what) => {
+    await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${what}: the preview didn't load`));
+    return page.frameLocator('[data-testid="preview-frame"]');
+  };
+  const focusedPath = (page) => page.evaluate(() => document.activeElement?.closest("[data-path]")?.getAttribute("data-path") ?? null);
+
+  const entry = await asDev("GET", `entries/${article}?locale=en`);
+  const path = entry.sys.url ?? fail("the article has no address to preview");
+  const ref = entry.fields.author;
+  const author = (typeof ref === "string" ? ref : ref?.id) ?? fail(`the article has no author: ${JSON.stringify(ref)}`);
+  const authorName = (await asDev("GET", `entries/${author}?locale=en`)).fields.name;
+
+  // 1. The article beside its form: the author card isn't marked with editable(), but its text carries a stega mark.
+  const a = await open();
+  await a.page.goto(editorUrl(article));
+  await a.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  const site = await frameReady(a.page, "the article");
+  const card = site.locator("aside.author-card h2").first();
+  await card.waitFor({ timeout: 15_000 }).catch(() => fail("the preview doesn't show the author card"));
+  const seen = await card.evaluate((h) => ({ attr: h.closest("[data-aronia]") !== null, text: h.textContent ?? "" }));
+  if (seen.attr) fail("the author card is marked with editable(): it doesn't prove a region found from a stega mark");
+  if (!seen.text.includes("⁤")) fail(`the author card's text carries no stega mark in the pane: ${JSON.stringify(seen.text)}`);
+  if (seen.text.replace(MARK, "") !== `About ${authorName}`) fail(`the author card reads ${JSON.stringify(seen.text.replace(MARK, ""))} without its mark`);
+  ok("the pane's author card (no editable()) carries the author's name's stega mark");
+
+  // 2. Hovered, the region found from the mark is outlined (the overlay's own layer; the page's DOM untouched).
+  await card.scrollIntoViewIfNeeded();
+  await card.hover();
+  await site.locator("#aronia-regions > .aronia-mark-hover[data-on]").waitFor({ timeout: 10_000 }).catch(() => fail("hovering the author card didn't outline it"));
+  if (await card.evaluate((h) => h.hasAttribute("data-aronia") || h.className !== "")) fail("the overlay wrote to the author card's element");
+  await a.page.waitForTimeout(300);
+  await check(a.page, a.errors, "a stega region hovered (en, light, desktop)");
+  await shoot(a.page, "stega-region-hover-en-light-desktop");
+  ok("hovering the author card outlined the region its stega mark makes");
+
+  // 3. Clicked, the author's form opens with Name focused.
+  await card.click();
+  await a.page.waitForURL((url) => url.pathname.endsWith(`/entries/${author}`), { timeout: 15_000 }).catch(() => fail(`clicking the author card didn't open the author (at ${a.page.url()})`));
+  await until("clicking the author card didn't focus the author's Name", async () => (await focusedPath(a.page)) === "name");
+  await a.page.mouse.move(2, 2);
+  await check(a.page, a.errors, "the field a stega region points at (en, light, desktop)");
+  await shoot(a.page, "stega-field-focused-en-light-desktop");
+  ok("clicking the author card opened the author with Name focused");
+
+  // 4. The author's pane stays on the article (a page that uses the author), and Name focused outlines the author card
+  // there (and the byline, the author's name again).
+  const usedOn = await frameReady(a.page, "the article from the author");
+  await usedOn.locator("aside.author-card h2").first().waitFor({ timeout: 15_000 });
+  // Name was focused by the click, as the new form mounted: the form outlines it without being focused again (M17-B's
+  // fix of the M17-A verification: the form says so itself, and the pane sends it again once the overlay listens).
+  if ((await focusedPath(a.page)) !== "name") fail("the author's Name lost the focus");
+  await usedOn.locator("#aronia-regions > .aronia-mark-highlight").first().waitFor({ timeout: 10_000 }).catch(() => fail("the author's Name, focused from the page, didn't outline the author card on the article"));
+  await usedOn.locator("aside.author-card h2").first().scrollIntoViewIfNeeded();
+  await a.page.waitForTimeout(300);
+  await check(a.page, a.errors, "a stega region highlighted from the form (en, light, desktop)");
+  await shoot(a.page, "stega-field-outlined-en-light-desktop");
+  ok("focusing the author's Name outlined the author card on the article that uses it");
+  const src = await a.page.getByTestId("preview-frame").getAttribute("src");
+  await a.context.close();
+
+  // 5. No marks outside the pane: the published page, and the preview opened in a tab of its own (no admin origin).
+  const plain = await browser.newContext({ ...VIEWPORTS.desktop });
+  const tab = await plain.newPage();
+  for (const p of ["/", path]) {
+    await tab.goto(new URL(p, previewSite).href);
+    if ((await tab.content()).includes("⁤")) fail(`the published page ${p} carries stega marks`);
+  }
+  const own = new URL(src);
+  const hash = new URLSearchParams(own.hash.slice(1));
+  const token = hash.get("token") ?? fail("the preview link has no token");
+  hash.delete("admin");
+  own.hash = hash.toString();
+  await tab.goto(own.href);
+  await tab.locator("h1").first().waitFor({ timeout: 15_000 });
+  await tab.waitForTimeout(500);
+  if ((await tab.content()).includes("⁤")) fail("the preview in a tab of its own (no admin origin) carries stega marks");
+  await plain.close();
+  ok("the published pages and a preview tab of its own carry no marks");
+
+  // 6. A marked response next to the unmarked one (the preview token; the marks drawn as ⟦address⟧).
+  const { stegaSplit } = await import(pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), "../packages/preview/dist/stega.js")).href);
+  const visible = (value) =>
+    typeof value === "string"
+      ? stegaSplit(value).map((s) => s.text + (s.address ? `⟦${s.address}⟧` : "")).join("")
+      : Array.isArray(value)
+        ? value.map(visible)
+        : value && typeof value === "object"
+          ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visible(v)]))
+          : value;
+  const url = `${host}/api/query/v1/sites/main/resolve?path=${encodeURIComponent(path)}&select=${encodeURIComponent("heading,summary,body,author{name,bio},tags{label}")}`;
+  const read = async (stega) => {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, ...(stega ? { "Aronia-Stega": "1" } : {}) } });
+    if (!res.ok) fail(`the resolve read answered ${res.status}: ${await res.text()}`);
+    return { headers: { "aronia-stega": res.headers.get("aronia-stega"), vary: res.headers.get("vary") }, body: await res.json() };
+  };
+  const marked = await read(true);
+  const unmarked = await read(false);
+  if (marked.headers["aronia-stega"] !== "on" || unmarked.headers["aronia-stega"] !== null) fail(`Aronia-Stega answered ${JSON.stringify([marked.headers, unmarked.headers])}`);
+  const clean = (value) => JSON.parse(JSON.stringify(value).replace(MARK, ""));
+  if (JSON.stringify(clean(marked.body.entry)) !== JSON.stringify(unmarked.body.entry)) fail("the marked answer, cleaned, isn't the unmarked one");
+  const excerpt = (body) => JSON.stringify(body.entry, null, 2);
+  const report = [
+    `GET /api/query/v1/sites/main/resolve?path=${path}&select=heading,summary,body,author{name,bio},tags{label}`,
+    "Authorization: Bearer arp_… (the pane's preview token)",
+    "",
+    "== With Aronia-Stega: 1 (the marks drawn as ⟦entry:locale:path⟧; on the wire they are invisible characters) ==",
+    `Aronia-Stega: ${marked.headers["aronia-stega"]}`,
+    `Vary: ${marked.headers.vary}`,
+    "",
+    excerpt({ entry: visible(marked.body.entry) }),
+    "",
+    "== Without the header (the same read, unmarked) ==",
+    `Aronia-Stega: ${unmarked.headers["aronia-stega"] ?? "(absent)"}`,
+    `Vary: ${unmarked.headers.vary}`,
+    "",
+    excerpt(unmarked.body),
+    "",
+    `stegaClean(marked) equals unmarked: ${JSON.stringify(clean(marked.body.entry)) === JSON.stringify(unmarked.body.entry)}`,
+    "",
+  ].join("\n");
+  const file = join(out, "marked-response.txt");
+  writeFileSync(file, report);
+  written.push(file);
+  ok(`a marked resolve read cleans to the unmarked one; ${written.length} files in ${out}`);
+  return written;
+}
+
+/**
+ * M17-B in the browser: the page follows the form (docs/spec/07-frontend.md#editing-on-the-page). Typing in the
+ * article's Heading changes the heading on the pane's page at once, while the autosave's write is held back (so before
+ * any refresh could show it); released, the write lands and the refreshed page agrees. Then the same in Norwegian and
+ * dark. The heading is put back over the API at the end. Returns the paths written.
+ */
+export async function pageFollowsFlow({ browser, host, storageState, out, dev, article }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const MARK = /⁤[​‌‍⁠]*⁤?/g;
+  const original = (await asDev("GET", `entries/${article}?locale=en`)).fields.heading;
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const shoot = async (page, name) => {
+    const file = join(out, `${name}.png`);
+    await page.screenshot({ path: file });
+    written.push(file);
+  };
+  /** Opens the article's form, holding back the autosave's writes (entries.update) until `release`. */
+  const open = async ({ device, theme, lang }) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    // Every frame records the protocol's messages it receives, for the failure's report.
+    await context.addInitScript(() => {
+      window.__aroniaMessages = [];
+      window.addEventListener("message", (e) => {
+        if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 400));
+      });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    const held = [];
+    let holding = true;
+    await page.route(
+      (url) => url.pathname === `/api/authoring/v1/entries/${article}`,
+      (route) => {
+        if (route.request().method() !== "PATCH" || !holding) return route.fallback();
+        held.push(route);
+      },
+    );
+    const release = async () => {
+      holding = false;
+      for (const route of held.splice(0)) await route.fallback();
+    };
+    await page.goto(`${host}/admin/entries/${article}?locale=en`);
+    await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+    return { context, page, errors, held, release };
+  };
+  const headingOnPage = (site) => site.locator("main h1, h1").first().evaluate((h) => h.textContent ?? "");
+
+  // 1. Desktop, English, light: the pane beside the form.
+  const a = await open({ device: "desktop", theme: "light", lang: "en" });
+  await a.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the article's preview didn't load"));
+  const site = a.page.frameLocator('[data-testid="preview-frame"]');
+  await site.locator("h1").first().waitFor({ timeout: 15_000 });
+  const before = (await headingOnPage(site)).replace(MARK, "");
+  if (before !== original) fail(`the page's heading reads ${JSON.stringify(before)}, not the draft's ${JSON.stringify(original)}`);
+  const input = a.page.locator('[data-path="heading"] input');
+  await input.click();
+  await input.press("End");
+  const typed = " – typed live";
+  await input.pressSequentially(typed, { delay: 40 });
+  const wanted = original + typed;
+  // The page shows it while the autosave hasn't been written: no refresh could have.
+  const followed = async () => (await headingOnPage(site)).replace(MARK, "") === wanted;
+  for (let i = 0; i < 20 && !(await followed()); i++) await new Promise((r) => setTimeout(r, 250));
+  if (!(await followed())) {
+    const admin = await a.page.evaluate(() => window.__aroniaMessages);
+    const inFrame = await site.locator("body").evaluate(() => ({ messages: window.__aroniaMessages, h1: JSON.stringify(document.querySelector("h1")?.innerHTML ?? null) }));
+    fail(`the page's heading didn't follow the form (it reads ${JSON.stringify(await headingOnPage(site))}); the admin heard ${JSON.stringify(admin)}; the frame heard ${JSON.stringify(inFrame)}`);
+  }
+  // The autosave fires and is held: the page shows the typed heading while its write is out.
+  await until("the autosave didn't try to write the heading", async () => a.held.length > 0, 40);
+  if (!(await followed())) fail("the page's heading went back while the autosave was held");
+  const raw = await headingOnPage(site);
+  if (!raw.includes("⁤")) fail("the patched heading lost its stega mark");
+  const stored = (await asDev("GET", `entries/${article}?locale=en`)).fields.heading;
+  if (stored !== original) fail(`the draft changed before the held write was released: ${JSON.stringify(stored)}`);
+  ok(`typing in Heading changed the page's heading at once, before the autosave was written (${a.held.length} write(s) held)`);
+  await a.page.waitForTimeout(200);
+  await shoot(a.page, "page-follows-form-en-light-desktop");
+  // Released: the write lands, the stack's change refreshes the page, and it shows the saved value.
+  await a.release();
+  await until("the held autosave didn't reach the draft", async () => (await asDev("GET", `entries/${article}?locale=en`)).fields.heading === wanted);
+  await a.page.waitForTimeout(1500);
+  const after = (await headingOnPage(site)).replace(MARK, "");
+  if (after !== wanted) fail(`after the refresh the page's heading reads ${JSON.stringify(after)}`);
+  await axeCheck(a.page, "the page following the form (en, light, desktop)");
+  await cspCheck(a.page, "the page following the form (en, light, desktop)", a.errors);
+  ok("released, the autosave landed and the refreshed page agrees with the form");
+  await a.context.close();
+
+  // 2. Norwegian and dark (the canvas needs a wide screen: narrower, the preview is a modal sheet the form is behind).
+  const b = await open({ device: "desktop", theme: "dark", lang: "nb" });
+  await b.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the Norwegian preview didn't load"));
+  const nbSite = b.page.frameLocator('[data-testid="preview-frame"]');
+  await nbSite.locator("h1").first().waitFor({ timeout: 15_000 });
+  const field = b.page.locator('[data-path="heading"] input');
+  await field.click();
+  await field.press("End");
+  await field.pressSequentially(" igjen", { delay: 40 });
+  await until("the page's heading didn't follow the Norwegian form", async () => (await headingOnPage(nbSite)).replace(MARK, "") === `${wanted} igjen`, 20);
+  await b.page.waitForTimeout(200);
+  await shoot(b.page, "page-follows-form-nb-dark-desktop");
+  ok("in Norwegian and dark, the page's heading followed the form too");
+  await b.release();
+  await until("the Norwegian pass's autosave didn't reach the draft", async () => (await asDev("GET", `entries/${article}?locale=en`)).fields.heading === `${wanted} igjen`);
+  await b.context.close();
+
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: original } });
+  if ((await asDev("GET", `entries/${article}?locale=en`)).fields.heading !== original) fail("the heading couldn't be put back");
+  ok(`the page followed the form; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * M17-C in the browser: editing on the page. The article's heading is double-clicked in the pane's page and typed into
+ * there: the form's Heading row is marked and shows the same text as it is typed; Enter commits, the draft and the
+ * refreshed page agree with the form; the summary (multi-line) is edited and committed with Ctrl+Enter; Escape cancels
+ * an edit and puts the heading back on the page and in the form; again in Norwegian and dark. Screenshots in `out`.
+ */
+export async function pageEditFlow({ browser, host, storageState, out, dev, article }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const MARK = /⁤[​‌‍⁠]*⁤?/g;
+  const clean = (text) => (text ?? "").replace(MARK, "").trim();
+  const draft = async () => (await asDev("GET", `entries/${article}?locale=en`)).fields;
+  const originals = await draft();
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(typeof what === "function" ? await what() : what);
+  };
+  const shoot = async (page, name) => {
+    const file = join(out, `${name}.png`);
+    await page.screenshot({ path: file });
+    written.push(file);
+  };
+  const open = async ({ theme, lang }) => {
+    const context = await browser.newContext({ ...VIEWPORTS.desktop, colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    await context.addInitScript(() => {
+      window.__aroniaMessages = [];
+      window.addEventListener("message", (e) => {
+        if (typeof e.data === "object" && e.data !== null && String(e.data.type ?? "").startsWith("aronia:")) window.__aroniaMessages.push(JSON.stringify(e.data).slice(0, 300));
+      });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(`${host}/admin/entries/${article}?locale=en`);
+    await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+    await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the article's preview didn't load"));
+    const site = page.frameLocator('[data-testid="preview-frame"]');
+    await site.locator("h1").first().waitFor({ timeout: 15_000 });
+    // The overlay heard which fields it may edit.
+    await until("the overlay never heard aronia:fields", async () => (await site.locator("body").evaluate(() => window.__aroniaMessages.some((m) => m.includes('"aronia:fields"')))), 40);
+    return { context, page, site, errors };
+  };
+  const report = async (page, site) => {
+    const admin = await page.evaluate(() => window.__aroniaMessages.slice(-12));
+    const inFrame = await site.locator("body").evaluate(() => window.__aroniaMessages.slice(-12));
+    return `; the admin heard ${JSON.stringify(admin)}; the frame heard ${JSON.stringify(inFrame)}`;
+  };
+  const headingInput = (page) => page.locator('[data-path="heading"] input');
+  const summaryInput = (page) => page.locator('[data-path="summary"] textarea');
+  /** Double-clicks a region of the page and waits for its editor in place. */
+  const startEditing = async (page, site, region, what) => {
+    await region.dblclick();
+    await until(async () => `double-clicking ${what} didn't start an edit in place${await report(page, site)}`, async () => (await site.locator("[data-aronia-editing]").count()) === 1, 20);
+    const editor = site.locator("[data-aronia-editing]");
+    if ((await editor.getAttribute("role")) !== "textbox") fail(`${what} being edited isn't a textbox`);
+    return editor;
+  };
+
+  // 1. English, light: the heading edited on the page.
+  const a = await open({ theme: "light", lang: "en" });
+  const h1 = a.site.locator("h1").first();
+  if (clean(await h1.textContent()) !== originals.heading) fail(`the page's heading reads ${JSON.stringify(await h1.textContent())}, not the draft's`);
+  const editor = await startEditing(a.page, a.site, h1, "the heading");
+  if ((await editor.getAttribute("aria-label")) !== "Heading") fail(`the heading's editor is labelled ${JSON.stringify(await editor.getAttribute("aria-label"))}`);
+  if ((await editor.textContent()).includes("⁤")) fail("the heading's mark is in the text being edited");
+  await a.page.keyboard.press("Control+End");
+  const typed = " – edited on the page";
+  await a.page.keyboard.type(typed, { delay: 35 });
+  const wanted = originals.heading + typed;
+  await until(async () => `the form's Heading didn't follow the page (it reads ${JSON.stringify(await headingInput(a.page).inputValue())})${await report(a.page, a.site)}`, async () => (await headingInput(a.page).inputValue()) === wanted, 20);
+  if ((await a.page.locator('[data-path="heading"][data-on-page]').count()) !== 1) fail("the Heading row isn't marked while the page edits it");
+  ok("double-clicking the heading edits it in place; the form's Heading follows as it is typed and its row is marked");
+  await a.page.waitForTimeout(150);
+  await shoot(a.page, "edit-heading-in-place-en-light");
+  await a.page.keyboard.press("Enter");
+  await until("the page's edit never reached the draft", async () => (await draft()).heading === wanted);
+  await until(async () => `after the commit the page's heading reads ${JSON.stringify(await h1.textContent())}`, async () => clean(await h1.textContent()) === wanted && (await a.site.locator("[data-aronia-editing]").count()) === 0);
+  // The refresh after the commit: still the same text, and the mark back in it.
+  await a.page.waitForTimeout(1500);
+  if (clean(await h1.textContent()) !== wanted) fail(`after the refresh the page's heading reads ${JSON.stringify(await h1.textContent())}`);
+  if (!(await h1.textContent()).includes("⁤")) fail("the heading lost its stega mark after the edit");
+  if ((await headingInput(a.page).inputValue()) !== wanted) fail("the form's Heading doesn't agree with the page after the refresh");
+  if ((await a.page.locator('[data-path="heading"][data-on-page]').count()) !== 0) fail("the Heading row stayed marked after the commit");
+  ok("Enter committed: the draft, the refreshed page and the form agree");
+  await shoot(a.page, "edit-heading-committed-en-light");
+
+  // 2. The summary (multi-line): Enter is a new line there, Ctrl+Enter commits.
+  const summary = a.site.locator("p.summary").first();
+  await startEditing(a.page, a.site, summary, "the summary");
+  await a.page.keyboard.press("Control+End");
+  const more = " Edited on the page too.";
+  await a.page.keyboard.type(more, { delay: 25 });
+  const wantedSummary = `${originals.summary ?? ""}${more}`.trim();
+  await until(async () => `the form's Summary didn't follow (it reads ${JSON.stringify(await summaryInput(a.page).inputValue())})`, async () => (await summaryInput(a.page).inputValue()).trim() === wantedSummary, 20);
+  if ((await a.page.locator('[data-path="summary"][data-on-page]').count()) !== 1) fail("the Summary row isn't marked while the page edits it");
+  await a.page.waitForTimeout(150);
+  await shoot(a.page, "edit-summary-in-place-en-light");
+  await a.page.keyboard.press("Control+Enter");
+  await until("the summary's edit never reached the draft", async () => ((await draft()).summary ?? "").trim() === wantedSummary);
+  await a.page.waitForTimeout(1500);
+  if (clean(await summary.textContent()) !== wantedSummary) fail(`after the refresh the page's summary reads ${JSON.stringify(await summary.textContent())}`);
+  ok("the summary was edited on the page and committed with Ctrl+Enter; the draft and the page agree");
+
+  // 3. Escape cancels: the page and the form go back to the heading as it was.
+  await startEditing(a.page, a.site, h1, "the heading again");
+  await a.page.keyboard.press("Control+End");
+  await a.page.keyboard.type(" (not this)", { delay: 25 });
+  await until(async () => `the form didn't follow the edit before Escape (it reads ${JSON.stringify(await headingInput(a.page).inputValue())})${await report(a.page, a.site)}`, async () => (await headingInput(a.page).inputValue()) === `${wanted} (not this)`, 20);
+  await a.page.keyboard.press("Escape");
+  await until(async () => `Escape didn't put the page's heading back (it reads ${JSON.stringify(await h1.textContent())})`, async () => clean(await h1.textContent()) === wanted, 20);
+  await until("Escape didn't put the form's Heading back", async () => (await headingInput(a.page).inputValue()) === wanted, 20);
+  await a.page.waitForTimeout(2000);
+  if ((await draft()).heading !== wanted) fail(`after Escape the draft's heading is ${JSON.stringify((await draft()).heading)}`);
+  ok("Escape cancelled the edit: the page, the form and the draft keep the heading as it was");
+
+  // 4. Links in the pane (M17-C3): a plain click follows a link, as on the site, and the form follows the page; on a
+  // link that holds a field a hint says how to reach it, and Alt-click opens its field without following the link.
+  const framePath = () => a.page.locator('[data-testid="preview-pane"] .preview-path').textContent();
+  const crumb = a.site.locator("nav.breadcrumbs a").last();
+  const crumbHref = await crumb.getAttribute("href");
+  await crumb.click();
+  await until(async () => `a click on the breadcrumb (${crumbHref}) didn't follow it in the pane (the pane shows ${JSON.stringify(await framePath())})${await report(a.page, a.site)}`, async () => (await framePath())?.trim() === crumbHref, 40);
+  await until(async () => `the form didn't follow the page to ${crumbHref} (the admin is at ${a.page.url()})`, async () => !a.page.url().includes(article), 40);
+  ok(`a plain click on a breadcrumb in a region-filled page follows it (${crumbHref}), and the editor opens that page's form`);
+  const listed = a.site.locator("ul.latest a[data-aronia]").first();
+  await listed.waitFor({ timeout: 15_000 });
+  const listedRef = await listed.getAttribute("data-aronia");
+  const listedEntry = listedRef.split(":")[0];
+  await listed.hover();
+  const hint = a.site.locator("#aronia-regions > .aronia-link-hint[data-on]");
+  await until("no hint showed beside a link that holds a field", async () => (await hint.count()) === 1, 20);
+  if (!/click to open its field$/.test((await hint.textContent()) ?? "")) fail(`the link's hint reads ${JSON.stringify(await hint.textContent())}`);
+  await a.page.waitForTimeout(300);
+  await shoot(a.page, "link-hint-en-light");
+  await listed.click({ modifiers: ["Alt"] });
+  await until(async () => `Alt-click on the listed article didn't open its form (the admin is at ${a.page.url()})${await report(a.page, a.site)}`, async () => a.page.url().includes(listedEntry), 40);
+  await headingInput(a.page).waitFor({ timeout: 15_000 });
+  await until("Alt-click didn't focus the article's Heading", async () => await headingInput(a.page).evaluate((el) => el === document.activeElement), 20);
+  // The form opened through aronia:focus for the article's Heading, not by following the link (the pane may then load
+  // the article's own page, as opening any routed entry does).
+  const heard = await a.page.evaluate(() => window.__aroniaMessages);
+  if (!heard.some((m) => m.includes('"aronia:focus"') && m.includes(listedEntry) && m.includes('"heading"'))) fail(`Alt-click didn't send aronia:focus for the article's Heading; the admin heard ${JSON.stringify(heard.slice(-8))}`);
+  ok("Alt-click on a link that holds a field opens that field in the form through aronia:focus, not by following the link");
+  await shoot(a.page, "link-alt-click-en-light");
+  await axeCheck(a.page, "editing on the page (en, light)");
+  await cspCheck(a.page, "editing on the page (en, light)", a.errors);
+  await a.context.close();
+
+  // 5. Norwegian and dark.
+  const b = await open({ theme: "dark", lang: "nb" });
+  const nbHeading = b.site.locator("h1").first();
+  const nbEditor = await startEditing(b.page, b.site, nbHeading, "the heading (Norwegian)");
+  const nbLabel = await nbEditor.getAttribute("aria-label");
+  await b.page.keyboard.press("Control+End");
+  await b.page.keyboard.type(" igjen", { delay: 35 });
+  await until("the Norwegian form's Heading didn't follow the page", async () => (await headingInput(b.page).inputValue()) === `${wanted} igjen`, 20);
+  const row = await b.page.locator('[data-path="heading"] [data-testid="field-on-page"]').textContent();
+  if (row !== "Redigeres på siden") fail(`the Norwegian row says ${JSON.stringify(row)}`);
+  await b.page.waitForTimeout(150);
+  await shoot(b.page, "edit-heading-in-place-nb-dark");
+  await b.page.keyboard.press("Enter");
+  await until("the Norwegian pass's edit never reached the draft", async () => (await draft()).heading === `${wanted} igjen`);
+  ok(`in Norwegian and dark the heading was edited on the page too (its editor labelled ${JSON.stringify(nbLabel)})`);
+  await axeCheck(b.page, "editing on the page (nb, dark)");
+  await cspCheck(b.page, "editing on the page (nb, dark)", b.errors);
+  await b.context.close();
+
+  await asDev("PATCH", `entries/${article}`, { locale: "en", set: { heading: originals.heading, summary: originals.summary ?? null } });
+  const back = await draft();
+  if (back.heading !== originals.heading) fail("the heading couldn't be put back");
+  ok(`editing on the page works; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
  * M14-A in the browser: the Content section's page tree (en light and nb dark, with statuses and a lease), a keyboard
  * move and a drag move, Move to…, New child page with the allowed types, a type's list with filters, a delete and the
  * deleted filter with Restore, the tree in changeset mode and at phone width; then the preview carry-overs: an image
@@ -2204,7 +2673,8 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const siteA = await frameReady(tabA, "tab A (shared)");
   await tabB.goto(editorUrl(article, `&changeset=${layer}`));
   const siteB = await frameReady(tabB, "tab B (changeset)");
-  const h1 = (s) => s.locator("h1").first().textContent();
+  // The pane's preview is marked (stega, M17-A): compare the heading without its marks.
+  const h1 = async (s) => (await s.locator("h1").first().textContent())?.replace(/\u2064[\u200b\u200c\u200d\u2060]*\u2064?/g, "");
   await until("tab B's preview doesn't show the changeset's heading", async () => (await h1(siteB)) === "Pruning, as the changeset has it");
   // Tab A refreshes after an edit (the stream's change): it must still read the shared drafts, though tab B set its cookies last.
   await tabA.bringToFront();

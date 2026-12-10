@@ -1,0 +1,387 @@
+// Editing on the page (M17-C, docs/spec/07-frontend.md#editing-on-the-page): in the admin's pane, a double-click on a
+// region holding a plain text field's value (or Enter on one with keyboard focus) turns it into an editor in place, and
+// every change goes to the admin as `aronia:edit`, which sets the field through the editor session as typing in the
+// form does. The site never writes: its preview token stays read-only.
+//
+// What can be edited: a text node with one stega mark for the field (nothing after it but whitespace) that is its
+// element's only content, or a `data-aronia` element whose only content is a text node, unmarked or marked with the
+// attribute's address; its field is in
+// the admin's last `aronia:fields` (the open form's fields it takes from the page), for the form's entry and locale.
+//
+// How the page's DOM is handled: the region's element gets `contenteditable` (and `role`, `aria-label`) for the edit's
+// length, and its children are set aside but the text node, whose data becomes the bare value (the mark and the
+// template's whitespace go, so the caret can't land inside the invisible mark). When the edit ends the element's
+// children are put back as they were, the same nodes, with the text node holding the template's whitespace, the new
+// value and its mark again, and the attributes as they were: the framework finds the nodes it rendered.
+
+import { parseEditableRef } from "./editable.js";
+import { cleanSelectedText, type MarkRegion } from "./marks.js";
+import { hasStega, stegaSplit } from "./stega.js";
+
+type EditableRef = { entry: string; locale: string; path: string };
+
+/** A field the admin takes edits for from the page: its form path, label (in the admin's language), and lines. */
+export interface EditableField {
+  path: string;
+  label: string;
+  multiLine: boolean;
+}
+
+/**
+ * What the overlay announces as an edit starts and ends, in the admin's language; `{label}` is the field's label. The
+ * overlay has no catalogue of its own: without these it says it in plain English.
+ */
+export interface EditMessages {
+  start?: string;
+  startMultiLine?: string;
+  commit?: string;
+  cancel?: string;
+  /** Beside a link that holds a field (M17-C3): how to reach the field, since a plain click follows the link. */
+  linkHint?: string;
+}
+
+/** Admin to preview: the open form's entry, locale (null for an entry without variants) and the fields it takes from the page. */
+export interface FieldsMessage {
+  type: "aronia:fields";
+  version: number;
+  entry: string;
+  locale: string | null;
+  editable: EditableField[];
+  messages?: EditMessages;
+}
+
+/** Preview to admin: a region's text edited in place (`start`, each `input`, then `commit`, which carries the final value, or `cancel`). */
+export interface EditMessage {
+  type: "aronia:edit";
+  version: number;
+  entry: string;
+  locale: string;
+  path: string;
+  value: string;
+  phase: "start" | "input" | "commit" | "cancel";
+}
+
+const DELIMITER = "⁤";
+
+/** Reads a fields message of this protocol version: null for anything else. */
+export function readFields(data: unknown, version: number): FieldsMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; editable?: unknown; messages?: unknown };
+  if (m.type !== "aronia:fields" || m.version !== version) return null;
+  if (typeof m.entry !== "string" || m.entry.length === 0 || (m.locale !== null && typeof m.locale !== "string") || !Array.isArray(m.editable)) return null;
+  const editable: EditableField[] = [];
+  for (const item of m.editable as unknown[]) {
+    if (typeof item !== "object" || item === null) continue;
+    const f = item as { path?: unknown; label?: unknown; multiLine?: unknown };
+    if (typeof f.path === "string" && f.path.length > 0) editable.push({ path: f.path, label: typeof f.label === "string" ? f.label : f.path, multiLine: f.multiLine === true });
+  }
+  const messages: EditMessages = {};
+  if (typeof m.messages === "object" && m.messages !== null) {
+    for (const key of ["start", "startMultiLine", "commit", "cancel", "linkHint"] as const) {
+      const text = (m.messages as Record<string, unknown>)[key];
+      if (typeof text === "string") messages[key] = text;
+    }
+  }
+  return { type: "aronia:fields", version, entry: m.entry, locale: m.locale, editable, messages };
+}
+
+/** A region that can be edited: the element made editable, the text node holding the value, and its field. */
+export interface EditTarget {
+  element: HTMLElement;
+  node: Text;
+  ref: EditableRef;
+  field: EditableField;
+}
+
+/** An element's children that show something (comments and whitespace-only text aside). */
+function contentOf(element: Element): Node[] {
+  return [...element.childNodes].filter((child) => child.nodeType === 1 || (child.nodeType === 3 && (child as Text).data.trim().length > 0));
+}
+
+/** Whether a text node holds one marked piece and nothing after its mark but whitespace. */
+function holdsOneMarkedValue(node: Text): boolean {
+  const segments = stegaSplit(node.data);
+  return segments.length > 0 && segments[0]!.address !== null && segments.slice(1).every((s) => s.address === null && s.text.trim().length === 0);
+}
+
+/**
+ * The region at an element that can be edited, or null: an attributed region (the innermost `data-aronia` around it)
+ * whose only content is a text node (unmarked, or holding one value marked with the attribute's address), else the region found from a mark (`region`) whose text node holds
+ * one marked value and is its element's only content; its field in the last `aronia:fields`, for the same entry and
+ * locale (any locale for an entry without variants).
+ */
+export function findEditTarget(target: Element | null, region: MarkRegion | null, fields: FieldsMessage | null): EditTarget | null {
+  if (target === null || fields === null) return null;
+  let element: HTMLElement | null = null;
+  let node: Text | null = null;
+  let ref: EditableRef | null = null;
+  const attributed = typeof target.closest === "function" ? target.closest<HTMLElement>("[data-aronia]") : null;
+  if (attributed) {
+    ref = parseEditableRef(attributed.getAttribute("data-aronia"));
+    const content = contentOf(attributed);
+    // Its text unmarked (stega off), or marked with the attribute's own address (both on).
+    const text = content.length === 1 && content[0]!.nodeType === 3 ? (content[0] as Text) : null;
+    if (ref && text && (!hasStega(text.data) || (holdsOneMarkedValue(text) && stegaSplit(text.data)[0]!.address === attributed.getAttribute("data-aronia")))) {
+      element = attributed;
+      node = text;
+    }
+  } else if (region?.node && region.element === region.node.parentElement && holdsOneMarkedValue(region.node)) {
+    const content = contentOf(region.element);
+    if (content.length === 1 && content[0] === region.node) {
+      element = region.element as HTMLElement;
+      node = region.node;
+      ref = region.ref;
+    }
+  }
+  if (element === null || node === null || ref === null) return null;
+  const field = offers(fields, ref);
+  return field ? { element, node, ref, field } : null;
+}
+
+/** The field a fields message offers for a region's address (same entry and locale, any locale for an entry without variants), or null. */
+export function offers(fields: FieldsMessage, ref: EditableRef): EditableField | null {
+  if (ref.entry !== fields.entry || (fields.locale !== null && ref.locale !== fields.locale)) return null;
+  return fields.editable.find((f) => f.path === ref.path) ?? null;
+}
+
+/** The text a person sees in an element being edited: line breaks for `<br>` and the blocks an editor may insert. */
+function readText(element: Element, nbsp: boolean): string {
+  let out = "";
+  const walk = (parent: Node) => {
+    for (let child = parent.firstChild; child !== null; child = child.nextSibling) {
+      if (child.nodeType === 3) out += (child as Text).data;
+      else if (child.nodeType === 1) {
+        const tag = (child as Element).tagName;
+        if (tag === "BR") {
+          // The placeholder an emptied editable keeps isn't a line.
+          if (child !== element.lastChild) out += "\n";
+        } else {
+          if ((tag === "DIV" || tag === "P") && out.length > 0 && !out.endsWith("\n")) out += "\n";
+          walk(child);
+        }
+      }
+    }
+  };
+  walk(element);
+  const clean = cleanSelectedText(out);
+  // A browser writes spaces it would otherwise collapse as no-break spaces: the value's own are kept.
+  return nbsp ? clean : clean.replace(/ /g, " ");
+}
+
+/** The attributes an edit sets on the region's element, put back as they were when it ends. */
+const EDIT_ATTRIBUTES = ["contenteditable", "role", "aria-label", "aria-multiline", "data-aronia-editing", "spellcheck"] as const;
+
+export interface InPlaceEditOptions {
+  doc: Document;
+  target: EditTarget;
+  /** Posts the edit's message to the admin. */
+  post: (phase: EditMessage["phase"], value: string) => void;
+  /** Announces a short status in the overlay's live region. */
+  announce: (text: string) => void;
+  messages: EditMessages;
+  /** The point the edit started at (a double-click), for the caret. */
+  point?: { x: number; y: number };
+  /** Called once the edit ended and the page's DOM is back as it was (with the new value). */
+  onEnd: (result: { phase: "commit" | "cancel"; value: string; node: Text; lead: string; trail: string }) => void;
+}
+
+function fill(template: string, label: string): string {
+  return template.replace(/\{label\}/g, label);
+}
+
+/** One edit in place, from the double-click to Enter, a blur or Escape. */
+export class InPlaceEdit {
+  readonly element: HTMLElement;
+  private readonly node: Text;
+  private readonly children: Node[];
+  private readonly attributes = new Map<string, string | null>();
+  private readonly lead: string;
+  private readonly trail: string;
+  private readonly mark: string;
+  private readonly after: string;
+  readonly startValue: string;
+  private last: string;
+  private ended = false;
+  private readonly nbsp: boolean;
+  private readonly listeners: [string, EventListener][] = [];
+
+  constructor(private readonly options: InPlaceEditOptions) {
+    const { target } = options;
+    this.element = target.element;
+    this.node = target.node;
+    this.children = [...this.element.childNodes];
+    const data = this.node.data;
+    let text = data;
+    let mark = "";
+    let after = "";
+    const first = stegaSplit(data)[0];
+    if (first && first.address !== null) {
+      const markStart = data.lastIndexOf(DELIMITER, first.end - 2);
+      text = data.slice(0, markStart);
+      mark = data.slice(markStart, first.end);
+      after = data.slice(first.end);
+    }
+    this.lead = /^\s*/.exec(text)![0];
+    this.trail = text.length > this.lead.length ? /\s*$/.exec(text)![0] : "";
+    this.startValue = text.slice(this.lead.length, text.length - this.trail.length);
+    this.mark = mark;
+    this.after = after;
+    this.last = this.startValue;
+    this.nbsp = this.startValue.includes(" ");
+  }
+
+  get multiLine(): boolean {
+    return this.options.target.field.multiLine;
+  }
+
+  start(): void {
+    const { element, node, options } = this;
+    const { doc, target, messages } = options;
+    for (const name of EDIT_ATTRIBUTES) this.attributes.set(name, element.getAttribute(name));
+    // Only the value while it is edited: the template's whitespace and the mark are set aside.
+    element.replaceChildren(node);
+    node.data = this.startValue;
+    element.setAttribute("contenteditable", "plaintext-only");
+    // A browser without plain-text editing: rich editing, kept plain by the handlers below (paste, drop, formatting).
+    if (element.contentEditable !== "plaintext-only") element.setAttribute("contenteditable", "true");
+    element.setAttribute("role", "textbox");
+    element.setAttribute("aria-label", target.field.label);
+    if (this.multiLine) element.setAttribute("aria-multiline", "true");
+    else element.removeAttribute("aria-multiline");
+    element.setAttribute("data-aronia-editing", "");
+    this.on("keydown", (event) => this.onKey(event as KeyboardEvent));
+    this.on("input", () => this.onInput());
+    this.on("paste", (event) => this.onPaste(event as ClipboardEvent));
+    this.on("drop", (event) => event.preventDefault());
+    this.on("beforeinput", (event) => this.onBeforeInput(event as InputEvent));
+    this.on("focusout", () => this.end("commit"));
+    element.focus({ preventScroll: true });
+    this.placeCaret(doc);
+    options.post("start", this.startValue);
+    const startText = this.multiLine ? (messages.startMultiLine ?? messages.start) : messages.start;
+    options.announce(fill(startText ?? (this.multiLine ? "Editing {label}. Ctrl+Enter saves, Escape cancels." : "Editing {label}. Enter saves, Escape cancels."), target.field.label));
+  }
+
+  private on(type: string, listener: EventListener): void {
+    this.element.addEventListener(type, listener);
+    this.listeners.push([type, listener]);
+  }
+
+  /** The caret where the double-click was (else at the end). */
+  private placeCaret(doc: Document): void {
+    const selection = doc.getSelection?.();
+    if (!selection) return;
+    const range = doc.createRange();
+    const point = this.options.point;
+    const at = point ? caretAt(doc, point.x, point.y) : null;
+    if (at && at.node === this.node) range.setStart(this.node, Math.min(at.offset, this.node.data.length));
+    else range.setStart(this.node, this.node.data.length);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  private onKey(event: KeyboardEvent): void {
+    // The site's own key handlers (and the overlay's Enter to start) don't act on keys typed here.
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this.end("cancel");
+    } else if (event.key === "Enter" && !event.isComposing && (!this.multiLine || event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      this.end("commit");
+    }
+  }
+
+  private onBeforeInput(event: InputEvent): void {
+    const type = event.inputType ?? "";
+    // Plain text only (a browser editing richly offers bold and the like); a single line takes no line break.
+    if (type.startsWith("format") || (!this.multiLine && (type === "insertParagraph" || type === "insertLineBreak"))) event.preventDefault();
+  }
+
+  private onInput(): void {
+    if (this.ended) return;
+    const value = readText(this.element, this.nbsp);
+    if (value === this.last) return;
+    this.last = value;
+    this.options.post("input", value);
+  }
+
+  private onPaste(event: ClipboardEvent): void {
+    event.preventDefault();
+    let text = cleanSelectedText(event.clipboardData?.getData("text/plain") ?? "");
+    if (!this.multiLine) text = text.replace(/\s*[\r\n]+\s*/g, " ");
+    else text = text.replace(/\r\n?/g, "\n");
+    if (text.length === 0) return;
+    const doc = this.options.doc;
+    const exec = doc as Document & { execCommand?: (command: string, ui: boolean, value: string) => boolean };
+    let inserted = false;
+    try {
+      inserted = typeof exec.execCommand === "function" && exec.execCommand("insertText", false, text);
+    } catch {
+      inserted = false;
+    }
+    if (!inserted) {
+      const selection = doc.getSelection?.();
+      if (selection && selection.rangeCount > 0 && this.element.contains(selection.getRangeAt(0).startContainer)) {
+        const range = selection.getRangeAt(0);
+        range.deleteContents();
+        const piece = doc.createTextNode(text);
+        range.insertNode(piece);
+        range.setStartAfter(piece);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else {
+        this.element.append(text);
+      }
+      this.onInput();
+    }
+  }
+
+  /**
+   * Ends the edit: the page's DOM as it was, with the new value (or the start's, cancelled); the admin is told. A commit
+   * carries the final value itself (M17-C2): after a blur into the admin no activation is left for an `input`.
+   */
+  end(phase: "commit" | "cancel"): void {
+    if (this.ended) return;
+    const value = phase === "cancel" ? this.startValue : readText(this.element, this.nbsp);
+    this.last = value;
+    this.ended = true;
+    for (const [type, listener] of this.listeners) this.element.removeEventListener(type, listener);
+    const { element, node } = this;
+    const focused = element.ownerDocument.activeElement === element;
+    element.replaceChildren(...this.children);
+    node.data = this.lead + value + this.trail + (value.length > 0 ? this.mark : "") + this.after;
+    for (const [name, before] of this.attributes) {
+      if (before === null) element.removeAttribute(name);
+      else element.setAttribute(name, before);
+    }
+    if (focused) element.blur();
+    this.options.post(phase, value);
+    const { messages, target } = this.options;
+    this.options.announce(fill((phase === "commit" ? messages.commit : messages.cancel) ?? (phase === "commit" ? "{label} changed." : "Edit cancelled."), target.field.label));
+    this.options.onEnd({ phase, value, node, lead: this.lead, trail: this.trail });
+  }
+}
+
+/** The text node and offset under a point (the caret a click would place), where the browser can tell. */
+function caretAt(doc: Document, x: number, y: number): { node: Node; offset: number } | null {
+  const d = doc as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  try {
+    if (typeof d.caretPositionFromPoint === "function") {
+      const position = d.caretPositionFromPoint(x, y);
+      return position ? { node: position.offsetNode, offset: position.offset } : null;
+    }
+    if (typeof d.caretRangeFromPoint === "function") {
+      const range = d.caretRangeFromPoint(x, y);
+      return range ? { node: range.startContainer, offset: range.startOffset } : null;
+    }
+  } catch {
+    // A browser that can't tell: the caret goes to the end.
+  }
+  return null;
+}

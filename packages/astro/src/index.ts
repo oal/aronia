@@ -19,3 +19,5 @@ export type { Editable } from "./editable.js";
 export { createTagCache, pictureOf } from "@aronia-cms/client";
 export type { TagCache } from "@aronia-cms/client";
 export type { PreviewSession } from "@aronia-cms/preview";
+export { stegaClean, stegaDecode, stegaEncode, stegaSplit } from "@aronia-cms/preview";
+export type { StegaSegment } from "@aronia-cms/preview";

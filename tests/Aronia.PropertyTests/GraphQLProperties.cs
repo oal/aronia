@@ -102,8 +102,11 @@ public sealed class GraphQLProperties
     public sealed record Spec(string Kind, string Site, string? Type, string[] Types, (string Type, Sel[] Fields)[] PerType, JsonObject? Where, string[] Sort, int First,
         int Target, bool Preview)
     {
+        /// <summary>Whether both ask for stega marks (<c>Aronia-Stega: 1</c>; only a preview gets them): both must mark the same values.</summary>
+        public bool Stega { get; init; }
+
         public override string ToString() =>
-            $"{Kind} {Site} {Type ?? string.Join("+", Types)} where={Where?.ToJsonString()} sort={string.Join(",", Sort)} first={First} target={Target} preview={Preview} " +
+            $"{Kind} {Site} {Type ?? string.Join("+", Types)} where={Where?.ToJsonString()} sort={string.Join(",", Sort)} first={First} target={Target} preview={Preview} stega={Stega} " +
             string.Join(" ", PerType.Select(p => $"{p.Type}{{{Describe(p.Fields)}}}"));
 
         private static string Describe(IEnumerable<Sel> sels) => string.Join(",", sels.Select(s => s switch
@@ -375,7 +378,11 @@ public sealed class GraphQLProperties
         var api = new Api(host);
         var content = await SeedAsync(api);
         var compared = 0;
-        await Specs(content).SampleAsync(async spec =>
+        var marked = 0;
+        // Half the previews ask for stega marks (M17-A, docs/spec/07-frontend.md#stega): the engine marks as it shapes, so
+        // REST and GraphQL must mark the same values with the same addresses, and the cache tags can't change.
+        var specs = Specs(content).SelectMany(spec => Gen.Bool.Select(stega => spec with { Stega = spec.Preview && stega }));
+        await specs.SampleAsync(async spec =>
         {
             var token = spec.Preview ? spec.Site == "docs" ? api.DocsToken : content.Token : null;
             var (rest, graphql) = await RunAsync(api, spec, content, token);
@@ -383,13 +390,28 @@ public sealed class GraphQLProperties
             {
                 Interlocked.Increment(ref compared);
             }
+            if (HasMark(rest.Data))
+            {
+                Assert.True(spec.Stega, $"{spec}\nMarks without asking: {rest.Data?.ToJsonString()}");
+                Interlocked.Increment(ref marked);
+            }
             Assert.True(JsonNode.DeepEquals(rest.Data, graphql.Data), $"{spec}\nREST    {rest.Data?.ToJsonString()}\nGraphQL {graphql.Data?.ToJsonString()}");
             Assert.True(rest.Next == graphql.Next, $"{spec}\nnext: REST {rest.Next} GraphQL {graphql.Next}");
             Assert.True(rest.Tags.SetEquals(graphql.Tags), $"{spec}\ntags: REST {string.Join(",", rest.Tags.Order())} GraphQL {string.Join(",", graphql.Tags.Order())}");
         }, seed: Seed, iter: Iterations, threads: 1, print: s => s.ToString());
         // Most samples compare entries, not empty pages (a where may match nothing).
         Assert.True(compared > Iterations / 2, $"Only {compared} of {Iterations} samples compared entries.");
+        Assert.True(marked > 0, $"None of {Iterations} samples compared marked values.");
     }
+
+    /// <summary>Whether any string in a value carries a stega mark that decodes to an address.</summary>
+    private static bool HasMark(JsonNode? node) => node switch
+    {
+        JsonObject o => o.Any(p => HasMark(p.Value)),
+        JsonArray a => a.Any(HasMark),
+        JsonValue v when v.TryGetValue<string>(out var text) => Aronia.Content.Stega.Decode(text) is not null,
+        _ => false,
+    };
 
     private sealed record Answer(JsonNode? Data, string? Next, HashSet<string> Tags);
 
@@ -464,9 +486,9 @@ public sealed class GraphQLProperties
             }
         }
 
-        var restBody = await api.PostQueryAsync("batch", query, token);
+        var restBody = await api.PostQueryAsync("batch", query, token, spec.Stega);
         var sub = restBody["q"]!;
-        var graphqlBody = await api.PostQueryAsync("graphql", new JsonObject { ["query"] = document, ["variables"] = variables }, token);
+        var graphqlBody = await api.PostQueryAsync("graphql", new JsonObject { ["query"] = document, ["variables"] = variables }, token, spec.Stega);
         var root = graphqlBody["data"]!["r"];
         var restTags = (sub["meta"]?["cacheTags"]?.AsArray() ?? []).Select(t => (string)t!).ToHashSet(StringComparer.Ordinal);
         var graphqlTags = (graphqlBody["extensions"]?["cacheTags"]?.AsArray() ?? []).Select(t => (string)t!).ToHashSet(StringComparer.Ordinal);
@@ -520,12 +542,16 @@ public sealed class GraphQLProperties
             return id;
         }
 
-        public async Task<JsonObject> PostQueryAsync(string url, JsonObject body, string? token)
+        public async Task<JsonObject> PostQueryAsync(string url, JsonObject body, string? token, bool stega = false)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, new MediaTypeHeaderValue("application/json")) };
             if (token is not null)
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+            if (stega)
+            {
+                request.Headers.Add("Aronia-Stega", "1");
             }
             var response = await host.Query.SendAsync(request);
             var text = await response.Content.ReadAsStringAsync();

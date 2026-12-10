@@ -20,6 +20,7 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge, Notice, RelativeTime, SelectField } from "../components/ui.js";
 import { useBreadcrumbs, useFoldedRail } from "../components/frame.js";
 import { useWorkingState } from "../components/WorkingIn.js";
+import { isMac } from "../components/CommandPalette.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
@@ -39,11 +40,12 @@ import { useLease, type Lease } from "./lease.js";
 import { AddLocaleDialog, LocaleSwitcher, useLocaleStatuses, useSiteLocales, type LocaleStatus } from "./locales.js";
 import { MarkersNotice } from "./markers.js";
 import { REVEAL_EVENT } from "./lists.js";
-import { parentPath, PreviewChannel, previewOrigin, type FocusRequest } from "./preview/link.js";
+import { parentPath, PreviewChannel, previewOrigin, type FocusRequest, type PageEdit, type PageFields } from "./preview/link.js";
+import { onPageFields } from "./preview/pageFields.js";
 import { CANVAS_QUERY, editorArrangement, tabIds, TabBar, useMediaQuery, type Arrangement, type TabItem } from "./preview/layout.js";
 import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
 import { EditorSession, type Entry, type EditorTarget, type SaveState } from "./session.js";
-import { sessionOptions, useFormValue, type PlacedProblem } from "./useFormValue.js";
+import { editorRegistry, sessionOptions, useFormValue, type PlacedProblem } from "./useFormValue.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { PublishEntryDialog, publishesDirectly } from "./PublishEntry.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
@@ -167,6 +169,11 @@ interface PaneSpec {
   title: string;
   onFocus: (focus: FocusRequest) => void;
   onFollow: (place: PreviewPlace) => void;
+  /** The form's fields the page may edit in place (M17-C), and what an edit from the page does. */
+  fields: PageFields | null;
+  onEdit: (edit: PageEdit, active: boolean) => void;
+  /** The pane's page loaded again, or its frame went away: an edit open on the page ends there. */
+  onPageLoad: () => void;
 }
 
 function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
@@ -181,7 +188,10 @@ function samePane(a: PaneSpec | null, b: PaneSpec | null): boolean {
     a.url === b.url &&
     a.title === b.title &&
     a.onFocus === b.onFocus &&
-    a.onFollow === b.onFollow
+    a.onFollow === b.onFollow &&
+    a.fields === b.fields &&
+    a.onEdit === b.onEdit &&
+    a.onPageLoad === b.onPageLoad
   );
 }
 
@@ -328,6 +338,9 @@ function EditorLayout({ pending, editorKey, children }: { pending: boolean; edit
                   title={pane.title}
                   onFocus={pane.onFocus}
                   onFollow={pane.onFollow}
+                  fields={pane.fields}
+                  onEdit={pane.onEdit}
+                  onPageLoad={pane.onPageLoad}
                   headingId="editor-preview-heading"
                   end={sheet ? <Button size="sm" variant="quiet" icon="close" aria-label={t("preview.close")} onPress={() => closeSheet(true)} data-testid="preview-close" /> : null}
                 />
@@ -558,7 +571,11 @@ function Editor({
         : [],
     [check, target.locale],
   );
+  // The field the pane's page is editing in place (M17-C): its row is marked while the page has it.
+  const [onPage, setOnPage] = useState<string | null>(null);
+  const pageLocale = type.localized ? target.locale : null;
   const ctx = useFormValue({
+    onPage,
     session,
     model,
     type,
@@ -568,12 +585,98 @@ function Editor({
     translation,
     checked,
     sharedHint: target.locale !== null && defaultLocale !== null && target.locale !== defaultLocale,
+    // The page in the pane follows a plain text field as the editor types (M17-B): only to an overlay that takes
+    // patches (the channel checks), for this entry; an entry without variants names no locale.
+    ...(channel
+      ? {
+          patchPage: (path: string, previous: string, value: string) => channel.patch({ entry: target.entry, locale: pageLocale, path, previous, value }),
+          syncPage: (path: string, value: string) => channel.sync({ entry: target.entry, locale: pageLocale, path, value }),
+        }
+      : {}),
   });
 
-  // Focus a field named in the address (a problem in another locale linked here, a region clicked in the preview).
-  useEffect(() => {
-    if (focusField) revealPath(focusField);
-  }, [focusField]);
+  // The form's fields the pane's page may edit in place (M17-C): plain text the person may write here, labelled in the
+  // admin's language, sent again only when they change (component items added or removed, permissions, a lease).
+  const pageList = onPageFields(model, type, values, editorRegistry(), {
+    readOnly,
+    readOnlyFields: ctx.readOnlyFields,
+    label: (owner, field) => fieldLabel(model, owner, field, builtInLabel(t)),
+  });
+  const pageListKey = JSON.stringify(pageList.map((f) => [f.path, f.label, f.multiLine]));
+  const pageFieldDefs = useRef(new Map<string, (typeof pageList)[number]>());
+  pageFieldDefs.current = new Map(pageList.map((f) => [f.path, f]));
+  const pageFields = useMemo(
+    (): PageFields => ({
+      entry: target.entry,
+      locale: pageLocale,
+      editable: (JSON.parse(pageListKey) as [string, string, boolean][]).map(([path, label, multiLine]) => ({ path, label, multiLine })),
+      messages: {
+        start: t("preview.edit.start", { label: "{label}" }),
+        startMultiLine: t("preview.edit.startMultiLine", { label: "{label}" }),
+        commit: t("preview.edit.commit", { label: "{label}" }),
+        cancel: t("preview.edit.cancel"),
+        linkHint: t("preview.edit.linkHint", { key: isMac() ? "Option" : "Alt" }),
+      },
+    }),
+    [target.entry, pageLocale, pageListKey, t],
+  );
+  // The one edit open on the page (M17-C2): its field, the value the field had when it started, and the last value it set.
+  const pageEdit = useRef<{ path: string; start: string; last: string | null } | null>(null);
+  // The edit on the page ended without its end arriving (the page loaded again, the frame went away): its state goes,
+  // and the row is no longer marked. What it set stays (a draft like any other, in the history).
+  const endPageEdit = useLatest(() => {
+    if (pageEdit.current === null) return;
+    pageEdit.current = null;
+    setOnPage(null);
+    void session.flush();
+  });
+  // An edit from the page (the pane checked it is for one of these fields): set through the session as typing in the
+  // field does (the slug following the title, autosave as patches, the core's warnings, leases and conflicts), the other
+  // places on the page showing the field following. Bound to one edit (M17-C2): only a `start` following the person's
+  // activation in the frame opens one (closing any other), new values need the activation too and are taken only for
+  // that edit's field, and its end needs none: a commit writes its last value and a cancel sets back the start, each
+  // only while the field still holds what the page last set (the person may have typed in the form since).
+  const editFromPage = useLatest((edit: PageEdit, active: boolean) => {
+    const def = pageFieldDefs.current.get(edit.path);
+    if (!def || readOnly) return;
+    const valueNow = session.valueAt(edit.path);
+    const current = typeof valueNow === "string" ? valueNow : "";
+    const setText = (value: string) => {
+      if (value === current) return;
+      channel?.patch({ entry: target.entry, locale: pageLocale, path: edit.path, previous: current, value });
+      // As the text editor does: an emptied nullable field is null.
+      ctx.set(edit.path, value.length === 0 && def.field.nullable ? null : value);
+    };
+    if (edit.phase === "start") {
+      if (!active) return;
+      endPageEdit();
+      pageEdit.current = { path: edit.path, start: current, last: null };
+      setOnPage(edit.path);
+      // The row shown (its list item opened), without taking the focus from the page.
+      document.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: edit.path }));
+      requestAnimationFrame(() => document.querySelector(`.form-field[data-path="${CSS.escape(edit.path)}"]`)?.scrollIntoView?.({ block: "nearest" }));
+      return;
+    }
+    const state = pageEdit.current;
+    if (state === null || state.path !== edit.path) return;
+    // The field as the page left it: what it set last, or the start before it set anything.
+    const untouched = current === (state.last ?? state.start);
+    switch (edit.phase) {
+      case "input":
+        if (!active) return;
+        setText(edit.value);
+        state.last = edit.value;
+        return;
+      case "commit":
+        if (untouched) setText(edit.value);
+        endPageEdit();
+        return;
+      case "cancel":
+        if (untouched) setText(state.start);
+        endPageEdit();
+        return;
+    }
+  });
 
   // The preview: the main area of the Canvas layout on a wide screen, a sheet over the page otherwise; only with a
   // preview route, a site, the right to make a preview token, and a page to show (the entry's own, or one using it).
@@ -606,6 +709,15 @@ function Editor({
     form.addEventListener("focusin", onFocusIn);
     return () => form.removeEventListener("focusin", onFocusIn);
   }, [channel, target.entry, layout]);
+
+  // Focus a field named in the address (a problem in another locale linked here, a region clicked in the preview), and
+  // outline it in the preview itself: a form that just mounted can focus the field before the listener above is on it
+  // (the channel sends the outline again once the overlay is listening).
+  useEffect(() => {
+    if (!focusField) return;
+    channel?.highlight({ entry: target.entry, path: focusField });
+    revealPath(focusField);
+  }, [focusField, channel, target.entry]);
 
   // A region clicked in the preview: its field focused here (another locale's or another entry's form opened at it).
   const focusFromPreview = useLatest((focus: FocusRequest) => {
@@ -755,9 +867,21 @@ function Editor({
   const pane = useMemo(
     (): PaneSpec | null =>
       previewable && previewSite !== null
-        ? { site: previewSite, target: { entry: target.entry, locale: target.locale, changeset: target.changeset }, model, routed: type.hasRoute, url: sys.url, title, onFocus: focusFromPreview, onFollow: follow }
+        ? {
+            site: previewSite,
+            target: { entry: target.entry, locale: target.locale, changeset: target.changeset },
+            model,
+            routed: type.hasRoute,
+            url: sys.url,
+            title,
+            onFocus: focusFromPreview,
+            onFollow: follow,
+            fields: pageFields,
+            onEdit: editFromPage,
+            onPageLoad: endPageEdit,
+          }
         : null,
-    [previewable, previewSite, target.entry, target.locale, target.changeset, model, type.hasRoute, sys.url, title, focusFromPreview, follow],
+    [previewable, previewSite, target.entry, target.locale, target.changeset, model, type.hasRoute, sys.url, title, focusFromPreview, follow, pageFields, editFromPage, endPageEdit],
   );
   useLayoutEffect(() => setChrome({ layout: ownLayout, translating, pane }), [setChrome, ownLayout, translating, pane]);
 

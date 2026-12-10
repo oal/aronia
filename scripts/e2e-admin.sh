@@ -72,6 +72,20 @@
 #      M16-D the rest (a changeset's Schedule and Publish dialogs, the schema plan, the media library with an upload,
 #      an asset's form, the asset picker, People with its invitation dialog, Connections, and the host's own pages as
 #      host-…: sign-in, recovery, the device page, an invitation, step-up, the email), at phone width too.
+#  12. Since M17-A (scripts/admin-shots.mjs stegaFlow): stega marks in the preview pane. The article's author card, which
+#      the sample front end doesn't mark with editable(), is a region from its text's mark: hovered it is outlined,
+#      clicked it opens the author with Name focused, and Name focused outlines it on the article; the published site and
+#      a preview tab of its own carry no marks; marked-response.txt holds a marked resolve read beside the unmarked one.
+#      Screenshots in artifacts/admin-shots/m17-a/. E2E_ONLY=m17a skips the other milestones' flows (and the restarts
+#      for the cross-site and four-eyes phases, which run only in a full pass or for m14a and m15b).
+#  13. Since M17-B (scripts/admin-shots.mjs pageFollowsFlow): the page follows the form. Typing in the article's Heading
+#      changes the pane's page while the autosave's write is held back (the request is intercepted), then the write lands
+#      and the refreshed page agrees; again in Norwegian and dark. Screenshots in
+#      artifacts/admin-shots/m17-b/. E2E_ONLY=m17b skips the other milestones' flows.
+#  14. Since M17-C (scripts/admin-shots.mjs pageEditFlow): editing on the page. The article's heading is double-clicked
+#      in the pane and typed into there while the form's Heading row is marked and follows; Enter commits and the
+#      draft, the refreshed page and the form agree; the summary is edited and committed with Ctrl+Enter; Escape cancels;
+#      again in Norwegian and dark. Screenshots in artifacts/admin-shots/m17-c/. E2E_ONLY=m17c skips the other flows.
 #
 # Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is
@@ -107,6 +121,8 @@ WEB_PID=""
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 fail() { printf '\033[31mFAIL: %s\033[0m\n' "$*" >&2; exit 1; }
 ok() { printf '  ok: %s\n' "$*"; }
+# Whether a later phase runs: always in a full pass; with E2E_ONLY, only for the milestones named.
+phase_runs() { [[ -z "${E2E_ONLY:-}" ]] || [[ " $* " == *" $E2E_ONLY "* ]]; }
 json() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const $=JSON.parse(s);const v=eval(process.argv[1]);console.log(typeof v==="string"?v:JSON.stringify(v));})' "$@"; }
 
 cleanup() {
@@ -136,7 +152,7 @@ node "$PLAYWRIGHT/node_modules/playwright-core/cli.js" install chromium-headless
 ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 
 step "Postgres, the fake OIDC provider, the sample host and its front end"
-"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
+"$CONTAINER_CLI" run -d --name "$CONTAINER" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e --memory "${ARONIA_E2E_ADMIN_PG_MEMORY:-2g}" -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
 node scripts/mcp-claude.mjs oidc "$OIDC_PORT" >"$WORK/oidc.log" 2>&1 &
 OIDC_PID=$!
 dotnet build samples/Example.Cms -nologo -v q -clp:ErrorsOnly >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; fail "the sample host didn't build"; }
@@ -200,6 +216,7 @@ USER_TOKEN="$(curl -fsS -X POST "$CMS/api/authoring/v1/auth/local" -H 'Content-T
 E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser.log" >&2) || fail "the browser run failed"
 
+if phase_runs m14a; then
 step "The preview on another site: 127.0.0.1 framed by localhost"
 kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
@@ -215,7 +232,9 @@ for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null
 grep -qi "^content-security-policy:.*frame-src $WEB_CROSS" <(curl -fsS -D - -o /dev/null "$CMS/admin/") || fail "the admin's CSP doesn't frame $WEB_CROSS after the restart"
 E2E_PHASE=cross-site E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB_CROSS" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-cross-site.log" >&2) || fail "the cross-site preview run failed"
+fi
 
+if phase_runs m15b; then
 step "Four-eyes: the host again with Aronia:Approvals:FourEyes"
 kill "$CMS_PID" 2>/dev/null; wait "$CMS_PID" 2>/dev/null || true
 CMS_PID=""
@@ -227,8 +246,9 @@ CMS_PID=$!
 for _ in $(seq 1 120); do curl -fsS -o /dev/null "$CMS/health/ready" 2>/dev/null && break; kill -0 "$CMS_PID" 2>/dev/null || { tail -30 "$WORK/cms-four-eyes.log" >&2; fail "the host exited"; }; sleep 0.5; done
 E2E_PHASE=four-eyes E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
   E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser-four-eyes.log" >&2) || fail "the four-eyes run failed"
+fi
 
-printf '\n\033[32mThe admin E2E passed: a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a and m15-b).\033[0m\n'
+printf '\n\033[32mThe admin E2E passed: a person signed in with a passkey and landed on Home, opened the approval URL an assistant got, saw the rendered diff, stepped up and approved; the changeset published; an edit after an approval showed it dropped; Settings and sign-out work; the entry editor autosaves, adds and moves components, uploads in place, shows conflicts and leases; it adds a locale, translates with Copy, restores from the history, discards, resolves a conflict marker, works in a changeset and creates an entry from a picker; it edits rich text; the preview pane shows the page beside the form, follows edits and links regions and fields both ways; the Content section tree moves pages by keyboard, drag and Move to…, makes child pages, lists types with filters, deletes and restores, works in a changeset; the preview shows an unpublished image, keeps two tabs on their own layers and works from another site; the media library uploads dropped files with their progress and refusals from the core, the focal point moves by keyboard, where used and the asset picker show, Ctrl-K searches and opens a pasted address, and a delete warns about the pages it hides; changesets are created, filled, scheduled in a time zone and published after a dry run, a changeset an agent wrote is reviewed, edited and published, Request review moves a shared draft that needs approval into a changeset, and shared-draft-only entries are added to a changeset from the library and the tree; People invites, sets roles (configuration'"'"'s read-only), shows the core'"'"'s refusals, disables and enables; a person invited in Norwegian goes the whole way in Norwegian and her changeset is approved and published; keyboard only, reflow at 320 and 640 px and reduced motion hold; four-eyes keeps an author from approving and another person approves; text the front end does not mark finds its field from its stega mark, the page follows the form and plain text is edited on the page; every page is axe and CSP clean in English and Norwegian, light and dark (screenshots in artifacts/admin-shots/m16, m12-a, m12-b, m12-b2, m13-a, m13-b, m14-a, m14-b, m15-a, m15-b, m17-a, m17-b and m17-c).\033[0m\n'
 if [[ "${ARONIA_E2E_ADMIN_KEEP:-0}" == "1" ]]; then
   echo "The host stays at $CMS (Ctrl-C stops it). The tour again: E2E_HOST=$CMS node scripts/admin-shots.mjs $PLAYWRIGHT $WORK"
   wait "$CMS_PID"

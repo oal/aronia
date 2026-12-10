@@ -4,6 +4,7 @@
 // `aronia:highlight` from that origin and the framing window only.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PREVIEW_PROTOCOL_VERSION, claimPreviewSlot, mountPreviewOverlay, pathWithin, readHighlight, startPreviewBridge, type PreviewSession } from "../src/index.js";
+import { stegaEncode } from "../src/stega.js";
 
 const ADMIN = "https://cms.example.com";
 const session = (adminOrigin: string | null): PreviewSession => ({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin });
@@ -41,21 +42,90 @@ describe("the overlay in the admin's pane", () => {
     const { posted } = frame();
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    expect(posted).toEqual([{ data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/" }, origin: ADMIN }]);
+    expect(posted).toEqual([{ data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/", features: ["stega", "patch", "edit"] }, origin: ADMIN }]);
     click('[data-aronia="e1:en:sections[k:a].headline"]');
-    expect(posted[1]).toEqual({ data: { type: "aronia:focus", version: 1, entry: "e1", locale: "en", path: "sections[k:a].headline" }, origin: ADMIN });
+    expect(posted[1]).toEqual({ data: { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "sections[k:a].headline" }, origin: ADMIN });
   });
 
   it("lets a disclosure in a region open and close, and still focuses its field", () => {
     const { posted } = frame();
-    document.body.innerHTML = `<details data-aronia="e1:en:items[k:a]"><summary data-aronia="e1:en:items[k:a].question">Q</summary><p>A</p></details><a href="/x" data-aronia="e1:en:link">Go</a>`;
+    document.body.innerHTML = `<details data-aronia="e1:en:items[k:a]"><summary data-aronia="e1:en:items[k:a].question">Q</summary><p>A</p></details>`;
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     const summary = document.querySelector("summary")!;
     const opened = summary.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(opened).toBe(true);
     expect(posted.at(-1)?.data).toMatchObject({ type: "aronia:focus", path: "items[k:a].question" });
-    const followed = document.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    expect(followed).toBe(false);
+  });
+
+  it("follows a link in a region on a plain click, and Alt-click focuses its field instead (M17-C3)", () => {
+    const { posted } = frame();
+    document.body.innerHTML = `<div data-aronia="e1:en:body"><p>Read the <a href="/news">news</a>, or <b>more</b>.</p></div><nav><a href="/about">${stegaEncode("About", "m1:en:items[k:x].label")}</a></nav><button data-aronia="e1:en:cta">Buy</button>`;
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    // The page's own handler sees whether the overlay let the click through, then stops the test's navigation.
+    const seen: boolean[] = [];
+    const record = (event: Event) => {
+      seen.push(event.defaultPrevented);
+      event.preventDefault();
+    };
+    document.addEventListener("click", record);
+    const plain = (selector: string, init: MouseEventInit = {}) => document.querySelector(selector)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+    const before = posted.length;
+    plain('a[href="/news"]');
+    plain('a[href="/about"]');
+    expect(seen).toEqual([false, false]);
+    expect(posted.length).toBe(before);
+    // Text beside the link still focuses the region's field; a button in a region still doesn't act.
+    // (The overlay takes those clicks itself: the page's handler never sees them.)
+    plain("b");
+    expect(posted.at(-1)?.data).toMatchObject({ type: "aronia:focus", path: "body" });
+    expect(plain("button")).toBe(false);
+    // Alt-click: the field, not the link (attributed and found from a mark alike).
+    expect(plain('a[href="/news"]', { altKey: true })).toBe(false);
+    expect(posted.at(-1)?.data).toMatchObject({ type: "aronia:focus", path: "body" });
+    expect(plain('a[href="/about"]', { altKey: true })).toBe(false);
+    expect(posted.at(-1)?.data).toMatchObject({ type: "aronia:focus", entry: "m1", path: "items[k:x].label" });
+    expect(seen).toEqual([false, false]);
+    document.removeEventListener("click", record);
+  });
+
+  it("shows a hint beside a link that holds a field, in the admin's words, and the region's outline only with Alt (M17-C3)", () => {
+    const { parent } = frame();
+    document.body.innerHTML = `<div data-aronia="e1:en:body"><p>Read the <a href="/news">news</a>.</p></div><a href="/plain">plain</a>`;
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send({ type: "aronia:fields", version: 2, entry: "e1", locale: "en", editable: [], messages: { linkHint: "Option-click to open its field" } }, ADMIN, parent);
+    const hint = document.querySelector<HTMLElement>("#aronia-regions > .aronia-link-hint")!;
+    const move = (selector: string, init: MouseEventInit = {}) => document.querySelector(selector)!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, ...init }));
+    move('a[href="/news"]');
+    expect(hint.hasAttribute("data-on")).toBe(true);
+    expect(hint.textContent).toBe("Option-click to open its field");
+    expect(document.documentElement.hasAttribute("data-aronia-link-hover")).toBe(true);
+    // Alt held: the region shows (as for a click on it), the hint goes.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", altKey: true, bubbles: true }));
+    expect(hint.hasAttribute("data-on")).toBe(false);
+    expect(document.documentElement.hasAttribute("data-aronia-link-hover")).toBe(false);
+    document.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", bubbles: true }));
+    expect(hint.hasAttribute("data-on")).toBe(true);
+    // A link that holds no field gets no hint, and Alt-click there is taken (no download of the linked page).
+    move('a[href="/plain"]');
+    expect(hint.hasAttribute("data-on")).toBe(false);
+    expect(document.querySelector('a[href="/plain"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }))).toBe(false);
+  });
+
+  it("drops the link's hint when a re-render takes the link away under a resting pointer (M17-C3)", async () => {
+    vi.useFakeTimers();
+    const { parent } = frame();
+    document.body.innerHTML = `<main><div data-aronia="e1:en:body"><p>Read the <a href="/news">news</a>.</p></div></main>`;
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send({ type: "aronia:fields", version: 2, entry: "e1", locale: "en", editable: [] }, ADMIN, parent);
+    const hint = document.querySelector<HTMLElement>("#aronia-regions > .aronia-link-hint")!;
+    document.querySelector('a[href="/news"]')!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    expect(hint.hasAttribute("data-on")).toBe(true);
+    // The page renders anew (a refresh, a client-side navigation): the link is gone.
+    document.querySelector("main")!.innerHTML = "<p>Another page.</p>";
+    await vi.advanceTimersByTimeAsync(50);
+    expect(hint.hasAttribute("data-on")).toBe(false);
+    expect(document.documentElement.hasAttribute("data-aronia-link-hover")).toBe(false);
+    vi.useRealTimers();
   });
 
   it("posts nothing without an admin origin the session confirmed, whatever the referrer says", () => {
@@ -72,22 +142,22 @@ describe("the overlay in the admin's pane", () => {
     const { parent } = frame();
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "heading" }, "https://evil.example.net", parent);
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "heading" }, ADMIN, window);
-    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "heading" }, ADMIN, parent);
-    expect(highlighted()).toEqual([]);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "heading" }, "https://evil.example.net", parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "heading" }, ADMIN, window);
     send({ type: "aronia:highlight", version: 1, entry: "e1", path: "heading" }, ADMIN, parent);
+    expect(highlighted()).toEqual([]);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "heading" }, ADMIN, parent);
     expect(highlighted()).toEqual(["e1:en:heading"]);
     // A list's regions, its items' included.
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "sections" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "sections" }, ADMIN, parent);
     expect(highlighted()).toEqual(["e1:en:sections[k:a]", "e1:en:sections[k:a].headline"]);
     // A field without a region of its own: the closest region it is inside.
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "sections[k:a].text" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "sections[k:a].text" }, ADMIN, parent);
     expect(highlighted()).toEqual(["e1:en:sections[k:a]"]);
     // The whole entry, then nothing.
-    send({ type: "aronia:highlight", version: 1, entry: "e2" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e2" }, ADMIN, parent);
     expect(highlighted()).toEqual(["e2:en:bio"]);
-    send({ type: "aronia:highlight", version: 1, entry: null }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: null }, ADMIN, parent);
     expect(highlighted()).toEqual([]);
   });
 
@@ -95,7 +165,7 @@ describe("the overlay in the admin's pane", () => {
     const { parent } = frame();
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "summary" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "summary" }, ADMIN, parent);
     document.querySelector('[data-aronia="e1:en:summary"]')!.replaceWith(Object.assign(document.createElement("p"), { textContent: "New" }));
     const fresh = document.createElement("p");
     fresh.setAttribute("data-aronia", "e1:en:summary");
@@ -107,9 +177,9 @@ describe("the overlay in the admin's pane", () => {
     expect(pathWithin("sections[k:a].headline", "sections")).toBe(true);
     expect(pathWithin("sections[k:a].headline", "sections[k:a]")).toBe(true);
     expect(pathWithin("sectionsExtra", "sections")).toBe(false);
-    expect(readHighlight({ type: "aronia:highlight", version: 1, entry: 3 })).toBeNull();
+    expect(readHighlight({ type: "aronia:highlight", version: 2, entry: 3 })).toBeNull();
     expect(readHighlight({ type: "aronia:highlight", entry: "e1" })).toBeNull();
-    expect(readHighlight({ type: "aronia:highlight", version: 1, entry: "e1", path: "a" })).toEqual({ type: "aronia:highlight", version: 1, entry: "e1", path: "a" });
+    expect(readHighlight({ type: "aronia:highlight", version: 2, entry: "e1", path: "a" })).toEqual({ type: "aronia:highlight", version: 2, entry: "e1", path: "a" });
   });
 });
 
@@ -233,7 +303,7 @@ describe("the frame's slot and its page (M14-A)", () => {
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     history.pushState(null, "", "/en/news?page=2");
-    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ data: { type: "aronia:ready", version: 1, path: "/en/news?page=2" }, origin: ADMIN }));
+    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ data: { type: "aronia:ready", version: 2, path: "/en/news?page=2", features: ["stega", "patch", "edit"] }, origin: ADMIN }));
     history.replaceState(null, "", "/en/news?page=2");
     history.pushState(null, "", "/en/about");
     await vi.waitFor(() => expect(posted.filter((p) => (p.data as { type: string }).type === "aronia:ready").map((p) => (p.data as { path: string }).path)).toEqual(["/", "/en/news?page=2", "/en/about"]));

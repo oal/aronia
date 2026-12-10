@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 import { presetOf } from "@aronia-cms/client";
 import { toPlainText } from "@aronia-cms/richtext";
-import { Image, RichText, useEditable, type RichTextComponentProps, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
+import { Image, RichText, stegaClean, useEditable, type RichTextComponentProps, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import { schema, type Article, type Quote, type Schema } from "../aronia.gen";
 import { Sections } from "../components/Sections";
 import { AuthorCard, type ArticleDetailsResult } from "../graphql/article";
@@ -76,9 +76,12 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
   );
 }
 
-/** The description: the summary, or the start of the body. */
+/**
+ * The description: the summary, or the start of the body. In the admin's preview the text carries stega marks
+ * (docs/spec/07-frontend.md#stega), so the body is cleaned before it is cut to a length.
+ */
 ArticlePage.head = (entry: Article): TemplateHead => {
   const { seo, summary, body } = entry.fields;
-  const description = seo.description ?? summary ?? (toPlainText(body).slice(0, 160) || null);
+  const description = seo.description ?? summary ?? (stegaClean(toPlainText(body)).slice(0, 160) || null);
   return seo.title !== null ? { title: seo.title, description } : { description };
 };

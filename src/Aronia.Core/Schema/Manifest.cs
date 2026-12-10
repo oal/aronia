@@ -225,6 +225,12 @@ public sealed record ManifestField
 
     /// <summary>What scrubbing puts in its place (<c>[PersonalData(Placeholder = …)]</c>, M10-B2): <c>{hash}</c> becomes 8 hex characters.</summary>
     public string? PersonalDataPlaceholder { get; init; }
+
+    /// <summary>The admin doesn't show the field (<c>[Hidden]</c>); its values never carry stega marks.</summary>
+    public bool Hidden { get; init; }
+
+    /// <summary><c>false</c> when the field's values never carry stega marks (<c>[Stega(false)]</c>, docs/spec/07-frontend.md#stega).</summary>
+    public bool? Stega { get; init; }
 }
 
 public sealed record ManifestConstraints

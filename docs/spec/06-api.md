@@ -1403,6 +1403,23 @@ and M9-B's plan), and since M9-B1 served:
 - `Aronia.GraphQL` is part of the Query API: `Aronia.AspNetCore` depends on it (it is packed), and `AddAronia()`
   serves it; nothing to opt into.
 
+### Stega marks
+
+*M17-A* ([07](07-frontend.md#stega)): a read with a preview token and `Aronia-Stega: 1` gets the text a person reads
+marked with its field's address, for the admin's preview pane. Marking is a step of the query engine's projection,
+after selection and before the response is written, so every Query API surface (resolve, listings, trees' entries,
+routes' entries, `batch`, search hits, GraphQL) marks the same values, and `where`, `sort`, search and cache tags see
+the values unmarked. The response says `Aronia-Stega: on` and `Vary: Aronia-Stega`. The header is ignored without a
+preview token and when `Aronia:Preview:Stega` is `false` (default `true`). The fields marked, the mark's form and the
+codec are in [07](07-frontend.md#stega); the engine's encoder is `Aronia.Content.Stega`. *As built (M17-A)*: the
+header must be exactly `1`; the scope carries it (`ReadScope.Stega`, never true outside a preview stack), and
+`DocumentShaper` marks with `StegaMarker`. A batch or GraphQL response says `Aronia-Stega: on` when any of its reads
+marked. Tests: `StegaTests`. *Since M17-B*: writes (the Authoring API, every surface) drop well-formed marks from text
+and rich text before they are stored (`Stega.Unmark`), so text dragged out of the preview pane can't carry addresses
+into content. *Since M17-C*: a rich-text text node that held nothing but marks is dropped rather than refused as empty
+(its neighbours joined when their marks are the same), and a rich-text block's mark is written before its first text
+(`Stega.MarkBefore`), a plain value's after it ([07](07-frontend.md#stega)).
+
 ### Caching
 
 - Public responses: `Cache-Control: public, max-age=0, s-maxage=…, stale-while-revalidate=…` plus a strong `ETag`.

@@ -143,6 +143,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         foreach (var node in nodes.Where(n => n.Type is not null))
         {
             Walk(node.Type!, node.Fields, node.Selection, node.Locale, pending, depth);
+            if (scope.Stega)
+            {
+                // After selection, before aliases copy values: expanded references are marked as entries of their own.
+                StegaMarker.Mark(Schema, node.Type!, node.Fields, node.Hit.EntryId, node.Locale);
+            }
             PublishedReads.AddAliases(node.Type!, node.Fields);
         }
 

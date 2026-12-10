@@ -35,6 +35,7 @@ ARN0029 | Aronia.Model | Error | Personal data sync can't scrub
 ARN0030 | Aronia.Model | Error | Editor attribute doesn't apply
 ARN0031 | Aronia.Model | Error | Invalid label translation
 ARN0032 | Aronia.Model | Warning | Label translation missing
+ARN0033 | Aronia.Model | Error | Stega doesn't apply
 ARN0101 | Aronia.Catalog | Error | Operation has no handler
 ARN0102 | Aronia.Catalog | Error | Operation has more than one handler
 ARN0103 | Aronia.Catalog | Error | Two operations share a name

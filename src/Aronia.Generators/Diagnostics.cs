@@ -39,6 +39,10 @@ internal static class Diagnostics
         "ARN0032", "Label translation missing", "{0} has no translation of {1} (the default text shows instead): {2}",
         Model, DiagnosticSeverity.Warning, true);
 
+    public static readonly DiagnosticDescriptor StegaMisuse = new(
+        "ARN0033", "Stega doesn't apply", "[Stega] doesn't apply to '{0}': {1}",
+        Model, DiagnosticSeverity.Error, true);
+
     public static readonly DiagnosticDescriptor DuplicateKey = new(
         "ARN0002", "Two types share a key", "The key '{0}' is used by more than one {1}",
         Model, DiagnosticSeverity.Error, true);

@@ -514,6 +514,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             node.Add("personalDataPlaceholder", placeholder);
         }
+        if (field.NoStega)
+        {
+            node.Add("stega", false);
+        }
         if (field.Editor is { } editor)
         {
             if (editor.Label is not null)

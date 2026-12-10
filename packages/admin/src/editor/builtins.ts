@@ -8,7 +8,7 @@ import { RichTextField } from "./richtext/lazy.js";
 
 export function builtInEditors(): EditorRegistry {
   return new EditorRegistry()
-    .register({ kind: "text", component: TextEditor })
+    .register({ kind: "text", component: TextEditor, patches: true, onPage: true })
     .register({ kind: "text", format: "color", component: ColorEditor })
     .register({ kind: "slug", component: SlugEditor })
     .register({ kind: "number", component: NumberEditor })

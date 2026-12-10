@@ -296,6 +296,12 @@ public static class RichTextValidator
         if (type == "text")
         {
             CheckKeys(fieldKey, path, obj, ["type", "text", "marks"]);
+            // Stega marks (07) brought along from the preview pane are dropped, never stored (the node is the copy's).
+            if (obj["text"] is JsonValue marked && marked.GetValueKind() == JsonValueKind.String && marked.GetValue<string>() is var raw &&
+                raw.Contains(Stega.Delimiter, StringComparison.Ordinal))
+            {
+                obj["text"] = Stega.Unmark(raw);
+            }
             if (obj["text"] is not JsonValue text || text.GetValueKind() != JsonValueKind.String || text.GetValue<string>().Length == 0)
             {
                 throw Invalid(fieldKey, path + "/text", "has a text node without text (text nodes must not be empty)");
@@ -333,6 +339,7 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, path + "/content", "must be a list of nodes");
         }
+        DropMarkOnlyText(items);
         if (atLeastOne && items.Count == 0)
         {
             throw Invalid(fieldKey, path + "/content", $"needs at least one {Describe(expected)}");
@@ -341,6 +348,45 @@ public static class RichTextValidator
         {
             CheckNode(fieldKey, $"{path}/content/{i}", items[i], expected, internalLink, topLevel: isDoc);
         }
+    }
+
+    /// <summary>
+    /// Text nodes that held nothing but stega marks (07) brought along from the preview pane (<c>**Kari**</c> followed by
+    /// a mark is a bold text and a text of only the mark) are dropped rather than refused as empty, and the neighbours
+    /// they stood between are joined when they carry the same marks. A text node that was empty to begin with is left
+    /// for <see cref="CheckNode"/> to refuse. Free for content without U+2064.
+    /// </summary>
+    private static void DropMarkOnlyText(JsonArray items)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is not JsonObject node || (string?)node["type"] != "text" || node["text"] is not JsonValue value ||
+                value.GetValueKind() != JsonValueKind.String || value.GetValue<string>() is not { Length: > 0 } raw ||
+                !raw.Contains(Stega.Delimiter, StringComparison.Ordinal) || Stega.Unmark(raw).Length > 0)
+            {
+                continue;
+            }
+            items.RemoveAt(i);
+            if (i > 0 && i < items.Count && items[i - 1] is JsonObject before && items[i] is JsonObject after && Joinable(before, after))
+            {
+                before["text"] = (string?)before["text"] + (string?)after["text"];
+                items.RemoveAt(i);
+            }
+            i--;
+        }
+    }
+
+    /// <summary>Two text nodes with the same marks (none, or equal lists), which read as one.</summary>
+    private static bool Joinable(JsonObject a, JsonObject b)
+    {
+        if ((string?)a["type"] != "text" || (string?)b["type"] != "text" || a["text"] is not JsonValue ta || b["text"] is not JsonValue tb ||
+            ta.GetValueKind() != JsonValueKind.String || tb.GetValueKind() != JsonValueKind.String)
+        {
+            return false;
+        }
+        var ma = a["marks"] is JsonArray { Count: > 0 } x ? x : null;
+        var mb = b["marks"] is JsonArray { Count: > 0 } y ? y : null;
+        return (ma is null && mb is null) || (ma is not null && mb is not null && JsonNode.DeepEquals(ma, mb));
     }
 
     private static void CheckAttrs(string fieldKey, string path, string type, JsonNode? attrs, IReadOnlyDictionary<string, AttrRule> rules)

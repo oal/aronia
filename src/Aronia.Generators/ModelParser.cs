@@ -64,7 +64,8 @@ internal sealed record FieldModel(
     string? Interface = null,
     bool PersonalData = false,
     string? PersonalDataPlaceholder = null,
-    EditorModel? Editor = null);
+    EditorModel? Editor = null,
+    bool NoStega = false);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -773,6 +774,7 @@ internal static class ModelParser
                 }
                 var listEditor = new EditorModel(listDisplay?.Name, listDisplay?.Description, listDisplay?.Group, listDisplay?.Order,
                     HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), false);
+                CheckStega(property, "objects", null, location, diagnostics);
                 return new FieldModel(
                     listKey, property.Name, "objects", null, "objects", Required: false, Nullable: false, ClrNullable: false,
                     FieldDefault.EmptyList, null, null, null, null, BuiltIn: false,
@@ -839,6 +841,10 @@ internal static class ModelParser
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, fieldDisplay is not null ? "Display" : EditorHints(property).First(), property.Name,
                     "a computed value isn't a field of the form (it is computed when the entry is published)"));
+            }
+            if (HasAttribute(property, "Aronia.StegaAttribute"))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.StegaMisuse, location, property.Name, "a computed value is never marked (the engine computes it)"));
             }
             if (kind is not ("text" or "number" or "boolean" or "date" or "time" or "instant" or "decimal" or "enum" or "slug" or "list"))
             {
@@ -1070,6 +1076,7 @@ internal static class ModelParser
         }
         var editor = new EditorModel(fieldDisplay?.Name, fieldDisplay?.Description, fieldDisplay?.Group, fieldDisplay?.Order,
             HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), multiLine);
+        var noStega = CheckStega(property, kind, itemKind, location, diagnostics);
 
         if (personalData && ScrubProblem(kind, required, placeholder, minLength, maxLength, pattern, unique) is { } scrubProblem)
         {
@@ -1109,7 +1116,28 @@ internal static class ModelParser
             Searchable: searchable,
             PersonalData: personalData,
             PersonalDataPlaceholder: placeholder,
-            Editor: editor.IsEmpty ? null : editor);
+            Editor: editor.IsEmpty ? null : editor,
+            NoStega: noStega);
+    }
+
+    /// <summary>
+    /// <c>[Stega(false)]</c> (docs/spec/07-frontend.md#stega): whether it turns marking off. Only text, rich text and lists
+    /// of text are ever marked; on any other field the attribute is ARN0033.
+    /// </summary>
+    private static bool CheckStega(IPropertySymbol property, string kind, string? itemKind, Location? location, List<DiagnosticInfo> diagnostics)
+    {
+        var attribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.StegaAttribute");
+        if (attribute is null)
+        {
+            return false;
+        }
+        if (kind is not ("text" or "richText") && !(kind == "list" && itemKind == "text"))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.StegaMisuse, location, property.Name,
+                $"it is a {(kind == "list" ? $"list of {itemKind}" : kind)} field, and only text, rich text and lists of text carry marks"));
+            return false;
+        }
+        return attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is false;
     }
 
     /// <summary>The length of the placeholder sync scrubs a required text field to without one: <c>scrubbed-</c> and 8 hex characters.</summary>

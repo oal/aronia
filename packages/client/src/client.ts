@@ -1,3 +1,4 @@
+import { withoutMarks } from "./marks.js";
 import { AroniaError, toProblem, type ProblemDetails } from "./errors.js";
 import { isProduction } from "./env.js";
 import { nestTree } from "./navigation.js";
@@ -524,6 +525,12 @@ export interface AroniaClient<S extends SchemaShape> {
   withTags(collector: TagCollector): AroniaClient<S>;
   /** A client that sends `token` instead of the configured one, such as the preview token of the current request. */
   withToken(token: string | undefined): AroniaClient<S>;
+  /**
+   * A client that asks for stega marks (`Aronia-Stega: 1`, docs/spec/07-frontend.md#stega) when `on`: the host marks a
+   * preview read's text with its fields' addresses, for the admin's preview pane. The preview adapters turn it on while
+   * the session has a confirmed admin origin; a published read ignores it.
+   */
+  withStega(on: boolean): AroniaClient<S>;
 }
 
 /**
@@ -539,7 +546,7 @@ export interface AroniaClient<S extends SchemaShape> {
  * ```
  */
 export function createClient<S extends SchemaShape>(options: ClientOptions<S>): AroniaClient<S> {
-  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null });
+  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false });
 }
 
 interface Config {
@@ -559,6 +566,8 @@ interface Config {
 interface Scope {
   collector: TagCollector | null;
   token: string | null;
+  /** Whether requests ask for stega marks. */
+  stega: boolean;
 }
 
 /** A finished response, read once and shared by every caller of a de-duplicated request. */
@@ -630,10 +639,10 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
 
   const q: QueryBuilder<S> = {
     resolve(path, options) {
-      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path, select: select(pageTypes(), options?.select) }) };
+      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path: withoutMarks(path), select: select(pageTypes(), options?.select) }) };
     },
     resolveUrl(url, options) {
-      return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url, select: select(pageTypes(), options?.select) }) };
+      return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url: withoutMarks(url), select: select(pageTypes(), options?.select) }) };
     },
     entries(type, options) {
       return {
@@ -701,7 +710,7 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       body = canonicalJson(query.args.queries);
     }
     const token = options?.token ?? scope.token;
-    const fetched = await send(config, inFlight, url, body, token, options?.signal);
+    const fetched = await send(config, inFlight, url, body, token, options?.signal, "application/json", scope.stega);
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
 
     if (!fetched.ok) {
@@ -821,7 +830,7 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       });
     }
     const token = options?.token ?? scope.token;
-    let fetched = await send(config, inFlight, url, body, token, options?.signal, GRAPHQL_ACCEPT);
+    let fetched = await send(config, inFlight, url, body, token, options?.signal, GRAPHQL_ACCEPT, scope.stega);
     if (fetched.status === 404 && byId !== null && resolved.query !== null && isUnknownDocument(fetched.body)) {
       // The host doesn't know the id (the documents weren't registered with it): send the text once instead, as automatic
       // persisted queries do. A development host runs it; elsewhere the host refuses ad-hoc documents, and that is the error.
@@ -831,8 +840,8 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       const retryUrl = `${endpoint}?${retry.toString()}`;
       fetched =
         retryUrl.length > config.batchGetLimit
-          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, GRAPHQL_ACCEPT)
-          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, GRAPHQL_ACCEPT);
+          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, GRAPHQL_ACCEPT, scope.stega)
+          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, GRAPHQL_ACCEPT, scope.stega);
     }
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
     if (!fetched.ok || fetched.parseError !== null || typeof fetched.body !== "object" || fetched.body === null) {
@@ -897,6 +906,9 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     withToken(token) {
       return makeClient<S>(config, inFlight, { ...scope, token: token ?? null });
     },
+    withStega(on) {
+      return makeClient<S>(config, inFlight, { ...scope, stega: on });
+    },
   };
 }
 
@@ -917,16 +929,17 @@ async function send(
   token: string | null,
   signal: AbortSignal | undefined,
   accept = "application/json",
+  stega = false,
 ): Promise<Fetched> {
   // Identical GETs in flight at the same time share one request. A caller's own signal opts out, so aborting one
   // caller never fails another; a POST is never shared.
   if (signal || body !== undefined) {
-    return read(config, await fetchWithRetries(config, url, body, token, signal, accept));
+    return read(config, await fetchWithRetries(config, url, body, token, signal, accept, stega));
   }
-  const key = `${token ?? ""} ${url}`;
+  const key = `${token ?? ""} ${stega ? "stega " : ""}${url}`;
   let shared = inFlight.get(key);
   if (!shared) {
-    shared = fetchWithRetries(config, url, undefined, token, undefined, accept)
+    shared = fetchWithRetries(config, url, undefined, token, undefined, accept, stega)
       .then((response) => read(config, response))
       .finally(() => inFlight.delete(key));
     inFlight.set(key, shared);
@@ -964,9 +977,12 @@ async function fetchWithRetries(
   token: string | null,
   signal: AbortSignal | undefined,
   accept = "application/json",
+  stega = false,
 ): Promise<Response> {
   const headers: Record<string, string> = { accept, ...config.headers };
   if (token) headers["authorization"] = `Bearer ${token}`;
+  // Only a preview token's read is marked; the header means nothing without one, so it goes only with a token.
+  if (stega && token) headers["aronia-stega"] = "1";
   if (body !== undefined) headers["content-type"] = "application/json";
   const method = body === undefined ? "GET" : "POST";
   // Only GETs are retried.

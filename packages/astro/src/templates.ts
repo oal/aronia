@@ -1,4 +1,5 @@
 import type { PageKeyOf, ResolvedEntry, SchemaShape, Selected } from "@aronia-cms/client";
+import { stegaClean } from "@aronia-cms/preview";
 
 /** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
 export interface TemplateProps<S extends SchemaShape, K extends S["pageTypes"], X = undefined> {
@@ -48,11 +49,14 @@ export function templateFor<S extends SchemaShape, X = undefined>(templates: Tem
   return template;
 }
 
-/** The page's head data: the template's `head`, over the entry's title. Works for every page type. */
+/**
+ * The page's head data: the template's `head`, over the entry's title. Works for every page type. What it returns goes
+ * outside the body, so it carries no stega marks (docs/spec/07-frontend.md#stega).
+ */
 export function pageHead<S extends SchemaShape, X = undefined>(
   templates: Templates<S, X>,
   page: ResolvedEntry<Selected<S, PageKeyOf<S>, X>>,
 ): { title: string | null; description: string | null } {
   const own = templateFor(templates, page.entry.type).head?.(page.entry as Selected<S, S["pageTypes"], X>) ?? {};
-  return { title: own.title ?? page.entry.sys.title, description: own.description ?? null };
+  return stegaClean({ title: own.title ?? page.entry.sys.title, description: own.description ?? null });
 }

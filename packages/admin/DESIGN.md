@@ -327,6 +327,9 @@ by the text, `spark` among them.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
   until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own.
+- **Edited on the page** (M17-C, `.form-field[data-on-page]`): the reached field's edge and wash while the preview's page
+  edits the field in place, and `.field-on-page` beside the label (the preview icon and "Being edited on the page" in
+  `--accent`, `--text-xs`, medium); gone when the edit ends.
 - **Error:** red border and halo, the message under it (`FieldError`). **Disabled:** `--surface-2`, `--text-3`.
 
 ### Notices

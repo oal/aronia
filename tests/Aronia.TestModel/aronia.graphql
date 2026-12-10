@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:4f016cbe24f8589d37be306bd5d043dd74db1caa8d2221e8b2cc20687acb390a). The model build writes it; don't edit it by hand.
+# manifest (sha256:e219fde6e22232ab0e85d1d5c10a22f2fc19da3464318fab01f64bde163c4320). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -344,6 +344,8 @@ type Author implements Entry {
   portrait: IImage
   email: String
   nickname: String @deprecated(reason: "Retired: it will be pruned.")
+  internalNote: String
+  handle: String
 }
 
 input AuthorWhere {

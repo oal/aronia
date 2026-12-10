@@ -234,3 +234,38 @@ describe("templates, the head and rich text", () => {
     expect(segments.map((s) => (s.kind === "component" ? "" : s.html)).join("")).toBe(toHtml(doc));
   });
 });
+
+describe("stega marks in the admin's pane (M17-A)", () => {
+  const admin = "https://cms.example.com";
+  const asked: (string | null)[] = [];
+  const stegaCms: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).pathname === "/api/query/v1/preview") {
+      if (request.headers.get("authorization") !== `Bearer ${token}`) return cms(input, init);
+      return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: admin });
+    }
+    asked.push(request.headers.get("aronia-stega"));
+    return cms(input, init);
+  };
+  const stegaClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: stegaCms });
+
+  it("asks for marks only in a preview with a confirmed admin origin, unless the front end turns them off", async () => {
+    const run = async (cookie: string | null, stega?: boolean) => {
+      const middleware = aroniaMiddleware(stegaClient, { baseUrl: "https://cms.example.com", fetch: stegaCms, revalidateSecret: "", cache: null, ...(stega === undefined ? {} : { stega }) });
+      const context = contextFor(new Request("https://www.example.com/", cookie ? { headers: { cookie } } : {}));
+      await middleware(context, () => page(context));
+    };
+    await run(`aronia_preview=${token}; aronia_preview_admin=${encodeURIComponent(admin)}`);
+    await run(`aronia_preview=${token}; aronia_preview_admin=${encodeURIComponent(admin)}`, false);
+    await run(`aronia_preview=${token}`);
+    await run(null);
+    expect(asked).toEqual(["1", null, null, null]);
+  });
+
+  it("writes the head without marks", () => {
+    const mark = "⁤​⁠​​⁤";
+    const resolved = { kind: "entry", entry: { id: "0195-home", type: "landingPage", locale: "en", sys: { ...sys, title: `Home${mark}` }, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] } as unknown as ResolvedEntry<Page>;
+    const head = seoHead(resolved, { description: `About${mark}` });
+    expect([head.title, head.description]).toEqual(["Home", "About"]);
+  });
+});

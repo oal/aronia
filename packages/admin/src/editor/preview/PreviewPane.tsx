@@ -8,7 +8,10 @@
 // reload, open in a new tab, and the editor's own (closing the preview sheet). The pane outlives the form it is beside:
 // the editor switching entries keeps the frame, and a frame already showing the next entry's page isn't loaded again.
 // A page the person navigates to inside the frame is resolved in the token's stack (the Query API) and its entry handed
-// to the editor to follow (`onFollow`). Holds no rule: what the token may show, and what the site renders, are the
+// to the editor to follow (`onFollow`). Since M17-C the pane tells the page which of the form's fields it may edit in
+// place (`aronia:fields`) and hands the edits that come back (`aronia:edit`, for those fields and following a person's
+// activation in the frame where it adds anything) to the editor (`onEdit`), and says when the page loads again or the
+// frame goes away (`onPageLoad`, M17-C2), which ends an edit whose end never came. Holds no rule: what the token may show, and what the site renders, are the
 // core's and the site's.
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -22,7 +25,19 @@ import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
 import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
-import { DEVICE_PIXELS, TAB_SLOT, previewLink, readPreviewMessage, samePath, sitePath, type DeviceWidth, type FocusRequest, type PreviewChannel } from "./link.js";
+import {
+  DEVICE_PIXELS,
+  TAB_SLOT,
+  previewLink,
+  readPreviewMessage,
+  samePath,
+  sitePath,
+  type DeviceWidth,
+  type FocusRequest,
+  type PageEdit,
+  type PageFields,
+  type PreviewChannel,
+} from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -73,6 +88,18 @@ export interface PreviewPaneProps {
    * Never called for the pane's own loads (the entry's page, a page chosen, a reload, a token renewal).
    */
   onFollow?: (place: PreviewPlace) => void;
+  /** The open form's fields the page may edit in place (`aronia:fields`, M17-C), or null for none. */
+  fields?: PageFields | null;
+  /**
+   * A region's text edited in place, for one of `fields` (the channel checked): `active` when the frame's message follows
+   * a person's click or key press there (the editor decides what needs it).
+   */
+  onEdit?: (edit: PageEdit, active: boolean) => void;
+  /**
+   * The frame's page loaded again (its overlay said it is listening, or the pane loads a new link), or the frame went
+   * away: an edit open on the page ended without its end (M17-C2).
+   */
+  onPageLoad?: () => void;
   /** Extra controls at the toolbar's end (closing the preview sheet). */
   end?: ReactNode;
   /** The id of the pane's heading ("Preview"), for a sheet it sits in to be named by. */
@@ -119,13 +146,19 @@ export function usePreviewPages(target: EditorTarget, enabled: boolean) {
  * elsewhere in the admin takes it away), and the browser reports a user activation (a frame's reaches the page that
  * frames it) where it reports one.
  */
+/**
+ * How long a focus from the page waits when its field can be edited on the page: a double-click there edits the
+ * field in place, and the form taking the focus meanwhile would end that edit (M17-C3; Windows' default time).
+ */
+export const DOUBLE_CLICK_MS = 500;
+
 function activated(frame: HTMLIFrameElement | null): boolean {
   if (frame === null || document.activeElement !== frame) return false;
   const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
   return activation === undefined || activation.isActive;
 }
 
-export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, end, headingId }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, onPageLoad, end, headingId }: PreviewPaneProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
@@ -214,6 +247,7 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   useEffect(() => {
     ownLoad.current = true;
     setReady(false);
+    onPageLoadRef.current?.();
   }, [src, nonce]);
 
   // Messages from the site in the pane only (its window, the preview route's origin).
@@ -221,6 +255,12 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   onFocusRef.current = onFocus;
   const onFollowRef = useRef(onFollow);
   onFollowRef.current = onFollow;
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
+  const onPageLoadRef = useRef(onPageLoad);
+  onPageLoadRef.current = onPageLoad;
+  // The fields the page may edit: sent when they change (the channel sends only what changed, and again after a load).
+  useEffect(() => channel.fields(fields), [channel, fields]);
   const where = useRef({ site, secret });
   where.current = { site, secret };
   const showingRef = useRef<string | null>(null);
@@ -245,21 +285,36 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
         showingRef.current = message.path;
         setShowing(message.path);
         setReady(true);
-        channel.ready();
+        channel.ready(message.features);
+        onPageLoadRef.current?.();
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
       } else if (message?.kind === "focus" && activated(channel.element)) {
-        onFocusRef.current(message.focus);
+        window.clearTimeout(focusLater);
+        const focus = message.focus;
+        // A field the page can edit in place (the overlay edits, and the field was offered to it).
+        if (channel.allowsEdit({ ...focus, value: "", phase: "start" })) focusLater = window.setTimeout(() => onFocusRef.current(focus), DOUBLE_CLICK_MS);
+        else onFocusRef.current(focus);
+      } else if (message?.kind === "edit" && channel.allowsEdit(message.edit)) {
+        // A double-click started an edit in place: its first click's focus is dropped.
+        if (message.edit.phase === "start") window.clearTimeout(focusLater);
+        onEditRef.current?.(message.edit, activated(channel.element));
       }
     };
+    // A focus waiting out the double-click time (for a field the page can edit).
+    let focusLater: number | undefined;
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => {
+      window.clearTimeout(focusLater);
+      window.removeEventListener("message", onMessage);
+    };
   }, [channel, resolvePreview]);
 
   const frameRef = useCallback(
     (frame: HTMLIFrameElement | null) => {
       channel.attach(frame);
-      // A new frame element loads its page anew.
+      // A new frame element loads its page anew; one going away takes its page with it.
       if (frame !== null) ownLoad.current = true;
+      onPageLoadRef.current?.();
     },
     [channel],
   );

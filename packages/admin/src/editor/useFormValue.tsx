@@ -40,6 +40,9 @@ export function useFormValue({
   sharedHint = false,
   checked = [],
   changed = null,
+  patchPage,
+  syncPage,
+  onPage = null,
 }: {
   session: EditorSession;
   model: FormModel;
@@ -54,6 +57,12 @@ export function useFormValue({
   checked?: readonly PlacedProblem[];
   /** Top fields changed in the working changeset, marked on their rows. */
   changed?: ChangedFields | null;
+  /** The preview pane's page following a plain text field as the editor types (M17-B), when there is a pane. */
+  patchPage?: (path: string, previous: string, value: string) => void;
+  /** The page set back to the form's value of a plain text field (see FormContextValue.syncPage). */
+  syncPage?: (path: string, value: string) => void;
+  /** The field the page is editing in place (M17-C). */
+  onPage?: string | null;
 }): FormContextValue {
   const { api, upload } = useApp();
   const access = useAccess();
@@ -157,6 +166,9 @@ export function useFormValue({
     translation,
     markerAt: (field) => session.markers.find((m) => m.field === field && (m.locale === null || target.locale === null || m.locale === target.locale)),
     resolveMarker,
+    ...(patchPage ? { patchPage } : {}),
+    ...(syncPage ? { syncPage } : {}),
+    onPage,
   };
 }
 
