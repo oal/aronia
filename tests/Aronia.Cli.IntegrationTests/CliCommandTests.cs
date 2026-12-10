@@ -287,6 +287,35 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task An_agent_finds_its_open_changeset_behind_more_than_a_page_of_newer_finished_ones()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var author = (string)(await cli.RunAsync("create", "author", "name=Kari", "--shared")).Ok().Data!["entry"]!["id"]!;
+        cli.Agent = true;
+        var own = (string)(await cli.RunAsync("set", author, "name=Kari N.")).Ok().Envelope["meta"]!["changeset"]!;
+
+        // Other agents' changesets, each abandoned after the agent's own: more than the page the CLI reads (100).
+        var ct = TestContext.Current.CancellationToken;
+        static StringContent Json(JsonObject body) => new(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
+        for (var i = 0; i < 101; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            using var other = host.CreateAuthoringClient();
+            other.DefaultRequestHeaders.Add("Aronia-Client", $"Bot {i}");
+            other.DefaultRequestHeaders.Add("Aronia-Agent", "true");
+            using var write = await other.PatchAsync($"entries/{author}", Json(new JsonObject { ["set"] = new JsonObject { ["name"] = $"Kari {i}" } }), ct);
+            Assert.Equal(HttpStatusCode.OK, write.StatusCode);
+            var changeset = (string)JsonNode.Parse(await write.Content.ReadAsStringAsync(ct))!["target"]!["changeset"]!["id"]!;
+            using var abandoned = await host.Authoring.PostAsync($"changesets/{changeset}/abandon", Json(new JsonObject()), ct);
+            Assert.Equal(HttpStatusCode.OK, abandoned.StatusCode);
+        }
+
+        Assert.Equal(own, (string?)(await cli.RunAsync("cs", "show")).Ok().Data!["id"]);
+    }
+
+    [Fact]
     public async Task Refs_reads_the_current_targets_layer()
     {
         await using var host = await SampleHost.StartAsync();

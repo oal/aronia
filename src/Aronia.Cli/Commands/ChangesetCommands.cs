@@ -318,11 +318,14 @@ internal static class ChangesetCommands
             Hint: $"List them with {Invocation.Prefix} cs ls.", Fix: Invocation.Fix("cs ls")));
     }
 
-    /// <summary>The signed-in agent's own changeset, while it is still open (or in review): the one its writes go to.</summary>
+    /// <summary>
+    /// The signed-in agent's own changeset, while it is still open (or in review): the one its writes go to. Only agent
+    /// changesets under way are read, so finished ones (any agent's) can't push it off the page.
+    /// </summary>
     public static async Task<string?> AgentChangesetAsync(Connection connection, CancellationToken ct)
     {
         var actor = (await connection.MetaAsync(ct).ConfigureAwait(false)).Actor;
-        var result = await Exec.RunAsync(connection, "changesets.list", new JsonObject { ["kind"] = "agent", ["limit"] = 100 }, new ExecOptions(), ct).ConfigureAwait(false);
+        var result = await Exec.RunAsync(connection, "changesets.list", new JsonObject { ["kind"] = "agent", ["finished"] = false, ["limit"] = 100 }, new ExecOptions(), ct).ConfigureAwait(false);
         return result.Data?["items"]?.AsArray()
             .Where(c => (string?)c!["owner"]?["id"] == actor.Id && (string?)c["owner"]?["client"] == actor.Client
                         && (string?)c["state"] is "open" or "in_review" or "approved")
