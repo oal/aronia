@@ -145,6 +145,19 @@ describe("editing a region in place", () => {
     expect(h1.hasAttribute("contenteditable")).toBe(false);
   });
 
+  it("carries the final value in the commit itself, without an input first (M17-C2: after a blur the admin takes no input)", () => {
+    const { parent, posted } = frame();
+    const { h1 } = page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    send(fields(), parent);
+    dbl(h1);
+    type(h1, "Typed");
+    // A change the overlay didn't hear as an input (the last keystroke's event still on its way) when the focus leaves.
+    (h1.firstChild as Text).data = "Typed last";
+    h1.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    expect(edits(posted)).toEqual(["start:heading:Hello world", "input:heading:Typed", "commit:heading:Typed last"]);
+  });
+
   it("pastes plain text without marks, on one line in a single-line field", () => {
     const { parent, posted } = frame();
     const { h1 } = page();
@@ -265,13 +278,16 @@ describe("editing a region in place", () => {
     expect(focus()).toEqual(["name"]);
     click(h1, 1);
     expect(focus()).toEqual(["name"]);
+    // Still waiting at 400 ms (the double-click time is 500 ms, Windows' default: M17-C2).
     await vi.advanceTimersByTimeAsync(400);
+    expect(focus()).toEqual(["name"]);
+    await vi.advanceTimersByTimeAsync(150);
     expect(focus()).toEqual(["name", "heading"]);
     // A double-click: no focus, an edit.
     click(h1, 1);
     click(h1, 2);
     dbl(h1);
-    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(600);
     expect(focus()).toEqual(["name", "heading"]);
     expect(h1.hasAttribute("contenteditable")).toBe(true);
     key(h1, { key: "Escape" });

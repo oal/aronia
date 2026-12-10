@@ -48,7 +48,7 @@ export interface FieldsMessage {
   messages?: EditMessages;
 }
 
-/** Preview to admin: a region's text edited in place (`start`, each `input`, then `commit` or `cancel`). */
+/** Preview to admin: a region's text edited in place (`start`, each `input`, then `commit`, which carries the final value, or `cancel`). */
 export interface EditMessage {
   type: "aronia:edit";
   version: number;
@@ -227,12 +227,6 @@ export class InPlaceEdit {
     return this.options.target.field.multiLine;
   }
 
-  /** Whether the edit is of this address (`entry`, `path`; any locale when `locale` is null). */
-  holds(entry: string, locale: string | null, path: string): boolean {
-    const ref = this.options.target.ref;
-    return !this.ended && ref.entry === entry && ref.path === path && (locale === null || ref.locale === locale);
-  }
-
   start(): void {
     const { element, node, options } = this;
     const { doc, target, messages } = options;
@@ -338,14 +332,14 @@ export class InPlaceEdit {
     }
   }
 
-  /** Ends the edit: the page's DOM as it was, with the new value (or the start's, cancelled); the admin is told. */
+  /**
+   * Ends the edit: the page's DOM as it was, with the new value (or the start's, cancelled); the admin is told. A commit
+   * carries the final value itself (M17-C2): after a blur into the admin no activation is left for an `input`.
+   */
   end(phase: "commit" | "cancel"): void {
     if (this.ended) return;
     const value = phase === "cancel" ? this.startValue : readText(this.element, this.nbsp);
-    if (phase === "commit" && value !== this.last) {
-      this.last = value;
-      this.options.post("input", value);
-    }
+    this.last = value;
     this.ended = true;
     for (const [type, listener] of this.listeners) this.element.removeEventListener(type, listener);
     const { element, node } = this;

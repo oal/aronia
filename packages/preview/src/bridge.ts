@@ -77,7 +77,7 @@ export function startPreviewBridge(options: BridgeOptions): () => void {
 }
 
 /** How long a click on a region that can be edited waits for a second click before it focuses the field. */
-const DOUBLE_CLICK_MS = 300;
+const DOUBLE_CLICK_MS = 500;
 
 /** How long after an edit in place ends the refresh it held back runs (unless a change event comes first). */
 const RELEASE_MS = 400;
