@@ -1,7 +1,7 @@
 // The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
 // label and description from the manifest in the UI language, its hints (required, constraints, shared by every
 // locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
@@ -85,6 +85,14 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
           : registered === undefined
             ? t("form.noEditor")
             : null;
+  // The page follows the form back too: a value from elsewhere (a held change discarded) patches the page only where an
+  // earlier patch left it showing another value (M17-B's finding: the page never keeps a value that wasn't saved).
+  const patchable = registered?.patches === true && !field.format;
+  const shownText = typeof value === "string" ? value : "";
+  const { syncPage } = ctx;
+  useEffect(() => {
+    if (patchable) syncPage?.(path, shownText);
+  }, [patchable, syncPage, path, shownText]);
   const editor = (
     <Editor
       field={field}
@@ -99,7 +107,7 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
       onChange={(next: JsonValue) => {
         // Plain text the page shows as it is follows on the page as the editor types (M17-B): before the write, from
         // the value the field showed.
-        if (registered?.patches && !field.format && (typeof next === "string" || next === null)) ctx.patchPage?.(path, typeof value === "string" ? value : "", next ?? "");
+        if (patchable && (typeof next === "string" || next === null)) ctx.patchPage?.(path, shownText, next ?? "");
         if (next === null && !field.nullable) ctx.set(path, emptyValue(field), true);
         else ctx.set(path, next);
       }}
@@ -111,6 +119,7 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
       className={`form-field${warnings.length > 0 || held.length > 0 ? " form-field-invalid" : ""}${conflict ? " form-field-conflict" : ""}`}
       data-path={path}
       data-kind={field.kind}
+      data-on-page={ctx.onPage === path ? "" : undefined}
     >
       <div className="form-field-head">
         {group ? (
@@ -142,6 +151,12 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
           </span>
         ) : null}
         {why && !ctx.readOnly ? <span className="field-readonly">{why}</span> : null}
+        {ctx.onPage === path ? (
+          <span className="field-on-page" data-testid="field-on-page">
+            <Icon name="preview" />
+            {t("preview.edit.row")}
+          </span>
+        ) : null}
       </div>
       {shared && ctx.sharedHint && !readOnly ? (
         <p className="field-shared-hint" aria-hidden="true">

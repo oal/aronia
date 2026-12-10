@@ -2622,12 +2622,13 @@ table.list tbody tr:hover td {
   scroll-margin-top: calc(var(--header-height) + var(--space-6));
 }
 /* The field reached from the preview or the Problems tab: a violet edge in the gutter and a faint violet wash across the
-   field, to the panel's edges (inside a list item, to the item's), until focus or a click goes elsewhere. */
-.form-field[data-target] {
+   field, to the panel's edges (inside a list item, to the item's), until focus or a click goes elsewhere. The field the
+   preview's page is editing in place (M17-C, `data-on-page`) is marked the same while the page has it. */
+.form-field:is([data-target], [data-on-page]) {
   position: relative;
   isolation: isolate;
 }
-.form-field[data-target]::before {
+.form-field:is([data-target], [data-on-page])::before {
   content: "";
   position: absolute;
   inset: calc(-1 * var(--space-5) / 2) calc(-1 * var(--space-6));
@@ -2636,7 +2637,7 @@ table.list tbody tr:hover td {
   background: color-mix(in srgb, var(--accent) 7%, transparent);
   pointer-events: none;
 }
-.form-field .form-field[data-target]::before {
+.form-field .form-field:is([data-target], [data-on-page])::before {
   inset: calc(-1 * var(--space-2)) calc(-1 * var(--space-3));
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
@@ -2661,6 +2662,19 @@ table.list tbody tr:hover td {
   color: var(--text-3);
   font-size: var(--text-xs);
   font-style: italic;
+}
+/* "Being edited on the page": the row whose field the preview's page has in an editor in place. */
+.field-on-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+.field-on-page .icon {
+  width: 14px;
+  height: 14px;
 }
 /* Shared by all languages: a small grey globe after the label (its words for screen readers and on hover). */
 .field-shared {

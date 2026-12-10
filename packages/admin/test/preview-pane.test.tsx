@@ -97,9 +97,20 @@ function author(): Json {
   };
 }
 
-function host(options: { uses?: Json[]; hold?: Promise<void> } = {}) {
+function host(options: { uses?: Json[]; hold?: Promise<void>; refuse?: () => boolean; operations?: string[] } = {}) {
+  let written: { [key: string]: Json } = {};
+  let revision = 2;
   return fakeHost(async (call) => {
     const path = pathOf(call);
+    if (path === `${BASE}/entries/${ID}` && call.method === "PATCH") {
+      if (options.refuse?.()) {
+        return { status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "draftLeased", detail: "Someone else is editing this.", errors: [{ pointer: "/set/heading", code: "draftLeased", message: "Kari is editing this." }] } };
+      }
+      written = { ...written, ...((call.body as { set?: { [key: string]: Json } }).set ?? {}) };
+      revision++;
+      const page = article("en") as { [key: string]: Json };
+      return { status: 200, body: { entry: { ...page, sys: { ...(page["sys"] as object), revision }, fields: { ...(page["fields"] as object), ...written } }, warnings: [] } };
+    }
     // The Query API, resolving a path in the preview token's stack.
     if (path === "/api/query/v1/sites/main/resolve") {
       const at = url(call).searchParams.get("path");
@@ -111,7 +122,7 @@ function host(options: { uses?: Json[]; hold?: Promise<void> } = {}) {
       await options.hold;
       return { status: 200, body: elsewhere() };
     }
-    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations: options.operations ?? operations }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: article(url(call).searchParams.get("locale") ?? "en") };
     if (path === `${BASE}/entries/${AUTHOR}` && call.method === "GET") return { status: 200, body: author() };
@@ -178,7 +189,7 @@ const siteOf = (iframe: HTMLIFrameElement) => windows.get(iframe)!;
 /** A message from the site in the frame; `aronia:focus` follows a click there (the frame has the focus) unless `gesture: false`. */
 function fromSite(iframe: HTMLIFrameElement, data: Json, origin = SITE_ORIGIN, source: unknown = siteOf(iframe), gesture = true) {
   act(() => {
-    if (gesture && (data as { type?: unknown }).type === "aronia:focus") iframe.focus();
+    if (gesture && ((data as { type?: unknown }).type === "aronia:focus" || (data as { type?: unknown }).type === "aronia:edit")) iframe.focus();
     window.dispatchEvent(new MessageEvent("message", { data, origin, source: source as Window }));
   });
 }
@@ -837,5 +848,175 @@ describe("the preview pane", () => {
     originalPage.show();
     expect(changed).toBe(1);
     expect(new Set([original.current, duplicate.current]).size).toBe(2);
+  });
+});
+
+describe("editing on the page (M17-C)", () => {
+  const edit = (phase: string, value: string, extra: object = {}): Json => ({ type: "aronia:edit", version: 2, entry: ID, locale: "en", path: "heading", value, phase, ...extra });
+  interface FieldsSent {
+    type: string;
+    entry: string;
+    locale: string | null;
+    editable: { path: string; label: string; multiLine: boolean }[];
+    messages: { start: string };
+  }
+  const fieldsSent = (post: ReturnType<typeof vi.fn>) => post.mock.calls.map((c) => c[0] as FieldsSent).filter((m) => m.type === "aronia:fields");
+  const patchesSent = (post: ReturnType<typeof vi.fn>) => post.mock.calls.map((c) => c[0] as { type: string }).filter((m) => m.type === "aronia:patch");
+  const updates = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/${ID}`);
+
+  it("tells an overlay that edits which fields it may edit in place: plain text the person may write, labelled, by key", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const post = siteOf(iframe).postMessage;
+    // An overlay that doesn't edit gets nothing.
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch"] });
+    expect(fieldsSent(post)).toEqual([]);
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    await waitFor(() => expect(fieldsSent(post)).toHaveLength(1));
+    const message = fieldsSent(post)[0]!;
+    expect(message).toMatchObject({ type: "aronia:fields", version: 2, entry: ID, locale: "en" });
+    // Not the slug, the email (a format), the reference.
+    expect(message.editable).toEqual([
+      { path: "heading", label: "Heading", multiLine: false },
+      { path: "summary", label: "Summary", multiLine: false },
+      { path: "sections[k:a1].headline", label: "Headline", multiLine: false },
+    ]);
+    expect(message.messages.start).toBe("Editing {label} on the page. Enter saves, Escape cancels.");
+    expect(post.mock.calls.find((c) => (c[0] as { type: string }).type === "aronia:fields")![1]).toBe(SITE_ORIGIN);
+    // Typing doesn't send them again (nothing about them changed); a new load does.
+    fireEvent.change(screen.getByRole("textbox", { name: /^Heading/ }), { target: { value: "Hello again" } });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fieldsSent(post)).toHaveLength(1);
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    expect(fieldsSent(post)).toHaveLength(2);
+  });
+
+  it("lists no field when the person can't write the entry", async () => {
+    const fake = host({ operations: operations.filter((o) => o !== "entries.update") });
+    await open(fake);
+    const iframe = await frame();
+    const post = siteOf(iframe).postMessage;
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    await waitFor(() => expect(fieldsSent(post)).toHaveLength(1));
+    expect(fieldsSent(post)[0]!.editable).toEqual([]);
+  });
+
+  it("sets the field through the form as an edit on the page goes, marks its row while the page has it, and saves on commit", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const post = siteOf(iframe).postMessage;
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    fromSite(iframe, edit("start", "Hello"));
+    const row = heading.closest(".form-field")!;
+    expect(row.hasAttribute("data-on-page")).toBe(true);
+    expect(within(row as HTMLElement).getByTestId("field-on-page").textContent).toBe("Being edited on the page");
+    // The focus stays in the frame.
+    expect(document.activeElement).toBe(iframe);
+    fromSite(iframe, edit("input", "Hello t"));
+    fromSite(iframe, edit("input", "Hello there"));
+    expect(heading).toHaveProperty("value", "Hello there");
+    // Other places on the page showing the field follow.
+    await waitFor(() => expect(patchesSent(post).at(-1)).toEqual({ type: "aronia:patch", version: 2, entry: ID, locale: "en", path: "heading", previous: "Hello", value: "Hello there" }));
+    fromSite(iframe, edit("commit", "Hello there"));
+    await waitFor(() => expect(updates(fake)).toHaveLength(1));
+    expect(updates(fake)[0]!.body).toMatchObject({ set: { heading: "Hello there" } });
+    expect(row.hasAttribute("data-on-page")).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("puts the start value back on cancel, even without an activation (a cancel only sets back what the form had)", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    fromSite(iframe, edit("start", "Hello"));
+    fromSite(iframe, edit("input", "Oops"));
+    expect(heading).toHaveProperty("value", "Oops");
+    act(() => screen.getByRole("button", { name: "Reload the preview" }).focus());
+    fromSite(iframe, edit("cancel", "Something else"), SITE_ORIGIN, siteOf(iframe), false);
+    expect(heading).toHaveProperty("value", "Hello");
+    expect(heading.closest(".form-field")!.hasAttribute("data-on-page")).toBe(false);
+  });
+
+  it("ignores edits for another path, entry or locale, from elsewhere, and new values without a person's activation in the frame", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    // Before the overlay said it edits: nothing was offered, nothing is taken.
+    fromSite(iframe, edit("input", "Too early"));
+    expect(heading).toHaveProperty("value", "Hello");
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    fromSite(iframe, edit("input", "Slug", { path: "slug" }));
+    fromSite(iframe, edit("input", "Mail", { path: "contact" }));
+    fromSite(iframe, edit("input", "Author", { entry: AUTHOR, path: "name" }));
+    fromSite(iframe, edit("input", "Hei", { locale: "nb" }));
+    fromSite(iframe, edit("input", "Evil"), "https://evil.example.net");
+    fromSite(iframe, edit("input", "Evil"), SITE_ORIGIN, window);
+    fromSite(iframe, { ...(edit("input", "Old") as object), version: 1 });
+    expect(heading).toHaveProperty("value", "Hello");
+    expect(screen.getByRole("textbox", { name: /^Contact/ })).toHaveProperty("value", "");
+    // The frame doesn't have the focus (a gesture elsewhere in the admin).
+    act(() => screen.getByRole("button", { name: "Reload the preview" }).focus());
+    fromSite(iframe, edit("input", "Scripted"), SITE_ORIGIN, siteOf(iframe), false);
+    // No activation where the browser reports one.
+    const activation = { isActive: false };
+    Object.defineProperty(navigator, "userActivation", { configurable: true, get: () => activation });
+    try {
+      fromSite(iframe, edit("input", "Scripted"));
+      // A commit with a value nobody typed is no write either.
+      fromSite(iframe, edit("commit", "Scripted"));
+    } finally {
+      Reflect.deleteProperty(navigator, "userActivation");
+    }
+    expect(heading).toHaveProperty("value", "Hello");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(updates(fake)).toHaveLength(0);
+  });
+
+  it("sets the page back to the saved value when a held change is discarded (M17-B finding)", async () => {
+    let refuse = true;
+    const fake = host({ refuse: () => refuse });
+    await open(fake);
+    const iframe = await frame();
+    const post = siteOf(iframe).postMessage;
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch", "edit"] });
+    fireEvent.change(heading, { target: { value: "Never saved" } });
+    fireEvent.blur(heading);
+    const refused = await screen.findByTestId("field-refused");
+    await waitFor(() => expect(patchesSent(post).at(-1)).toMatchObject({ previous: "Hello", value: "Never saved" }));
+    refuse = false;
+    fireEvent.click(within(refused).getByRole("button", { name: "Discard yours" }));
+    await waitFor(() => expect(heading).toHaveProperty("value", "Hello"));
+    await waitFor(() => expect(patchesSent(post).at(-1)).toEqual({ type: "aronia:patch", version: 2, entry: ID, locale: "en", path: "heading", previous: "Never saved", value: "Hello" }));
+  });
+
+  it("patches the page back only for a field it patched, and forgets that after a load", () => {
+    const frames: (() => void)[] = [];
+    const channel = new PreviewChannel(SITE_ORIGIN, (callback) => frames.push(callback));
+    const site = { postMessage: vi.fn() };
+    const iframe = document.createElement("iframe");
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
+    channel.attach(iframe);
+    channel.ready(["stega", "patch", "edit"]);
+    channel.sync({ entry: ID, locale: "en", path: "heading", value: "Hello" });
+    expect(frames).toHaveLength(0);
+    channel.patch({ entry: ID, locale: "en", path: "heading", previous: "Hello", value: "Typed" });
+    frames.shift()!();
+    channel.sync({ entry: ID, locale: "en", path: "heading", value: "Typed" });
+    expect(frames).toHaveLength(0);
+    channel.sync({ entry: ID, locale: "en", path: "heading", value: "Hello" });
+    frames.shift()!();
+    expect(site.postMessage).toHaveBeenLastCalledWith({ type: "aronia:patch", version: 2, entry: ID, locale: "en", path: "heading", previous: "Typed", value: "Hello" }, SITE_ORIGIN);
+    channel.patch({ entry: ID, locale: "en", path: "heading", previous: "Hello", value: "Typed again" });
+    frames.shift()!();
+    channel.ready(["stega", "patch", "edit"]);
+    channel.sync({ entry: ID, locale: "en", path: "heading", value: "Hello" });
+    expect(frames).toHaveLength(0);
   });
 });

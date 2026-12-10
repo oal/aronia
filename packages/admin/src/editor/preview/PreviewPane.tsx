@@ -8,7 +8,9 @@
 // reload, open in a new tab, and the editor's own (closing the preview sheet). The pane outlives the form it is beside:
 // the editor switching entries keeps the frame, and a frame already showing the next entry's page isn't loaded again.
 // A page the person navigates to inside the frame is resolved in the token's stack (the Query API) and its entry handed
-// to the editor to follow (`onFollow`). Holds no rule: what the token may show, and what the site renders, are the
+// to the editor to follow (`onFollow`). Since M17-C the pane tells the page which of the form's fields it may edit in
+// place (`aronia:fields`) and hands the edits that come back (`aronia:edit`, for those fields and following a person's
+// activation in the frame where it adds anything) to the editor (`onEdit`). Holds no rule: what the token may show, and what the site renders, are the
 // core's and the site's.
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -22,7 +24,19 @@ import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
 import type { EditorTarget } from "../session.js";
 import type { PreviewPlace } from "../../api.js";
-import { DEVICE_PIXELS, TAB_SLOT, previewLink, readPreviewMessage, samePath, sitePath, type DeviceWidth, type FocusRequest, type PreviewChannel } from "./link.js";
+import {
+  DEVICE_PIXELS,
+  TAB_SLOT,
+  previewLink,
+  readPreviewMessage,
+  samePath,
+  sitePath,
+  type DeviceWidth,
+  type FocusRequest,
+  type PageEdit,
+  type PageFields,
+  type PreviewChannel,
+} from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -73,6 +87,13 @@ export interface PreviewPaneProps {
    * Never called for the pane's own loads (the entry's page, a page chosen, a reload, a token renewal).
    */
   onFollow?: (place: PreviewPlace) => void;
+  /** The open form's fields the page may edit in place (`aronia:fields`, M17-C), or null for none. */
+  fields?: PageFields | null;
+  /**
+   * A region's text edited in place, for one of `fields` (the channel checked): `active` when the frame's message follows
+   * a person's click or key press there (the editor decides what needs it).
+   */
+  onEdit?: (edit: PageEdit, active: boolean) => void;
   /** Extra controls at the toolbar's end (closing the preview sheet). */
   end?: ReactNode;
   /** The id of the pane's heading ("Preview"), for a sheet it sits in to be named by. */
@@ -125,7 +146,7 @@ function activated(frame: HTMLIFrameElement | null): boolean {
   return activation === undefined || activation.isActive;
 }
 
-export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, end, headingId }: PreviewPaneProps) {
+export function PreviewPane({ channel, template, site, target, model, routed, url, title, onFocus, onFollow, fields = null, onEdit, end, headingId }: PreviewPaneProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
@@ -221,6 +242,10 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   onFocusRef.current = onFocus;
   const onFollowRef = useRef(onFollow);
   onFollowRef.current = onFollow;
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
+  // The fields the page may edit: sent when they change (the channel sends only what changed, and again after a load).
+  useEffect(() => channel.fields(fields), [channel, fields]);
   const where = useRef({ site, secret });
   where.current = { site, secret };
   const showingRef = useRef<string | null>(null);
@@ -249,6 +274,8 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
       } else if (message?.kind === "focus" && activated(channel.element)) {
         onFocusRef.current(message.focus);
+      } else if (message?.kind === "edit" && channel.allowsEdit(message.edit)) {
+        onEditRef.current?.(message.edit, activated(channel.element));
       }
     };
     window.addEventListener("message", onMessage);

@@ -74,6 +74,13 @@ export interface FormContextValue {
    * field showed before and the new one. Only an editor's own changes go here, never values from elsewhere.
    */
   patchPage?: (path: string, previous: string, value: string) => void;
+  /**
+   * The form's value of a plain text field after any change: the page in the pane is patched back to it when an earlier
+   * patch left it showing another value (a held change discarded, a conflict's other side taken).
+   */
+  syncPage?: (path: string, value: string) => void;
+  /** The field the page in the pane is editing in place (M17-C), its row marked; null for none. */
+  onPage?: string | null;
   /** Changes the core refused at a path, held with their values (shown on the field with Try again and Discard). */
   heldAt: (path: string) => readonly Held[];
   /** Renders a field (the form's own row): what nested editors use for their children. */

@@ -43,6 +43,12 @@ export interface FieldEditor {
    * autosave's refresh. A field with a format (an email, a URL) never patches, whichever editor it falls back to.
    */
   patches?: boolean;
+  /**
+   * The editor's field can be edited on the page in the preview pane (M17-C, docs/spec/13-admin.md#on-the-page): its
+   * region turns into an editor in place, whose changes the form sets as typing in the field does. Only plain text
+   * (`text` without a format, single- or multi-line) in the first cut.
+   */
+  onPage?: boolean;
 }
 
 /** Editors by `kind` and `kind:format`. */
