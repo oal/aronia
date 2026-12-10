@@ -503,7 +503,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
   host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
   `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
-  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`: stega marks and the page following the form, into `artifacts/admin-shots/m17-*/`) skips the other milestones' flows while iterating (never as the gate).
+  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`) skips the other milestones' flows while iterating (never as the gate).
   Since M15-B its last phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
   `fourEyesFlow`, reusing Ola's and Nora's passkeys saved under the run's work folder), and `m15bFlow` covers People,
   an editor invited in Norwegian going the whole way, a keyboard-only pass (`tabStops`: every stop must show a ring),
@@ -517,8 +517,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   alone. Admin strings go in `src/i18n/en.ts` and `nb.ts` (the types make a missing key a build error). Since M13-B
   it also builds the sample front end and serves it on `http://localhost:3292` (`ARONIA_E2E_ADMIN_WEB_PORT`) as the
   host's preview site, so the editor's preview pane shows at desktop width in every flow (run `pnpm build` first). The
-  preview protocol (`aronia:ready`/`focus`/`highlight`/`patch`, version 2 since M17-B) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
-  `editor/preview/link.ts`: a change to one is a change to both and to 07. The overlay trusts only the admin origin the
+  preview protocol (`aronia:ready`/`focus`/`highlight`/`patch`, version 2 since M17-B; `aronia:fields`/`edit` since M17-C, the
+  editing in place in `edit.ts`) is in `@aronia-cms/preview`'s `bridge.ts` and the admin's
+  `editor/preview/link.ts`: a change to one is a change to both and to 07. An edit from the page goes through the form's
+  `set` (`editFromPage` in `EntryEditor.tsx`), never a write of its own; the fields it may take are `onPage` editors in
+  `builtins.ts` (`onPageFields`). A rich-text block's stega mark is written before its text (`Stega.MarkBefore`), a plain
+  value's after it: the overlay tells them apart by that (`opensWithMark`). The overlay trusts only the admin origin the
   host confirms (`IPreviewAdminOrigin`, `Aronia:Admin:Origin`); never fall back to the referrer. Every request a preview frame makes
   names its slot (M14-A2: `aronia-preview-slot` on fetches, `aronia_slot` on full-page loads, `?slot=` on the stream;
   `installSlotTransport`, `requestedPreviewSlot`); an adapter reads the session with `previewSessionOfRequest` (or

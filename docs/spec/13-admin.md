@@ -756,9 +756,28 @@ layer's draft route, M15-B). A page
   through the editor session as typing in its field does (`set`, then autosave as patches), so validation, warnings,
   leases, conflicts and history are the form's own, and the field's row shows the value as it changes. `cancel` sets
   the value the edit started from. The pane marks the field's row as it marks Go to field while the page has it.
+  *As built (M17-C)*: `onPage: true` sits on the plain `text` editor beside `patches`; `onPageFields`
+  (`editor/preview/pageFields.ts`) lists the form's fields at their form paths (objects and components by key), none
+  while the form is read-only (no write permission, someone else's lease, which is how blocking leases show here) and
+  none `[ReadOnly]`, retired, computed, hidden or in `readOnlyFields`. The pane sends them through the channel
+  (`PreviewChannel.fields`, only to an overlay whose `aronia:ready` named `edit`, again after every load) and checks an
+  edit against them (`allowsEdit`); the editor takes `start` and `input` only with the person's activation in the frame
+  (the frame has the focus, and `navigator.userActivation.isActive` where the browser reports it), a `commit` writes a
+  value only with it or when it is the last value typed, and a `cancel` needs none (it only sets back the value the
+  form had). The value goes through the form's `set`, exactly as the text editor's change (an emptied nullable field
+  is null; the slug follows the title), and the page's other places follow by `aronia:patch` from the value before.
+  The row gets `data-on-page` (the Go to field look) and "Being edited on the page" ("Redigeres på siden") beside its
+  label, is scrolled into view without taking the focus, and is unmarked on commit or cancel, which also writes at
+  once. Not a new way to change content for the editor session: it is `set` on a path, as typing is, so
+  `session.properties.test.ts` covers it. A value the form goes back to without typing (a held change discarded, a
+  conflict's other side taken) patches the page back where an earlier patch had changed it (`PreviewChannel.sync`,
+  from the row: the M17-B verifier's finding), and a new load forgets what was patched.
 - **Accessibility.** In-place editing is a pointer convenience over the form, which stays the complete way to edit; a
   region being edited has `role="textbox"` and the field's label as its `aria-label` (from `aronia:fields`, which
   carries labels in the admin's language), and the overlay announces the start and end of an edit in a live region.
+  *As built (M17-C)*: the sentences come with `aronia:fields` (`preview.edit.start`, `startMultiLine`, `commit`,
+  `cancel` with a `{label}` placeholder the overlay fills); the region also has `aria-multiline` for a multi-line field,
+  and Enter on a focused region (a link) starts an edit for a keyboard user.
 - **Tests.** The protocol in Vitest on both sides (the overlay's in `@aronia-cms/preview`, the pane's on the fake
   host), the codec's shared fixtures in both suites, the engine's marking in integration tests over REST, `batch` and
   GraphQL (marked only with a preview token, the header and the setting; `stegaClean` gives the unmarked answer back;

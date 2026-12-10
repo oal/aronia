@@ -641,7 +641,8 @@ frame without a confirmed admin origin never carry it.
   Never: slugs, links, enums, numbers, dates and times, references' ids, keys, assets and their blobs, `[Unique]` text
   (it is an identifier), `[Hidden]` fields, `sys`, route paths and anything the engine computes for addressing. A model
   turns marking off for one field with `[Stega(false)]` ([04](04-schema.md#editor-and-query-metadata)).
-- **The mark** is appended to the value: `U+2064`, the UTF-8 bytes of the address written as four characters each
+- **The mark** is appended to the value (a rich-text block's is put before its first text, since M17-C: the overlay
+  makes the block the region of a mark that opens a text, and only the element holding a plain value's): `U+2064`, the UTF-8 bytes of the address written as four characters each
   (two bits per character, high bits first: `U+200B` 0, `U+200C` 1, `U+200D` 2, `U+2060` 3), then `U+2064`. Every one
   of them is default-ignorable (invisible, zero width, silent in screen readers), none is whitespace to `trim()`, and
   a value already carrying a mark isn't marked again. An empty value isn't marked. A mark that doesn't decode to an
@@ -725,11 +726,15 @@ the page itself. Both go through the admin's editor session: the site never writ
 read-only ([13](13-admin.md#on-the-page)).
 
 - **The form to the page (M17-B).** While an editor types in a plain text field, the admin posts `{ type:
-  "aronia:patch", version, entry, locale, path, value }` (at most once per animation frame). The overlay replaces the
-  text of every marked text node with that address whose text is the field's value and nothing else (surrounding
-  whitespace aside), keeping the mark; other places the value shows (cut, reformatted, in an attribute) wait for the
-  server's render after the autosave, which then replaces the patched text with what the server rendered. A patch is
-  accepted only from the admin origin, as a highlight is.
+  "aronia:patch", version, entry, locale, path, previous, value }` (at most once per animation frame; `previous` is
+  the value the field showed before). The overlay replaces the text of every text node marked with that address that
+  holds the previous value and nothing else (surrounding whitespace aside), keeping the mark, and of every
+  `data-aronia` element naming the field whose only content is unmarked text holding it; other places the value shows
+  (cut, reformatted, inside a longer text, in an attribute) wait for the server's render after the autosave, which
+  then replaces the patched text with what the server rendered. A node it patched keeps following while it holds the
+  previous value or one the field has had in the page's patches; a value the form goes back to without typing (a held
+  change discarded) is patched back where a patch had changed the page. A patch is accepted only from the admin
+  origin, as a highlight is.
 - **The page to the form (M17-C).** A **double-click** on a region the overlay can edit, or Enter on one with keyboard
   focus, turns it into an editor in place (`contenteditable="plaintext-only"`); a single click still focuses the form
   as before, and a link inside a region still navigates. A region can be edited when it is a marked text node (or a
@@ -744,8 +749,10 @@ read-only ([13](13-admin.md#on-the-page)).
   in place: double-clicking it focuses its field, which opens that entry's form at the field as today.
 - **Protocol version 2.** M17 bumps the protocol: every message carries `version: 2`, and the admin and the overlay
   speak only that (every package ships at one version). `aronia:ready` carries `features` (`["stega", "patch",
-  "edit"]` from this overlay); the admin replies with `{ type: "aronia:fields", version, entry, locale, editable:
-  [paths] }` naming the open form's fields it accepts edits for, sent again when the form changes entry or locale.
+  "edit"]` from this overlay); the admin replies with `{ type: "aronia:fields", version, entry, locale, editable: [{
+  path, label, multiLine }], messages }` naming the open form's fields it accepts edits for (labels and the overlay's
+  announcements in the admin's language), sent again when the form changes entry, locale or layer, or what it may
+  write changes.
 
 *As built (M17-B)*:
 
@@ -772,6 +779,53 @@ read-only ([13](13-admin.md#on-the-page)).
   and `e2e-admin.sh`'s `pageFollowsFlow` (`E2E_ONLY=m17b`): typing in the article's Heading changes the pane's page
   while the autosave's write is held back, and the refreshed page agrees once it lands; screenshots in
   `artifacts/admin-shots/m17-b/`.
+
+*As built (M17-C)*:
+
+- **Starting.** In the admin's pane only, with the admin's last `aronia:fields`: a `dblclick` on a region, or Enter on
+  a focused element that is one (a link holding a field's text; Enter edits instead of clicking it). A region can be
+  edited when its text node holds one marked value (nothing after the mark but whitespace) and is its element's only
+  content (comments and whitespace aside), or it is a `data-aronia` element whose only content is unmarked text; its
+  entry is the form's, its locale the form's (any for an entry without variants: `locale: null`), its path in the
+  fields. A single click on a region that can be edited focuses its field once the double-click time (300 ms) has
+  passed without a second click (the form taking the focus during a double-click would end the edit it starts); any
+  other region's click focuses at once, as before. Otherwise single clicks are as before M17-C: in the pane a click on
+  a region focuses its field and a link there doesn't navigate.
+- **The page's DOM** (`edit.ts`'s `InPlaceEdit`): the region's element gets `contenteditable="plaintext-only"` (or
+  `true` where the browser doesn't take it, kept plain by the handlers: pastes, drops and formatting input),
+  `role="textbox"`, `aria-label` (the field's label), `aria-multiline` for a multi-line field and
+  `data-aronia-editing` for the edit's length; its children are set aside except the text node, whose data becomes
+  the bare value, so the caret can't land inside the invisible mark. When the edit ends the same children go back,
+  the text node holding the template's whitespace, the new value and the mark, and the attributes are put back as they
+  were: the framework finds the nodes it rendered (React writes into the same text node on its next render). The value
+  is the element's text with `<br>` and inserted blocks as line breaks, marks removed, and no-break spaces a browser
+  wrote as spaces (unless the value had its own).
+- **The messages.** `aronia:edit` has a fourth phase, `start` (with the value it starts from), so the admin marks the
+  field's row at once; then `input` per change, and `commit` (Enter, Ctrl/Cmd+Enter in a multi-line field, a blur) or
+  `cancel` (Escape, the start value put back). A paste inserts the clipboard's plain text cleaned of marks (on one line
+  in a single-line field). While a region is edited, `aronia:patch` skips it (other places showing the field follow the
+  admin's patches), and the bridge holds refreshes for the document (`holdRefreshes`); the held one runs 400 ms after
+  the edit ends (a change event meanwhile, the commit's write, resets the timer, so it is one refresh). The edited node
+  then follows the form's patches as one patched does.
+- **Announcements.** The overlay has a live region of its own (`#aronia-live`, `role="status"`); `aronia:fields`
+  carries the admin's sentences with a `{label}` placeholder (`start`, `startMultiLine`, `commit`, `cancel`), and the
+  overlay says them as an edit starts and ends; without them it says them in plain English (it has no catalogue).
+- **The admin** (`PreviewChannel.fields`, `allowsEdit`; the editor's `onPageFields`): the fields are the open form's
+  whose editor has `onPage` (the plain `text` editor) and no format, walking objects and components by key, none
+  `[ReadOnly]`, retired, computed, hidden or without the field's permission, and none at all while the form is
+  read-only (no write permission, someone else's lease). An edit is taken from the frame's window and origin for the
+  last fields sent; `start` and `input` need the person's activation in the frame (as `aronia:focus` does), `commit`
+  writes a value only with it or when it is the last value typed, and `cancel` needs none (it sets back the value the
+  form had when the edit started). Values go through the form's `set` (the slug following the title, autosave as
+  patches), and the admin patches the page's other places from the value before.
+- **Regions (the M17-B verifier's finding).** Only a mark that opens its text node (a rich-text block's) climbs from a
+  formatting element to its block (`regionElement`, `opensWithMark`); in `<p><a>{author.name}</a> wrote this</p>` the
+  author's region is the link.
+- **Tests.** `edit.test.ts` (the overlay: starting, Escape, commit, multi-line, paste, Enter on a focused link,
+  `data-aronia` elements, the cases that can't be edited, other entries, patches skipping the region, refresh holds),
+  `patch.test.ts` (a node a later render reformatted is left alone), `preview-pane.test.tsx` (the fields message,
+  edits accepted and refused, cancel, a discarded held change patched back), `StegaTests` (mark-only text nodes,
+  Markdown and list-item `ops` writes, a block's mark first) and `e2e-admin.sh`'s `E2E_ONLY=m17c`.
 
 ## Rich text
 
