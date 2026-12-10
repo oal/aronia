@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:43be116f77e46e67d848436918f0913422f4eb9a00db5710f6239f308360e37d"
+    "x-aronia-catalog-hash": "sha256:7d2130b411b801bf63e8cde28b5b6b41df79a6ca03efc170ab8ed86315cf4fdf"
   },
   "servers": [
     {
@@ -158,7 +158,7 @@
       },
       "get": {
         "operationId": "changesets.list",
-        "summary": "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), kind, owner or author, or those awaiting your review.",
+        "summary": "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author, or those awaiting your review.",
         "tags": [
           "changesets"
         ],
@@ -170,6 +170,18 @@
             "schema": {
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "finished",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
                 "null"
               ]
             },
@@ -302,6 +314,12 @@
             "value": {
               "state": "open",
               "limit": 20
+            }
+          },
+          {
+            "summary": "Still under way (not published or abandoned)",
+            "value": {
+              "finished": false
             }
           },
           {
@@ -13920,6 +13938,12 @@
           "state": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "finished": {
+            "type": [
+              "boolean",
               "null"
             ]
           },

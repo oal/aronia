@@ -172,7 +172,7 @@ Open a changeset's approval page in the browser, where a person approves it with
 
 ## `aronia cs diff [changeset]`
 
-What publishing a changeset would change, per field and component (changesets.diff): the first page of entries, or every page with --all.
+What publishing a changeset would change, per field and component (changesets.diff): the first page of entries, or every page with --all. As text, each changed field as before → after per locale, references by title.
 
 | Option | Description |
 |---|---|
@@ -182,11 +182,12 @@ What publishing a changeset would change, per field and component (changesets.di
 
 ## `aronia cs ls`
 
-List changesets (changesets.list).
+List the changesets still under way (changesets.list with finished=false): not published or abandoned, most recently updated first. --all lists every one, --state one state.
 
 | Option | Description |
 |---|---|
-| `--state` `<state>` | Only changesets in this state (open, in_review, approved, scheduled, published, abandoned). |
+| `--state` `<state>` | Only changesets in this state (open, in_review, approved, scheduled, publishing, published, failed, abandoned). |
+| `--all` | Every changeset, published and abandoned ones too. |
 | `--limit` `<n>` | How many. |
 
 ## `aronia cs new <title>`

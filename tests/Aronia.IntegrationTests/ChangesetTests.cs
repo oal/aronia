@@ -448,6 +448,29 @@ public sealed class ChangesetTests
     }
 
     [Fact]
+    public async Task The_list_filters_by_whether_a_changeset_is_finished()
+    {
+        await using var host = await Hosts.StartAsync();
+        var open = await Cs.CreateAsync(host, "Under way");
+        var review = await Cs.CreateAsync(host, "In review");
+        (await host.Authoring.PostJson($"changesets/{review}/request-review", new JsonObject())).Expect(HttpStatusCode.OK);
+        var abandoned = await Cs.CreateAsync(host, "Abandoned");
+        (await host.Authoring.PostJson($"changesets/{abandoned}/abandon", new JsonObject())).Expect(HttpStatusCode.OK);
+        var published = await Cs.CreateAsync(host, "Published");
+        (await host.Authoring.PostJson($"changesets/{published}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+
+        // The test clock stands still, so the order among them is the ids'; compare the sets.
+        async Task<IEnumerable<string?>> IdsAsync(string query) =>
+            [.. (await host.Authoring.GetJson("changesets?" + query)).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(i => (string?)i!["id"]).Order(StringComparer.Ordinal)];
+        IEnumerable<string?> Set(params string[] ids) => ids.Order(StringComparer.Ordinal);
+        Assert.Equal(Set(open, review), await IdsAsync("finished=false"));
+        Assert.Equal(Set(abandoned, published), await IdsAsync("finished=true"));
+        Assert.Equal(Set(open, review, abandoned, published), await IdsAsync(""));
+        (await host.Authoring.GetJson("changesets?finished=false&state=open")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Authoring.GetJson("changesets?finished=true&awaitingMyReview=true")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
+    [Fact]
     public async Task Agent_clients_write_to_their_per_client_changeset_by_default()
     {
         await using var host = await Hosts.StartAsync();

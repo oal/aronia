@@ -239,6 +239,83 @@ public sealed class CliCommandTests
     }
 
     [Fact]
+    public async Task Cs_diff_as_text_shows_each_changed_field_and_cs_ls_lists_the_changesets_under_way()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        string First(CliRun found) => (string)found.Ok().Data!["items"]![0]!["id"]!;
+        var article = First(await cli.RunAsync("find", "article", "--q", "hello"));
+        var ola = First(await cli.RunAsync("find", "author", "--q", "ola"));
+        var about = First(await cli.RunAsync("find", "landingPage", "--q", "about"));
+        var news = First(await cli.RunAsync("find", "newsPage"));
+        var tag = First(await cli.RunAsync("find", "tag", "--q", "releases"));
+        var seed = First(await cli.RunAsync("cs", "ls", "--state", "published"));
+
+        var cs = (string)(await cli.RunAsync("cs", "new", "Spring", "--use")).Ok().Data!["id"]!;
+        (await cli.RunAsync("set", article, "heading=Hello, world", $"author={ola}", "body=New text.")).Ok();
+        (await cli.RunAsync("set", article, "heading=Hei, verden", "--locale", "nb")).Ok();
+        var per = (string)(await cli.RunAsync("create", "author", "name=Per")).Ok().Data!["entry"]!["id"]!;
+        (await cli.RunAsync("move", about, "--parent", news)).Ok();
+        (await cli.RunAsync("delete", tag)).Ok();
+
+        var text = (await cli.RunAsync("cs", "diff", "--text")).Ok().Out;
+        Assert.Contains($"changeset {cs}  [open]  4 entries", text, StringComparison.Ordinal);
+        Assert.Contains($"author \"Per\"  {per}  created\n  name: \"Per\"\n", text, StringComparison.Ordinal);
+        Assert.Contains("  moved: parent Home → News\n", text, StringComparison.Ordinal);
+        // References by title, fields per locale, rich text summarised.
+        Assert.Contains("  author: Kari Nordmann → Ola Nordmann\n", text, StringComparison.Ordinal);
+        Assert.Contains("  [en] heading: \"Hello world\" → \"Hello, world\"\n", text, StringComparison.Ordinal);
+        Assert.Contains("  [en] body: rich text changed (", text, StringComparison.Ordinal);
+        Assert.Contains("  [nb] heading: \"Hei verden\" → \"Hei, verden\"\n", text, StringComparison.Ordinal);
+        Assert.Contains($"tag \"Releases\"  {tag}  deleted", text, StringComparison.Ordinal);
+        // JSON is the API's result, unchanged.
+        var json = (await cli.RunAsync("cs", "diff")).Ok().Data!;
+        var heading = json["entries"]!.AsArray().Single(e => (string?)e!["entry"] == article)!["parts"]!.AsArray()
+            .Single(p => (string?)p!["locale"] == "en")!["changes"]!.AsArray().Single(c => (string?)c!["path"] == "heading")!;
+        Assert.Equal("Hello world", (string?)heading["before"]);
+        Assert.Equal("Hello, world", (string?)heading["after"]);
+
+        // cs ls: the changesets under way; the published seed only with --all (or --state).
+        var listed = (await cli.RunAsync("cs", "ls")).Ok().Data!["items"]!.AsArray().Select(c => (string?)c!["id"]).ToList();
+        Assert.Equal([cs], listed);
+        Assert.Contains(seed, (await cli.RunAsync("cs", "ls", "--all")).Ok().Data!["items"]!.AsArray().Select(c => (string?)c!["id"]));
+        (await cli.RunAsync("cs", "abandon", cs)).Ok();
+        Assert.Equal("(no changesets under way; --all lists published and abandoned ones too)", (await cli.RunAsync("cs", "ls", "--text")).Ok().Out.Trim());
+        Assert.Contains("abandoned", (await cli.RunAsync("cs", "ls", "--all", "--text")).Ok().Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_agent_finds_its_open_changeset_behind_more_than_a_page_of_newer_finished_ones()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var author = (string)(await cli.RunAsync("create", "author", "name=Kari", "--shared")).Ok().Data!["entry"]!["id"]!;
+        cli.Agent = true;
+        var own = (string)(await cli.RunAsync("set", author, "name=Kari N.")).Ok().Envelope["meta"]!["changeset"]!;
+
+        // Other agents' changesets, each abandoned after the agent's own: more than the page the CLI reads (100).
+        var ct = TestContext.Current.CancellationToken;
+        static StringContent Json(JsonObject body) => new(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
+        for (var i = 0; i < 101; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            using var other = host.CreateAuthoringClient();
+            other.DefaultRequestHeaders.Add("Aronia-Client", $"Bot {i}");
+            other.DefaultRequestHeaders.Add("Aronia-Agent", "true");
+            using var write = await other.PatchAsync($"entries/{author}", Json(new JsonObject { ["set"] = new JsonObject { ["name"] = $"Kari {i}" } }), ct);
+            Assert.Equal(HttpStatusCode.OK, write.StatusCode);
+            var changeset = (string)JsonNode.Parse(await write.Content.ReadAsStringAsync(ct))!["target"]!["changeset"]!["id"]!;
+            using var abandoned = await host.Authoring.PostAsync($"changesets/{changeset}/abandon", Json(new JsonObject()), ct);
+            Assert.Equal(HttpStatusCode.OK, abandoned.StatusCode);
+        }
+
+        Assert.Equal(own, (string?)(await cli.RunAsync("cs", "show")).Ok().Data!["id"]);
+    }
+
+    [Fact]
     public async Task Refs_reads_the_current_targets_layer()
     {
         await using var host = await SampleHost.StartAsync();
