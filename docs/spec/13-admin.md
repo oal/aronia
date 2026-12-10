@@ -751,8 +751,11 @@ layer's draft route, M15-B). A page
   focus the form). On `aronia:ready` and whenever the form changes entry, locale or layer, the pane sends
   `aronia:fields` with the open form's paths whose editor has `onPage` and that the editor may write (a `[ReadOnly]`
   field, a field without write permission or one in a part leased with blocking leases is left out). An `aronia:edit`
-  is accepted only from the frame's window and origin, while the frame's message follows a person's activation, for
-  the open entry, locale and a path in the last `aronia:fields`; anything else is ignored. It sets the field's value
+  is accepted only from the frame's window and origin, for the open entry, locale and a path in the last
+  `aronia:fields`, and only for the one edit open on the page: a `start` that follows a person's activation in the frame
+  opens it, each `input` needs that activation and the open edit's field, and its `commit` or `cancel` needs none;
+  anything else is ignored. The risk accepted: a framed site's script can type into the field the person is editing
+  while they edit it there (drafts only, visible in the form, undone through the history). It sets the field's value
   through the editor session as typing in its field does (`set`, then autosave as patches), so validation, warnings,
   leases, conflicts and history are the form's own, and the field's row shows the value as it changes. `cancel` sets
   the value the edit started from. The pane marks the field's row as it marks Go to field while the page has it.
@@ -762,9 +765,7 @@ layer's draft route, M15-B). A page
   none `[ReadOnly]`, retired, computed, hidden or in `readOnlyFields`. The pane sends them through the channel
   (`PreviewChannel.fields`, only to an overlay whose `aronia:ready` named `edit`, again after every load) and checks an
   edit against them (`allowsEdit`); the editor takes `start` and `input` only with the person's activation in the frame
-  (the frame has the focus, and `navigator.userActivation.isActive` where the browser reports it), a `commit` writes a
-  value only with it or when it is the last value typed, and a `cancel` needs none (it only sets back the value the
-  form had). The value goes through the form's `set`, exactly as the text editor's change (an emptied nullable field
+  (the frame has the focus, and `navigator.userActivation.isActive` where the browser reports it). The value goes through the form's `set`, exactly as the text editor's change (an emptied nullable field
   is null; the slug follows the title), and the page's other places follow by `aronia:patch` from the value before.
   The row gets `data-on-page` (the Go to field look) and "Being edited on the page" ("Redigeres på siden") beside its
   label, is scrolled into view without taking the focus, and is unmarked on commit or cancel, which also writes at
@@ -772,6 +773,15 @@ layer's draft route, M15-B). A page
   `session.properties.test.ts` covers it. A value the form goes back to without typing (a held change discarded, a
   conflict's other side taken) patches the page back where an earlier patch had changed it (`PreviewChannel.sync`,
   from the row: the M17-B verifier's finding), and a new load forgets what was patched.
+  *As built (M17-C2, the M17-C verifier's findings)*: the editor keeps one open page edit (`pageEdit` in
+  `EntryEditor.tsx`: its path, the value at its start, the last value it set). Only an activated `start` opens it
+  (ending any other); an `input` needs the activation and the open edit's path, and no longer begins an edit by itself
+  (a script could otherwise write any listed field while the activation from the person's typing lasted); `commit` and
+  `cancel` need the open edit's path but no activation (a blur into the admin leaves none), the commit carrying the
+  final value (the overlay no longer posts a last `input` first), and each sets the field only while it still holds
+  the page's last value (or the start, before any): typing in the form since wins. The pane's `onPageLoad` (every
+  `aronia:ready`, a new link or Reload, the frame element going or changing) ends the open edit and unmarks its row; a
+  form changing entry, locale or layer remounts, which drops it too.
 - **Accessibility.** In-place editing is a pointer convenience over the form, which stays the complete way to edit; a
   region being edited has `role="textbox"` and the field's label as its `aria-label` (from `aronia:fields`, which
   carries labels in the admin's language), and the overlay announces the start and end of an edit in a live region.

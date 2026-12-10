@@ -649,7 +649,8 @@ frame without a confirmed admin origin never carry it.
   address is ignored by everything that reads marks.
 - **The codec** is written twice, on purpose: the engine's encoder (`Aronia.Content.Stega`) and `@aronia-cms/preview`'s
   `stega.ts` (`stegaEncode`, `stegaDecode`, `stegaClean`, `stegaSplit`), re-exported by `@aronia-cms/react` and
-  `@aronia-cms/astro`. Both suites run `tests/fixtures/stega/cases.json`. `stegaClean(value)` removes every mark from a
+  `@aronia-cms/astro`. Both suites run `tests/fixtures/stega/cases.json` (and the client's copy of the clean rule,
+  `withoutMarks`, its decode cases). `stegaClean(value)` removes every mark from a
   string and passes anything else through; `stegaClean(object)` cleans a value deeply.
 - **What a front end must not do with a marked string**: compare it (`title === "Home"`), use it as a key or a lookup,
   cut it to a length, or put it in a URL. Clean it first. The adapters' helpers clean what they write outside the
@@ -737,14 +738,20 @@ read-only ([13](13-admin.md#on-the-page)).
   origin, as a highlight is.
 - **The page to the form (M17-C).** A **double-click** on a region the overlay can edit, or Enter on one with keyboard
   focus, turns it into an editor in place (`contenteditable="plaintext-only"`); a single click still focuses the form
-  as before, and a link inside a region still navigates. A region can be edited when it is a marked text node (or a
+  as before (in the pane a link inside a region doesn't navigate, as since M17-A). A region can be edited when it is a marked text node (or a
   `data-aronia` element) holding exactly the field's text, its field is one the admin says it can take on the page
   (`aronia:ready`'s reply, below), and its entry and locale are the form's. Typing posts `{ type: "aronia:edit",
   version, entry, locale, path, value, phase: "input" }`; Enter (Ctrl/Cmd+Enter in a multi-line field, where Enter is
   a new line) or leaving the region posts `phase: "commit"`, Escape posts `phase: "cancel"` with the value it started
-  from and puts it back. A paste is plain text. While a region is being edited the bridge holds back refreshes and
-  patches for its address and refreshes once after the commit. The admin acts on `aronia:edit` only while the frame's
-  message follows a person's activation there, as for `aronia:focus`.
+  from and puts it back; a commit carries the final value. A paste is plain text. While a region is being edited the
+  bridge holds back refreshes for the whole document and refreshes once after the edit ends, and patches skip only the
+  region being edited. The admin takes one edit on the page at a time, bound to its field: a `start` opens it only
+  while the frame's message follows a person's activation there (as for `aronia:focus`), each `input` needs that
+  activation too and is taken only for the open edit's field, and its `commit` or `cancel` needs none (after a blur
+  into the admin there is none left) but writes only while the field still holds what the page last set. A new load of
+  the page, the frame going away, or the form changing entry, locale or layer ends an open edit. The risk accepted: a
+  framed site's script can type into the field the person is editing while they edit it there; it writes drafts only,
+  visible in the form as it happens, and undone through the history.
 - **Other entries.** A region whose entry or locale isn't the form's (an author's name on an article) isn't editable
   in place: double-clicking it focuses its field, which opens that entry's form at the field as today.
 - **Protocol version 2.** M17 bumps the protocol: every message carries `version: 2`, and the admin and the overlay
@@ -787,7 +794,7 @@ read-only ([13](13-admin.md#on-the-page)).
   edited when its text node holds one marked value (nothing after the mark but whitespace) and is its element's only
   content (comments and whitespace aside), or it is a `data-aronia` element whose only content is unmarked text; its
   entry is the form's, its locale the form's (any for an entry without variants: `locale: null`), its path in the
-  fields. A single click on a region that can be edited focuses its field once the double-click time (300 ms) has
+  fields. A single click on a region that can be edited focuses its field once the double-click time (500 ms, Windows' default) has
   passed without a second click (the form taking the focus during a double-click would end the edit it starts); any
   other region's click focuses at once, as before. Otherwise single clicks are as before M17-C: in the pane a click on
   a region focuses its field and a link there doesn't navigate.
@@ -814,9 +821,8 @@ read-only ([13](13-admin.md#on-the-page)).
   whose editor has `onPage` (the plain `text` editor) and no format, walking objects and components by key, none
   `[ReadOnly]`, retired, computed, hidden or without the field's permission, and none at all while the form is
   read-only (no write permission, someone else's lease). An edit is taken from the frame's window and origin for the
-  last fields sent; `start` and `input` need the person's activation in the frame (as `aronia:focus` does), `commit`
-  writes a value only with it or when it is the last value typed, and `cancel` needs none (it sets back the value the
-  form had when the edit started). Values go through the form's `set` (the slug following the title, autosave as
+  last fields sent; `start` and `input` need the person's activation in the frame (as `aronia:focus` does), and since
+  M17-C2 an edit is bound to the one field an activated `start` opened (below). Values go through the form's `set` (the slug following the title, autosave as
   patches), and the admin patches the page's other places from the value before.
 - **Regions (the M17-B verifier's finding).** Only a mark that opens its text node (a rich-text block's) climbs from a
   formatting element to its block (`regionElement`, `opensWithMark`); in `<p><a>{author.name}</a> wrote this</p>` the
@@ -826,6 +832,26 @@ read-only ([13](13-admin.md#on-the-page)).
   `patch.test.ts` (a node a later render reformatted is left alone), `preview-pane.test.tsx` (the fields message,
   edits accepted and refused, cancel, a discarded held change patched back), `StegaTests` (mark-only text nodes,
   Markdown and list-item `ops` writes, a block's mark first) and `e2e-admin.sh`'s `E2E_ONLY=m17c`.
+
+*As built (M17-C2, the M17-C verifier's findings)*:
+
+- **One edit, bound to its field.** The editor keeps one open page edit (`pageEdit`: path, start, last value). Only an
+  activated `start` opens it (closing any other); `input` needs the activation and the open edit's path (no edit is
+  begun by an `input` any more, so a script can't write another field while the person's activation lasts);
+  `commit` and `cancel` need the open edit's path but no activation, and set the field (the commit's value, or the
+  start) only while it still holds the page's last value (or the start, before any input): typing in the form since
+  wins. The pane calls `onPageLoad` on every `aronia:ready`, on a new link or reload, and when the frame element goes
+  or changes, which ends the open edit (the row's "Being edited on the page" goes); the form remounts per entry,
+  locale and layer, which drops it too.
+- **The commit carries the final value.** `InPlaceEdit.end("commit")` no longer posts a last `input` first (the admin
+  would drop it after a blur into the admin, no activation left); the commit's value is what the admin writes.
+- **Double-click time** is 500 ms (`DOUBLE_CLICK_MS`, Windows' default), so a slower second click still edits.
+- **A block's mark has the block's box.** A mark that opens its text node (a rich-text block's, `MarkRegion.opens`)
+  is boxed as its region's element (the block), not as the mark's zero-width span; where it and a mark's own text
+  inside the block both hold a point (an inline component's appended mark), the inner one wins (`MarkIndex.at`).
+- **Fixtures.** `tests/fixtures/stega/cases.json` has `encodeBefore` (`stegaEncodeBefore`, `Stega.MarkBefore`) and
+  decode cases with a mark at a text's start, run by `StegaFixtureTests`, `stega.test.ts` and the client's
+  `marks.test.ts`.
 
 ## Rich text
 
