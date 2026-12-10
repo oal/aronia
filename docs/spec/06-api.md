@@ -1403,6 +1403,16 @@ and M9-B's plan), and since M9-B1 served:
 - `Aronia.GraphQL` is part of the Query API: `Aronia.AspNetCore` depends on it (it is packed), and `AddAronia()`
   serves it; nothing to opt into.
 
+### Stega marks
+
+*M17-A* ([07](07-frontend.md#stega)): a read with a preview token and `Aronia-Stega: 1` gets the text a person reads
+marked with its field's address, for the admin's preview pane. Marking is a step of the query engine's projection,
+after selection and before the response is written, so every Query API surface (resolve, listings, trees' entries,
+routes' entries, `batch`, search hits, GraphQL) marks the same values, and `where`, `sort`, search and cache tags see
+the values unmarked. The response says `Aronia-Stega: on` and `Vary: Aronia-Stega`. The header is ignored without a
+preview token and when `Aronia:Preview:Stega` is `false` (default `true`). The fields marked, the mark's form and the
+codec are in [07](07-frontend.md#stega); the engine's encoder is `Aronia.Content.Stega`.
+
 ### Caching
 
 - Public responses: `Cache-Control: public, max-age=0, s-maxage=…, stale-while-revalidate=…` plus a strong `ETag`.

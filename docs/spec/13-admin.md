@@ -669,7 +669,7 @@ layer's draft route, M15-B). A page
 - **Accessibility.** The frame is titled "Preview of {title}"; the toolbar is a labelled `role="toolbar"`; the tab bars
   are WAI-ARIA tabs with a roving tabindex (arrows, Home, End); every control has a label, and the collapse control
   says what it hides.
-- **Left for later**: optimistic in-place text updates ([07](07-frontend.md#preview)).
+- **Left for later**: optimistic in-place text updates ([07](07-frontend.md#preview)); since M17-B, [On the page](#on-the-page).
 
 *As built (M14-A)*, the pane's carry-overs:
 
@@ -728,6 +728,38 @@ layer's draft route, M15-B). A page
   Form/Preview tabs are gone; below 760 px the preview is the phone's full-screen sheet rather than none.
 - A renewal more than about 24 days away (a far expiry in tests) is capped to the longest timer a browser runs, which
   would otherwise fire at once.
+
+### On the page
+
+*M17* ([07](07-frontend.md#stega), [07](07-frontend.md#editing-on-the-page)): the pane's page maps to the form without
+`editable()`, follows the form as an editor types, and takes plain text edits itself.
+
+- **Stega (M17-A).** The pane's reads carry stega marks unless the host or the front end turns them off; nothing in
+  the admin changes for it: a region found from a mark sends `aronia:focus` like any other. The pane's toolbar has no
+  switch for it.
+- **Patches (M17-B).** A field editor that holds plain text (`text` with no `[Format]`, single- or multi-line) posts
+  `aronia:patch` with the value it shows as the editor types, at most once per animation frame, through the pane's
+  link; the autosave and the refresh after it are unchanged. Values from elsewhere (a restore, a conflict resolved, a
+  rebase) aren't patched: the refresh shows them.
+- **Edits from the page (M17-C).** The registry says which editors take edits from the page (`onPage: true` on the
+  plain text editors in `builtins.ts`; none else in the first cut: rich text, assets, references, components and lists
+  focus the form). On `aronia:ready` and whenever the form changes entry, locale or layer, the pane sends
+  `aronia:fields` with the open form's paths whose editor has `onPage` and that the editor may write (a `[ReadOnly]`
+  field, a field without write permission or one in a part leased with blocking leases is left out). An `aronia:edit`
+  is accepted only from the frame's window and origin, while the frame's message follows a person's activation, for
+  the open entry, locale and a path in the last `aronia:fields`; anything else is ignored. It sets the field's value
+  through the editor session as typing in its field does (`set`, then autosave as patches), so validation, warnings,
+  leases, conflicts and history are the form's own, and the field's row shows the value as it changes. `cancel` sets
+  the value the edit started from. The pane marks the field's row as it marks Go to field while the page has it.
+- **Accessibility.** In-place editing is a pointer convenience over the form, which stays the complete way to edit; a
+  region being edited has `role="textbox"` and the field's label as its `aria-label` (from `aronia:fields`, which
+  carries labels in the admin's language), and the overlay announces the start and end of an edit in a live region.
+- **Tests.** The protocol in Vitest on both sides (the overlay's in `@aronia-cms/preview`, the pane's on the fake
+  host), the codec's shared fixtures in both suites, the engine's marking in integration tests over REST, `batch` and
+  GraphQL (marked only with a preview token, the header and the setting; `stegaClean` gives the unmarked answer back;
+  `GraphQLProperties` with marks on), and `e2e-admin.sh`'s `stegaFlow` (`E2E_ONLY=m17a`, `m17b`, `m17c`): a field the
+  sample doesn't mark with `editable()` focused from the page, a patch shown before the refresh, a heading edited on
+  the page and the form, the draft and the page agreeing after; screenshots in `artifacts/admin-shots/m17-*/`.
 
 ## Content
 
@@ -1450,9 +1482,6 @@ leaves empty. With this, everything in the table is built.
 
 The first cut keeps room for these; none of them is in it.
 
-- **Stega editing.** Editing from the page itself, with field addresses hidden in strings of preview responses
-  ([07](07-frontend.md#visual-editing)). The addresses are the same `entry:locale:path` the overlay and form use, and
-  the preview protocol is versioned, so Stega is a new way to send `aronia:focus`, not a new protocol.
 - **Plugin field editors.** A model names an editor with `[Editor("key")]`; a module or the host registers its script,
   which the host serves under the admin's CSP and loads into the editor registry. Built-in editors use the same
   registry, so a plugin is one more entry in it. Plugins are code deployed with the host, never written in the admin.

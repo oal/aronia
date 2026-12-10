@@ -135,6 +135,19 @@ yet are left for a later phase (below). Each phase ends with a verifier whose fi
 Later, needing new data from the core: which changesets hold an entry (a "waiting to publish" column in the tree, and
 "also changed in another changeset" in the editor), and who is on which field (a lease line beside each field). Real-time co-editing (live carets) stays after v1.
 
+## On-page editing (M17)
+
+After M16, the admin's preview pane maps, follows and takes edits from the page itself
+([07](07-frontend.md#stega), [07](07-frontend.md#editing-on-the-page), [13](13-admin.md#on-the-page)). Each phase
+ends with a verifier whose findings go into the next, and each records screenshots of what it adds in
+`artifacts/admin-shots/m17-*/`.
+
+| # | Phase | Contents | Done when |
+|---|---|---|---|
+| M17-A | **Stega marks** | The codec in C# (`Aronia.Content.Stega`) and TS (`@aronia-cms/preview`'s `stega.ts`, re-exported by the adapters) with shared fixtures; `[Stega(false)]` in the generator and manifest (`ARN0033`); marking in the query engine for a preview token with `Aronia-Stega: 1` (`Aronia:Preview:Stega`), over REST, `batch` and GraphQL; the adapters sending the header in an admin session (`stega: false` to opt out) and cleaning what they write outside the body; the overlay finding marks in text and attributes, regions per mark, `data-aronia` first, clean copies; the sample and starters cleaning where they compare | A field the sample front end doesn't mark with `editable()` (an author's name, a menu label) focuses its field from the pane, and the published site and a preview tab of its own carry no marks |
+| M17-B | **The page follows the form** | Protocol version 2 with `features`; `aronia:patch` from the plain text editors, applied by the overlay to the text nodes that hold exactly the value, refreshes replacing it; the M17-A verifier's findings | Typing a heading in the form changes the page before the autosave's refresh |
+| M17-C | **Editing on the page** | `onPage` in the editor registry, `aronia:fields`, double-click or Enter to edit a region in place, `aronia:edit` (`input`, `commit`, `cancel`) applied through the editor session, refreshes held for the region being edited, other entries focusing their form, the live region and labels; the M17-B verifier's findings | An editor changes a heading and a summary on the page, and the form, the draft and the page agree after the refresh |
+
 ## After v1
 
 | After v1 | v1 instead |
@@ -143,7 +156,6 @@ Later, needing new data from the core: which changesets hold an entry (a "waitin
 | Read-time conversions of lossless kind changes | Renames and defaults at read time; everything else through content migrations |
 | `CREATE INDEX CONCURRENTLY` as a background job | Indexes created while a schema plan is applied |
 | Resumable (tus) uploads | Streaming multipart uploads |
-| Stega visual editing (the admin keeps room for it, [13](13-admin.md#later)) | `editable()` attributes and the admin's preview pane (v2) |
 | TOTP | Passkeys, optional passwords, OIDC (with the provider's MFA) |
 | Nuxt, SvelteKit and Next.js adapters | TanStack Start and Astro; the framework-free packages already work elsewhere |
 | Real-time co-editing | Edit leases and conflict markers |

@@ -460,8 +460,9 @@ SSR requests ──with preview token──▶ Query API (overlay; private, no-s
   path. Preview links use the site's `preview` host when one is configured. The cookie is partitioned (CHIPS) so the preview also works inside the admin's iframe.
 - **Live preview through server re-rendering.** When a draft changes, the bridge receives an SSE event and asks the
   framework to refresh. The server re-renders with the new draft data, so it works the same with server components,
-  islands and plain SSR, and no client-side data patching is needed. Optimistic in-place text updates through
-  `postMessage` can come later as an optimization.
+  islands and plain SSR, and no client-side data patching is needed. Since M17-B the admin's pane also
+  patches plain text in place as an editor types ([Editing on the page](#editing-on-the-page)), before the server's
+  render catches up.
 - `/__aronia/preview/exit` leaves preview. A visible preview badge shows the stack (shared drafts, changesets) and
   the expiry.
 - Preview links can be handed out by agents. A link from MCP is signed and short-lived, audited, and limited to the
@@ -509,7 +510,8 @@ admin's origin and the site must let the admin frame it.
   `previewSessionOf` gives `session.adminOrigin` only while the cookie still equals the host's answer. A link that
   names another origin previews as before, without the focus and highlight links. The overlay never uses
   `document.referrer` (the admin's frame sends none).
-- **The protocol** is version 1, and every message carries `version`; a message with another version is ignored.
+- **The protocol** is version 1 (version 2 since M17, [Editing on the page](#editing-on-the-page)), and every message
+  carries `version`; a message with another version is ignored.
   From the site to the admin: `{ type: "aronia:ready", version, path }` when the overlay mounts (the page shown, which
   the admin keeps across a token renewal) and `{ type: "aronia:focus", version, entry, locale, path }` when a region is
   clicked, both posted with the admin origin as the target. From the admin: `{ type: "aronia:highlight", version,
@@ -592,8 +594,8 @@ admin's origin and the site must let the admin frame it.
   as built in [The admin preview pane](#the-admin-preview-pane)).
   Before the admin exists, the overlay offers "copy
   ref", so a developer or agent can run `aronia get <ref> --path <path>`.
-- **After v1:** an optional stega mode that encodes field origins invisibly in strings, so fields map without
-  attributes. It would be off by default because it can break string comparisons.
+- *M17*: stega marks find regions without attributes, and plain text is edited on the page in the admin's pane
+  ([Stega](#stega), [Editing on the page](#editing-on-the-page)).
 - As built (M6-B): `editableAttributes(entry, path, active)` and `editableComponentAttributes(entry, field, component,
   path, active)` in `@aronia-cms/preview`, with `FieldPath<T>` typing the path by the entry or component passed in. Whether
   a page is in preview comes from the request, not the entry, so React reads it from context: `const editable =
@@ -612,6 +614,83 @@ admin's origin and the site must let the admin frame it.
   bodies, its sections' fields (by component key) and the news page's article headings (each its own entry); both
   starters (TanStack Start and Astro) mark their pages' headings and summaries, and the Astro adapter's overlay reads
   the session's `adminOrigin` as React's does.
+
+### Stega
+
+*M17-A*: inside the admin's preview pane, the preview responses carry each field's address hidden in its
+strings, so a click maps to its field without `editable()`. The address is the one `editable()` emits
+(`entryId:locale:path`, components and object items by key), so stega is another way the overlay finds a region, not
+another protocol. It is on by default and only ever in the pane: published reads, a preview tab of its own and a
+frame without a confirmed admin origin never carry it.
+
+- **Asking for it.** A Query API read with a preview token and the header `Aronia-Stega: 1` gets its values marked;
+  the response says `Aronia-Stega: on` (and `Vary: Aronia-Stega`). Without a preview token, or with the host's
+  `Aronia:Preview:Stega` set to `false`, the header is ignored and the response says nothing. Marking is done in the
+  query engine as it projects values ([06](06-api.md#stega-marks)), so REST, `batch` and GraphQL mark the same values,
+  and an expanded reference carries its own entry's addresses. The adapters send the header while the session has a
+  confirmed admin origin (`session.adminOrigin`, [The admin preview pane](#the-admin-preview-pane)); an adapter's
+  `stega: false` option stops them, for a front end that can't take marked strings.
+- **What is marked.** Only text a person reads:
+  - `text` fields with no `[Format]`, and items of a list of such text;
+  - rich text: the first text node of each top-level block carries the field's address (a component inside it, the
+    component's fields by its key where the address can name them);
+  - the same inside components and objects, by key.
+
+  Never: slugs, links, enums, numbers, dates and times, references' ids, keys, assets and their blobs, `[Unique]` text
+  (it is an identifier), `[Hidden]` fields, `sys`, route paths and anything the engine computes for addressing. A model
+  turns marking off for one field with `[Stega(false)]` ([04](04-schema.md#editor-and-query-metadata)).
+- **The mark** is appended to the value: `U+2064`, the UTF-8 bytes of the address written as four characters each
+  (two bits per character, high bits first: `U+200B` 0, `U+200C` 1, `U+200D` 2, `U+2060` 3), then `U+2064`. Every one
+  of them is default-ignorable (invisible, zero width, silent in screen readers), none is whitespace to `trim()`, and
+  a value already carrying a mark isn't marked again. An empty value isn't marked. A mark that doesn't decode to an
+  address is ignored by everything that reads marks.
+- **The codec** is written twice, on purpose: the engine's encoder (`Aronia.Content.Stega`) and `@aronia-cms/preview`'s
+  `stega.ts` (`stegaEncode`, `stegaDecode`, `stegaClean`, `stegaSplit`), re-exported by `@aronia-cms/react` and
+  `@aronia-cms/astro`. Both suites run `tests/fixtures/stega/cases.json`. `stegaClean(value)` removes every mark from a
+  string and passes anything else through; `stegaClean(object)` cleans a value deeply.
+- **What a front end must not do with a marked string**: compare it (`title === "Home"`), use it as a key or a lookup,
+  cut it to a length, or put it in a URL. Clean it first. The adapters' helpers clean what they write outside the
+  body (`pageHead`, `seoHead`, `<title>`, meta tags, JSON-LD, `alt` written by `Image`), and the client cleans values
+  it uses itself (paths it resolves, cache keys). The sample front end and both starters clean where they compare.
+- **The overlay** finds marks in text nodes (a `TreeWalker` at mount, then a `MutationObserver`) and in the `alt`,
+  `title` and `aria-label` attributes, and keeps each element's addresses in a `WeakMap`: it never writes to the DOM
+  the framework renders, so hydration is untouched. A marked text node's region is its parent element; an element
+  with several marks (a byline, "By {author} on {date}") is one region per mark, the one under the pointer chosen by
+  the text's own box (`Range.getClientRects`). A `data-aronia` attribute wins over marks for its element and what it
+  holds. Regions found from marks outline, focus, highlight and Alt-click copy as attributed ones do. Copying text out
+  of the frame (`copy`) puts it on the clipboard without marks.
+- **Cost.** A mark is four characters per byte of address (about 250 for a typical one) and only in the pane's reads,
+  which are `private, no-store` already. `stegaClean` is linear; the overlay's scan is bounded by the text nodes the
+  page has and runs again only for nodes a mutation added or changed.
+
+### Editing on the page
+
+*M17-B, M17-C*: in the admin's pane the page follows the form as an editor types, and plain text can be edited on
+the page itself. Both go through the admin's editor session: the site never writes, and its preview token stays
+read-only ([13](13-admin.md#on-the-page)).
+
+- **The form to the page (M17-B).** While an editor types in a plain text field, the admin posts `{ type:
+  "aronia:patch", version, entry, locale, path, value }` (at most once per animation frame). The overlay replaces the
+  text of every marked text node with that address whose text is the field's value and nothing else (surrounding
+  whitespace aside), keeping the mark; other places the value shows (cut, reformatted, in an attribute) wait for the
+  server's render after the autosave, which then replaces the patched text with what the server rendered. A patch is
+  accepted only from the admin origin, as a highlight is.
+- **The page to the form (M17-C).** A **double-click** on a region the overlay can edit, or Enter on one with keyboard
+  focus, turns it into an editor in place (`contenteditable="plaintext-only"`); a single click still focuses the form
+  as before, and a link inside a region still navigates. A region can be edited when it is a marked text node (or a
+  `data-aronia` element) holding exactly the field's text, its field is one the admin says it can take on the page
+  (`aronia:ready`'s reply, below), and its entry and locale are the form's. Typing posts `{ type: "aronia:edit",
+  version, entry, locale, path, value, phase: "input" }`; Enter (Ctrl/Cmd+Enter in a multi-line field, where Enter is
+  a new line) or leaving the region posts `phase: "commit"`, Escape posts `phase: "cancel"` with the value it started
+  from and puts it back. A paste is plain text. While a region is being edited the bridge holds back refreshes and
+  patches for its address and refreshes once after the commit. The admin acts on `aronia:edit` only while the frame's
+  message follows a person's activation there, as for `aronia:focus`.
+- **Other entries.** A region whose entry or locale isn't the form's (an author's name on an article) isn't editable
+  in place: double-clicking it focuses its field, which opens that entry's form at the field as today.
+- **Protocol version 2.** M17 bumps the protocol: every message carries `version: 2`, and the admin and the overlay
+  speak only that (every package ships at one version). `aronia:ready` carries `features` (`["stega", "patch",
+  "edit"]` from this overlay); the admin replies with `{ type: "aronia:fields", version, entry, locale, editable:
+  [paths] }` naming the open form's fields it accepts edits for, sent again when the form changes entry or locale.
 
 ## Rich text
 

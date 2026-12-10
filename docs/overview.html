@@ -847,7 +847,7 @@ svg text { font-family: var(--font-body); }
     <div class="step"><h3>Handshake</h3><p>The token arrives in the URL fragment, so it never reaches server logs. The adapter validates it and swaps it for an HttpOnly, partitioned cookie.</p></div>
     <div class="step"><h3>Layered reads</h3><p>SSR requests carry the token. The Query API reads published documents plus the stack's draft documents, taking the highest-priority layer per entry; where layers overlap (an entry drafted in two, a page under a parent another layer renames) it merges them per request, field by field, as publishing in order would. <code>private, no-store</code>. Listings, sorting and draft-only routes just work.</p></div>
     <div class="step"><h3>Live refresh</h3><p>An SSE event triggers the framework's refresh (<code>router.invalidate()</code>, <code>invalidateAll()</code>, …), and the server re-renders.</p></div>
-    <div class="step"><h3>Click to edit</h3><p><code>editable(entry, "heading")</code> takes a typed field path and keys components by key. They render only in preview and cost nothing otherwise. In the admin's preview, going to another page opens that entry's form beside it, the frame left as it is.</p></div>
+    <div class="step"><h3>Click to edit</h3><p><code>editable(entry, "heading")</code> takes a typed field path and keys components by key. They render only in preview and cost nothing otherwise. In the admin's preview, going to another page opens that entry's form beside it, the frame left as it is. There the reads carry <b>stega marks</b> too (addresses hidden in invisible characters), so text maps to its field without attributes, follows the form as it is typed, and plain text can be edited on the page itself (M17).</p></div>
   </div>
 </section>
 
@@ -1059,7 +1059,7 @@ cd Example &amp;&amp; aspire run                           <span class="c-c"># s
     <ul>
       <li>Merging inside component lists by key; read-time conversions of kind changes</li>
       <li>Concurrent index builds; resumable uploads</li>
-      <li>Stega visual editing and plugin field editors (the admin keeps room for both); TOTP; Nuxt, SvelteKit and Next adapters; real-time co-editing</li>
+      <li>Plugin field editors (the admin keeps room for them); TOTP; Nuxt, SvelteKit and Next adapters; real-time co-editing</li>
       <li><code>aronia upgrade</code> and starter presets</li>
     </ul>
     <p class="note">Kept in v1 despite looking like extras: the OAuth server with CIMD and DCR (remote MCP needs it; v0 has the minimal flow) and outbox gap tracking (correctness, so it is in v0).</p>
