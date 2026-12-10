@@ -57,7 +57,7 @@ internal static class SchemaCommands
             var url = new Uri(connection.BaseUrl, path.TrimStart('/')).ToString();
             var opened = !parse.GetValue(noBrowser) && context.OpenBrowser(url);
             var data = new JsonObject { ["planHash"] = result.Data?["planHash"]?.DeepClone(), ["approved"] = result.Data?["approved"]?.DeepClone(), ["approvalUrl"] = url, ["opened"] = opened };
-            return Exec.Print(output(), data, text: (opened ? $"Opened {url}" : $"Approve the plan in a browser: {url}") + $"\nThen apply it: aronia schema apply --plan {result.Data?["planHash"]}");
+            return Exec.Print(output(), data, text: (opened ? $"Opened {url}" : $"Approve the plan in a browser: {url}") + $"\nThen apply it: {Invocation.Prefix} schema apply --plan {result.Data?["planHash"]}");
         });
         return new Command("schema", "The host's schema: status, plan, approve and apply.") { status, plan, approve, apply };
     }
@@ -96,7 +96,7 @@ internal static class SchemaCommands
 
     private static string StatusText(JsonObject data)
     {
-        var text = new StringBuilder((bool?)data["upToDate"] == true ? $"Up to date ({data["hash"]})." : $"{data["pending"]} pending step(s): run aronia schema apply.");
+        var text = new StringBuilder((bool?)data["upToDate"] == true ? $"Up to date ({data["hash"]})." : $"{data["pending"]} pending step(s): run {Invocation.Prefix} schema apply.");
         if (data["retired"] is JsonArray { Count: > 0 } retired)
         {
             text.Append($"\nretired (served until pruned): {string.Join(", ", retired.Select(r => (string?)r))}");

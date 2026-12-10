@@ -89,6 +89,10 @@ public sealed class CliCommandTests
         // Without a changeset named, the changeset commands act on the agent's own (cs list is cs ls).
         Assert.Equal(changeset, (string?)(await cli.RunAsync("cs", "show")).Ok().Data!["id"]);
         Assert.Contains((await cli.RunAsync("cs", "list")).Ok().Data!["items"]!.AsArray(), c => (string?)c!["id"] == changeset);
+        // The fix starts the way the CLI was started: here as a local .NET tool (ARONIA_COMMAND stands in for the dotnet host).
+        cli.Variables["ARONIA_COMMAND"] = "dotnet aronia";
+        Assert.StartsWith($"dotnet aronia cs publish {changeset} --confirm ", (string?)(await cli.RunAsync("cs", "publish", changeset)).Problem["fix"]!["command"]);
+        cli.Variables.Remove("ARONIA_COMMAND");
         var unconfirmed = await cli.RunAsync("cs", "publish", changeset);
         Assert.Equal(6, unconfirmed.Exit);
         Assert.Equal("confirmTokenRequired", (string?)unconfirmed.Problem["reason"]);

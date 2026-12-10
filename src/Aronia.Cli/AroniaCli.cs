@@ -29,6 +29,7 @@ internal static class AroniaCli
 
     public static async Task<int> RunAsync(string[] args, CliContext context, CancellationToken cancellationToken = default)
     {
+        Invocation.Use(context);
         var json = new Option<bool>("--json") { Description = "Write one line of JSON (the default when stdout isn't a terminal).", Recursive = true };
         var jsonl = new Option<bool>("--jsonl") { Description = "Write one line of JSON per result.", Recursive = true };
         var text = new Option<bool>("--text") { Description = "Write readable text, even when piped.", Recursive = true };
@@ -145,7 +146,7 @@ internal static class AroniaCli
         {
             if (current is System.CommandLine.Parsing.CommandResult commandResult)
             {
-                names.Push(commandResult.Parent is null ? "aronia" : commandResult.Command.Name);
+                names.Push(commandResult.Parent is null ? Invocation.Prefix : commandResult.Command.Name);
             }
         }
         return names;

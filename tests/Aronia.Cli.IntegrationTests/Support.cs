@@ -141,6 +141,7 @@ internal sealed class CliSession : IDisposable
         WorkingDirectory = WorkingDirectory,
         CreateHttpHandler = _host.CreateHandler,
         GetEnvironmentVariable = name => Variables.GetValueOrDefault(name),
+        ProcessPath = "/usr/local/bin/aronia",
         Delay = Delay,
         OpenBrowser = Browser,
     };

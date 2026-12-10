@@ -131,6 +131,33 @@ public sealed class CliTests : IDisposable
         Assert.Equal("aronia codegen", (string?)error["fix"]!["command"]);
     }
 
+    [Theory]
+    [InlineData("/usr/local/bin/aronia", null, "aronia")]
+    [InlineData("/home/kari/.dotnet/tools/aronia", null, "aronia")]
+    [InlineData("C:\\Users\\kari\\.dotnet\\tools\\aronia.exe", null, "aronia")]
+    [InlineData("/usr/lib/dotnet/dotnet", null, "dotnet aronia")]
+    [InlineData("C:\\Program Files\\dotnet\\dotnet.exe", null, "dotnet aronia")]
+    [InlineData("/usr/lib/dotnet/dotnet", "npx aronia-cms", "npx aronia-cms")]
+    [InlineData(null, "  ", "aronia")]
+    public void The_printed_commands_start_the_way_the_cli_was_started(string? processPath, string? configured, string expected) =>
+        Assert.Equal(expected, Invocation.Detect(name => name == "ARONIA_COMMAND" ? configured : null, processPath));
+
+    [Fact]
+    public async Task Run_by_the_dotnet_host_as_a_local_tool_its_fixes_and_hints_say_dotnet_aronia()
+    {
+        _cli.ProcessPath = "/usr/lib/dotnet/dotnet";
+        WriteProject();
+        _cli.Write("web/src/aronia.gen.ts", "// old\n");
+
+        var stale = await _cli.RunAsync("codegen", "--check");
+        Assert.Equal("dotnet aronia codegen", (string?)stale.Json["error"]!["fix"]!["command"]);
+        Assert.Equal("Run dotnet aronia codegen and commit the result.", (string?)stale.Json["error"]!["hint"]);
+
+        var typo = await _cli.RunAsync("codegn");
+        Assert.Equal("dotnet aronia codegen", (string?)typo.Json["error"]!["fix"]!["command"]);
+        Assert.Equal("Did you mean 'codegen'? See dotnet aronia --help.", (string?)typo.Json["error"]!["hint"]);
+    }
+
     [Fact]
     public async Task An_unknown_option_gets_a_suggestion()
     {

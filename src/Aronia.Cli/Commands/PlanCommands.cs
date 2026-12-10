@@ -74,7 +74,7 @@ internal static class PlanCommands
     {
         if (data?["run"] is JsonObject run && data["steps"] is not JsonArray { Count: > 0 })
         {
-            return $"run {run["id"]}: {run["state"]} (aronia op runs.get run={run["id"]})";
+            return $"run {run["id"]}: {run["state"]} ({Invocation.Prefix} op runs.get run={run["id"]})";
         }
         var counts = (data?["steps"]?.AsArray() ?? []).GroupBy(s => (string?)s!["outcome"] ?? "?").Select(g => $"{g.Count()} {g.Key}");
         var text = new StringBuilder($"changeset {data?["changeset"] ?? "(none)"}: {string.Join(", ", counts)}");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PLATFORMS, platformPackage, resolveBinary } from "../src/platform.js";
+import { PLATFORMS, binaryEnvironment, platformPackage, resolveBinary } from "../src/platform.js";
 
 describe("platformPackage", () => {
   it("names one package per platform a binary ships for, and none for others", () => {
@@ -39,5 +39,12 @@ describe("resolveBinary", () => {
 
   it("runs ARONIA_CLI_PATH as it is", () => {
     expect(resolveBinary({ platform: "freebsd", arch: "x64", resolve, override: "/opt/aronia/aronia" })).toEqual({ kind: "binary", path: "/opt/aronia/aronia" });
+  });
+});
+
+describe("binaryEnvironment", () => {
+  it("tells the binary it runs as npx aronia-cms, unless ARONIA_COMMAND says otherwise", () => {
+    expect(binaryEnvironment({ PATH: "/usr/bin" })).toEqual({ PATH: "/usr/bin", ARONIA_COMMAND: "npx aronia-cms" });
+    expect(binaryEnvironment({ ARONIA_COMMAND: "pnpm exec aronia" })).toEqual({ ARONIA_COMMAND: "pnpm exec aronia" });
   });
 });

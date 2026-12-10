@@ -136,6 +136,6 @@ internal sealed class Catalog(IReadOnlyList<CatalogOperation> operations, string
     public CatalogOperation? Find(string name) => _byName.GetValueOrDefault(name);
 
     public CatalogOperation Get(string name) => Find(name) ?? throw new CliProblemException(new CliProblem("not_found", "operation",
-        $"The host has no operation '{name}'.", Hint: Suggestions.Closest(name, _byName.Keys) is { } close ? $"Did you mean '{close}'? See aronia ops." : "See aronia ops.",
-        Fix: CliProblem.Command("aronia ops"), Details: new JsonObject { ["suggestions"] = new JsonArray(Suggestions.Closest(name, _byName.Keys) is { } s ? [(JsonNode)s] : []) }));
+        $"The host has no operation '{name}'.", Hint: Suggestions.Closest(name, _byName.Keys) is { } close ? $"Did you mean '{close}'? See {Invocation.Prefix} ops." : $"See {Invocation.Prefix} ops.",
+        Fix: Invocation.Fix("ops"), Details: new JsonObject { ["suggestions"] = new JsonArray(Suggestions.Closest(name, _byName.Keys) is { } s ? [(JsonNode)s] : []) }));
 }

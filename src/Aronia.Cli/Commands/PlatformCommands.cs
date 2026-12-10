@@ -29,7 +29,7 @@ internal static class PlatformCommands
                 ? $"Not checked ({data?["restored"]})."
                 : $"database {identity["id"]}: {identity["name"]} ({identity["kind"]}); this host is {identity["configuredName"]} ({identity["configuredKind"]})"
                   + ((bool?)identity["restored"] == true
-                      ? (bool?)identity["outboundOn"] == true ? "\nrestored from another environment; outbound work stays on (production policy)" : "\nrestored mode: jobs, webhooks, email and embeddings are off until aronia env adopt"
+                      ? (bool?)identity["outboundOn"] == true ? "\nrestored from another environment; outbound work stays on (production policy)" : $"\nrestored mode: jobs, webhooks, email and embeddings are off until {Invocation.Prefix} env adopt"
                       : "");
             return Exec.Print(output(), identity ?? data, text: text);
         });

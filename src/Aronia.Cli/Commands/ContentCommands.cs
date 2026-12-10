@@ -208,7 +208,7 @@ internal static class ContentCommands
                 var all = sites.Data?["items"]?.AsArray() ?? [];
                 siteId = all.Count == 1 ? (string?)all[0]!["id"]
                     : throw new CliProblemException(new CliProblem("usage", "badInput", "This host has several sites: name one.",
-                        Hint: $"The sites: {string.Join(", ", all.Select(s => (string?)s!["id"]))}.", Fix: CliProblem.Command($"aronia tree {(string?)all.FirstOrDefault()?["id"]}")));
+                        Hint: $"The sites: {string.Join(", ", all.Select(s => (string?)s!["id"]))}.", Fix: Invocation.Fix($"tree {(string?)all.FirstOrDefault()?["id"]}")));
             }
             var max = parse.GetValue(limit) ?? 500;
             var withDrafts = parse.GetValue(drafts);
@@ -331,8 +331,8 @@ internal static class ContentCommands
             var types = result.Data?["manifest"]?["types"]?.AsArray() ?? [];
             var type = types.FirstOrDefault(t => (string?)t!["key"] == key)
                 ?? throw new CliProblemException(new CliProblem("usage", "unknownType", $"There is no content type '{key}'.",
-                    Hint: Suggestions.Closest(key, types.Select(t => (string?)t!["key"] ?? "")) is { } close ? $"Did you mean '{close}'?" : "See aronia types.",
-                    Fix: CliProblem.Command("aronia types")));
+                    Hint: Suggestions.Closest(key, types.Select(t => (string?)t!["key"] ?? "")) is { } close ? $"Did you mean '{close}'?" : $"See {Invocation.Prefix} types.",
+                    Fix: Invocation.Fix("types")));
             var text = new StringBuilder($"{key} ({type["kind"]}{((bool?)type["localized"] == true ? ", localized" : "")})\n");
             foreach (var field in type["fields"]?.AsArray() ?? [])
             {

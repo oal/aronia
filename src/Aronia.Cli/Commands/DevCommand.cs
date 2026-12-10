@@ -39,7 +39,7 @@ internal static class DevCommand
         // to stderr as text, and only its final result goes to stdout in the output contract.
         var log = CliOutput.Log(context);
         var config = ProjectConfig.Find(context) ?? throw new CliProblemException(new CliProblem("usage", "noConfig", "There is no aronia.json here or above.",
-            Hint: "Run aronia dev in a project made with dotnet new aronia."));
+            Hint: $"Run {Invocation.Prefix} dev in a project made with dotnet new aronia."));
         var host = config.DevHost is { } h && Directory.Exists(h) ? h : throw new CliProblemException(new CliProblem("usage", "badConfig",
             "aronia.json names no host project for aronia dev.", Hint: "Add \"dev\": { \"host\": \"Example.Cms\", \"web\": \"web\" } to aronia.json."));
         var url = config.Environments.TryGetValue("local", out var local) ? local : throw new CliProblemException(new CliProblem("usage", "badConfig",
@@ -203,7 +203,7 @@ internal static class DevCommand
         {
             var problem = e is CliProblemException p ? p.Problem : new CliProblem("unavailable", "hostUnavailable", e.Message);
             log.Note($"Seed: {context.Display(seedPlan)} failed: {problem.Message}{(problem.Hint is { } hint ? " " + hint : "")}");
-            log.Note("Seed: the rest keeps running; fix the plan and apply it with aronia seed.");
+            log.Note($"Seed: the rest keeps running; fix the plan and apply it with {Invocation.Prefix} seed.");
             return false;
         }
     }
@@ -259,7 +259,7 @@ internal static class DevCommand
         }
         else if (state == "edited")
         {
-            log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with aronia skill install --repo --force.");
+            log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --repo --force.");
         }
         return state;
     }
