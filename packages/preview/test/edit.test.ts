@@ -253,18 +253,28 @@ describe("editing a region in place", () => {
     expect(edits(posted)).toEqual([]);
   });
 
-  it("doesn't focus the form again on a double-click's second click, but does for another entry's region", () => {
+  it("focuses an editable region's field once the double-click time passed, never during a double-click; another entry's at once", async () => {
+    vi.useFakeTimers();
     const { parent, posted } = frame();
     const { h1, author } = page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     send(fields(), parent);
     const click = (element: Element, detail: number) => element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+    const focus = () => posted.map((p) => p.data as { type: string; path?: string }).filter((d) => d.type === "aronia:focus").map((d) => d.path);
+    click(author, 1);
+    expect(focus()).toEqual(["name"]);
+    click(h1, 1);
+    expect(focus()).toEqual(["name"]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(focus()).toEqual(["name", "heading"]);
+    // A double-click: no focus, an edit.
     click(h1, 1);
     click(h1, 2);
-    click(author, 1);
-    click(author, 2);
-    const focus = posted.map((p) => p.data as { type: string; path?: string }).filter((d) => d.type === "aronia:focus").map((d) => d.path);
-    expect(focus).toEqual(["heading", "name", "name"]);
+    dbl(h1);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(focus()).toEqual(["name", "heading"]);
+    expect(h1.hasAttribute("contenteditable")).toBe(true);
+    key(h1, { key: "Escape" });
   });
 
   it("keeps patches out of the region being edited, while other places showing the field follow", () => {
