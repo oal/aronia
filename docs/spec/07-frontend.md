@@ -510,15 +510,16 @@ admin's origin and the site must let the admin frame it.
   `previewSessionOf` gives `session.adminOrigin` only while the cookie still equals the host's answer. A link that
   names another origin previews as before, without the focus and highlight links. The overlay never uses
   `document.referrer` (the admin's frame sends none).
-- **The protocol** is version 1 (version 2 since M17, [Editing on the page](#editing-on-the-page)), and every message
+- **The protocol** is version 1 (version 2 since M17-B, [Editing on the page](#editing-on-the-page)), and every message
   carries `version`; a message with another version is ignored.
-  From the site to the admin: `{ type: "aronia:ready", version, path }` when the overlay mounts (the page shown, which
-  the admin keeps across a token renewal) and `{ type: "aronia:focus", version, entry, locale, path }` when a region is
+  From the site to the admin: `{ type: "aronia:ready", version, path }` (since M17-B with `features`) when the overlay
+  mounts (the page shown, which the admin keeps across a token renewal) and `{ type: "aronia:focus", version, entry, locale, path }` when a region is
   clicked, both posted with the admin origin as the target. From the admin: `{ type: "aronia:highlight", version,
   entry, path? }`, accepted only with the admin origin from the parent window: it outlines the entry's regions at
   that path or inside it (no path: the whole entry; none there: the closest region it sits inside), scrolls the first
-  into view, and stays applied as the page re-renders; `entry: null` clears it. The admin posts only to the preview
-  URL's origin and accepts only from its frame's window and that origin.
+  into view, and stays applied as the page re-renders; `entry: null` clears it. Since M17-B the admin also posts
+  `aronia:patch` as a plain text field changes ([Editing on the page](#editing-on-the-page)), accepted as a highlight
+  is. The admin posts only to the preview URL's origin and accepts only from its frame's window and that origin.
 - **Framing.** The admin's CSP has `frame-src <the preview URL's origin>` (and still `frame-ancestors 'none'`). The
   site must allow the admin to frame its preview pages: no `X-Frame-Options: DENY`/`SAMEORIGIN` on them, and a
   `Content-Security-Policy: frame-ancestors` that includes the admin's origin (for example `frame-ancestors 'self'
@@ -633,7 +634,8 @@ frame without a confirmed admin origin never carry it.
 - **What is marked.** Only text a person reads:
   - `text` fields with no `[Format]`, and items of a list of such text;
   - rich text: the first text node of each top-level block carries the field's address (a component inside it, the
-    component's fields by its key where the address can name them);
+    component's fields by its key where the address can name them); a code block carries none (code is copied and
+    run, M17-B);
   - the same inside components and objects, by key.
 
   Never: slugs, links, enums, numbers, dates and times, references' ids, keys, assets and their blobs, `[Unique]` text
@@ -694,6 +696,28 @@ frame without a confirmed admin origin never carry it.
   cursor comes from an attribute on `<html>`, as the overlay's other state does. The overlay's own nodes carry
   `data-aronia-ui` and are never read for marks. A copy puts the selection on the clipboard as cleaned text and HTML.
 
+*As built (M17-B, the M17-A verifier's findings)*:
+
+- **Marks never reach stored content.** A drag out of the frame (`dragstart`) carries the selection cleaned as text and
+  HTML, as a copy does, and both drop the tail of a mark a selection starts inside (its digits up to the closing
+  `U+2064`, which `stegaClean` can't tell from text: `cleanSelectedText` in `marks.ts`). As a safety net the core drops
+  every well-formed mark (one that decodes to an address) from text and rich-text text nodes on every write
+  (`Stega.Unmark` in `FieldValues` and `RichTextValidator`, free for a value without `U+2064`); junk is kept, as text
+  someone may have meant.
+- **The codec** keeps a byte order mark at an address's start in both copies (the TS decoder with `ignoreBOM`; a
+  fixture case). The client's own clean rule (`withoutMarks`, `packages/client/src/marks.ts`; the client can't import
+  `@aronia-cms/preview`, which depends on it) runs the fixtures too, so the rule is written three times on one set of
+  fixtures.
+- **Regions.** A marked text node whose parent is an inline formatting element (`strong`, `em`, `a`, `code`, …) that
+  starts a block (`p`, `h1`–`h6`, `li`, `blockquote`, a table cell, …) makes the block its region, so rich text's first
+  bold words aren't a region narrower than the paragraph; a link among others (`<nav><a>…</a><a>…</a></nav>`) stays
+  its own (`regionElement`). The index lets go of elements that left the page as mutations remove them, and the overlay
+  watches the page for marks only in the admin's pane or when the page had marks at mount.
+- **Tests.** `StegaTests` covers the never-marked cases on the test model (`[Hidden]`, `[Unique]`, `[Stega(false)]`,
+  `[Format]`, lists of text by the list's path, a rich-text component's fields by key, code blocks), a read token with
+  the header, and search, the tree and routes (marks only in fields they select; `sys`, snippets and routes never);
+  `GraphQLProperties` compares REST and GraphQL with marks on for half its previews.
+
 ### Editing on the page
 
 *M17-B, M17-C*: in the admin's pane the page follows the form as an editor types, and plain text can be edited on
@@ -722,6 +746,32 @@ read-only ([13](13-admin.md#on-the-page)).
   speak only that (every package ships at one version). `aronia:ready` carries `features` (`["stega", "patch",
   "edit"]` from this overlay); the admin replies with `{ type: "aronia:fields", version, entry, locale, editable:
   [paths] }` naming the open form's fields it accepts edits for, sent again when the form changes entry or locale.
+
+*As built (M17-B)*:
+
+- **Version 2 everywhere.** `PREVIEW_PROTOCOL_VERSION` (`@aronia-cms/preview`) and the admin's `PROTOCOL_VERSION` are
+  2; `aronia:ready` carries `features: ["stega", "patch"]` (`PREVIEW_FEATURES`; `edit` comes with M17-C), and the admin
+  posts patches only to an overlay whose last `aronia:ready` named `patch` (a new frame element says again).
+- **The message** is `{ type: "aronia:patch", version: 2, entry, locale, path, previous, value }`: `previous` is the
+  value the field showed before the change, so the overlay can tell a node holding the field's value from one holding a
+  longer text that ends with it (Astro writes `By {author}` as one text node); `locale` is null for an entry without
+  variants, whose fields read the same in whichever locale the page shows. The admin posts at most once per animation
+  frame per field (a frame's keystrokes are one patch, from the value before the first to the value after the last;
+  nothing when it is back where it started), from the form's row (`FieldRow`), for editors registered with `patches:
+  true` (the plain `text` editor) on a field without a format, and only for the editor's own changes.
+- **What the overlay patches** (`patch.ts`): a text node marked with the field's address that holds one marked piece
+  (no other address, nothing after the mark but whitespace) whose text, surrounding whitespace aside, is `previous`
+  (its whitespace and mark kept); and an element whose `data-aronia` names the field and whose only child is a text node
+  without marks holding `previous` (a front end that marks with `editable()`, or with stega off). A node it patched
+  keeps taking the field's patches, even after a refresh rendered a saved value into it in place (as React does), so the
+  page keeps following while the editor types on past an autosave; a page rendered anew (a new node) waits until the
+  form's value and the node's agree again. Everything else waits for the server's render. The overlay writes text only
+  as a person types in the admin, long after hydration.
+- **Tests.** `patch.test.ts` and `stega-overlay.test.ts` (the overlay), `preview-pane.test.tsx` (the pane on the fake
+  host: patches gated by `features`, coalesced per frame, a component's field by key, none for a field with a format),
+  and `e2e-admin.sh`'s `pageFollowsFlow` (`E2E_ONLY=m17b`): typing in the article's Heading changes the pane's page
+  while the autosave's write is held back, and the refreshed page agrees once it lands; screenshots in
+  `artifacts/admin-shots/m17-b/`.
 
 ## Rich text
 

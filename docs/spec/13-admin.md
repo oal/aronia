@@ -740,7 +740,12 @@ layer's draft route, M15-B). A page
 - **Patches (M17-B).** A field editor that holds plain text (`text` with no `[Format]`, single- or multi-line) posts
   `aronia:patch` with the value it shows as the editor types, at most once per animation frame, through the pane's
   link; the autosave and the refresh after it are unchanged. Values from elsewhere (a restore, a conflict resolved, a
-  rebase) aren't patched: the refresh shows them.
+  rebase) aren't patched: the refresh shows them. *As built (M17-B)*: the registry's `patches: true` marks the plain
+  `text` editor; the form's row (`FieldRow`) posts through the pane's channel (`PreviewChannel.patch`) with the value
+  the field showed before (`previous`), only for a field without a format and only once the overlay's `aronia:ready`
+  named `patch`; restores, resolved markers and rebases write through the session, not the row, so they never patch. A
+  form opened at a field (`?field=`, a region of another entry clicked) outlines it in the pane itself, without waiting
+  for a focus event its listener may not have been there for ([07](07-frontend.md#editing-on-the-page)).
 - **Edits from the page (M17-C).** The registry says which editors take edits from the page (`onPage: true` on the
   plain text editors in `builtins.ts`; none else in the first cut: rich text, assets, references, components and lists
   focus the form). On `aronia:ready` and whenever the form changes entry, locale or layer, the pane sends
