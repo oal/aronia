@@ -103,6 +103,8 @@ public sealed class AncestorPreviewTests
         var shared = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
         Assert.Equal(Set(b1, b11, fresh), await BelowAsync(host, b, shared));
         Assert.Empty(await BelowAsync(host, a, shared));
+        // b is drafted there (its heading) and keeps its parent.
+        Assert.Equal(Set(a, b, b1, b11, fresh), await BelowAsync(host, home, shared));
     }
 
     [Fact]
@@ -136,5 +138,86 @@ public sealed class AncestorPreviewTests
         var crumbs = resolved["breadcrumbs"]!.AsArray().Select(x => (string)x!["id"]!).ToList();
         Assert.Equal(crumbs.Distinct().Count(), crumbs.Count);
         Assert.DoesNotContain(a1, crumbs);
+    }
+
+    [Fact]
+    public async Task Ancestor_filters_through_a_stack_follow_a_lower_layers_move_under_a_higher_layers_edit()
+    {
+        await using var host = await Hosts.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var a = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", site: "main", parent: home));
+        var b = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b", site: "main", parent: home));
+        var b1 = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b1", site: "main", parent: b));
+        var b11 = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b11", site: "main", parent: b1));
+
+        // The lower changeset moves b under a; the higher one only edits b, and its own projection still has b under
+        // home. Only the overlay (publishing in order) puts b under a.
+        var lower = await Cs.CreateAsync(host, "Lower");
+        var upper = await Cs.CreateAsync(host, "Upper");
+        (await Routes.MoveAsync(host, b, new JsonObject { ["parent"] = a, ["changeset"] = lower })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, b, upper, new JsonObject { ["heading"] = "Upper heading" })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, lower, upper);
+
+        Assert.Equal(Set(b, b1, b11), await BelowAsync(host, a, token));
+        Assert.Equal(Set(a, b, b1, b11), await BelowAsync(host, home, token));
+        Assert.Equal(Set(b1, b11), await BelowAsync(host, b, token));
+
+        // A count with a cursor: the cursor's parameters come after the walk's.
+        var first = (await host.Query.GetJson($"entries?site=main&where[ancestor]={home}&limit=2&count=exact", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(4, (long)first["total"]!);
+        var cursor = (string)first["next"]!;
+        var rest = (await host.Query.GetJson($"entries?site=main&where[ancestor]={home}&limit=2&count=exact&cursor={Uri.EscapeDataString(cursor)}",
+            PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(4, (long)rest["total"]!);
+        Assert.Null(rest["next"]);
+        Assert.Equal(Set(a, b, b1, b11), Set([.. first["items"]!.AsArray().Concat(rest["items"]!.AsArray()).Select(i => (string)i!["id"]!)]));
+    }
+
+    [Theory]
+    [InlineData("unpublish")]
+    [InlineData("delete")]
+    public async Task Ancestor_filters_through_a_stack_drop_a_page_a_layer_takes_down_with_its_subtree_until_a_higher_layer_brings_it_back(string action)
+    {
+        await using var host = await Hosts.StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var a = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("a", site: "main", parent: home));
+        var b = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b", site: "main", parent: home));
+        var b1 = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("b1", site: "main", parent: b));
+        var lower = await Cs.CreateAsync(host, "Lower");
+        var upper = await Cs.CreateAsync(host, "Upper");
+        var takenDown = await host.Authoring.PostJson($"entries/{b}/{action}", new JsonObject { ["changeset"] = lower });
+        Assert.Equal(HttpStatusCode.OK, takenDown.Status);
+        (await Cs.PatchAsync(host, b, upper, new JsonObject { ["heading"] = "Back" })).Expect(HttpStatusCode.OK);
+
+        // b and its untouched child drop out.
+        var down = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, lower);
+        Assert.Equal(Set(a), await BelowAsync(host, home, down));
+        Assert.Empty(await BelowAsync(host, b, down));
+        // The higher layer's draft brings an unpublished b back, as publishing in order would; a deleted one stays
+        // deleted (its later draft can't be published).
+        var both = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, lower, upper);
+        Assert.Equal(action == "unpublish" ? Set(a, b, b1) : Set(a), await BelowAsync(host, home, both));
+        Assert.Equal(action == "unpublish" ? Set(b1) : [], await BelowAsync(host, b, both));
+    }
+
+    [Fact]
+    public async Task Ancestor_filters_through_a_stack_reach_as_deep_as_published_reads()
+    {
+        await using var host = await Hosts.StartAsync();
+        var chain = new List<string> { await Entries.CreateAndPublishAsync(host, Entries.LandingPage("p0", site: "main")) };
+        for (var i = 1; i <= 70; i++)
+        {
+            chain.Add(await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"p{i}", site: "main", parent: chain[^1])));
+        }
+        var changeset = await Cs.CreateAsync(host);
+        var deepest = Entries.LandingPage("deepest", site: "main", parent: chain[^1]);
+        deepest["changeset"] = changeset;
+        var fresh = await Entries.CreateAsync(host, deepest);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, changeset);
+
+        Assert.Equal(Set(chain[70]), await BelowAsync(host, chain[69]));
+        Assert.Equal(Set(chain[70], fresh), await BelowAsync(host, chain[69], token));
+        var all = (await host.Query.GetJson($"entries?site=main&where[ancestor]={chain[0]}&limit=1&count=exact", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(71, (long)all["total"]!);
     }
 }

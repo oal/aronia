@@ -257,7 +257,8 @@ public sealed class OverlayBenchmark(ITestOutputHelper output)
 /// <summary>
 /// <c>where[ancestor]</c> published and through a preview stack (shared drafts and a changeset that creates a page with a
 /// child under a section and moves a page there), over the latency harness's tree (home, 100 sections, pages; depth 3)
-/// at ARONIA_PERF_ANCESTOR_SIZES pages (default 20000,100000). Reports medians. Runs only with ARONIA_PERF=1.
+/// at ARONIA_PERF_ANCESTOR_SIZES pages (default 20000,100000), then again with a big shared drafts layer. Reports medians.
+/// Runs only with ARONIA_PERF=1.
 /// </summary>
 public sealed class AncestorBenchmark(ITestOutputHelper output)
 {
@@ -267,7 +268,7 @@ public sealed class AncestorBenchmark(ITestOutputHelper output)
         Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to run the ancestor benchmark.");
         var ct = TestContext.Current.CancellationToken;
         var sizes = (Environment.GetEnvironmentVariable("ARONIA_PERF_ANCESTOR_SIZES") ?? "20000,100000").Split(',').Select(n => int.Parse(n, CultureInfo.InvariantCulture)).ToList();
-        var report = new StringBuilder("| pages | read | published (median ms) | preview (median ms) |\n|---|---|---|---|\n");
+        var report = new StringBuilder("| pages | stack | read | published (median ms) | preview (median ms) |\n|---|---|---|---|---|\n");
         foreach (var size in sizes)
         {
             await using var host = await Hosts.StartAsync();
@@ -287,28 +288,81 @@ public sealed class AncestorBenchmark(ITestOutputHelper output)
             var shared = await Entries.CreateAsync(host, Entries.LandingPage("shared", "Shared", site: "main", parent: section));
             _ = shared;
             var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true, changeset);
-            async Task<double> MedianAsync(string url, string? bearer)
+            // The median, or the problem's reason (a query timeout) when a read fails.
+            async Task<string> MedianAsync(string url, string? bearer)
             {
                 var times = new List<double>();
                 for (var s = 0; s < 24; s++)
                 {
                     var started = Stopwatch.GetTimestamp();
-                    (await host.Query.GetJson(url, bearer is null ? null : PreviewTests.With(bearer))).Expect(HttpStatusCode.OK);
+                    var reply = await host.Query.GetJson(url, bearer is null ? null : PreviewTests.With(bearer));
+                    if (reply.Status != HttpStatusCode.OK)
+                    {
+                        return $"{(int)reply.Status} {(string?)reply.Json["reason"]}";
+                    }
                     times.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 }
-                return times.Skip(3).Order().ElementAt(10);
+                return times.Skip(3).Order().ElementAt(10).ToString("F1", CultureInfo.InvariantCulture);
             }
-            foreach (var (name, url) in new[]
+            var reads = new[]
             {
                 ("ancestor=section, limit 20", $"entries?site=main&where[ancestor]={section}&limit=20&select=heading"),
                 ("ancestor=section, count=exact", $"entries?site=main&where[ancestor]={section}&limit=20&count=exact&select=heading"),
                 ("ancestor=home, count=exact", $"entries?site=main&where[ancestor]={root}&limit=20&count=exact&select=heading"),
-            })
+            };
+            async Task MeasureAsync(string stackName)
             {
-                var published = await MedianAsync(url, null);
-                var preview = await MedianAsync(url, token);
-                report.Append(CultureInfo.InvariantCulture, $"| {size} | {name} | {published:F1} | {preview:F1} |\n");
+                foreach (var (name, url) in reads)
+                {
+                    var published = await MedianAsync(url, null);
+                    var preview = await MedianAsync(url, token);
+                    report.Append(CultureInfo.InvariantCulture, $"| {size} | {stackName} | {name} | {published} | {preview} |\n");
+                    if (Environment.GetEnvironmentVariable("ARONIA_PERF_OUT") is { Length: > 0 } progress)
+                    {
+                        await File.WriteAllTextAsync(progress, report.ToString(), ct);
+                    }
+                }
             }
+            await MeasureAsync("small");
+
+            // A big shared drafts layer: ARONIA_PERF_ANCESTOR_DRAFTS (default 2000) drafts, half seeded pages edited in
+            // place, a quarter new pages under the sections, a quarter products (site pages outside the tree).
+            var drafts = int.TryParse(Environment.GetEnvironmentVariable("ARONIA_PERF_ANCESTOR_DRAFTS"), out var d) ? d : 2000;
+            var edited = new List<Guid>();
+            await using (var connection = new NpgsqlConnection(host.ConnectionString))
+            {
+                await connection.OpenAsync(ct);
+                await using var command = new NpgsqlCommand($"SELECT entry_id FROM aronia.placements WHERE parent_id = ANY($1) ORDER BY entry_id LIMIT {drafts / 2}", connection);
+                command.Parameters.Add(new NpgsqlParameter { Value = sections });
+                await using var reader = await command.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                {
+                    edited.Add(reader.GetGuid(0));
+                }
+            }
+            foreach (var id in edited)
+            {
+                (await Cs.PatchAsync(host, id.ToString(), null, new JsonObject { ["heading"] = "Drafted" })).Expect(HttpStatusCode.OK);
+            }
+            for (var i = 0; i < drafts / 4; i++)
+            {
+                await Entries.CreateAsync(host, Entries.LandingPage($"draft-{i}", $"Draft {i}", site: "main", parent: sections[i % sections.Length].ToString()));
+            }
+            var category = await Entries.CreateAndPublishAsync(host, new JsonObject
+            {
+                ["type"] = "category", ["fields"] = new JsonObject { ["name"] = "Things", ["slug"] = "things" },
+            });
+            for (var i = 0; i < drafts / 4; i++)
+            {
+                await Entries.CreateAsync(host, new JsonObject
+                {
+                    ["type"] = "product", ["site"] = "main",
+                    ["fields"] = new JsonObject { ["name"] = $"Product {i}", ["slug"] = $"product-{i}", ["category"] = category },
+                });
+            }
+            await LatencyBenchmark.ExecuteAsync(host, "ANALYZE", ct);
+            token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true, changeset);
+            await MeasureAsync($"{drafts} shared drafts");
         }
         output.WriteLine(report.ToString());
         if (Environment.GetEnvironmentVariable("ARONIA_PERF_OUT") is { Length: > 0 } file)

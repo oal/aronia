@@ -238,6 +238,24 @@ internal sealed class QuerySql
         return "(" + string.Join(" OR ", alternatives) + ")";
     }
 
+    /// <summary>
+    /// Whether a query walks a preview stack's tree (an <c>ancestor</c> filter through a stack). Its estimate is far above
+    /// what it costs (the walk's levels are guessed), and compiling it with JIT cost about 14 ms per statement, so the
+    /// read runs it without JIT.
+    /// </summary>
+    public static bool WalksStackTree(DocumentQuery query)
+    {
+        static bool Walks(Predicate? predicate) => predicate switch
+        {
+            AllOf all => all.Items.Any(Walks),
+            AnyOf any => any.Items.Any(Walks),
+            NotPredicate not => Walks(not.Item),
+            Comparison comparison => comparison.Field.System == SystemField.Ancestor,
+            _ => false,
+        };
+        return query.Source is StackSource && Walks(query.Where);
+    }
+
     private string Predicate(Predicate predicate) => predicate switch
     {
         AllOf all => all.Items.Count == 0 ? "true" : "(" + string.Join(" AND ", all.Items.Select(Predicate)) + ")",
@@ -320,10 +338,12 @@ internal sealed class QuerySql
     /// The pages below <paramref name="ancestor"/> in the tree publishing a stack would leave (06, stack semantics), as
     /// parent, trees and breadcrumbs read it, computed once, top down, level by level. A page's children are the published
     /// placements below it that no layer drafts (a range of the sibling index, by site and parent) and the stack's drafted
-    /// documents whose parent it is (each entry's highest row, or the overlay's; read once). The ancestor counts only when
-    /// its own parents, walked up through the same documents, reach a root: a page in a cycle the layers' moves make
-    /// together (each move accepted on its own, the stack unpublishable) is in no tree, so it is no page's ancestor and
-    /// nothing is below it. Bounded at 64 levels, like breadcrumbs.
+    /// tree pages whose parent it is. Those are read once (each entry's highest row, or the overlay's) into one JSON
+    /// object from parent to children, so each page of the walk finds its drafted children with a key look-up, not a
+    /// scan of every drafted row. The ancestor counts only when its own parents, walked up through the same documents,
+    /// reach a root: a page in a cycle the layers' moves make together (each move accepted on its own, the stack
+    /// unpublishable) is in no tree, so it is no page's ancestor and nothing is below it. Every entry has one parent
+    /// here, so both walks end without a depth limit (the pages seen guard them).
     /// </summary>
     private static string StackDescendants(StackSource stack, string ancestor, string site)
     {
@@ -335,11 +355,15 @@ internal sealed class QuerySql
                 SELECT parent.id, up.seen || up.id
                 FROM up JOIN LATERAL (SELECT (sd.doc -> 'sys' ->> 'parent')::uuid AS id FROM {relation} sd
                                       WHERE sd.entry_id = up.id AND sd.site_id = {site} ORDER BY sd.priority DESC LIMIT 1) parent ON true
-                WHERE up.id IS NOT NULL AND NOT up.id = ANY(up.seen) AND cardinality(up.seen) < 64
+                WHERE up.id IS NOT NULL AND NOT up.id = ANY(up.seen)
             ),
-            drafted(id, parent) AS MATERIALIZED (
-                SELECT DISTINCT ON (sd.entry_id) sd.entry_id, (sd.doc -> 'sys' ->> 'parent')::uuid FROM {relation} sd
-                WHERE sd.priority > 0 AND sd.site_id = {site} ORDER BY sd.entry_id, sd.priority DESC
+            drafted(children) AS MATERIALIZED (
+                SELECT coalesce(jsonb_object_agg(e.parent, e.ids), jsonb_build_object()) FROM (
+                    SELECT t.parent, jsonb_agg(t.entry_id) AS ids FROM (
+                        SELECT DISTINCT ON (sd.entry_id) sd.entry_id, sd.doc -> 'sys' ->> 'parent' AS parent FROM {relation} sd
+                        WHERE sd.priority > 0 AND sd.site_id = {site} ORDER BY sd.entry_id, sd.priority DESC
+                    ) t WHERE t.parent IS NOT NULL GROUP BY t.parent
+                ) e
             ),
             down(id, seen) AS (
                 SELECT {ancestor}::uuid, ARRAY[{ancestor}::uuid] WHERE EXISTS (SELECT 1 FROM up WHERE up.id IS NULL)
@@ -350,9 +374,9 @@ internal sealed class QuerySql
                     WHERE p.site_id = {site} AND p.parent_id = down.id
                       AND NOT EXISTS (SELECT 1 FROM draft_documents x WHERE x.layer_id = ANY({Layers(stack)}) AND x.entry_id = p.entry_id)
                     UNION ALL
-                    SELECT dr.id FROM drafted dr WHERE dr.parent = down.id
+                    SELECT k.id::uuid FROM drafted dr, jsonb_array_elements_text(dr.children -> down.id::text) AS k(id)
                 ) c
-                WHERE NOT c.id = ANY(down.seen) AND cardinality(down.seen) < 64
+                WHERE NOT c.id = ANY(down.seen)
             )
             SELECT id FROM down WHERE id <> {ancestor}::uuid
             """;

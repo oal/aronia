@@ -214,7 +214,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     public async ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct)
     {
         var (page, count, parameters) = QuerySql.Compile(query);
-        return await PageAsync(page, count, parameters, query.Sort.Count, ct).ConfigureAwait(false);
+        return await PageAsync(page, count, parameters, query.Sort.Count, ct, QuerySql.WalksStackTree(query) ? "SET LOCAL jit = off" : null).ConfigureAwait(false);
     }
 
     private async ValueTask<DocumentPage> PageAsync(string page, string? count, IReadOnlyList<NpgsqlParameter> parameters, int sortValues, CancellationToken ct,
