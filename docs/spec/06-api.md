@@ -982,12 +982,13 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith`; numbers, dates, times, instants and
   enums the same without `startsWith`; decimals and booleans `eq ne (in nin) exists`; references and assets
   `eq ne in nin exists` (by id); reference lists and lists `contains` (every value given) and `exists`. System fields:
-  `type`, `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths; a preview stack walks up the parents publishing it would leave),
-  `publishedAt`, `updatedAt`, `createdAt`, `firstPublishedAt` (comparisons). `folder` is `notSupported` until the
-  library has folders. `match` (M4-B) takes web-search syntax on a `[Filterable]` text or slug field, in the document
-  locale's text-search configuration (computed per row, so it also matches drafts in a preview). Content `instant`
-  values are normalised to the stored UTC form before comparing. A field or operator that isn't allowed is
-  `notFilterable`, naming the filterable fields.
+  `type`, `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths;
+  a preview stack reads the tree publishing it would leave, from the ancestor down at any depth, and a page that its
+  layers' moves put in a cycle is in no tree, so nothing matches below it), `publishedAt`, `updatedAt`, `createdAt`,
+  `firstPublishedAt` (comparisons). `folder` is `notSupported` until the library has folders. `match` (M4-B) takes
+  web-search syntax on a `[Filterable]` text or slug field, in the document locale's text-search configuration
+  (computed per row, so it also matches drafts in a preview). Content `instant` values are normalised to the stored UTC
+  form before comparing. A field or operator that isn't allowed is `notFilterable`, naming the filterable fields.
 - **`sort`** takes up to four keys: `[Sortable]` fields (not decimals or references) and `publishedAt`, `updatedAt`,
   `createdAt`, `firstPublishedAt`, `title`. The entry id, ascending, always breaks ties. Missing values sort last
   ascending and first descending, and a field that is `null` counts as missing (as built, M4-B: content fields are
