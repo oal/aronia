@@ -10,6 +10,7 @@
     <!-- Runtime -->
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.14" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- Identity (Aronia.Identity): sign-in through OIDC providers -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.14" />
     <!-- Email over SMTP (Aronia.Identity's SmtpEmailSender): MailKit, which Microsoft recommends over System.Net.Mail.SmtpClient -->

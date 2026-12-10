@@ -14,6 +14,10 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
     <PackageReference Include="MailKit" />
+    <!-- Microsoft.IdentityModel.Tokens (through OpenIdConnect) asks for 10.0.2, which has a known vulnerability
+         (GHSA-jhxf-6qff-p2jg); a direct reference lifts every consumer of Aronia.Identity to the patched version. Drop it
+         when IdentityModel depends on a patched one. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets/pages.css" LogicalName="Aronia.Identity.pages.css" />
