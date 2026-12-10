@@ -1,0 +1,224 @@
+GET /api/query/v1/sites/main/resolve?path=/contact/news/2026/winter-pruning&select=heading,summary,body,author{name,bio},tags{label}
+Authorization: Bearer arp_… (the pane's preview token)
+
+== With Aronia-Stega: 1 (the marks drawn as ⟦entry:locale:path⟧; on the wire they are invisible characters) ==
+Aronia-Stega: on
+Vary: Authorization, Aronia-Stega
+
+{
+  "id": "01a26147-5ddf-759b-ae0f-42b50327c0f8",
+  "sys": {
+    "url": "/contact/news/2026/winter-pruning",
+    "site": "main",
+    "title": "A guide to winter pruning, held",
+    "parent": null,
+    "status": "changed",
+    "version": "01a26147-5dec-74c0-9bf7-2be5b1100962",
+    "createdAt": "2026-12-10T18:46:36.767487Z",
+    "updatedAt": "2026-12-10T18:46:47.804335Z",
+    "alternates": {},
+    "publishedAt": "2026-12-10T18:46:36.779671Z",
+    "requestedLocale": "en",
+    "firstPublishedAt": "2026-12-10T18:46:36.779671Z"
+  },
+  "type": "article",
+  "fields": {
+    "heading": "A guide to winter pruning, held⟦01a26147-5ddf-759b-ae0f-42b50327c0f8:en:heading⟧",
+    "summary": "Kari's summary: prune apples and pears from November to March.⟦01a26147-5ddf-759b-ae0f-42b50327c0f8:en:summary⟧",
+    "body": {
+      "type": "doc",
+      "attrs": {
+        "schemaVersion": 1
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "⟦01a26147-5ddf-759b-ae0f-42b50327c0f8:en:body⟧Prune apple and pear trees between November and March, on a dry day.",
+              "type": "text"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "⟦01a26147-5ddf-759b-ae0f-42b50327c0f8:en:body⟧Cut just above an outward-facing bud, at a slight angle.",
+              "type": "text"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "⟦01a26147-5ddf-759b-ae0f-42b50327c0f8:en:body⟧Never prune plums or cherries in winter.",
+              "type": "text"
+            }
+          ]
+        }
+      ]
+    },
+    "author": {
+      "id": "01a26147-0598-702f-a1e5-3c58108b0032",
+      "sys": {
+        "url": null,
+        "site": null,
+        "title": "Ingrid Berg",
+        "parent": null,
+        "status": "unpublished",
+        "version": null,
+        "createdAt": "2026-12-10T18:46:14.168469Z",
+        "updatedAt": "2026-12-10T18:46:14.168469Z",
+        "alternates": {},
+        "publishedAt": null,
+        "requestedLocale": "en",
+        "firstPublishedAt": null
+      },
+      "type": "author",
+      "fields": {
+        "name": "Ingrid Berg⟦01a26147-0598-702f-a1e5-3c58108b0032:en:name⟧",
+        "bio": "Head gardener.⟦01a26147-0598-702f-a1e5-3c58108b0032:en:bio⟧"
+      },
+      "locale": "en"
+    },
+    "tags": [
+      {
+        "id": "01a26147-058f-7b34-8d08-f7f0dc0e4d6f",
+        "sys": {
+          "url": null,
+          "site": null,
+          "title": "Gardening",
+          "parent": null,
+          "status": "unpublished",
+          "version": null,
+          "createdAt": "2026-12-10T18:46:14.159364Z",
+          "updatedAt": "2026-12-10T18:46:14.159364Z",
+          "alternates": {},
+          "publishedAt": null,
+          "requestedLocale": "en",
+          "firstPublishedAt": null
+        },
+        "type": "tag",
+        "fields": {
+          "label": "Gardening⟦01a26147-058f-7b34-8d08-f7f0dc0e4d6f:en:label⟧"
+        },
+        "locale": "en"
+      }
+    ]
+  },
+  "locale": "en"
+}
+
+== Without the header (the same read, unmarked) ==
+Aronia-Stega: (absent)
+Vary: Authorization
+
+{
+  "id": "01a26147-5ddf-759b-ae0f-42b50327c0f8",
+  "sys": {
+    "url": "/contact/news/2026/winter-pruning",
+    "site": "main",
+    "title": "A guide to winter pruning, held",
+    "parent": null,
+    "status": "changed",
+    "version": "01a26147-5dec-74c0-9bf7-2be5b1100962",
+    "createdAt": "2026-12-10T18:46:36.767487Z",
+    "updatedAt": "2026-12-10T18:46:47.804335Z",
+    "alternates": {},
+    "publishedAt": "2026-12-10T18:46:36.779671Z",
+    "requestedLocale": "en",
+    "firstPublishedAt": "2026-12-10T18:46:36.779671Z"
+  },
+  "type": "article",
+  "fields": {
+    "heading": "A guide to winter pruning, held",
+    "summary": "Kari's summary: prune apples and pears from November to March.",
+    "body": {
+      "type": "doc",
+      "attrs": {
+        "schemaVersion": 1
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "Prune apple and pear trees between November and March, on a dry day.",
+              "type": "text"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "Cut just above an outward-facing bud, at a slight angle.",
+              "type": "text"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "text": "Never prune plums or cherries in winter.",
+              "type": "text"
+            }
+          ]
+        }
+      ]
+    },
+    "author": {
+      "id": "01a26147-0598-702f-a1e5-3c58108b0032",
+      "sys": {
+        "url": null,
+        "site": null,
+        "title": "Ingrid Berg",
+        "parent": null,
+        "status": "unpublished",
+        "version": null,
+        "createdAt": "2026-12-10T18:46:14.168469Z",
+        "updatedAt": "2026-12-10T18:46:14.168469Z",
+        "alternates": {},
+        "publishedAt": null,
+        "requestedLocale": "en",
+        "firstPublishedAt": null
+      },
+      "type": "author",
+      "fields": {
+        "name": "Ingrid Berg",
+        "bio": "Head gardener."
+      },
+      "locale": "en"
+    },
+    "tags": [
+      {
+        "id": "01a26147-058f-7b34-8d08-f7f0dc0e4d6f",
+        "sys": {
+          "url": null,
+          "site": null,
+          "title": "Gardening",
+          "parent": null,
+          "status": "unpublished",
+          "version": null,
+          "createdAt": "2026-12-10T18:46:14.159364Z",
+          "updatedAt": "2026-12-10T18:46:14.159364Z",
+          "alternates": {},
+          "publishedAt": null,
+          "requestedLocale": "en",
+          "firstPublishedAt": null
+        },
+        "type": "tag",
+        "fields": {
+          "label": "Gardening"
+        },
+        "locale": "en"
+      }
+    ]
+  },
+  "locale": "en"
+}
+
+stegaClean(marked) equals unmarked: true
