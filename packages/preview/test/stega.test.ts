@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { hasStega, stegaClean, stegaDecode, stegaEncode, stegaSplit } from "../src/index.js";
+import { hasStega, stegaClean, stegaDecode, stegaEncode, stegaEncodeBefore, stegaSplit } from "../src/index.js";
 
 interface Fixtures {
   encode: { name: string; value: string; address: string; marked: string }[];
+  encodeBefore: { name: string; value: string; address: string; marked: string }[];
   decode: { name: string; input: string; address: string | null; clean: string; split: { text: string; address: string | null }[] }[];
 }
 
@@ -17,6 +18,16 @@ const fixtures = JSON.parse(readFileSync(file, "utf8")) as Fixtures;
 describe("stegaEncode, as the engine marks", () => {
   it.each(fixtures.encode.map((c) => [c.name, c] as const))("%s", (_, c) => {
     expect(stegaEncode(c.value, c.address)).toBe(c.marked);
+  });
+});
+
+describe("stegaEncodeBefore, as the engine marks a rich-text block's first text", () => {
+  it.each(fixtures.encodeBefore.map((c) => [c.name, c] as const))("%s", (_, c) => {
+    expect(stegaEncodeBefore(c.value, c.address)).toBe(c.marked);
+    if (c.value.length > 0 && !hasStega(c.value)) {
+      expect(stegaDecode(c.marked)).toBe(c.address);
+      expect(stegaClean(c.marked)).toBe(c.value);
+    }
   });
 });
 

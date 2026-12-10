@@ -12,6 +12,8 @@ public sealed class StegaFixtureTests
 {
     public static TheoryData<string> EncodeCases() => Names("encode");
 
+    public static TheoryData<string> EncodeBeforeCases() => Names("encodeBefore");
+
     public static TheoryData<string> DecodeCases() => Names("decode");
 
     [Theory]
@@ -20,6 +22,21 @@ public sealed class StegaFixtureTests
     {
         var c = Case("encode", name);
         Assert.Equal((string)c["marked"]!, Stega.Mark((string)c["value"]!, (string)c["address"]!));
+    }
+
+    [Theory]
+    [MemberData(nameof(EncodeBeforeCases))]
+    public void Marks_a_block_before_its_text_like_the_overlay(string name)
+    {
+        var c = Case("encodeBefore", name);
+        var value = (string)c["value"]!;
+        var marked = Stega.MarkBefore(value, (string)c["address"]!);
+        Assert.Equal((string)c["marked"]!, marked);
+        if (value.Length > 0 && !value.Contains(Stega.Delimiter, StringComparison.Ordinal))
+        {
+            Assert.Equal((string)c["address"]!, Stega.Decode(marked));
+            Assert.Equal(value, Stega.Clean(marked));
+        }
     }
 
     [Theory]

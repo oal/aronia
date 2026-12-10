@@ -8,6 +8,7 @@ import { withoutMarks } from "../src/marks.js";
 
 interface Fixtures {
   encode: { name: string; value: string; marked: string }[];
+  encodeBefore: { name: string; value: string; marked: string }[];
   decode: { name: string; input: string; clean: string }[];
 }
 
@@ -20,7 +21,7 @@ describe("withoutMarks, as stegaClean cleans", () => {
   });
 
   it("gives every encoded value back", () => {
-    for (const c of fixtures.encode.filter((e) => e.value.length > 0 && !e.value.includes("⁤"))) {
+    for (const c of [...fixtures.encode, ...fixtures.encodeBefore].filter((e) => e.value.length > 0 && !e.value.includes("⁤"))) {
       expect(withoutMarks(c.marked)).toBe(c.value);
     }
   });

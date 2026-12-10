@@ -18,6 +18,11 @@ export interface MarkRegion {
   /** The marked text's span in the node (UTF-16 offsets, the mark included). */
   start: number;
   end: number;
+  /**
+   * The mark opens its text (a rich-text block's, written before the text): its region is the block's text, not the
+   * mark's own (zero-width) span (M17-C2).
+   */
+  opens?: boolean;
 }
 
 /** The attributes whose marks make their element a region. */
@@ -167,9 +172,10 @@ export class MarkIndex {
       return;
     }
     const found: MarkRegion[] = [];
+    const opens = opensWithMark(data);
     for (const segment of stegaSplit(data)) {
       const ref = segment.address !== null ? parseEditableRef(segment.address) : null;
-      if (ref) found.push({ element, ref, node, start: segment.start, end: segment.end });
+      if (ref) found.push({ element, ref, node, start: segment.start, end: segment.end, ...(opens && found.length === 0 ? { opens: true } : {}) });
     }
     this.store(element, node, found);
   }
@@ -225,9 +231,12 @@ export class MarkIndex {
     return out;
   }
 
-  /** The boxes a region's marked text takes on screen (the element's own box for one mark or an attribute's). */
+  /**
+   * The boxes a region's marked text takes on screen: the element's own box for one mark, an attribute's, or a mark that
+   * opens its text (a rich-text block's, whose text is the block).
+   */
   boxes(region: MarkRegion): DOMRect[] {
-    const own = region.node === null || this.regionsOf(region.element).length <= 1;
+    const own = region.node === null || region.opens === true || this.regionsOf(region.element).length <= 1;
     if (!own && region.node !== null) {
       const range = this.doc.createRange();
       range.setStart(region.node, region.start);
@@ -240,7 +249,8 @@ export class MarkIndex {
 
   /**
    * The region under a point, from the element the pointer is on: the closest element with regions, and of an
-   * element's several regions the one whose text's box holds the point (else the nearest).
+   * element's several regions the one whose text's box holds the point (else the nearest); a block's region (a mark
+   * that opens its text) gives way to a mark's own text inside it where both hold the point.
    */
   at(target: Element | null, x: number, y: number): MarkRegion | null {
     for (let element = target; element !== null; element = element.parentElement) {
@@ -252,7 +262,7 @@ export class MarkIndex {
       for (const region of regions) {
         for (const rect of this.boxes(region)) {
           const d = distance(rect, x, y);
-          if (d < bestDistance) {
+          if (d < bestDistance || (d === bestDistance && best?.opens === true && region.opens !== true)) {
             best = region;
             bestDistance = d;
           }

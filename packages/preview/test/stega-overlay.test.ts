@@ -238,6 +238,33 @@ describe("the M17-A findings", () => {
     ]);
   });
 
+  it("gives a block's mark (before its text) the block's text as its box, and a mark's own text inside it the clicks on it (M17-C2 finding)", () => {
+    const { posted } = frame();
+    document.body.innerHTML = "";
+    const p = document.createElement("p");
+    const opening = document.createTextNode(stegaEncodeBefore("A long paragraph of rich text ", "e1:en:body"));
+    // An inline component's value in the same block, its mark appended.
+    const inline = document.createTextNode(`with ${m("Kari", "e1:en:body[k:c1].name")}`);
+    p.append(opening, inline, " and more words after it, to the block's end.");
+    document.body.append(p);
+    // The paragraph is 600 × 40; the opening mark is a zero-width box at its start, the inline value at 300–350.
+    vi.spyOn(p, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 40));
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      return [this.startContainer === opening ? new DOMRect(0, 0, 0, 20) : new DOMRect(300, 0, 50, 20)] as unknown as DOMRectList;
+    });
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    // Across the paragraph, away from the inline value: the block.
+    at(p, 520, 30);
+    at(p, 40, 10);
+    // On the inline value: its own field.
+    at(p, 320, 10);
+    expect(focusOf(posted)).toEqual([
+      { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "body" },
+      { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "body" },
+      { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "body[k:c1].name" },
+    ]);
+  });
+
   it("never climbs from a plain value's mark: a name in a link stays the link, not the sentence's paragraph", () => {
     document.body.innerHTML = "";
     const p = document.createElement("p");
