@@ -1,0 +1,98 @@
+/* The demonstration journal's article page: a warm page, a serif for the reading, the sans for the furniture. */
+:root {
+  --paper: #fffdfb;
+  --ink: #2a2230;
+  --ink-2: #4e4456;
+  --ink-3: #6d5f78;
+  --rule: #e7e1ea;
+  --accent: #2f4f6e;
+  --serif: Georgia, "Times New Roman", serif;
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 19px/1.6 var(--serif);
+}
+
+a { color: var(--accent); }
+
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 28px 40px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--sans);
+}
+
+.site-name {
+  color: var(--ink);
+  font: 700 26px/1 var(--serif);
+  text-decoration: none;
+  letter-spacing: -0.01em;
+}
+
+.site-header ul { display: flex; gap: 28px; margin: 0; padding: 0; list-style: none; }
+.site-header nav a { color: var(--ink-2); font-size: 15px; text-decoration: none; }
+
+main { max-width: 1080px; margin: 0 auto; padding: 56px 40px 72px; }
+
+.article { max-width: 720px; margin: 0 auto; }
+
+.kicker {
+  margin: 0 0 14px;
+  font: 600 13px/1 var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+h1 { margin: 0 0 16px; font-size: 52px; line-height: 1.08; font-weight: 700; letter-spacing: -0.015em; }
+
+.summary { margin: 0 0 32px; font-size: 23px; line-height: 1.45; color: var(--ink-2); }
+
+.hero { margin: 0 0 18px; }
+.hero svg { display: block; width: 100%; height: auto; border-radius: 4px; }
+
+.byline { margin: 0 0 36px; font: 15px var(--sans); color: var(--ink-3); }
+
+.body h2 { margin: 40px 0 12px; font-size: 28px; line-height: 1.2; }
+.body p { margin: 0 0 20px; }
+.body blockquote { margin: 28px 0; padding-left: 20px; border-left: 3px solid var(--rule); color: var(--ink-2); font-style: italic; }
+.body ul, .body ol { margin: 0 0 20px; padding-left: 1.4em; }
+.body hr { border: 0; border-top: 1px solid var(--rule); margin: 32px 0; }
+.body code { font-size: 0.85em; }
+
+.site-footer {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 24px 40px 40px;
+  border-top: 1px solid var(--rule);
+  font: 14px var(--sans);
+  color: var(--ink-3);
+}
+
+/* Regions the admin can focus (a click opens the field) and outline (the field being edited). */
+[data-aronia] { cursor: pointer; border-radius: 3px; transition: box-shadow 0.15s ease; }
+[data-aronia]:hover { box-shadow: 0 0 0 2px rgb(90 63 176 / 0.25); }
+[data-aronia].is-highlighted { box-shadow: 0 0 0 3px rgb(90 63 176 / 0.55); }
+
+@media (max-width: 640px) {
+  body { font-size: 17px; }
+  .site-header { padding: 20px; flex-wrap: wrap; }
+  .site-header ul { gap: 16px; }
+  main { padding: 32px 20px 48px; }
+  h1 { font-size: 36px; }
+  .summary { font-size: 19px; }
+}
+
+@media (prefers-reduced-motion: reduce) { [data-aronia] { transition: none; } }

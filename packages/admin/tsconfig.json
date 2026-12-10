@@ -10,5 +10,5 @@
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["src", "test", "testing", ".storybook", "vite.config.ts"]
+  "include": ["src", "test", "testing", "demo", ".storybook", "vite.config.ts"]
 }

@@ -1,0 +1,69 @@
+/* The demonstration's own bar (DemoSwitch.tsx), floating at the bottom outside the admin's frame. Only the admin's
+   tokens, so it sits with the product without being one of its components. */
+.demo-switch {
+  position: fixed;
+  z-index: 50;
+  left: 50%;
+  bottom: var(--space-4);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: 999px;
+  background: var(--rail);
+  color: var(--rail-ink);
+  box-shadow: 0 8px 28px rgb(23 18 31 / 0.28), 0 1px 3px rgb(23 18 31 / 0.2);
+  font: 600 13px/1 var(--font, "Figtree", system-ui, sans-serif);
+  white-space: nowrap;
+}
+
+.demo-switch-label {
+  padding: 0 var(--space-3) 0 var(--space-3);
+  color: var(--rail-dim);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.demo-switch-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.demo-switch-step span {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--rail-2);
+  font-size: 11px;
+}
+
+.demo-switch-step:hover {
+  background: var(--rail-2);
+}
+
+.demo-switch-step[aria-current="step"] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.demo-switch-step[aria-current="step"] span {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.demo-switch-step:focus-visible {
+  outline: 2px solid var(--rail-focus);
+  outline-offset: 2px;
+}

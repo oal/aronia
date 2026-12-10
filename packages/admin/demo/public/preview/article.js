@@ -1,0 +1,121 @@
+// The demonstration journal's article page, drawn from the draft the admin demo holds: it asks for the article in its
+// preview token's layer and its address's locale over the demo's BroadcastChannel ("aronia-demo:preview", not part of
+// any protocol), and asks again whenever the admin says a write happened. To the pane that frames it, it speaks the
+// preview protocol as a site's bridge would (version 1): aronia:ready after loading, aronia:focus when a region is
+// clicked, and it outlines the region aronia:highlight names. Demonstration content only.
+(function () {
+  "use strict";
+  var ENTRY = "0195f3b0-0000-7000-8000-00000000b001";
+  var VERSION = 1;
+  var hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+  var token = hash.get("token") || "demo-shared";
+  var adminOrigin = hash.get("admin") || location.origin;
+  var path = new URLSearchParams(location.search).get("path") || "/";
+  var locale = /^\/nb(\/|$)/.test(path) ? "nb" : "en";
+  var framed = window.parent !== window;
+  document.documentElement.lang = locale;
+
+  var text = {
+    en: { kicker: "Journal · Travel", date: "4 March 2027", footer: "The Journal · Demonstration content", nav: ["Travel", "Food", "Outdoors", "About"] },
+    nb: { kicker: "Journal · Reise", date: "4. mars 2027", footer: "The Journal · Demonstrasjonsinnhold", nav: ["Reise", "Mat", "Friluft", "Om oss"] },
+  }[locale];
+  document.querySelector("[data-kicker]").textContent = text.kicker;
+  document.querySelector("[data-date]").textContent = text.date;
+  document.querySelector(".site-footer p").textContent = text.footer;
+  document.querySelectorAll(".site-header nav a").forEach(function (a, i) { a.textContent = text.nav[i]; });
+
+  // Regions as editable() marks them: entry:locale:path.
+  document.querySelectorAll("[data-field]").forEach(function (el) {
+    el.setAttribute("data-aronia", ENTRY + ":" + locale + ":" + el.getAttribute("data-field"));
+  });
+
+  // ---- Rich text (the document format) to DOM ----
+  function marked(node, marks) {
+    var out = node;
+    (marks || []).forEach(function (mark) {
+      var tag = { bold: "strong", italic: "em", underline: "u", strike: "s", code: "code", subscript: "sub", superscript: "sup" }[mark.type];
+      var el;
+      if (mark.type === "link") {
+        el = document.createElement("a");
+        var attrs = mark.attrs || {};
+        el.href = attrs.kind === "external" && typeof attrs.href === "string" ? attrs.href : "#";
+      } else if (tag) {
+        el = document.createElement(tag);
+      } else {
+        return;
+      }
+      el.appendChild(out);
+      out = el;
+    });
+    return out;
+  }
+  function render(node) {
+    if (!node || typeof node !== "object") return document.createDocumentFragment();
+    if (node.type === "text") return marked(document.createTextNode(node.text || ""), node.marks);
+    if (node.type === "hardBreak") return document.createElement("br");
+    var tag = {
+      paragraph: "p",
+      heading: "h" + Math.min(6, Math.max(2, (node.attrs && node.attrs.level) || 2)),
+      bulletList: "ul",
+      orderedList: "ol",
+      listItem: "li",
+      blockquote: "blockquote",
+      horizontalRule: "hr",
+      codeBlock: "pre",
+    }[node.type];
+    var el = tag ? document.createElement(tag) : document.createDocumentFragment();
+    (node.content || []).forEach(function (child) { el.appendChild(render(child)); });
+    return el;
+  }
+
+  function show(fields) {
+    if (!fields) return;
+    var set = function (name, value) {
+      var el = document.querySelector('[data-field="' + name + '"]');
+      if (el) el.textContent = value;
+    };
+    set("heading", typeof fields.heading === "string" ? fields.heading : "");
+    var summary = document.querySelector('[data-field="summary"]');
+    summary.hidden = !(typeof fields.summary === "string" && fields.summary.length > 0);
+    set("summary", fields.summary || "");
+    set("author", fields.author && fields.author.sys && fields.author.sys.title ? fields.author.sys.title : "");
+    var body = document.querySelector('[data-field="body"]');
+    body.replaceChildren();
+    if (fields.body && Array.isArray(fields.body.content)) fields.body.content.forEach(function (n) { body.appendChild(render(n)); });
+    document.title = (fields.heading || "") + " · The Journal";
+  }
+
+  // ---- The draft, from the admin demo ----
+  if (typeof BroadcastChannel !== "undefined") {
+    var channel = new BroadcastChannel("aronia-demo:preview");
+    var ask = function () { channel.postMessage({ type: "ask", token: token, locale: locale }); };
+    channel.addEventListener("message", function (event) {
+      var m = event.data || {};
+      if (m.type === "changed") ask();
+      else if (m.type === "draft" && m.token === token && m.locale === locale) show(m.fields);
+    });
+    ask();
+  }
+
+  // ---- The preview protocol, to the pane ----
+  if (framed) {
+    window.parent.postMessage({ type: "aronia:ready", version: VERSION, path: path }, adminOrigin);
+    document.addEventListener("click", function (event) {
+      var region = event.target instanceof Element ? event.target.closest("[data-aronia]") : null;
+      if (!region) return;
+      event.preventDefault();
+      var parts = region.getAttribute("data-aronia").split(":");
+      window.parent.postMessage({ type: "aronia:focus", version: VERSION, entry: parts[0], locale: parts[1], path: parts.slice(2).join(":") }, adminOrigin);
+    });
+    window.addEventListener("message", function (event) {
+      if (event.source !== window.parent || event.origin !== adminOrigin) return;
+      var m = event.data || {};
+      if (m.type !== "aronia:highlight" || m.version !== VERSION) return;
+      document.querySelectorAll(".is-highlighted").forEach(function (el) { el.classList.remove("is-highlighted"); });
+      if (m.entry !== ENTRY || typeof m.path !== "string") return;
+      var field = m.path.split(/[.[]/)[0];
+      var el = document.querySelector('[data-field="' + field + '"]');
+      if (el) el.classList.add("is-highlighted");
+    });
+  }
+})();
