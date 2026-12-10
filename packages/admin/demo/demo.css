@@ -39,7 +39,7 @@
   cursor: pointer;
 }
 
-.demo-switch-step span {
+.demo-switch-number {
   display: inline-grid;
   place-items: center;
   width: 20px;
@@ -58,7 +58,7 @@
   color: var(--text);
 }
 
-.demo-switch-step[aria-current="step"] span {
+.demo-switch-step[aria-current="step"] .demo-switch-number {
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -66,4 +66,15 @@
 .demo-switch-step:focus-visible {
   outline: 2px solid var(--rail-focus);
   outline-offset: 2px;
+}
+
+/* A phone: short labels, above the admin's tab bar. */
+@media (max-width: 640px) {
+  .demo-switch {
+    bottom: calc(var(--space-9) + var(--space-5));
+  }
+
+  .demo-switch-long {
+    display: none;
+  }
 }

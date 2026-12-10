@@ -17,12 +17,14 @@ export function DemoSwitch({ router }: { router: AdminRouter }) {
   const go = (to: string) => void router.history.push(`/admin${to}`);
   return (
     <nav className="demo-switch" aria-label="Demonstration steps">
-      <span className="demo-switch-label">Demonstration</span>
+      <span className="demo-switch-label">
+        Demo<span className="demo-switch-long">nstration</span>
+      </span>
       <button type="button" className="demo-switch-step" aria-current={step === 1 ? "step" : undefined} onClick={() => go(editorPath)}>
-        <span aria-hidden="true">1</span> Edit an article
+        <span className="demo-switch-number" aria-hidden="true">1</span> Edit<span className="demo-switch-long"> an article</span>
       </button>
       <button type="button" className="demo-switch-step" aria-current={step === 2 ? "step" : undefined} onClick={() => go(reviewPath)}>
-        <span aria-hidden="true">2</span> Review Claude’s changes
+        <span className="demo-switch-number" aria-hidden="true">2</span> Review<span className="demo-switch-long"> Claude’s changes</span>
       </button>
     </nav>
   );
