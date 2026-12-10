@@ -41,9 +41,9 @@ describe("the overlay in the admin's pane", () => {
     const { posted } = frame();
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    expect(posted).toEqual([{ data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/" }, origin: ADMIN }]);
+    expect(posted).toEqual([{ data: { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/", features: ["stega", "patch"] }, origin: ADMIN }]);
     click('[data-aronia="e1:en:sections[k:a].headline"]');
-    expect(posted[1]).toEqual({ data: { type: "aronia:focus", version: 1, entry: "e1", locale: "en", path: "sections[k:a].headline" }, origin: ADMIN });
+    expect(posted[1]).toEqual({ data: { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "sections[k:a].headline" }, origin: ADMIN });
   });
 
   it("lets a disclosure in a region open and close, and still focuses its field", () => {
@@ -72,22 +72,22 @@ describe("the overlay in the admin's pane", () => {
     const { parent } = frame();
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "heading" }, "https://evil.example.net", parent);
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "heading" }, ADMIN, window);
-    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "heading" }, ADMIN, parent);
-    expect(highlighted()).toEqual([]);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "heading" }, "https://evil.example.net", parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "heading" }, ADMIN, window);
     send({ type: "aronia:highlight", version: 1, entry: "e1", path: "heading" }, ADMIN, parent);
+    expect(highlighted()).toEqual([]);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "heading" }, ADMIN, parent);
     expect(highlighted()).toEqual(["e1:en:heading"]);
     // A list's regions, its items' included.
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "sections" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "sections" }, ADMIN, parent);
     expect(highlighted()).toEqual(["e1:en:sections[k:a]", "e1:en:sections[k:a].headline"]);
     // A field without a region of its own: the closest region it is inside.
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "sections[k:a].text" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "sections[k:a].text" }, ADMIN, parent);
     expect(highlighted()).toEqual(["e1:en:sections[k:a]"]);
     // The whole entry, then nothing.
-    send({ type: "aronia:highlight", version: 1, entry: "e2" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e2" }, ADMIN, parent);
     expect(highlighted()).toEqual(["e2:en:bio"]);
-    send({ type: "aronia:highlight", version: 1, entry: null }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: null }, ADMIN, parent);
     expect(highlighted()).toEqual([]);
   });
 
@@ -95,7 +95,7 @@ describe("the overlay in the admin's pane", () => {
     const { parent } = frame();
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "summary" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "summary" }, ADMIN, parent);
     document.querySelector('[data-aronia="e1:en:summary"]')!.replaceWith(Object.assign(document.createElement("p"), { textContent: "New" }));
     const fresh = document.createElement("p");
     fresh.setAttribute("data-aronia", "e1:en:summary");
@@ -107,9 +107,9 @@ describe("the overlay in the admin's pane", () => {
     expect(pathWithin("sections[k:a].headline", "sections")).toBe(true);
     expect(pathWithin("sections[k:a].headline", "sections[k:a]")).toBe(true);
     expect(pathWithin("sectionsExtra", "sections")).toBe(false);
-    expect(readHighlight({ type: "aronia:highlight", version: 1, entry: 3 })).toBeNull();
+    expect(readHighlight({ type: "aronia:highlight", version: 2, entry: 3 })).toBeNull();
     expect(readHighlight({ type: "aronia:highlight", entry: "e1" })).toBeNull();
-    expect(readHighlight({ type: "aronia:highlight", version: 1, entry: "e1", path: "a" })).toEqual({ type: "aronia:highlight", version: 1, entry: "e1", path: "a" });
+    expect(readHighlight({ type: "aronia:highlight", version: 2, entry: "e1", path: "a" })).toEqual({ type: "aronia:highlight", version: 2, entry: "e1", path: "a" });
   });
 });
 
@@ -233,7 +233,7 @@ describe("the frame's slot and its page (M14-A)", () => {
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     history.pushState(null, "", "/en/news?page=2");
-    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ data: { type: "aronia:ready", version: 1, path: "/en/news?page=2" }, origin: ADMIN }));
+    await vi.waitFor(() => expect(posted.at(-1)).toEqual({ data: { type: "aronia:ready", version: 2, path: "/en/news?page=2", features: ["stega", "patch"] }, origin: ADMIN }));
     history.replaceState(null, "", "/en/news?page=2");
     history.pushState(null, "", "/en/about");
     await vi.waitFor(() => expect(posted.filter((p) => (p.data as { type: string }).type === "aronia:ready").map((p) => (p.data as { path: string }).path)).toEqual(["/", "/en/news?page=2", "/en/about"]));

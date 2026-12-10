@@ -5,6 +5,7 @@
 // it renders anew, outlines and highlights in a layer of its own, and copies text without marks.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountPreviewOverlay, stegaEncode, type PreviewSession } from "../src/index.js";
+import { MarkIndex } from "../src/marks.js";
 
 const ADMIN = "https://cms.example.com";
 const session = (adminOrigin: string | null): PreviewSession => ({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin });
@@ -59,7 +60,7 @@ describe("regions found from stega marks", () => {
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     const h2 = document.querySelector("h2")!;
     expect(at(h2)).toBe(false);
-    expect(focusOf(posted)).toEqual([{ type: "aronia:focus", version: 1, entry: "a1", locale: "en", path: "name" }]);
+    expect(focusOf(posted)).toEqual([{ type: "aronia:focus", version: 2, entry: "a1", locale: "en", path: "name" }]);
     // The page's own elements are as the framework rendered them: the overlay's nodes are appended beside them.
     expect([...document.body.children].filter((e) => !e.hasAttribute("data-aronia-ui")).map((e) => e.outerHTML)).toEqual(before);
   });
@@ -77,8 +78,8 @@ describe("regions found from stega marks", () => {
     at(byline, 150, 10);
     at(byline, 20, 10);
     expect(focusOf(posted)).toEqual([
-      { type: "aronia:focus", version: 1, entry: "e1", locale: "en", path: "date" },
-      { type: "aronia:focus", version: 1, entry: "a1", locale: "en", path: "name" },
+      { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "date" },
+      { type: "aronia:focus", version: 2, entry: "a1", locale: "en", path: "name" },
     ]);
   });
 
@@ -90,8 +91,8 @@ describe("regions found from stega marks", () => {
     at(document.querySelector("img")!);
     expect(at(document.querySelector(".junk")!)).toBe(true);
     expect(focusOf(posted)).toEqual([
-      { type: "aronia:focus", version: 1, entry: "e1", locale: "en", path: "body" },
-      { type: "aronia:focus", version: 1, entry: "e1", locale: "en", path: "caption" },
+      { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "body" },
+      { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "caption" },
     ]);
   });
 
@@ -108,8 +109,8 @@ describe("regions found from stega marks", () => {
     at(added);
     at(document.querySelector(".junk")!);
     expect(focusOf(posted)).toEqual([
-      { type: "aronia:focus", version: 1, entry: "s1", locale: "en", path: "menu[k:home].label" },
-      { type: "aronia:focus", version: 1, entry: "e1", locale: "en", path: "note" },
+      { type: "aronia:focus", version: 2, entry: "s1", locale: "en", path: "menu[k:home].label" },
+      { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "note" },
     ]);
   });
 
@@ -145,17 +146,17 @@ describe("regions found from stega marks", () => {
     page();
     unmount = mountPreviewOverlay({ session: session(ADMIN) });
     const boxes = () => document.querySelectorAll("#aronia-regions .aronia-mark-highlight").length;
-    send({ type: "aronia:highlight", version: 1, entry: "a1", path: "name" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "a1", path: "name" }, ADMIN, parent);
     expect(boxes()).toBe(2);
     // A region inside a data-aronia element isn't one of its own: the attribute wins.
-    send({ type: "aronia:highlight", version: 1, entry: "e1", path: "summary" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1", path: "summary" }, ADMIN, parent);
     expect(boxes()).toBe(0);
     expect(document.querySelectorAll(".aronia-highlight").length).toBe(0);
     // The whole entry: its attributed region, and the byline's date and the image's caption found from their marks.
-    send({ type: "aronia:highlight", version: 1, entry: "e1" }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: "e1" }, ADMIN, parent);
     expect([...document.querySelectorAll(".aronia-highlight")].map((e) => e.getAttribute("data-aronia"))).toEqual(["e1:en:body"]);
     expect(boxes()).toBe(2);
-    send({ type: "aronia:highlight", version: 1, entry: null }, ADMIN, parent);
+    send({ type: "aronia:highlight", version: 2, entry: null }, ADMIN, parent);
     expect(boxes()).toBe(0);
   });
 
@@ -174,5 +175,89 @@ describe("regions found from stega marks", () => {
     document.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     expect(setData).toHaveBeenCalledWith("text/plain", "By Kari on 3 May");
+  });
+});
+
+describe("the M17-A findings", () => {
+  const select = (node: Node, start: number, end: number) => {
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
+
+  it("drags text out without its marks, and copies a selection that starts inside a mark without its tail", () => {
+    frame();
+    page();
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    const byline = document.querySelector(".byline")!.firstChild as Text;
+    // From inside the first mark ("By Kari⁤…|…⁤ on 3 May⁤…⁤") to the end.
+    const inside = byline.data.indexOf("⁤") + 9;
+    select(byline, inside, byline.data.length);
+    const copied = vi.fn();
+    const copy = new Event("copy", { bubbles: true, cancelable: true });
+    Object.defineProperty(copy, "clipboardData", { value: { setData: copied } });
+    document.dispatchEvent(copy);
+    expect(copied).toHaveBeenCalledWith("text/plain", " on 3 May");
+    expect(copied.mock.calls.find((c) => c[0] === "text/html")?.[1]).toBe(" on 3 May");
+
+    select(byline, 0, byline.data.length);
+    const dragged = vi.fn();
+    const drag = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.defineProperty(drag, "dataTransfer", { value: { setData: dragged } });
+    document.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(false);
+    expect(dragged).toHaveBeenCalledWith("text/plain", "By Kari on 3 May");
+  });
+
+  it("makes the block the region of rich text's first text in a formatting element", () => {
+    const { posted } = frame();
+    document.body.innerHTML = "";
+    const p = document.createElement("p");
+    const strong = document.createElement("strong");
+    strong.append(m("Bold start", "e1:en:body"));
+    p.append(strong, " and the rest of the paragraph.");
+    const nav = document.createElement("nav");
+    const first = document.createElement("a");
+    first.append(m("Home", "s1:en:menu[k:home].label"));
+    const second = document.createElement("a");
+    second.append(m("About", "s1:en:menu[k:about].label"));
+    nav.append(first, second);
+    document.body.append(p, nav);
+    unmount = mountPreviewOverlay({ session: session(ADMIN) });
+    // A click on the paragraph's plain text finds the region (the paragraph), not only on the bold words.
+    p.lastChild!.parentElement!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    // A link among others stays its own region.
+    nav.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    second.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(focusOf(posted)).toEqual([
+      { type: "aronia:focus", version: 2, entry: "e1", locale: "en", path: "body" },
+      { type: "aronia:focus", version: 2, entry: "s1", locale: "en", path: "menu[k:about].label" },
+    ]);
+  });
+
+  it("watches the page only in the admin's pane or once it had marks", async () => {
+    document.body.innerHTML = "<p>Nothing marked</p>";
+    const observe = vi.spyOn(MutationObserver.prototype, "observe");
+    unmount = mountPreviewOverlay({ session: session(null) });
+    expect(observe).not.toHaveBeenCalled();
+    unmount();
+    page();
+    unmount = mountPreviewOverlay({ session: session(null) });
+    expect(observe).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets go of elements that left the page", async () => {
+    page();
+    const index = new MarkIndex(document, () => false);
+    index.scan(document.body);
+    expect(index.found).toBe(true);
+    const removed = [...document.body.children];
+    document.body.innerHTML = "";
+    index.update([{ type: "childList", target: document.body, addedNodes: [] as unknown as NodeList, removedNodes: removed as unknown as NodeList } as unknown as MutationRecord]);
+    expect(index.found).toBe(false);
+    expect(index.all()).toEqual([]);
   });
 });

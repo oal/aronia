@@ -5,11 +5,13 @@
 // `aronia:focus` to the admin and `aronia:highlight` from the admin outlines a field's regions; standing alone,
 // Alt-click copies the `aronia get` command for the field. Regions come from `data-aronia` attributes and, since M17-A,
 // from stega marks in the page's text (docs/spec/07-frontend.md#stega), which the overlay finds without writing to the
-// DOM the framework renders: their outlines are drawn in a layer of the overlay's own.
+// DOM the framework renders: their outlines are drawn in a layer of the overlay's own. Since M17-B the protocol is
+// version 2: `aronia:ready` names the overlay's features, and `aronia:patch` from the admin writes a plain text field's
+// value into the page as the editor types (docs/spec/07-frontend.md#editing-on-the-page; `patch.ts`).
 
 import { parseEditableRef } from "./editable.js";
-import { MARKED_ATTRIBUTES, MarkIndex, type MarkRegion } from "./marks.js";
-import { hasStega, stegaClean } from "./stega.js";
+import { MARKED_ATTRIBUTES, MarkIndex, cleanSelectedText, needsCleaning, type MarkRegion } from "./marks.js";
+import { applyPatch, type PatchMessage, type PatchedNodes } from "./patch.js";
 import type { PreviewSession } from "./server.js";
 import { claimPreviewSlot, installSlotTransport, reloadPreview, withoutSlotParam } from "./slot.js";
 
@@ -72,8 +74,14 @@ export interface OverlayOptions {
   document?: Document;
 }
 
-/** The preview protocol's version, on every message between the overlay and the admin (docs/spec/07-frontend.md#visual-editing). */
-export const PREVIEW_PROTOCOL_VERSION = 1;
+/**
+ * The preview protocol's version, on every message between the overlay and the admin (docs/spec/07-frontend.md#visual-editing):
+ * 2 since M17 (docs/spec/07-frontend.md#editing-on-the-page). A message with another version is ignored.
+ */
+export const PREVIEW_PROTOCOL_VERSION = 2;
+
+/** What this overlay does beyond focus and highlight, said in `aronia:ready`: reads stega marks, applies `aronia:patch`. */
+export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch"];
 
 /** Preview to admin: a region was clicked; the admin focuses the field. */
 export interface FocusMessage {
@@ -84,12 +92,15 @@ export interface FocusMessage {
   path: string;
 }
 
-/** Preview to admin: the overlay is listening (after each load), on this page. */
+/** Preview to admin: the overlay is listening (after each load), on this page, and does these things (`features`). */
 export interface ReadyMessage {
   type: "aronia:ready";
   version: number;
   path: string;
+  features: string[];
 }
+
+export type { PatchMessage } from "./patch.js";
 
 /**
  * Admin to preview: outline the regions of a field (`path`), or of the whole entry (no `path`); `entry: null` clears
@@ -115,6 +126,17 @@ export function readHighlight(data: unknown): HighlightMessage | null {
   if (m.entry !== null && typeof m.entry !== "string") return null;
   if (m.path !== undefined && typeof m.path !== "string") return null;
   return { type: "aronia:highlight", version: PREVIEW_PROTOCOL_VERSION, entry: m.entry, ...(typeof m.path === "string" ? { path: m.path } : {}) };
+}
+
+/** Reads a patch message: null for anything else, or another version of the protocol. */
+export function readPatch(data: unknown): PatchMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const m = data as Partial<Record<keyof PatchMessage, unknown>>;
+  if (m.type !== "aronia:patch" || m.version !== PREVIEW_PROTOCOL_VERSION) return null;
+  const { entry, locale, path, value, previous } = m;
+  if (typeof entry !== "string" || (locale !== null && typeof locale !== "string") || typeof path !== "string" || typeof value !== "string" || typeof previous !== "string") return null;
+  if (entry.length === 0 || path.length === 0) return null;
+  return { type: "aronia:patch", version: PREVIEW_PROTOCOL_VERSION, entry, locale, path, value, previous };
 }
 
 // In a cascade layer, so any rule of the site's wins; the regions' look comes from custom properties a site sets
@@ -230,18 +252,29 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       drawHover();
     }
   };
-  // Text copied out of the frame goes to the clipboard without its marks.
-  const onCopy = (event: ClipboardEvent) => {
+  // Text copied or dragged out of the frame goes without its marks (a selection that starts inside a mark too), so
+  // it can't carry addresses into a field (the core drops any that still arrive).
+  const writeClean = (data: DataTransfer | null): boolean => {
     const selection = win.getSelection();
     const text = selection?.toString() ?? "";
-    if (!event.clipboardData || !hasStega(text)) return;
-    event.clipboardData.setData("text/plain", stegaClean(text));
+    if (!data || !needsCleaning(text)) return false;
+    data.setData("text/plain", cleanSelectedText(text));
     if (selection && selection.rangeCount > 0) {
       const holder = doc.createElement("div");
       for (let i = 0; i < selection.rangeCount; i++) holder.appendChild(selection.getRangeAt(i).cloneContents());
-      event.clipboardData.setData("text/html", stegaClean(holder.innerHTML));
+      const walker = doc.createTreeWalker(holder, 4);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) (node as Text).data = cleanSelectedText((node as Text).data);
+      data.setData("text/html", holder.innerHTML);
     }
-    event.preventDefault();
+    return true;
+  };
+  const onCopy = (event: ClipboardEvent) => {
+    if (writeClean(event.clipboardData)) event.preventDefault();
+  };
+  // A drag keeps going (no preventDefault): its data is replaced with the cleaned selection.
+  const onDragStart = (event: DragEvent) => {
+    const selection = win.getSelection();
+    if (selection && !selection.isCollapsed) writeClean(event.dataTransfer);
   };
 
   const inFrame = win.parent !== win;
@@ -337,9 +370,16 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     const first = matched[0]?.element as (Element & { scrollIntoView?: (o?: ScrollIntoViewOptions) => void }) | undefined;
     if (scroll && first?.scrollIntoView) first.scrollIntoView({ block: "nearest", behavior: "smooth" });
   };
+  // The nodes `aronia:patch` wrote, by address (they keep taking patches for it).
+  const patched: PatchedNodes = new WeakMap();
   const onMessage = (event: MessageEvent) => {
     // Only the admin the session names, from the window this page is framed in.
     if (!linked || event.origin !== adminOrigin || event.source !== win.parent) return;
+    const patch = readPatch(event.data);
+    if (patch) {
+      applyPatch(doc, marks, patch, patched);
+      return;
+    }
     const message = readHighlight(event.data);
     if (!message) return;
     current = message;
@@ -367,7 +407,8 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
           redraw();
         })
       : null;
-  observer?.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [...MARKED_ATTRIBUTES] });
+  // Watched only where marks matter: in the admin's pane (where the reads carry them), or a page that had some at mount.
+  if (linked || marks.found) observer?.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [...MARKED_ATTRIBUTES] });
   // Boxes are in page coordinates: a scroll inside the page (or of a fixed element) or a resize moves what they cover.
   const onScroll = () => {
     if (lit.length === 0 && hovered === null) return;
@@ -384,7 +425,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     exit.href = exitHref();
     if (!linked || path === posted) return;
     posted = path;
-    const ready: ReadyMessage = { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path };
+    const ready: ReadyMessage = { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path, features: [...PREVIEW_FEATURES] };
     win.parent.postMessage(ready, adminOrigin);
   };
   onNavigated();
@@ -415,6 +456,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
   doc.addEventListener("mousemove", onPointerMove, true);
   doc.addEventListener("mouseout", onPointerOut, true);
   doc.addEventListener("copy", onCopy, true);
+  doc.addEventListener("dragstart", onDragStart, true);
   win.addEventListener("scroll", onScroll, { capture: true, passive: true });
   win.addEventListener("resize", onScroll);
   win.addEventListener("message", onMessage);
@@ -437,6 +479,7 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
     doc.removeEventListener("mousemove", onPointerMove, true);
     doc.removeEventListener("mouseout", onPointerOut, true);
     doc.removeEventListener("copy", onCopy, true);
+    doc.removeEventListener("dragstart", onDragStart, true);
     win.removeEventListener("scroll", onScroll, { capture: true });
     win.removeEventListener("resize", onScroll);
     root.removeAttribute("data-aronia-mark-hover");

@@ -1,11 +1,12 @@
 // The overlay's index of stega marks (docs/spec/07-frontend.md#stega): which elements the page's marked text and
 // attributes make regions of, kept beside the DOM in a WeakMap, so nothing the framework renders is written to (and
-// hydration is untouched). A marked text node's region is its parent element; an element with several marks has a
-// region per mark, told apart by the marked text's own box. Marks in `alt`, `title` and `aria-label` make the element
+// hydration is untouched). A marked text node's region is its parent element (a formatting element that starts a block,
+// as rich text's first text often sits in, gives way to the block: `regionElement`); an element with several marks has
+// a region per mark, told apart by the marked text's own box. Marks in `alt`, `title` and `aria-label` make the element
 // itself a region.
 
 import { parseEditableRef } from "./editable.js";
-import { hasStega, stegaSplit } from "./stega.js";
+import { hasStega, stegaClean, stegaSplit } from "./stega.js";
 
 /** One region found from a mark: the element, the field's address, and the marked text (null for an attribute's mark). */
 export interface MarkRegion {
@@ -22,6 +23,57 @@ export interface MarkRegion {
 export const MARKED_ATTRIBUTES = ["alt", "title", "aria-label"] as const;
 
 const SHOW_TEXT = 4;
+
+/** Inline formatting elements rich text renders its marks as (bold, italic, a link, inline code, …). */
+const FORMATTING = new Set(["A", "ABBR", "B", "CITE", "CODE", "DEL", "EM", "I", "INS", "KBD", "MARK", "S", "SMALL", "STRONG", "SUB", "SUP", "U"]);
+
+/** The blocks rich text renders (a paragraph, a heading, a list item, a quote, a table cell, …). */
+const BLOCKS = new Set(["BLOCKQUOTE", "DD", "DT", "FIGCAPTION", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "P", "TD", "TH"]);
+
+/** An element's first child that shows something (comments and whitespace-only text aside). */
+function firstContent(element: Element): Node | null {
+  for (let child = element.firstChild; child !== null; child = child.nextSibling) {
+    if (child.nodeType === 1) return child;
+    if (child.nodeType === 3 && (child as Text).data.trim().length > 0) return child;
+  }
+  return null;
+}
+
+/**
+ * The element a marked text node makes a region of: its parent, or, where the parent is a formatting element that starts
+ * a block (rich text's first text node in `<p><strong>Bold</strong> and more</p>`), that block, so the region is the
+ * paragraph rather than its first bold words. A plain value inside a link in a list item (`<li><a>Home</a></li>`) climbs
+ * to the item, which has the link's box; a link among others (`<nav><a>…</a><a>…</a></nav>`) stays itself.
+ */
+export function regionElement(node: Text): Element | null {
+  let element = node.parentElement;
+  let child: Node = node;
+  for (let depth = 0; depth < 8 && element !== null && FORMATTING.has(element.tagName) && firstContent(element) === child; depth++) {
+    const block = element.parentElement;
+    if (block === null || firstContent(block) !== element) break;
+    if (BLOCKS.has(block.tagName)) return block;
+    if (!FORMATTING.has(block.tagName)) break;
+    child = element;
+    element = block;
+  }
+  return node.parentElement;
+}
+
+/** A mark's digit characters, a run of which opens a selection that starts inside a mark. */
+const PARTIAL_MARK = /^[\u200b\u200c\u200d\u2060]+(?:\u2064|$)/;
+
+/**
+ * Text taken out of the page (a copy, a drag) without marks: every mark (`stegaClean`), and the tail of one the
+ * selection starts inside (its digits up to the closing U+2064), which `stegaClean` can't tell from text.
+ */
+export function cleanSelectedText(text: string): string {
+  return stegaClean(text.replace(PARTIAL_MARK, ""));
+}
+
+/** Whether taken-out text needs cleaning: a mark, or the tail of one at its start. */
+export function needsCleaning(text: string): boolean {
+  return hasStega(text) || PARTIAL_MARK.test(text);
+}
 
 /** Where a point is from a box: 0 inside it. */
 function distance(rect: { left: number; right: number; top: number; bottom: number }, x: number, y: number): number {
@@ -63,14 +115,27 @@ export class MarkIndex {
     }
   }
 
-  /** Reads what a batch of mutations changed. */
+  /** Whether any mark was found (the overlay watches the page for more only then, or in the admin's pane). */
+  get found(): boolean {
+    return this.elements.size > 0;
+  }
+
+  /** Reads what a batch of mutations changed; elements that left the page are let go. */
   update(records: readonly MutationRecord[]): void {
+    let removed = false;
     for (const record of records) {
+      if (record.type === "childList" && record.removedNodes.length > 0) removed = true;
       if (this.ignored(record.target)) continue;
       if (record.type === "characterData") this.readText(record.target as Text);
       else if (record.type === "attributes") this.readAttributes(record.target as Element);
       else for (const node of record.addedNodes) this.scan(node);
     }
+    if (removed) this.prune();
+  }
+
+  /** Lets go of the elements that left the page. */
+  private prune(): void {
+    for (const element of this.elements) if (!element.isConnected) this.elements.delete(element);
   }
 
   private entries(element: Element): Map<Node | string, MarkRegion[]> {
@@ -83,7 +148,7 @@ export class MarkIndex {
   }
 
   private readText(node: Text): void {
-    const element = node.parentElement;
+    const element = regionElement(node);
     if (!element) return;
     const data = node.data;
     if (!hasStega(data)) {
@@ -127,7 +192,7 @@ export class MarkIndex {
     if (!map) return [];
     const out: MarkRegion[] = [];
     for (const [key, list] of map) {
-      if (typeof key !== "string" && key.parentNode !== element) {
+      if (typeof key !== "string" && (!key.isConnected || regionElement(key as Text) !== element)) {
         map.delete(key);
         continue;
       }
