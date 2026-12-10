@@ -78,6 +78,10 @@
 #      a preview tab of its own carry no marks; marked-response.txt holds a marked resolve read beside the unmarked one.
 #      Screenshots in artifacts/admin-shots/m17-a/. E2E_ONLY=m17a skips the other milestones' flows (and the restarts
 #      for the cross-site and four-eyes phases, which run only in a full pass or for m14a and m15b).
+#  13. Since M17-B (scripts/admin-shots.mjs pageFollowsFlow): the page follows the form. Typing in the article's Heading
+#      changes the pane's page while the autosave's write is held back (the request is intercepted), then the write lands
+#      and the refreshed page agrees; again in Norwegian and dark. Screenshots in
+#      artifacts/admin-shots/m17-b/. E2E_ONLY=m17b skips the other milestones' flows.
 #
 # Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is
