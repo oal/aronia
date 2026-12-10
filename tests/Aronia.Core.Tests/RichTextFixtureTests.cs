@@ -114,6 +114,8 @@ public sealed class RichTextFixtureTests
         var quarter = Build(4);
         Assert.True(input.Length <= Markdown.MaxLength + 1, $"{name} is {input.Length} characters");
         var maxNodes = (int)(fixture["maxNodes"] ?? fixtures["maxNodes"])!;
+        // A case with keys resolves its key links with them (a plan's apply).
+        var keys = Keys(fixture.AsObject());
         MarkdownResult? result = null;
         // Each parse runs in a no-GC region where it can: collecting a growing document tree costs more than linear time
         // (the parse itself measured linear with the collector out of the way), and that cost is the runtime's, not the parser's.
@@ -124,7 +126,7 @@ public sealed class RichTextFixtureTests
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
-                parsed = Markdown.ToRichText(text, maxNodes);
+                parsed = Markdown.ToRichText(text, maxNodes, keys);
             }
             catch (MarkdownTooLargeException)
             {

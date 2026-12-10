@@ -70,9 +70,9 @@ public static partial class Markdown
 
     /// <summary>
     /// Whether a key can be a key link: no whitespace or control characters, and none of <c>#</c> (an anchor, later),
-    /// <c>&lt;</c>, <c>&gt;</c>, <c>\</c>, brackets, parentheses or backticks, so it is written bare and reads back as itself.
+    /// <c>&lt;</c>, <c>&gt;</c>, <c>\</c>, brackets, parentheses, backticks or <c>|</c> (a table cell's end), so it is written bare and reads back as itself, in a table too.
     /// </summary>
-    public static bool IsLinkableKey(string key) => key.Length > 0 && !key.Any(c => IsSpace(c) || char.IsControl(c) || c is '#' or '<' or '>' or '\\' or '(' or ')' or '[' or ']' or '`');
+    public static bool IsLinkableKey(string key) => key.Length > 0 && !key.Any(c => IsSpace(c) || char.IsControl(c) || c is '#' or '<' or '>' or '\\' or '(' or ')' or '[' or ']' or '`' or '|');
 
     /// <summary>The longest <c>$markdown</c> value a write takes, in UTF-16 code units (06).</summary>
     public const int MaxLength = 200_000;

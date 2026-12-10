@@ -2803,6 +2803,22 @@
    ]
   },
   {
+   "name": "keyLinksResolved",
+   "description": "13 000 key links (aronia:$key) that the keys given resolve, each an internal link",
+   "parts": [
+    [
+     "[a](aronia:$k) ",
+     13000
+    ]
+   ],
+   "keys": {
+    "k": "5c9a8f43-2b7e-5d10-9c4f-6a1b2c3d4e5f"
+   },
+   "blocks": 1,
+   "depth": 3,
+   "unsupported": []
+  },
+  {
    "name": "nestedImages",
    "description": "images nested 50 000 deep",
    "parts": [

@@ -214,6 +214,10 @@ public sealed class PlanCommandTests
               - create: author
                 key: kari
                 fields: { name: Kari Nordmann, bio: Writes. }
+              # A key that can't be a key link (| ends a table cell): links to it stay aronia:<id>.
+              - create: author
+                key: "ola|n"
+                fields: { name: Ola Nordmann }
               - create: landingPage
                 key: front
                 site: main
@@ -294,7 +298,7 @@ public sealed class PlanCommandTests
                 locale: nb
                 fields: { slug: a-nb, heading: A på norsk }
               - set: {{Id("front")}}
-                fields: { body: { $markdown: "New **body** with [a](aronia:{{Id("a")}}) and [c](aronia:{{added}})." } }
+                fields: { body: { $markdown: "New **body** with [a](aronia:{{Id("a")}}) and [c](aronia:{{added}}) by [Ola](aronia:{{Id("ola|n")}})." } }
               - create: landingPage
                 id: {{added}}
                 site: main
@@ -332,7 +336,7 @@ public sealed class PlanCommandTests
         Assert.Equal("* one, see [front](aronia:$front)\n* two\n", File.ReadAllText(Path.Combine(folder, "texts", "b.md")));
         Assert.StartsWith("# The seed: written with keys.\n", yaml, StringComparison.Ordinal);
         // Links to the plan's entries come back as key links, the new page's by the key it was given.
-        Assert.Equal("New **body** with [a](aronia:$a) and [c](aronia:$landingPage-c).\n", File.ReadAllText(Path.Combine(folder, "texts", "front.md")));
+        Assert.Equal($"New **body** with [a](aronia:$a) and [c](aronia:$landingPage-c) by [Ola](aronia:{Id("ola|n")}).\n", File.ReadAllText(Path.Combine(folder, "texts", "front.md")));
         Assert.Contains("$markdown: \"@texts/front.md\"", yaml, StringComparison.Ordinal);
         Assert.Contains("heading: A changed", yaml, StringComparison.Ordinal);
         Assert.Contains("heading: A på norsk", yaml, StringComparison.Ordinal);

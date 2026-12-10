@@ -332,8 +332,10 @@ publish: true
   domain core's Markdown parser resolves it with the plan's keys while the plan applies, so the link is an internal
   link like `aronia:<id>` (in the reference index, follows moves; never a required reference). A key no entry has is the
   write's own refusal, pointing into the Markdown (`validation`/`fieldInvalid`, `… doesn't exist (Markdown line 3, column
-  7, aronia:$routes)`); a key link that can't name a key (an anchor, `aronia:$routes#intro`, or a key with a space) is
-  `usage`/`badInput` with its line and column. Outside a plan nothing resolves keys: an `entries.update` (`aronia set
+  7, aronia:$routes)`); a key link that can't name a key (an anchor, `aronia:$routes#intro`, a key with a space or a `|`; escaped
+  as `aronia:\$routes#intro` it is the same link) is `usage`/`badInput`, before any step runs, naming the step, the
+  field and its line and column (`Step 1 (create 'team'): 'body' has a key link at Markdown line 1, column 5 that can't
+  name a key`). A plan reads each `$markdown` value's key links once, for creating entries first and for its steps alike. Outside a plan nothing resolves keys: an `entries.update` (`aronia set
   id body=@file.md`, MCP) keeps the link's text and warns (`markdownUnsupported`, `keyLink`).
 - **Order.** Pages a plan creates under one parent are placed in the order of their steps. A `create` or `move` step
   takes `after` or `before` (a target: a sibling) to put the page elsewhere; a page that is already there is left

@@ -91,6 +91,8 @@ interface AdversarialCase {
   unsupported?: string[];
   error?: "tooLarge";
   maxNodes?: number;
+  /** Key links resolve with these (a plan's apply). */
+  keys?: Record<string, string>;
 }
 
 const adversarial = JSON.parse(readFileSync(join(root, "markdown", "adversarial", "cases.json"), "utf8")) as {
@@ -122,7 +124,10 @@ describe("adversarial Markdown", () => {
       const started = performance.now();
       let parsed: ReturnType<typeof fromMarkdown> | null;
       try {
-        parsed = fromMarkdown(text, { maxNodes: fixture.maxNodes ?? adversarial.maxNodes });
+        parsed = fromMarkdown(text, {
+          maxNodes: fixture.maxNodes ?? adversarial.maxNodes,
+          ...(fixture.keys === undefined ? {} : { keys: (key: string) => (Object.hasOwn(fixture.keys!, key) ? fixture.keys![key] : undefined) }),
+        });
       } catch (e) {
         if (!(e instanceof MarkdownTooLargeError)) throw e;
         parsed = null;

@@ -84,12 +84,12 @@ export function keyOfLink(href: string): string | null {
 
 /**
  * Whether a key can be a key link: no whitespace or control characters, and none of `#` (an anchor, later), `<`, `>`,
- * `\`, brackets, parentheses or backticks, so it is written bare and reads back as itself.
+ * `\`, brackets, parentheses, backticks or `|` (a table cell's end), so it is written bare and reads back as itself, in a table too.
  */
 export function isLinkableKey(key: string): boolean {
   if (key.length === 0) return false;
   for (const ch of key) {
-    if (isMarkdownSpace(ch) || ch < " " || (ch >= "\u007f" && ch <= "\u009f") || "#<>\\()[]`".includes(ch)) return false;
+    if (isMarkdownSpace(ch) || ch < " " || (ch >= "\u007f" && ch <= "\u009f") || "#<>\\()[]`|".includes(ch)) return false;
   }
   return true;
 }

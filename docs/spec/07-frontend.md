@@ -669,7 +669,7 @@ against it. TipTap's own export format is not the contract.
     link**, `[text](aronia:$routes)`, names the entry by a plan's key: `fromMarkdown(md, { keys })` resolves it (a
     function from key to id; on the server, a plan's apply, [08](08-agents.md#plans)), and without keys, or for a key
     they don't resolve, it keeps its text and is reported as `keyLink`. A key link's key has no whitespace, control
-    characters or any of `#<>\()[]` and the backtick (`isLinkableKey`); `#` is kept for anchors, which rich-text
+    characters or any of `#<>\()[]|` and the backtick (`isLinkableKey`); `#` is kept for anchors, which rich-text
     links don't have yet.
     `fromMarkdown(md)` returns `{ doc, unsupported }`: raw HTML and images stay as text, unsafe links lose the link,
     table alignment is dropped, and each kind is named in `unsupported`. `toMarkdown(doc, { component, internalLinks })`
