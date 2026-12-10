@@ -694,6 +694,7 @@ export interface ChangesetsGetResult {
 
 export interface ChangesetsListInput {
   state?: string | null;
+  finished?: boolean | null;
   kind?: string | null;
   owner?: string | null;
   author?: string | null;
@@ -5506,7 +5507,7 @@ export interface AuthoringOperations {
   "changesets.diff": { input: ChangesetsDiffInput; result: ChangesetsDiffResult };
   /** Read a changeset: its state, row version, content hash, and every entry it changes (drafted parts with their changed fields and conflicts, and structural changes). */
   "changesets.get": { input: ChangesetsGetInput; result: ChangesetsGetResult };
-  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), kind, owner or author, or those awaiting your review. */
+  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author, or those awaiting your review. */
   "changesets.list": { input: ChangesetsListInput; result: ChangesetsListResult };
   /** Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since. */
   "changesets.publish": { input: ChangesetsPublishInput; result: ChangesetsPublishResult };

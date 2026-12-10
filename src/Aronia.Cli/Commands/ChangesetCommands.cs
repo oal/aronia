@@ -31,14 +31,26 @@ internal static class ChangesetCommands
         });
         cs.Subcommands.Add(create);
 
-        var state = new Option<string?>("--state") { Description = "Only changesets in this state (open, in_review, approved, scheduled, published, abandoned).", HelpName = "state" };
+        var state = new Option<string?>("--state") { Description = "Only changesets in this state (open, in_review, approved, scheduled, publishing, published, failed, abandoned).", HelpName = "state" };
+        var every = new Option<bool>("--all") { Description = "Every changeset, published and abandoned ones too." };
         var limit = new Option<int?>("--limit") { Description = "How many.", HelpName = "n" };
-        var list = new Command("ls", "List changesets (changesets.list).") { state, limit };
+        var list = new Command("ls", "List the changesets still under way (changesets.list with finished=false): not published or abandoned, most recently updated first. --all lists every one, --state one state.")
+        {
+            state, every, limit,
+        };
         list.Aliases.Add("list");
         Verb.Connected(list, context, output, async (parse, connection, ct) =>
         {
             var input = new JsonObject();
-            ContentCommands.Put(input, "state", parse.GetValue(state));
+            var all = parse.GetValue(every);
+            if (parse.GetValue(state) is { } only)
+            {
+                input["state"] = only;
+            }
+            else if (!all)
+            {
+                input["finished"] = false;
+            }
             if (parse.GetValue(limit) is { } n)
             {
                 input["limit"] = n;
@@ -50,7 +62,8 @@ internal static class ChangesetCommands
             {
                 text.Append($"{((string?)item!["id"] == current ? "*" : " ")} {item["id"]}  {item["kind"],-8} {item["state"],-10} {Render.ChangesetName(item)}\n");
             }
-            return Exec.Print(output(), result.Data, text: text.Length == 0 ? "(no changesets)" : text.ToString().TrimEnd());
+            return Exec.Print(output(), result.Data, text: text.Length > 0 ? text.ToString().TrimEnd()
+                : input.ContainsKey("finished") ? "(no changesets under way; --all lists published and abandoned ones too)" : "(no changesets)");
         });
         cs.Subcommands.Add(list);
 
@@ -221,7 +234,7 @@ internal static class ChangesetCommands
         var limit = new Option<int?>("--limit") { Description = "How many entries per page (1 to 500; the server's default is 50).", HelpName = "n" };
         var cursor = new Option<string?>("--cursor") { Description = "The next page: the next of the page before.", HelpName = "cursor" };
         var all = new Option<bool>("--all") { Description = "Read every page and print them as one result." };
-        var command = new Command("diff", "What publishing a changeset would change, per field and component (changesets.diff): the first page of entries, or every page with --all.")
+        var command = new Command("diff", "What publishing a changeset would change, per field and component (changesets.diff): the first page of entries, or every page with --all. As text, each changed field as before → after per locale, references by title.")
         {
             changeset, limit, cursor, all,
         };
@@ -256,8 +269,9 @@ internal static class ChangesetCommands
                 }
                 output().Next = null;
             }
-            var text = Render.Text(data);
-            if ((string?)data?["next"] is { } more)
+            // Text names the entries a change references (more reads), so it is built only for text output.
+            var text = output().IsJson || data is null ? "" : await DiffText.RenderAsync(connection, data, ct).ConfigureAwait(false);
+            if (!output().IsJson && (string?)data?["next"] is { } more)
             {
                 text += $"\n(more: {data!["entries"]?.AsArray().Count} of {data["total"]} entries; --cursor {more}, or --all)";
             }

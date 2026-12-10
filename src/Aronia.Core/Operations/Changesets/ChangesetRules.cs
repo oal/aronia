@@ -25,6 +25,12 @@ public static class ChangesetStates
     public static IReadOnlyList<string> Writable { get; } = [Open, InReview, Approved];
 
     public static IReadOnlyList<string> All { get; } = [Open, InReview, Approved, Scheduled, Publishing, Published, Failed, Abandoned];
+
+    /// <summary>States a changeset ends in: nothing in it changes any more. Every other state is still under way (a failed one can be unscheduled).</summary>
+    public static IReadOnlyList<string> Finished { get; } = [Published, Abandoned];
+
+    /// <summary>The states still under way: every state but <see cref="Finished"/>.</summary>
+    public static IReadOnlyList<string> Unfinished { get; } = [.. All.Except(Finished)];
 }
 
 /// <summary>The kinds of changeset.</summary>

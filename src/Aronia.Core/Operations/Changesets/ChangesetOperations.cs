@@ -49,11 +49,12 @@ public sealed record GetChangeset : IOperation<ChangesetView>
     public required Guid Changeset { get; init; }
 }
 
-[McpTool("list_changesets", Title = "List changesets", Description = "List changesets: yours and your colleagues', open, scheduled and published.")]
+[McpTool("list_changesets", Title = "List changesets", Description = "List changesets: yours and your colleagues', most recently updated first. finished false lists only those still under way (open, in review, scheduled, …), true only published and abandoned ones; state picks one state.")]
 [Operation("changesets.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), kind, owner or author, or those awaiting your review.")]
+    Summary = "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author, or those awaiting your review.")]
 [HttpEndpoint("GET", "changesets")]
 [OperationExample("Open changesets", """{ "state": "open", "limit": 20 }""")]
+[OperationExample("Still under way (not published or abandoned)", """{ "finished": false }""")]
 [OperationExample("Mine, open", """{ "state": "open", "owner": "me" }""")]
 [OperationExample("Waiting for my review", """{ "awaitingMyReview": true }""")]
 [OperationExample("Scheduled, soonest first", """{ "state": "scheduled", "sort": "publishAt", "limit": 5 }""")]
@@ -63,6 +64,12 @@ public sealed record GetChangeset : IOperation<ChangesetView>
 public sealed record ListChangesets : IOperation<ChangesetList>, IValidatableOperation
 {
     public string? State { get; init; }
+
+    /// <summary>
+    /// <c>false</c>: only changesets still under way (open, in review, approved, scheduled, publishing or failed);
+    /// <c>true</c>: only finished ones (published or abandoned). Not with <c>state</c>.
+    /// </summary>
+    public bool? Finished { get; init; }
 
     public string? Kind { get; init; }
 
@@ -100,6 +107,14 @@ public sealed record ListChangesets : IOperation<ChangesetList>, IValidatableOpe
         if (AwaitingMyReview == true && State is not (null or ChangesetStates.InReview))
         {
             yield return new ProblemError("/state", "badInput", "'awaitingMyReview' lists changesets in review; leave out 'state' (or pass in_review)");
+        }
+        if (Finished is not null && State is not null)
+        {
+            yield return new ProblemError("/finished", "badInput", "pass 'state' or 'finished', not both");
+        }
+        if (Finished == true && AwaitingMyReview == true)
+        {
+            yield return new ProblemError("/finished", "badInput", "'awaitingMyReview' lists changesets in review, which aren't finished; leave out 'finished' (or pass false)");
         }
         if (Kind is not null && !ChangesetKinds.All.Contains(Kind))
         {

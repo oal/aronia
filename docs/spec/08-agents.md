@@ -163,7 +163,7 @@ Aronia enforces every rule in the domain core.
 |---|---|
 | Read | `get <ref> [--select] [--locale] [--version] [--changeset] [--path <field>]`, `find <type> [--where] [--sort]`, `tree [<ref>] [--depth]`, `resolve <url>`, `refs <ref> [--in\|--out]`, `history <ref> [<version>]`, `diff <ref> [--from] [--to]`, `search <q>`, `types`, `type <name>` (fields, constraints, and the C# file and line that defines it), `whoami` |
 | Write | `create <type> [--parent] [--locale] field=value…`, `set <ref> field=value… [field=@file] [--markdown]`, `component add\|set\|move\|remove <ref> <field> [--key] [--after\|--before]`, `move <ref> --parent [--before\|--after]`, `locale add <ref> <locale> [--from <locale>]`, `delete <ref>`, `restore <ref>`, `publish <ref>`, `unpublish <ref>`, `checkpoint <ref> [--note]`, `restore-version <ref> <version> [--field]` |
-| Changesets | `cs new <title>`, `cs ls`, `cs show`, `cs diff [--limit] [--cursor] [--all]`, `cs use <id>\|shared` (current write target for this repository), `cs add <ref> [--from shared]` (fork into the changeset), `cs validate`, `cs review`, `cs approve` (opens the browser for a passkey), `cs schedule --at`, `cs publish`, `cs abandon`, `cs preview` (a preview URL) |
+| Changesets | `cs new <title>`, `cs ls [--all] [--state]`, `cs show`, `cs diff [--limit] [--cursor] [--all]`, `cs use <id>\|shared` (current write target for this repository), `cs add <ref> [--from shared]` (fork into the changeset), `cs validate`, `cs review`, `cs approve` (opens the browser for a passkey), `cs schedule --at`, `cs publish`, `cs abandon`, `cs preview` (a preview URL) |
 | Plans | `apply <plan> [--dry-run] [--no-publish]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]` |
 | Platform | `jobs ls\|show\|run <name> [--allow-destructive]`, `webhooks ls\|test <id>\|deliveries <id>`, `env status\|adopt` |
 | Schema | `schema status\|plan\|apply\|prune\|pull`, `codegen [--watch] [--graphql] [--graphql-documents <glob>]`, `graphql register\|ls` |
@@ -212,6 +212,15 @@ development target, waiting for approval elsewhere), and `env status|adopt` (the
   reports `agent: true` ([09 Security](09-security.md#effective-rights)). Every write result says which target it used.
   The `cs` commands that take a changeset act on the current target when none is named, and for an agent without one
   on its own open changeset (`cs show`, `cs publish`, `cs preview`, …); `cs list` is `cs ls`.
+- `cs ls` lists the changesets still under way, most recently updated first (`changesets.list` with `finished=false`:
+  every state but `published` and `abandoned`); `--all` lists every one, `--state` one state. `cs diff` as text
+  shows each entry with what publishing would change: one line per changed field, `heading: "Hello" → "Hello, world"`,
+  prefixed with its locale for a variant's field (`[nb] heading: …`); strings cut at 60 characters, rich text as how
+  many characters of its text changed, references and internal links by the title of the entry they name (read with
+  `entries.get` in the changeset, at most 40 reads a page; past that, the type and id), a component list's items as
+  added, removed or reordered, conflict markers with both values, a created entry's fields without a before, and
+  deleted, restored, unpublished (per locale) and moved entries said so, a move with its parent before and after. JSON
+  output is `changesets.diff`'s result as it is.
 - `field=value` parses by the field's kind from the schema (numbers, booleans, refs, JSON for objects).
   `field=@file` reads a file. Field names are checked against the type, with suggestions. As built: rich text takes
   Markdown (sent as `{ "$markdown" }`) unless the value is JSON, a `.md` file is Markdown, `refs` take comma-separated

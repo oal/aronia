@@ -149,7 +149,10 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
         // ?state=in_review finds rather than ?state=approved. (A revoke voids an approval and moves the changeset itself.)
         var review = op.State is ChangesetStates.Approved or ChangesetStates.InReview;
         var limit = op.Limit ?? 50;
-        var states = op.State is { } state ? review ? [ChangesetStates.Approved, ChangesetStates.InReview] : new[] { state } : null;
+        // finished=false reads every state under way, approved and in_review both: whichever of the two a row shows, it is asked for.
+        IReadOnlyCollection<string>? states = op.State is { } state ? review ? [ChangesetStates.Approved, ChangesetStates.InReview] : [state]
+            : op.Finished is { } finished ? finished ? ChangesetStates.Finished : ChangesetStates.Unfinished
+            : null;
         var rows = new List<ChangesetRow>();
         var after = op.After is { } position ? ListPosition.Parse(position) : null;
         // For approved and in_review the stored state isn't the whole answer (an approval may have stopped counting), so the
