@@ -138,12 +138,16 @@ internal sealed class CliHarness : IDisposable
 
     public bool Exists(string relativePath) => File.Exists(Path.Combine(Directory, relativePath));
 
+    /// <summary>The executable the CLI sees itself run as: a native binary on the PATH (it prints <c>aronia …</c>) unless a test says otherwise.</summary>
+    public string? ProcessPath { get; set; } = "/usr/local/bin/aronia";
+
     public CliContext Context(TextWriter output, TextWriter error, bool terminal = false) => new()
     {
         Out = output,
         Error = error,
         IsTerminal = terminal,
         WorkingDirectory = Directory,
+        ProcessPath = ProcessPath,
         CreateHttpHandler = () => new StubHandler(Http),
         WatchDebounce = TimeSpan.FromMilliseconds(50),
     };

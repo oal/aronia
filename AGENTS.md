@@ -608,6 +608,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   against a host started with `listen: true`. After changing commands, options or descriptions, regenerate
   `docs/reference/cli.md` and the sample's skill (`samples/.claude/skills/aronia/`) with `ARONIA_UPDATE_SNAPSHOTS=1`
   and commit them; tests fail while they are stale.
+- Commands the CLI prints for someone to run (fixes, the confirm flow's command line, hints) go through `Invocation`
+  (`Invocation.Fix("login")`, `{Invocation.Prefix} login` in prose), never a literal `aronia …`: it prints `dotnet
+  aronia` under the `dotnet` host, `npx aronia-cms` from the npm wrapper, `ARONIA_COMMAND` when set. Test contexts set
+  `ProcessPath` to a native binary, so tests see `aronia …`.
 - The CLI keeps credentials in `$ARONIA_CONFIG_DIR` (else `$XDG_CONFIG_HOME/aronia`); tests and scripts set
   `ARONIA_CONFIG_DIR` so they never touch yours (a named config folder also keeps token secrets out of the OS
   keychain unless `ARONIA_KEYCHAIN=1`; tests replace `CliContext.OpenKeychain` with one in memory, never the machine's). Under Claude Code `CLAUDECODE` is set, so the CLI acts as an agent

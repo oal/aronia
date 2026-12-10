@@ -42,7 +42,7 @@ internal static class DoctorCommand
             Add("cli", "ok", $"aronia {CliOutput.Version}.");
             if (config is null)
             {
-                Add("config", "warning", "There is no aronia.json here or above, so there are no environments to check.", "aronia doctor  # in the project");
+                Add("config", "warning", "There is no aronia.json here or above, so there are no environments to check.", Invocation.Command("doctor") + "  # in the project");
             }
             else
             {
@@ -100,7 +100,7 @@ internal static class DoctorCommand
             }
             else
             {
-                add("codegen", "warning", $"{context.Display(target)} is {(current is null ? "missing" : "out of date with the manifest")}.", "aronia codegen", null);
+                add("codegen", "warning", $"{context.Display(target)} is {(current is null ? "missing" : "out of date with the manifest")}.", Invocation.Command("codegen"), null);
             }
         }
         catch (CliProblemException e)
@@ -143,7 +143,7 @@ internal static class DoctorCommand
             }
             catch (CliProblemException e)
             {
-                add("signedIn", e.Problem.Code == "unauthenticated" ? "warning" : "error", e.Problem.Message, $"aronia login --env {name}", name);
+                add("signedIn", e.Problem.Code == "unauthenticated" ? "warning" : "error", e.Problem.Message, Invocation.Command($"login --env {name}"), name);
                 return;
             }
             add("signedIn", "ok", $"Signed in as {meta.ActorLabel} ({meta.Environment}).", null, name);
@@ -165,11 +165,11 @@ internal static class DoctorCommand
                 }
                 else
                 {
-                    add("schema", "warning", $"{schema["pending"]} schema step(s) are pending.", $"aronia schema apply --env {name}", name);
+                    add("schema", "warning", $"{schema["pending"]} schema step(s) are pending.", Invocation.Command($"schema apply --env {name}"), name);
                 }
                 if (schema["retired"] is JsonArray { Count: > 0 } retired)
                 {
-                    add("schemaRetired", "info", $"Retired, served until pruned: {string.Join(", ", retired.Select(r => (string?)r))}.", $"aronia schema plan --env {name}", name);
+                    add("schemaRetired", "info", $"Retired, served until pruned: {string.Join(", ", retired.Select(r => (string?)r))}.", Invocation.Command($"schema plan --env {name}"), name);
                 }
                 if (config?.ManifestPath is { } manifestPath && File.Exists(manifestPath))
                 {
@@ -213,11 +213,11 @@ internal static class DoctorCommand
                 {
                     case "restored":
                         add("restored", "warning", $"The database belongs to another environment ({status["identity"]?["name"]}, {status["identity"]?["kind"]}): restored mode keeps jobs, webhooks, email and embeddings off.",
-                            "aronia env adopt", name);
+                            Invocation.Command("env adopt"), name);
                         break;
                     case "restoredOutboundOn":
                         add("restored", "warning", $"The database was stamped by another environment ({status["identity"]?["name"]}, {status["identity"]?["kind"]}); this production environment's policy keeps outbound work on.",
-                            "aronia env adopt", name);
+                            Invocation.Command("env adopt"), name);
                         break;
                     case "no":
                         add("restored", "ok", $"The database is this environment's ({status["identity"]?["name"]}, {status["identity"]?["kind"]}).", null, name);
@@ -244,7 +244,7 @@ internal static class DoctorCommand
 
             add("cors", "info", "Aronia sets no CORS policy: the Query API is read server-side by the front end, or through the host's own CORS configuration.", null, name);
             add("preview", config?.PreviewUrl is null ? "info" : "ok",
-                config?.PreviewUrl is null ? "No preview URL for the front end (preview.url in aronia.json): aronia cs preview gives a token only." : $"Preview links go to {config.PreviewUrl}.",
+                config?.PreviewUrl is null ? $"No preview URL for the front end (preview.url in aronia.json): {Invocation.Prefix} cs preview gives a token only." : $"Preview links go to {config.PreviewUrl}.",
                 config?.PreviewUrl is null ? "add \"preview\": { \"url\": \"https://…/preview?token={token}\" } to aronia.json" : null, name);
 
             foreach (var repo in new[] { true, false })
@@ -265,7 +265,7 @@ internal static class DoctorCommand
                 var skill = await SkillCommands.GenerateAsync(connection, root(), ct).ConfigureAwait(false);
                 var state = SkillCommands.State(folder, skill);
                 add("skill", state == "current" ? "ok" : "warning", $"The skill in {context.Display(folder)} is {state}.",
-                    state == "current" ? null : $"aronia skill install{(repo ? " --repo" : "")}{(state == "edited" ? " --force" : "")}", name);
+                    state == "current" ? null : Invocation.Command($"skill install{(repo ? " --repo" : "")}{(state == "edited" ? " --force" : "")}"), name);
             }
         }
     }

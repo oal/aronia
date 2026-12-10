@@ -301,7 +301,7 @@ internal static class ChangesetCommands
         }
         throw new CliProblemException(new CliProblem("usage", "noChangeset",
             connection.Context.IsAgent ? "Name the changeset: you have no open agent changeset (your writes create one), and no write target is set." : "Name the changeset, or make one the write target first.",
-            Hint: "List them with aronia cs ls.", Fix: CliProblem.Command("aronia cs ls")));
+            Hint: $"List them with {Invocation.Prefix} cs ls.", Fix: Invocation.Fix("cs ls")));
     }
 
     /// <summary>The signed-in agent's own changeset, while it is still open (or in review): the one its writes go to.</summary>

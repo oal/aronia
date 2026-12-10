@@ -176,7 +176,7 @@ internal sealed class Connection : IDisposable
         }
         catch (CliProblemException e) when (e.Problem.Code == "unauthenticated")
         {
-            _output.Warnings.Add($"The browser sign-in to {Name} couldn't be refreshed ({e.Problem.Message}): sign in again with aronia login.");
+            _output.Warnings.Add($"The browser sign-in to {Name} couldn't be refreshed ({e.Problem.Message}): sign in again with {Invocation.Prefix} login.");
             return null;
         }
     }
@@ -246,8 +246,8 @@ internal sealed class Connection : IDisposable
 
     private CliProblemException NotSignedIn() => new(new CliProblem("unauthenticated", "notSignedIn",
         $"Not signed in to {Name} ({BaseUrl.GetLeftPart(UriPartial.Authority)}).",
-        Hint: Agent ? "Ask the user to sign in (aronia login), or to give you an agent token (aronia login --agent --token aru_…)." : "Sign in first.",
-        Fix: CliProblem.Command($"aronia login --env {Name}")));
+        Hint: Agent ? $"Ask the user to sign in ({Invocation.Prefix} login), or to give you an agent token ({Invocation.Prefix} login --agent --token aru_…)." : "Sign in first.",
+        Fix: Invocation.Fix($"login --env {Name}")));
 
     /// <summary><c>GET /meta</c> (once): sets the envelope's environment kind and actor, and warns when the server's version differs from the CLI's.</summary>
     public async Task<MetaInfo> MetaAsync(CancellationToken cancellationToken)
@@ -285,7 +285,7 @@ internal sealed class Connection : IDisposable
     {
         static string MajorMinor(string v) => string.Join('.', v.Split('-', '+')[0].Split('.').Take(2));
         return MajorMinor(serverVersion) == MajorMinor(CliOutput.Version) ? null
-            : $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}: operations bind from the server's catalog, but update one of them to match (aronia doctor).";
+            : $"The server runs Aronia {serverVersion} and this CLI is {CliOutput.Version}: operations bind from the server's catalog, but update one of them to match ({Invocation.Prefix} doctor).";
     }
 
     /// <summary>

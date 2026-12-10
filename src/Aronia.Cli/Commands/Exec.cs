@@ -161,7 +161,7 @@ internal static class Exec
             // Nothing to confirm here (the server issues no token for it): run it.
             return await OperationCaller.CallAsync(connection, operation, input, call, cancellationToken).ConfigureAwait(false);
         }
-        var commandLine = "aronia " + output.CommandLine;
+        var commandLine = Invocation.Command(output.CommandLine);
         throw new CliProblemException(new CliProblem("needs_confirmation", "confirmTokenRequired",
             $"{operation.Name} changes published content or removes data, so it needs confirming. Nothing changed yet.",
             Hint: context.IsAgent

@@ -10,7 +10,8 @@ namespace Aronia.Cli;
 /// <param name="Reason">A camelCase reason. Server problems keep the server's reason.</param>
 /// <param name="Fix">
 /// A machine-applicable next step. Problems from the server carry <c>{ operation, input }</c>; problems the CLI
-/// finds itself carry <c>{ command }</c>, a command line to run.
+/// finds itself carry <c>{ command }</c>, a command line to run, which starts as the CLI was started
+/// (<see cref="Invocation.Fix"/>).
 /// </param>
 internal sealed record CliProblem(
     string Code,
@@ -33,6 +34,7 @@ internal sealed record CliProblem(
         _ => ExitCodes.UsageOrInternal,
     };
 
+    /// <summary>A fix that runs a whole command line. For the CLI's own commands use <see cref="Invocation.Fix"/>.</summary>
     public static JsonObject Command(string commandLine) => new() { ["command"] = commandLine };
 }
 

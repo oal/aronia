@@ -26,7 +26,7 @@ internal static class SkillCommands
             if (state == "edited" && !parse.GetValue(force))
             {
                 throw new CliProblemException(new CliProblem("conflict", "skillEdited", $"{context.Display(skillPath)} has local edits, so it wasn't overwritten.",
-                    Hint: "Keep your edits elsewhere and reinstall, or overwrite them.", Fix: CliProblem.Command($"aronia skill install{(parse.GetValue(repo) ? " --repo" : "")} --force")));
+                    Hint: "Keep your edits elsewhere and reinstall, or overwrite them.", Fix: Invocation.Fix($"skill install{(parse.GetValue(repo) ? " --repo" : "")} --force")));
             }
             Directory.CreateDirectory(folder);
             await File.WriteAllTextAsync(skillPath, skill.SkillMd, ct).ConfigureAwait(false);

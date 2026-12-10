@@ -49,7 +49,7 @@ internal static class CatalogPaths
         {
             throw new CliProblemException(new CliProblem("internal", "unsafeCatalogPath",
                 $"The host's catalog names '{path}' as the path of {what}, which isn't a path on the host; the CLI refuses to send a request (or a token) there.",
-                Hint: "The host's catalog is broken or not from an Aronia host. Check the environment's URL in aronia.json, and run aronia doctor."));
+                Hint: $"The host's catalog is broken or not from an Aronia host. Check the environment's URL in aronia.json, and run {Invocation.Prefix} doctor."));
         }
     }
 

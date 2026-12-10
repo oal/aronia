@@ -27,7 +27,8 @@ Aronia enforces every rule in the domain core.
   from the checksums (`scripts/packaging.mjs`); and attaches it all to a **draft** GitHub release. Nothing is
   published to a registry, and signing is a documented hook in the workflow (Developer ID and notarization on macOS,
   Trusted Signing or signtool on Windows) waiting for secrets. `npx aronia-cms` runs the binary of the platform package
-  that was installed (`ARONIA_CLI_PATH` overrides; elsewhere it says how else to install). macOS on Intel (osx-x64)
+  that was installed (`ARONIA_CLI_PATH` overrides; elsewhere it says how else to install), with `ARONIA_COMMAND=npx
+  aronia-cms` unless it is set, so the commands the CLI prints start that way ([output contract](#output-contract)). macOS on Intel (osx-x64)
   isn't built: GitHub's Intel macOS runners are being retired; `dotnet tool install` covers it. The workflow's inputs
   reach its scripts only as environment variables, quoted (never `${{ inputs.* }}` inside a `run:`, which a crafted
   version could turn into commands run with the release job's `contents: write` token), and every action is pinned by
@@ -127,7 +128,13 @@ Aronia enforces every rule in the domain core.
 - Problems from the server keep the server's `code`, `reason`, `hint` and `fix` (`{ operation, input }`). Problems
   the CLI finds itself (a missing manifest, a bad `aronia.json`, an unknown command) use the same codes, and their
   `fix` is `{ "command": "…" }`, a command line to run. `details` carries specifics such as the suggestions for a
-  mistyped name. On a terminal, problems go to stderr as `error:`, `hint:` and `fix:` lines; stdout carries only
+  mistyped name.
+- Every command the CLI prints for someone to run (a `fix` command, the confirm flow's command line, the commands hints,
+  warnings and doctor's findings name) starts the way the CLI was started, so it runs as it is: `dotnet aronia …` when
+  the `dotnet` host runs it (a local .NET tool, as in a `dotnet new aronia` project, where `aronia` isn't on the
+  `PATH`), `npx aronia-cms …` from the npm wrapper (which sets `ARONIA_COMMAND`), and `aronia …` otherwise (the native
+  binary, or a global tool's shim). `ARONIA_COMMAND` overrides it (`pnpm exec aronia`, say). Help text, the skill and
+  generated files always say `aronia`. On a terminal, problems go to stderr as `error:`, `hint:` and `fix:` lines; stdout carries only
   results.
 - Exit codes follow [06 API](06-api.md#errors): 0 ok, 1 usage/internal, 2 not_found, 3 refused, 4 unreachable or
   rate-limited, 5 conflict/validation, 6 needs_confirmation, 8 unauthenticated, 130 cancelled.
@@ -236,7 +243,8 @@ As built (M5-B), the CLI's side: a command whose operation publishes, deletes or
 person, it shows the dry run and asks `Go ahead? [y/N]`, then sends the dry run's token; a plan that publishes is
 asked about the same way (or, when it is too large to dry-run, without a preview). Elsewhere (piped, `--json`, or an
 agent) it stops with exit code 6 and a `needs_confirmation`/`confirmTokenRequired` problem whose `details` carry the
-`dryRun` result and the `confirmToken`, and whose `fix` is the same command line with `--confirm <token>`; when the
+`dryRun` result and the `confirmToken`, and whose `fix` is the same command line with `--confirm <token>` (started the
+way the CLI was, `dotnet aronia cs publish … --confirm …` in a template project); when the
 dry run issues no token there is nothing to confirm and the command runs (on a terminal too, without asking, except
 for a plan that publishes). `--dry-run` alone returns the dry run with
 `meta.dryRun` and `meta.confirmToken`.

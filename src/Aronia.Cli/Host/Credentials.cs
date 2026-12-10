@@ -174,7 +174,7 @@ internal sealed class CredentialStore(CliContext context)
         catch (JsonException e)
         {
             throw new CliProblemException(new CliProblem("internal", "badCredentials", $"{Path} isn't valid: {e.Message}",
-                Hint: "Delete it and sign in again with aronia login.", Fix: CliProblem.Command("aronia login")));
+                Hint: $"Delete it and sign in again with {Invocation.Prefix} login.", Fix: Invocation.Fix("login")));
         }
     }
 

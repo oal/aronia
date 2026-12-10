@@ -49,7 +49,7 @@ internal sealed class HostClient : IDisposable
             // A request (and the token with it) only ever goes to the host signed in to (docs/spec/08-agents.md#install-and-connect).
             throw new CliProblemException(new CliProblem("internal", "unsafeCatalogPath",
                 $"Refused to send a request to {url.GetLeftPart(UriPartial.Path)}: it isn't on {BaseUrl.GetLeftPart(UriPartial.Path)}.",
-                Hint: "A path from the host's catalog or a response pointed elsewhere. Check the environment's URL in aronia.json, and run aronia doctor."));
+                Hint: $"A path from the host's catalog or a response pointed elsewhere. Check the environment's URL in aronia.json, and run {Invocation.Prefix} doctor."));
         }
         using var request = new HttpRequestMessage(method, url);
         if (Token is not null)
@@ -191,9 +191,9 @@ internal sealed class HostClient : IDisposable
                 details[key] = value?.DeepClone();
             }
         }
-        var hint = Str(problem, "hint") ?? (code == "unauthenticated" ? "Sign in with aronia login." : null);
+        var hint = Str(problem, "hint") ?? (code == "unauthenticated" ? $"Sign in with {Invocation.Prefix} login." : null);
         var fix = problem?["fix"] as JsonObject is { } serverFix ? (JsonObject)serverFix.DeepClone()
-            : code == "unauthenticated" ? CliProblem.Command("aronia login") : null;
+            : code == "unauthenticated" ? Invocation.Fix("login") : null;
         return new CliProblem(code, Str(problem, "reason") ?? $"http{status}", message, hint, fix, details);
     }
 

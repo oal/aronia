@@ -128,8 +128,8 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new CliProblemException(new CliProblem("unauthenticated", "signInTimedOut", $"The browser didn't come back within {timeout.TotalMinutes:0.#} minutes.",
-                Hint: "Run aronia login again; on a machine without a browser, open the printed URL on one that can reach this machine's loopback, or use --token.",
-                Fix: CliProblem.Command("aronia login")));
+                Hint: $"Run {Invocation.Prefix} login again; on a machine without a browser, open the printed URL on one that can reach this machine's loopback, or use --token.",
+                Fix: Invocation.Fix("login")));
         }
         var tokens = await TokenRequestAsync(endpoints,
             [("grant_type", "authorization_code"), ("code", answer["code"]), ("redirect_uri", redirect), ("client_id", endpoints.ClientId), ("code_verifier", verifier),
@@ -147,7 +147,7 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
     public async Task<StoredToken> DeviceSignInAsync(OAuthEndpoints endpoints, TimeSpan timeout, CancellationToken cancellationToken, string scope = Scope)
     {
         var device = endpoints.Device ?? throw Failed($"{Origin} doesn't offer signing in with a code (the device flow).",
-            "Update the host, or sign in through a browser (aronia login --no-browser prints the URL for an SSH port forward).");
+            $"Update the host, or sign in through a browser ({Invocation.Prefix} login --no-browser prints the URL for an SSH port forward).");
         var started = await PostFormAsync(device, [("client_id", endpoints.ClientId), ("scope", scope), ("resource", endpoints.Resource)], cancellationToken).ConfigureAwait(false);
         if (started.Json?["device_code"] is not JsonValue code || (string?)started.Json["user_code"] is not { } userCode || (string?)started.Json["verification_uri"] is not { } verification ||
             !SameOrigin(verification))
@@ -166,7 +166,7 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
             if (DateTimeOffset.UtcNow >= deadline)
             {
                 throw new CliProblemException(new CliProblem("unauthenticated", "signInTimedOut", "The code wasn't approved in time.",
-                    Hint: "Run aronia login --device again, and enter the new code.", Fix: CliProblem.Command("aronia login --device")));
+                    Hint: $"Run {Invocation.Prefix} login --device again, and enter the new code.", Fix: Invocation.Fix("login --device")));
             }
             await context.Delay(interval, cancellationToken).ConfigureAwait(false);
             var polled = await PostFormAsync(endpoints.Token,
@@ -183,15 +183,15 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
                     interval += TimeSpan.FromSeconds(5);
                     continue;
                 case "access_denied":
-                    throw new CliProblemException(new CliProblem("refused", "signInDenied", "The sign-in was declined.", Hint: "Run aronia login --device again.",
-                        Fix: CliProblem.Command("aronia login --device")));
+                    throw new CliProblemException(new CliProblem("refused", "signInDenied", "The sign-in was declined.", Hint: $"Run {Invocation.Prefix} login --device again.",
+                        Fix: Invocation.Fix("login --device")));
                 case "expired_token":
                     throw new CliProblemException(new CliProblem("unauthenticated", "signInTimedOut", "The code expired before it was approved.",
-                        Hint: "Run aronia login --device again, and enter the new code.", Fix: CliProblem.Command("aronia login --device")));
+                        Hint: $"Run {Invocation.Prefix} login --device again, and enter the new code.", Fix: Invocation.Fix("login --device")));
                 default:
                     throw new CliProblemException(new CliProblem("unauthenticated", "signInFailed",
                         $"The host's token endpoint refused: {(string?)polled.Json?["error_description"] ?? (string?)polled.Json?["error"] ?? $"HTTP {polled.Status}"}.",
-                        Hint: "Sign in again.", Fix: CliProblem.Command("aronia login --device")));
+                        Hint: "Sign in again.", Fix: Invocation.Fix("login --device")));
             }
         }
     }
@@ -337,19 +337,19 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
         if (endpoints.IssParameter ? query.GetValueOrDefault("iss") != endpoints.Issuer : query.TryGetValue("iss", out var iss) && iss != endpoints.Issuer)
         {
             await RespondAsync(stream, 400, "Sign-in refused", "The answer came from another authorization server.", cancellationToken).ConfigureAwait(false);
-            throw Failed("The sign-in's answer named another issuer (iss): it was refused.", "Run aronia login again.");
+            throw Failed("The sign-in's answer named another issuer (iss): it was refused.", $"Run {Invocation.Prefix} login again.");
         }
         if (query.TryGetValue("error", out var error))
         {
             var description = query.GetValueOrDefault("error_description") ?? error;
             await RespondAsync(stream, 200, "Not signed in", description, cancellationToken).ConfigureAwait(false);
             throw new CliProblemException(new CliProblem(error == "access_denied" ? "refused" : "unauthenticated", error == "access_denied" ? "signInDenied" : "signInFailed",
-                $"The sign-in didn't complete: {description} ({error}).", Hint: "Run aronia login again.", Fix: CliProblem.Command("aronia login")));
+                $"The sign-in didn't complete: {description} ({error}).", Hint: $"Run {Invocation.Prefix} login again.", Fix: Invocation.Fix("login")));
         }
         if (!query.ContainsKey("code"))
         {
             await RespondAsync(stream, 400, "Sign-in refused", "The answer has no authorization code.", cancellationToken).ConfigureAwait(false);
-            throw Failed("The sign-in's answer has no authorization code.", "Run aronia login again.");
+            throw Failed("The sign-in's answer has no authorization code.", $"Run {Invocation.Prefix} login again.");
         }
         try
         {
@@ -436,7 +436,7 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
     {
         if (stored.Issuer is not { } issuer || stored.TokenEndpoint is not { } token || stored.Resource is not { } resource || !SameOrigin(token) || !SameOrigin(issuer))
         {
-            throw Failed("The stored sign-in is incomplete or names another host.", "Sign in again with aronia login.");
+            throw Failed("The stored sign-in is incomplete or names another host.", $"Sign in again with {Invocation.Prefix} login.");
         }
         return new OAuthEndpoints(issuer, resource, new Uri(issuer), new Uri(token), stored.RevocationEndpoint is { } r ? new Uri(r) : null, false);
     }
@@ -470,7 +470,7 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
                 var error = (string?)json?["error"] ?? $"HTTP {(int)response.StatusCode}";
                 throw new CliProblemException(new CliProblem("unauthenticated", error == "invalid_grant" ? "signInExpired" : "signInFailed",
                     $"The host's token endpoint refused: {(string?)json?["error_description"] ?? error} ({error}).",
-                    Hint: "Sign in again.", Fix: CliProblem.Command("aronia login")));
+                    Hint: "Sign in again.", Fix: Invocation.Fix("login")));
             }
             return json;
         }
@@ -524,7 +524,7 @@ internal sealed class BrowserSignIn(CliContext context, Uri baseUrl) : IDisposab
     }
 
     private static CliProblemException Failed(string message, string hint) =>
-        new(new CliProblem("unauthenticated", "signInFailed", message, Hint: hint, Fix: CliProblem.Command("aronia login")));
+        new(new CliProblem("unauthenticated", "signInFailed", message, Hint: hint, Fix: Invocation.Fix("login")));
 
     internal static Dictionary<string, string> ParseQuery(string query)
     {

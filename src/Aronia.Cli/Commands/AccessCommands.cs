@@ -57,7 +57,7 @@ internal static class AccessCommands
                 };
                 if (asAgent && !meta.Actor.Agent)
                 {
-                    output().Warnings.Add("This token isn't an agent's: an agent using it writes the shared draft directly. Create one with agent: true (aronia token create --agent).");
+                    output().Warnings.Add($"This token isn't an agent's: an agent using it writes the shared draft directly. Create one with agent: true ({Invocation.Prefix} token create --agent).");
                 }
             }
             else
@@ -119,8 +119,8 @@ internal static class AccessCommands
 
     private static CliProblemException NeedsToken(Connection connection) => new(new CliProblem("usage", "tokenRequired",
         $"{connection.Name} serves no browser sign-in (no OAuth authorization server) and isn't a development environment reached over loopback.",
-        Hint: "Create a personal access token there (aronia token create, signed in elsewhere, or the host's bootstrap command) and pass it with --token, or add AddIdentity() (or AddMcp()) to the host for browser sign-in.",
-        Fix: CliProblem.Command($"aronia login --env {connection.Name} --token <aru_…>")));
+        Hint: $"Create a personal access token there ({Invocation.Prefix} token create, signed in elsewhere, or the host's bootstrap command) and pass it with --token, or add AddIdentity() (or AddMcp()) to the host for browser sign-in.",
+        Fix: Invocation.Fix($"login --env {connection.Name} --token <aru_…>")));
 
     private static Command Logout(CliContext context, Func<CliOutput> output)
     {

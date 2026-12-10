@@ -38,7 +38,7 @@ internal static class OpCommands
                 var eq = assignment.IndexOf('=');
                 if (eq <= 0)
                 {
-                    throw new CliProblemException(new CliProblem("usage", "badInput", $"'{assignment}' isn't property=value.", Hint: $"See aronia ops {operation.Name} for its input."));
+                    throw new CliProblemException(new CliProblem("usage", "badInput", $"'{assignment}' isn't property=value.", Hint: $"See {Invocation.Prefix} ops {operation.Name} for its input."));
                 }
                 var property = assignment[..eq];
                 var schema = operation.Input?["properties"]?[property] as JsonObject;
@@ -124,7 +124,7 @@ internal static class OpCommands
                 }
                 foreach (var example in operation.Examples)
                 {
-                    text.Append($"example: {example.Summary}\n  aronia op {operation.Name} --input '{example.Input.ToJsonString()}'\n");
+                    text.Append($"example: {example.Summary}\n  {Invocation.Prefix} op {operation.Name} --input '{example.Input.ToJsonString()}'\n");
                 }
                 return Exec.Print(output(), description, full: true, text: text.ToString().TrimEnd());
             }

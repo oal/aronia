@@ -152,8 +152,8 @@ internal static class CodegenCommand
         {
             throw new CliProblemException(new CliProblem("conflict", "generatedStale",
                 result.Changed ? $"{result.Output} is out of date with the schema manifest ({Short(result.Hash)})." : $"{string.Join(", ", result.GraphQL!.Changed)} {(result.GraphQL.Changed.Count == 1 ? "is" : "are")} out of date with the manifest or the GraphQL documents.",
-                Hint: "Run aronia codegen and commit the result.",
-                Fix: CliProblem.Command("aronia codegen"),
+                Hint: $"Run {Invocation.Prefix} codegen and commit the result.",
+                Fix: Invocation.Fix("codegen"),
                 Details: new JsonObject { ["output"] = result.Output, ["hash"] = result.Hash }));
         }
         Report(output, result, options.Check);
@@ -184,7 +184,7 @@ internal static class CodegenCommand
                     ? $"'{from}' isn't a URL, and there is no aronia.json to look it up in."
                     : $"'{from}' isn't an environment in {context.Display(config.Path)} or an http(s) URL.",
                 Hint: suggestion is not null ? $"Did you mean '{suggestion}'?" : known.Count > 0 ? $"The environments are: {string.Join(", ", known)}." : "Pass the host's base URL, such as http://localhost:5180.",
-                Fix: suggestion is not null ? CliProblem.Command($"aronia codegen --from {suggestion}") : null,
+                Fix: suggestion is not null ? Invocation.Fix($"codegen --from {suggestion}") : null,
                 Details: new JsonObject { ["environments"] = new JsonArray([.. known.Select(k => (JsonNode)k)]) }));
         }
         if (config?.ManifestPath is { } configured)
@@ -194,7 +194,7 @@ internal static class CodegenCommand
         throw new CliProblemException(new CliProblem("not_found", "manifestNotFound",
             "No schema manifest to read: there is no aronia.json with a \"model\", and no --manifest or --from.",
             Hint: "Pass --manifest path/to/aronia.schema.json, read from a host with --from http://localhost:5180, or add aronia.json at the project root.",
-            Fix: CliProblem.Command("aronia codegen --manifest aronia.schema.json")));
+            Fix: Invocation.Fix("codegen --manifest aronia.schema.json")));
     }
 
     private static async Task<CodegenResult> GenerateAsync(CliContext context, Source source, string target, bool check, GraphQLPlan? graphql, CancellationToken cancellationToken)

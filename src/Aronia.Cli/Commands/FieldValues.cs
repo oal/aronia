@@ -47,8 +47,8 @@ internal static class FieldValues
     public static ManifestType Type(SchemaManifest schema, string key) =>
         schema.Types.FirstOrDefault(t => t.Key == key) ?? throw new CliProblemException(new CliProblem("usage", "unknownType", $"There is no content type '{key}'.",
             Hint: Suggestions.Closest(key, schema.Types.Where(t => t.IsEntryType).Select(t => t.Key)) is { } close
-                ? $"Did you mean '{close}'? See aronia types." : $"The content types are: {string.Join(", ", schema.Types.Where(t => t.IsEntryType).Select(t => t.Key))}.",
-            Fix: CliProblem.Command("aronia types"),
+                ? $"Did you mean '{close}'? See {Invocation.Prefix} types." : $"The content types are: {string.Join(", ", schema.Types.Where(t => t.IsEntryType).Select(t => t.Key))}.",
+            Fix: Invocation.Fix("types"),
             Details: new JsonObject { ["suggestions"] = new JsonArray(Suggestions.Closest(key, schema.Types.Select(t => t.Key)) is { } s ? [(JsonNode)s] : []) }));
 
     /// <summary>Parses <c>field=value</c> assignments into a <c>set</c> object for the type.</summary>
@@ -71,8 +71,8 @@ internal static class FieldValues
             {
                 var close = Suggestions.Closest(name, type.Fields.Where(f => !f.Retired).Select(f => f.Key));
                 throw new CliProblemException(new CliProblem("usage", "unknownField", $"'{type.Key}' has no field '{name}'.",
-                    Hint: close is not null ? $"Did you mean '{close}'? See aronia type {type.Key}." : $"See aronia type {type.Key}.",
-                    Fix: CliProblem.Command($"aronia type {type.Key}"),
+                    Hint: close is not null ? $"Did you mean '{close}'? See {Invocation.Prefix} type {type.Key}." : $"See {Invocation.Prefix} type {type.Key}.",
+                    Fix: Invocation.Fix($"type {type.Key}"),
                     Details: new JsonObject { ["suggestions"] = new JsonArray(close is null ? [] : [(JsonNode)close]) }));
             }
             var fromFile = raw.StartsWith('@') && raw.Length > 1;

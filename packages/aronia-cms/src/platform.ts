@@ -57,3 +57,12 @@ export function resolveBinary(options: ResolveOptions): Resolved {
     };
   }
 }
+
+/**
+ * The environment the binary runs with: the wrapper's own, plus `ARONIA_COMMAND=npx aronia-cms`, so the commands the CLI
+ * prints for someone to run (a problem's `fix`, the confirm flow's command line, hints) start the way it was started here,
+ * where `aronia` may not be on the PATH. An `ARONIA_COMMAND` already set wins.
+ */
+export function binaryEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  return env["ARONIA_COMMAND"] ? env : { ...env, ARONIA_COMMAND: "npx aronia-cms" };
+}

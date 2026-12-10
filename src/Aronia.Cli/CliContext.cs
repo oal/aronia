@@ -24,6 +24,9 @@ internal sealed class CliContext
     /// <summary>Reads an environment variable. Tests replace it, so the machine's own variables don't leak in.</summary>
     public Func<string, string?> GetEnvironmentVariable { get; init; } = Environment.GetEnvironmentVariable;
 
+    /// <summary>The running executable (the <c>dotnet</c> host for a .NET tool), which <see cref="Invocation"/> reads. Tests replace it.</summary>
+    public string? ProcessPath { get; init; } = Environment.ProcessPath;
+
     /// <summary>Waits between polls of a run. Tests make it immediate.</summary>
     public Func<TimeSpan, CancellationToken, Task> Delay { get; init; } = Task.Delay;
 

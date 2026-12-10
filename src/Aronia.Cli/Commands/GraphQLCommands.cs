@@ -94,7 +94,7 @@ internal static class GraphQLCommands
         if (!File.Exists(path))
         {
             throw new CliProblemException(new CliProblem("not_found", "manifestNotFound", $"There is no trusted-document manifest at {context.Display(path)}.",
-                Hint: "Run aronia codegen with --graphql-documents (or codegen.graphql.documents in aronia.json) first, or name the manifest."));
+                Hint: $"Run {Invocation.Prefix} codegen with --graphql-documents (or codegen.graphql.documents in aronia.json) first, or name the manifest."));
         }
         JsonObject manifest;
         try
@@ -118,7 +118,7 @@ internal static class GraphQLCommands
             if (!string.Equals(id, GraphQLDocuments.Id(document), StringComparison.OrdinalIgnoreCase))
             {
                 throw new CliProblemException(new CliProblem("usage", "badManifest", $"{context.Display(path)}: '{key}' isn't the SHA-256 of its document.",
-                    Hint: "The host stores a document by the SHA-256 of its text and the client sends that: regenerate the manifest (aronia codegen) rather than editing it."));
+                    Hint: $"The host stores a document by the SHA-256 of its text and the client sends that: regenerate the manifest ({Invocation.Prefix} codegen) rather than editing it."));
             }
             documents.Add(document);
         }
