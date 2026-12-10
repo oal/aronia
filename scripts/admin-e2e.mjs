@@ -14,11 +14,11 @@
 //
 // It reads E2E_HOST, E2E_INVITATION, E2E_APPROVAL, E2E_CHANGESET, E2E_DEV_TOKEN, E2E_USER_TOKEN, E2E_KARI_TOKEN and
 // E2E_STEP_UP_SECONDS from the environment. Screenshots go to <work dir>/shots and the tour's to
-// artifacts/admin-shots/m16 (m11-c before M16-B; the host's own pages' and M12-B's to m12-b, M12-B2's to m12-b2, M13-A's to m13-a, the entry editor's to m12-a). Exits non-zero on the first failed check.
+// artifacts/admin-shots/m16 (m11-c before M16-B; the host's own pages' and M12-B's to m12-b, M12-B2's to m12-b2, M13-A's to m13-a, M17-A's to m17-a, the entry editor's to m12-a). Exits non-zero on the first failed check.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, seed, sessionToken, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
+import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -41,10 +41,11 @@ const m14aOut = join(repo, "artifacts/admin-shots/m14-a");
 const m14bOut = join(repo, "artifacts/admin-shots/m14-b");
 const m15aOut = join(repo, "artifacts/admin-shots/m15-a");
 const m15bOut = join(repo, "artifacts/admin-shots/m15-b");
+const m17aOut = join(repo, "artifacts/admin-shots/m17-a");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a and m15b likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b and m17a likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
@@ -304,6 +305,9 @@ try {
   // the whole way in Norwegian as the person invited, reviewed and published in English, the schedule's zone names,
   // and the accessibility sweep (keyboard only, reflow at 320 and 640 px, reduced motion, target sizes); m15-b.
   if (runs("m15b")) files.push(...(await m15bFlow({ browser, host, storageState: state, out: m15bOut, dev: devToken, mailDir: join(work, "mail"), passkeys: olaPasskeys, article: editor.article, work })));
+  // 9l. M17-A: stega marks in the pane (the author card, not marked with editable(), found from its mark: hovered,
+  // clicked to the author's Name, outlined from the form), none outside it, and a marked read beside the unmarked; m17-a.
+  if (runs("m17a")) files.push(...(await stegaFlow({ browser, host, storageState: state, out: m17aOut, dev: devToken, article: editor.article, previewSite: process.env.E2E_PREVIEW_SITE ?? fail("E2E_PREVIEW_SITE isn't set") })));
   writeFileSync(join(work, "shots.txt"), files.join("\n"));
 
   // 10. Sign out from the person's menu: the session ends; the page's token stops working.

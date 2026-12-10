@@ -1886,6 +1886,172 @@ export async function m13bFlow({ browser, host, storageState, out, dev, article,
 }
 
 /**
+ * M17-A in the browser: stega marks (docs/spec/07-frontend.md#stega). The pane's preview reads are marked, so text the
+ * sample front end doesn't mark with `editable()` (the article's author card, from GraphQL) is still a region: hovered,
+ * it is outlined; clicked, the author's form opens with Name focused; focusing Name on the author outlines it on the
+ * article. The published site and a preview tab of its own carry no marks. Writes marked-response.txt (a resolve read
+ * with and without `Aronia-Stega: 1`, the marks shown as ⟦address⟧). Returns the paths written.
+ */
+export async function stegaFlow({ browser, host, storageState, out, dev, article, previewSite }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const MARK = /⁤[​‌‍⁠]*⁤?/g;
+  const editorUrl = (id, locale = "en") => `${host}/admin/entries/${id}?locale=${locale}`;
+  const open = async () => {
+    const context = await browser.newContext({ ...VIEWPORTS.desktop, colorScheme: "light", locale: "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const check = async (page, errors, label) => {
+    await page.waitForTimeout(250);
+    await axeCheck(page, label);
+    await cspCheck(page, label, errors);
+  };
+  const shoot = async (page, name) => {
+    const file = join(out, `${name}.png`);
+    await page.screenshot({ path: file });
+    written.push(file);
+  };
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const frameReady = async (page, what) => {
+    await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${what}: the preview didn't load`));
+    return page.frameLocator('[data-testid="preview-frame"]');
+  };
+  const focusedPath = (page) => page.evaluate(() => document.activeElement?.closest("[data-path]")?.getAttribute("data-path") ?? null);
+
+  const entry = await asDev("GET", `entries/${article}?locale=en`);
+  const path = entry.sys.url ?? fail("the article has no address to preview");
+  const ref = entry.fields.author;
+  const author = (typeof ref === "string" ? ref : ref?.id) ?? fail(`the article has no author: ${JSON.stringify(ref)}`);
+  const authorName = (await asDev("GET", `entries/${author}?locale=en`)).fields.name;
+
+  // 1. The article beside its form: the author card isn't marked with editable(), but its text carries a stega mark.
+  const a = await open();
+  await a.page.goto(editorUrl(article));
+  await a.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  const site = await frameReady(a.page, "the article");
+  const card = site.locator("aside.author-card h2").first();
+  await card.waitFor({ timeout: 15_000 }).catch(() => fail("the preview doesn't show the author card"));
+  const seen = await card.evaluate((h) => ({ attr: h.closest("[data-aronia]") !== null, text: h.textContent ?? "" }));
+  if (seen.attr) fail("the author card is marked with editable(): it doesn't prove a region found from a stega mark");
+  if (!seen.text.includes("⁤")) fail(`the author card's text carries no stega mark in the pane: ${JSON.stringify(seen.text)}`);
+  if (seen.text.replace(MARK, "") !== `About ${authorName}`) fail(`the author card reads ${JSON.stringify(seen.text.replace(MARK, ""))} without its mark`);
+  ok("the pane's author card (no editable()) carries the author's name's stega mark");
+
+  // 2. Hovered, the region found from the mark is outlined (the overlay's own layer; the page's DOM untouched).
+  await card.scrollIntoViewIfNeeded();
+  await card.hover();
+  await site.locator("#aronia-regions > .aronia-mark-hover[data-on]").waitFor({ timeout: 10_000 }).catch(() => fail("hovering the author card didn't outline it"));
+  if (await card.evaluate((h) => h.hasAttribute("data-aronia") || h.className !== "")) fail("the overlay wrote to the author card's element");
+  await a.page.waitForTimeout(300);
+  await check(a.page, a.errors, "a stega region hovered (en, light, desktop)");
+  await shoot(a.page, "stega-region-hover-en-light-desktop");
+  ok("hovering the author card outlined the region its stega mark makes");
+
+  // 3. Clicked, the author's form opens with Name focused.
+  await card.click();
+  await a.page.waitForURL((url) => url.pathname.endsWith(`/entries/${author}`), { timeout: 15_000 }).catch(() => fail(`clicking the author card didn't open the author (at ${a.page.url()})`));
+  await until("clicking the author card didn't focus the author's Name", async () => (await focusedPath(a.page)) === "name");
+  await a.page.mouse.move(2, 2);
+  await check(a.page, a.errors, "the field a stega region points at (en, light, desktop)");
+  await shoot(a.page, "stega-field-focused-en-light-desktop");
+  ok("clicking the author card opened the author with Name focused");
+
+  // 4. The author's pane stays on the article (a page that uses the author), and Name focused outlines the author card
+  // there (and the byline, the author's name again).
+  const usedOn = await frameReady(a.page, "the article from the author");
+  await usedOn.locator("aside.author-card h2").first().waitFor({ timeout: 15_000 });
+  // Name is focused already (from the click, before the new form's pane listened): focused again, from Bio.
+  await a.page.locator('[data-path="bio"] input, [data-path="bio"] textarea').first().focus();
+  await a.page.locator('[data-path="name"] input').first().focus();
+  await usedOn.locator("#aronia-regions > .aronia-mark-highlight").first().waitFor({ timeout: 10_000 }).catch(() => fail("focusing Name didn't outline the author card on the article"));
+  await usedOn.locator("aside.author-card h2").first().scrollIntoViewIfNeeded();
+  await a.page.waitForTimeout(300);
+  await check(a.page, a.errors, "a stega region highlighted from the form (en, light, desktop)");
+  await shoot(a.page, "stega-field-outlined-en-light-desktop");
+  ok("focusing the author's Name outlined the author card on the article that uses it");
+  const src = await a.page.getByTestId("preview-frame").getAttribute("src");
+  await a.context.close();
+
+  // 5. No marks outside the pane: the published page, and the preview opened in a tab of its own (no admin origin).
+  const plain = await browser.newContext({ ...VIEWPORTS.desktop });
+  const tab = await plain.newPage();
+  for (const p of ["/", path]) {
+    await tab.goto(new URL(p, previewSite).href);
+    if ((await tab.content()).includes("⁤")) fail(`the published page ${p} carries stega marks`);
+  }
+  const own = new URL(src);
+  const hash = new URLSearchParams(own.hash.slice(1));
+  const token = hash.get("token") ?? fail("the preview link has no token");
+  hash.delete("admin");
+  own.hash = hash.toString();
+  await tab.goto(own.href);
+  await tab.locator("h1").first().waitFor({ timeout: 15_000 });
+  await tab.waitForTimeout(500);
+  if ((await tab.content()).includes("⁤")) fail("the preview in a tab of its own (no admin origin) carries stega marks");
+  await plain.close();
+  ok("the published pages and a preview tab of its own carry no marks");
+
+  // 6. A marked response next to the unmarked one (the preview token; the marks drawn as ⟦address⟧).
+  const { stegaSplit } = await import(pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), "../packages/preview/dist/stega.js")).href);
+  const visible = (value) =>
+    typeof value === "string"
+      ? stegaSplit(value).map((s) => s.text + (s.address ? `⟦${s.address}⟧` : "")).join("")
+      : Array.isArray(value)
+        ? value.map(visible)
+        : value && typeof value === "object"
+          ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visible(v)]))
+          : value;
+  const url = `${host}/api/query/v1/sites/main/resolve?path=${encodeURIComponent(path)}&select=${encodeURIComponent("heading,summary,body,author{name,bio},tags{label}")}`;
+  const read = async (stega) => {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, ...(stega ? { "Aronia-Stega": "1" } : {}) } });
+    if (!res.ok) fail(`the resolve read answered ${res.status}: ${await res.text()}`);
+    return { headers: { "aronia-stega": res.headers.get("aronia-stega"), vary: res.headers.get("vary") }, body: await res.json() };
+  };
+  const marked = await read(true);
+  const unmarked = await read(false);
+  if (marked.headers["aronia-stega"] !== "on" || unmarked.headers["aronia-stega"] !== null) fail(`Aronia-Stega answered ${JSON.stringify([marked.headers, unmarked.headers])}`);
+  const clean = (value) => JSON.parse(JSON.stringify(value).replace(MARK, ""));
+  if (JSON.stringify(clean(marked.body.entry)) !== JSON.stringify(unmarked.body.entry)) fail("the marked answer, cleaned, isn't the unmarked one");
+  const excerpt = (body) => JSON.stringify(body.entry, null, 2);
+  const report = [
+    `GET /api/query/v1/sites/main/resolve?path=${path}&select=heading,summary,body,author{name,bio},tags{label}`,
+    "Authorization: Bearer arp_… (the pane's preview token)",
+    "",
+    "== With Aronia-Stega: 1 (the marks drawn as ⟦entry:locale:path⟧; on the wire they are invisible characters) ==",
+    `Aronia-Stega: ${marked.headers["aronia-stega"]}`,
+    `Vary: ${marked.headers.vary}`,
+    "",
+    excerpt({ entry: visible(marked.body.entry) }),
+    "",
+    "== Without the header (the same read, unmarked) ==",
+    `Aronia-Stega: ${unmarked.headers["aronia-stega"] ?? "(absent)"}`,
+    `Vary: ${unmarked.headers.vary}`,
+    "",
+    excerpt(unmarked.body),
+    "",
+    `stegaClean(marked) equals unmarked: ${JSON.stringify(clean(marked.body.entry)) === JSON.stringify(unmarked.body.entry)}`,
+    "",
+  ].join("\n");
+  const file = join(out, "marked-response.txt");
+  writeFileSync(file, report);
+  written.push(file);
+  ok(`a marked resolve read cleans to the unmarked one; ${written.length} files in ${out}`);
+  return written;
+}
+
+/**
  * M14-A in the browser: the Content section's page tree (en light and nb dark, with statuses and a lease), a keyboard
  * move and a drag move, Move to…, New child page with the allowed types, a type's list with filters, a delete and the
  * deleted filter with Restore, the tree in changeset mode and at phone width; then the preview carry-overs: an image
@@ -2204,7 +2370,8 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const siteA = await frameReady(tabA, "tab A (shared)");
   await tabB.goto(editorUrl(article, `&changeset=${layer}`));
   const siteB = await frameReady(tabB, "tab B (changeset)");
-  const h1 = (s) => s.locator("h1").first().textContent();
+  // The pane's preview is marked (stega, M17-A): compare the heading without its marks.
+  const h1 = async (s) => (await s.locator("h1").first().textContent())?.replace(/\u2064[\u200b\u200c\u200d\u2060]*\u2064?/g, "");
   await until("tab B's preview doesn't show the changeset's heading", async () => (await h1(siteB)) === "Pruning, as the changeset has it");
   // Tab A refreshes after an edit (the stream's change): it must still read the shared drafts, though tab B set its cookies last.
   await tabA.bringToFront();
