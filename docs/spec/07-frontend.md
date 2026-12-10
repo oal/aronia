@@ -871,7 +871,7 @@ navigate. Now:
 - **A link's text isn't edited in place** (a double-click's first click has followed it): it is edited in the form.
   Plain text beside the link in the same region still edits on a double-click.
 - **The hint.** Over a link that holds a field (an attributed region around it or a mark in it), the overlay shows
-  a small label under the link instead of the region's outline, with the admin's words from `aronia:fields`
+  a small label beside the link's last line (below it where the line has no room) instead of the region's outline, with the admin's words from `aronia:fields`
   (`messages.linkHint`, "Option-click to open its field" on a Mac, "Alt-click …" elsewhere; plain English without
   them); holding Alt shows the region's outline as for a click on it and hides the label. A link holding no field gets
   neither.

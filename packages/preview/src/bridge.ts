@@ -327,8 +327,12 @@ export function mountPreviewOverlay(options: OverlayOptions): () => void {
       const rects = [...hoveredLink!.getClientRects()];
       const last = rects[rects.length - 1] ?? hoveredLink!.getBoundingClientRect();
       linkHint.textContent = fields?.messages?.linkHint ?? "Alt-click to open its field";
-      linkHint.style.left = `${last.left + win.scrollX}px`;
-      linkHint.style.top = `${last.bottom + win.scrollY + 6}px`;
+      // Beside the link's last line, so it covers no text of the lines around it; below it where the line has no room.
+      const width = linkHint.offsetWidth;
+      const room = root.clientWidth - 4;
+      const beside = last.right + 8 + width <= room;
+      linkHint.style.left = `${(beside ? last.right + 8 : Math.max(4, Math.min(last.left, room - width))) + win.scrollX}px`;
+      linkHint.style.top = `${(beside ? last.top + (last.height - linkHint.offsetHeight) / 2 : last.bottom + 4) + win.scrollY}px`;
     }
     linkHint.toggleAttribute("data-on", on);
   };
