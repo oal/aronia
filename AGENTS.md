@@ -86,6 +86,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   An admin call that writes the draft outside autosave (restore, resolving a marker) goes through
   `EditorSession.serverWrite`, so typed changes are flushed first and rebased after; a dry run's confirm token comes
   from the typed client's `onConfirmToken`.
+- The admin demonstration (`packages/admin/demo`, the marketing site's "I am an editor" demo): the real admin and
+  router on the fake host, answered by `demo/host.ts` from content kept in memory (the editor on an article in a
+  changeset, with a preview page in `demo/public/preview` fed over a BroadcastChannel, and an agent's changeset to
+  review and approve). `pnpm --filter @aronia-cms/admin build:demo` writes static files with relative URLs to
+  `artifacts/admin-demo` (its own Vite config; `dist/` and the bundle are untouched). The app never imports `demo/`;
+  `pnpm test` typechecks it. A change to an operation the editor or review page calls may need its answer there too.
 - The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
   model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer.
   A change to `entries.update`'s patch rules (ops, paths, refusals, conflicts) changes its host too; extend its

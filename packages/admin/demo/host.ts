@@ -1,0 +1,580 @@
+// The demonstration's host: the fake host's Handler (testing/fakeHost.tsx) over content kept in memory, so the real
+// admin runs on it with nothing behind it. It answers what the entry editor and the changeset review use: the article
+// in each layer (published, shared drafts, a changeset's drafts), entries.update applying the patch (as the core would,
+// without its rules) with an autosave checkpoint before the first write and an activity event, history (versions,
+// diffs, restore, checkpoints), the preview token, and the changesets with their diff, review requests, approval,
+// rejection and publishing. Approving needs no step-up here (the host simply accepts it): this is a demonstration, not
+// a place to learn the rules from. Everything resets when the page loads again. Never imported by the app.
+import type { JsonValue } from "@aronia-cms/client";
+import { canonical, type JsonObject } from "../src/model/diff.js";
+import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import { accessOf, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
+import { claude, claudeNb, ids, ingrid, manifest, publishedEn, SITE, springIssueEn, urlOf, type Actor, type Fields } from "./content.js";
+
+const BASE = "/api/authoring/v1";
+const SHARED = "shared";
+const LOCALES = ["en", "nb"] as const;
+
+/** A layer: "shared" (the shared drafts) or a changeset's id. */
+export type Layer = string;
+
+interface Version {
+  id: string;
+  number: number;
+  locale: string;
+  kind: "published" | "checkpoint";
+  reason: string | null;
+  note: string | null;
+  changeset: string | null;
+  actor: Actor;
+  createdAt: string;
+  current: boolean;
+  fields: Fields;
+}
+
+interface Step {
+  kind: "requested" | "approved" | "rejected";
+  by: Actor;
+  at: string;
+  comment: string | null;
+}
+
+interface ChangesetState {
+  id: string;
+  title: string;
+  description: string | null;
+  kind: "named" | "agent";
+  state: string;
+  owner: Actor;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  version: number;
+  steps: Step[];
+}
+
+interface Event {
+  id: string;
+  type: string;
+  changeset: string | null;
+  actor: Actor;
+  at: string;
+  payload: { [key: string]: Json };
+}
+
+/** What the preview page shows: the article's fields in a layer and locale, or null where it has no variant. */
+export interface DemoStore {
+  preview(layer: Layer, locale: string): Fields | null;
+  /** Calls `listener` after every write; returns the unsubscribe. */
+  subscribe(listener: () => void): () => void;
+}
+
+const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+const now = (): string => new Date().toISOString();
+const copy = (fields: Fields): Fields => JSON.parse(JSON.stringify(fields)) as Fields;
+const ok = (body: unknown, headers?: { [name: string]: string }): Answer => ({ status: 200, body: body as Json, ...(headers ? { headers } : {}) });
+const created = (body: unknown): Answer => ({ status: 201, body: body as Json });
+const refused = (status: number, code: string, reason: string, detail: string): Answer => ({ status, body: { type: "about:blank", title: "Refused", status, code, reason, detail, hint: "This is a demonstration: only the article and the two changesets exist." } });
+
+function hashOf(text: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/** The fields whose values differ between two states, top field by top field. */
+function changesBetween(before: Fields | null, after: Fields | null): { path: string; before: Json; after: Json }[] {
+  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])];
+  return keys
+    .filter((key) => canonical((before?.[key] ?? null) as JsonValue) !== canonical((after?.[key] ?? null) as JsonValue))
+    .map((key) => ({ path: key, before: before?.[key] ?? null, after: after?.[key] ?? null }));
+}
+
+/** The demonstration's host, and the store the preview page reads. */
+export function demoHost(): { handler: Handler; store: DemoStore } {
+  const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((l) => l());
+
+  const published: { [locale: string]: Fields | null } = { en: copy(publishedEn), nb: null };
+  const publishedAt: { [locale: string]: string | null } = { en: ago(60 * 24 * 3), nb: null };
+  const drafts = new Map<string, Fields>([
+    [`${ids.springIssue}|en`, copy(springIssueEn)],
+    [`${ids.claude}|nb`, copy(claudeNb)],
+  ]);
+  const revisions = new Map<string, number>([
+    [`${ids.springIssue}|en`, 6],
+    [`${ids.claude}|nb`, 3],
+  ]);
+  /** The parts the visitor wrote this page load (the first write keeps the draft as it stood as an autosave). */
+  const written = new Set<string>();
+
+  let versionCount = 0;
+  const versions: Version[] = [];
+  const addVersion = (v: Omit<Version, "id" | "number">): Version => {
+    const number = versions.filter((x) => x.locale === v.locale).length + 1;
+    const version: Version = { ...v, id: `0195f3b0-0000-7000-8000-${(0xe000 + ++versionCount).toString(16).padStart(12, "0")}`, number };
+    if (version.kind === "published") for (const other of versions) if (other.locale === version.locale) other.current = false;
+    versions.push(version);
+    return version;
+  };
+  addVersion({ locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: ingrid, createdAt: ago(60 * 24 * 9), current: false, fields: { ...copy(publishedEn), summary: "A weekend in Bergen: what to see." } });
+  addVersion({ locale: "en", kind: "published", reason: null, note: null, changeset: null, actor: ingrid, createdAt: ago(60 * 24 * 3), current: true, fields: copy(publishedEn) });
+  addVersion({ locale: "en", kind: "checkpoint", reason: "manual", note: "Before the spring edits", changeset: ids.springIssue, actor: ingrid, createdAt: ago(60 * 2), current: false, fields: copy(publishedEn) });
+
+  let eventCount = 0;
+  const events: Event[] = [];
+  const addEvent = (e: Omit<Event, "id">) => events.push({ ...e, id: `ev${++eventCount}` });
+  addEvent({ type: "entry.published", changeset: null, actor: ingrid, at: ago(60 * 24 * 3), payload: { locale: "en" } });
+  addEvent({ type: "changeset.entryAdded", changeset: ids.springIssue, actor: ingrid, at: ago(60 * 2), payload: {} });
+  addEvent({ type: "entry.draftSaved", changeset: ids.springIssue, actor: ingrid, at: ago(40), payload: { locale: "en", fields: ["summary", "body"] } });
+  addEvent({ type: "entry.variantCreated", changeset: ids.claude, actor: claude, at: ago(9), payload: { locale: "nb" } });
+  addEvent({ type: "entry.draftSaved", changeset: ids.claude, actor: claude, at: ago(8), payload: { locale: "nb", fields: ["slug", "heading", "summary", "body"] } });
+
+  const changesets = new Map<string, ChangesetState>([
+    [
+      ids.springIssue,
+      { id: ids.springIssue, title: "Spring issue", description: "The journal's spring issue: travel pieces for the season.", kind: "named", state: "open", owner: ingrid, createdAt: ago(60 * 24 * 2), updatedAt: ago(40), publishedAt: null, version: 4, steps: [] },
+    ],
+    [
+      ids.claude,
+      {
+        id: ids.claude,
+        title: "",
+        description: null,
+        kind: "agent",
+        state: "in_review",
+        owner: claude,
+        createdAt: ago(10),
+        updatedAt: ago(8),
+        publishedAt: null,
+        version: 2,
+        steps: [{ kind: "requested", by: claude, at: ago(7), comment: "The Norwegian version of “A weekend in Bergen”, ready for a look." }],
+      },
+    ],
+  ]);
+
+  // ---- The article in a layer ----
+
+  const fieldsIn = (layer: Layer, locale: string): Fields | null => drafts.get(`${layer}|${locale}`) ?? (layer !== SHARED ? drafts.get(`${SHARED}|${locale}`) : undefined) ?? published[locale] ?? null;
+  const localesIn = (layer: Layer): string[] => LOCALES.filter((l) => fieldsIn(layer, l) !== null);
+  const revisionOf = (layer: Layer, locale: string): number => revisions.get(`${layer}|${locale}`) ?? 1;
+
+  const statusOf = (layer: Layer, locale: string): "unpublished" | "published" | "changed" => {
+    const live = published[locale] ?? null;
+    if (live === null) return "unpublished";
+    return changesBetween(live, fieldsIn(layer, locale)).length > 0 ? "changed" : "published";
+  };
+
+  const entryView = (layer: Layer, locale: string) => {
+    const fields = fieldsIn(layer, locale);
+    if (fields === null) return null;
+    return {
+      id: ids.article,
+      type: "article",
+      locale,
+      sys: {
+        site: SITE,
+        version: null,
+        revision: revisionOf(layer, locale),
+        status: statusOf(layer, locale),
+        title: typeof fields["heading"] === "string" ? fields["heading"] : "A weekend in Bergen",
+        url: urlOf(locale, typeof fields["slug"] === "string" ? fields["slug"] : "a-weekend-in-bergen"),
+        locales: localesIn(layer),
+        createdAt: ago(60 * 24 * 10),
+        updatedAt: [...events].reverse().find((e) => e.payload["locale"] === locale)?.at ?? ago(60),
+        publishedAt: publishedAt[locale] ?? null,
+        firstPublishedAt: locale === "en" ? ago(60 * 24 * 9) : publishedAt[locale] ?? null,
+        parent: null,
+        leases: [],
+      },
+      fields,
+    };
+  };
+
+  const authorView = () => ({
+    id: ids.ingrid,
+    type: "author",
+    locale: null,
+    sys: { site: SITE, version: null, revision: 1, status: "published", title: "Ingrid Berg", url: null, locales: [], createdAt: ago(60 * 24 * 30), updatedAt: ago(60 * 24 * 30), publishedAt: ago(60 * 24 * 30), firstPublishedAt: ago(60 * 24 * 30), parent: null, leases: [] },
+    fields: { name: "Ingrid Berg" },
+  });
+
+  const summaryOf = (layer: Layer, locale: string) => {
+    const view = entryView(layer, locale)!;
+    return {
+      id: ids.article,
+      type: "article",
+      locale,
+      title: view.sys.title,
+      status: view.sys.status,
+      site: SITE,
+      url: view.sys.url,
+      locales: view.sys.locales,
+      parent: null,
+      updatedAt: view.sys.updatedAt,
+      statuses: view.sys.locales.map((l) => ({ locale: l, status: statusOf(layer, l) })),
+      lastEdit: { at: view.sys.updatedAt, by: ingrid },
+      leases: [],
+    };
+  };
+
+  const layerOf = (changeset: unknown): Layer => (typeof changeset === "string" && changeset.length > 0 ? changeset : SHARED);
+
+  const write = (layer: Layer, locale: string, next: Fields, fields: string[], actor: Actor = ingrid) => {
+    const key = `${layer}|${locale}`;
+    const before = fieldsIn(layer, locale);
+    if (!written.has(key) && before !== null && drafts.has(key)) {
+      addVersion({ locale, kind: "checkpoint", reason: "autosave", note: null, changeset: layer === SHARED ? null : layer, actor: ingrid, createdAt: now(), current: false, fields: copy(before) });
+    }
+    written.add(key);
+    drafts.set(key, next);
+    revisions.set(key, revisionOf(layer, locale) + 1);
+    // One activity row for a burst of typing: the last one, if it is the visitor's in the same part, grows.
+    const last = events[events.length - 1];
+    const changeset = layer === SHARED ? null : layer;
+    if (last && last.type === "entry.draftSaved" && last.actor === actor && last.changeset === changeset && last.payload["locale"] === locale && Date.now() - Date.parse(last.at) < 5 * 60_000) {
+      const had = Array.isArray(last.payload["fields"]) ? (last.payload["fields"] as string[]) : [];
+      last.payload = { locale, fields: [...new Set([...had, ...fields])] };
+      last.at = now();
+    } else {
+      addEvent({ type: "entry.draftSaved", changeset, actor, at: now(), payload: { locale, fields } });
+    }
+    const cs = changeset ? changesets.get(changeset) : undefined;
+    if (cs) {
+      cs.updatedAt = now();
+      cs.version++;
+    }
+    notify();
+  };
+
+  // ---- Changesets ----
+
+  const partsIn = (id: string) => LOCALES.filter((l) => drafts.has(`${id}|${l}`));
+  const contentHash = (id: string) => hashOf(partsIn(id).map((l) => `${l}:${canonical(drafts.get(`${id}|${l}`) as JsonValue)}`).join("|"));
+
+  const reviewOf = (cs: ChangesetState) => {
+    const hash = contentHash(cs.id);
+    const lastRequest = [...cs.steps].reverse().find((s) => s.kind === "requested") ?? null;
+    const approvals = cs.steps.filter((s) => s.kind === "approved");
+    const rejected = [...cs.steps].reverse().find((s) => s.kind === "rejected") ?? null;
+    const by = (a: Actor) => ({ kind: a.kind, id: a.id, client: a.client, name: a.name });
+    return {
+      requested: lastRequest ? { by: by(lastRequest.by), at: lastRequest.at, contentHash: hash, comment: lastRequest.comment } : null,
+      approvals: approvals.map((s) => ({ by: by(s.by), at: s.at, method: "passkey", contentHash: hash, current: true, comment: s.comment })),
+      rejected: rejected && cs.state === "open" ? { by: by(rejected.by), at: rejected.at, contentHash: hash, comment: rejected.comment } : null,
+      approved: approvals.length > 0 && cs.state !== "open",
+      approvalStale: false,
+      approvalPath: `/admin/changesets/${cs.id}`,
+      history: cs.steps.map((s) => ({ kind: s.kind, by: by(s.by), at: s.at, contentHash: hash, method: s.kind === "approved" ? "passkey" : null, comment: s.comment })),
+      authors: [{ ...by(cs.owner), agent: cs.owner.client !== null, firstAt: cs.createdAt }],
+    };
+  };
+
+  const changesetView = (cs: ChangesetState) => {
+    const parts = partsIn(cs.id);
+    return {
+      id: cs.id,
+      title: cs.title,
+      description: cs.description,
+      kind: cs.kind,
+      state: cs.state,
+      owner: cs.owner,
+      publishAt: null,
+      version: cs.version,
+      contentHash: contentHash(cs.id),
+      createdAt: cs.createdAt,
+      updatedAt: cs.updatedAt,
+      publishedAt: cs.publishedAt,
+      reviewRequestedAt: [...cs.steps].reverse().find((s) => s.kind === "requested")?.at ?? null,
+      failure: null,
+      conflicts: 0,
+      authors: [{ ...cs.owner, agent: cs.owner.client !== null, firstAt: cs.createdAt }],
+      entries:
+        parts.length === 0
+          ? []
+          : [
+              {
+                id: ids.article,
+                type: "article",
+                title: entryView(cs.id, parts[0]!)?.sys.title ?? "A weekend in Bergen",
+                created: false,
+                parts: parts.map((l) => ({ locale: l, revision: revisionOf(cs.id, l), changedFields: changesBetween(published[l] ?? null, drafts.get(`${cs.id}|${l}`) ?? null).map((c) => c.path), conflicts: [] })),
+                changes: [],
+              },
+            ],
+      review: reviewOf(cs),
+    };
+  };
+
+  const changesetDiff = (cs: ChangesetState) => {
+    const parts = partsIn(cs.id);
+    const entries =
+      parts.length === 0
+        ? []
+        : [
+            {
+              entry: ids.article,
+              type: "article",
+              title: entryView(cs.id, parts[0]!)?.sys.title ?? "A weekend in Bergen",
+              created: false,
+              parts: parts.map((l) => ({ locale: l, changes: changesBetween(published[l] ?? null, drafts.get(`${cs.id}|${l}`) ?? null), conflicts: [] })),
+              changes: [],
+            },
+          ];
+    return { changeset: cs.id, contentHash: contentHash(cs.id), state: cs.state, review: reviewOf(cs), total: entries.length, next: null, entries };
+  };
+
+  const publishPlan = (cs: ChangesetState, dryRun: boolean) => ({
+    changeset: changesetView(cs),
+    entries: partsIn(cs.id).length === 0 ? [] : [{ entry: ids.article, type: "article", published: partsIn(cs.id).map((l) => ({ locale: l, version: `v-${l}`, number: versions.filter((v) => v.locale === l).length + 1 })), unpublished: [], lifecycle: "update", routes: partsIn(cs.id).map((l) => ({ site: SITE, locale: l, path: entryView(cs.id, l)!.sys.url })) }],
+    dryRun,
+    warnings: [],
+  });
+
+  const publishLayer = (layer: Layer, locales: readonly string[]) => {
+    for (const l of locales) {
+      const fields = drafts.get(`${layer}|${l}`);
+      if (!fields) continue;
+      published[l] = copy(fields);
+      publishedAt[l] = now();
+      drafts.delete(`${layer}|${l}`);
+      addVersion({ locale: l, kind: "published", reason: null, note: null, changeset: layer === SHARED ? null : layer, actor: ingrid, createdAt: now(), current: true, fields: copy(fields) });
+      addEvent({ type: "entry.published", changeset: layer === SHARED ? null : layer, actor: ingrid, at: now(), payload: { locale: l } });
+    }
+    notify();
+  };
+
+  // ---- Answers ----
+
+  const operations = [
+    "access.mine",
+    "schema.get",
+    "sites.list",
+    "sites.tree",
+    "entries.find",
+    "entries.search",
+    "entries.get",
+    "entries.update",
+    "entries.publish",
+    "entries.diff",
+    "entries.versions",
+    "entries.getVersion",
+    "entries.events",
+    "entries.whereUsed",
+    "entries.restoreVersion",
+    "drafts.lease",
+    "drafts.discard",
+    "drafts.checkpoint",
+    "preview.createToken",
+    "changesets.list",
+    "changesets.get",
+    "changesets.diff",
+    "changesets.validate",
+    "changesets.requestReview",
+    "changesets.approve",
+    "changesets.reject",
+    "changesets.publish",
+  ];
+
+  const stateOf = (name: string, layer: Layer, locale: string): Fields | null => {
+    if (name === "published") return published[locale] ?? null;
+    if (name === "draft") return fieldsIn(layer, locale);
+    return versions.find((v) => v.id === name)?.fields ?? null;
+  };
+
+  const versionItem = (v: Version) => ({ id: v.id, number: v.number, locale: v.locale, kind: v.kind, reason: v.reason, note: v.note, changeset: v.changeset, actor: v.actor, createdAt: v.createdAt, parents: [], current: v.current });
+
+  const handler = (call: Call): Answer => {
+    const url = new URL(call.path, "https://journal.example.com");
+    const path = url.pathname.slice(BASE.length);
+    const q = url.searchParams;
+    const body = (call.body ?? {}) as { [key: string]: Json };
+    const dryRun = q.get("dryRun") === "true";
+    const get = call.method === "GET";
+    const segments = path.split("/").filter((s) => s.length > 0);
+
+    if (path === "/access") return ok(accessOf({ actor: { ...ingrid, agent: false }, operations, approve: true, sites: [{ site: SITE, types: [] }] }));
+    if (path === "/sites") return ok({ items: [{ id: SITE, locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", hosts: ["journal.example.com"] }] });
+    if (path === "/schema") return ok({ hash: "demo", applied: true, appliedHash: "demo", manifest });
+    if (path === "/users/me/preferences") return ok({ language: body["language"] ?? null });
+    if (path === `/sites/${SITE}/tree`) return ok({ site: SITE, changeset: q.get("changeset"), items: [], next: null });
+    if (path === "/preview-tokens") {
+      const layer = Array.isArray(body["changesets"]) && typeof body["changesets"][0] === "string" ? body["changesets"][0] : SHARED;
+      return created({
+        token: { id: `pt-${layer}`, kind: "preview", name: "Preview", display: "arp_demo…", user: null, client: null, agent: false, scopes: [], roles: [], site: SITE, createdAt: now(), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), lastUsedAt: null, revokedAt: null },
+        secret: `demo-${layer}`,
+      });
+    }
+
+    // Entries
+    if (path === "/entries" && get) {
+      const layer = layerOf(q.get("changeset"));
+      const types = q.getAll("type");
+      if (q.get("deleted")) return ok({ items: [], next: null });
+      if (types.includes("author")) return ok({ items: [{ id: ids.ingrid, type: "author", locale: null, title: "Ingrid Berg", status: "published", site: SITE, url: null, locales: [], parent: null, updatedAt: ago(60 * 24 * 30) }], next: null });
+      if (types.length === 0 || types.includes("article")) return ok({ items: [summaryOf(layer, "en")], next: null });
+      return ok({ items: [], next: null });
+    }
+    if (path === "/entries/search") {
+      const text = (q.get("q") ?? "").toLowerCase();
+      const hits = [
+        { entry: { ...summaryOf(layerOf(q.get("changeset")), "en") }, score: 1, highlights: [] },
+        { entry: { id: ids.ingrid, type: "author", locale: null, title: "Ingrid Berg", status: "published", site: SITE, url: null, locales: [], parent: null, updatedAt: ago(60 * 24 * 30) }, score: 1, highlights: [] },
+      ].filter((h) => text.length === 0 || (h.entry.title ?? "").toLowerCase().includes(text));
+      return ok({ items: hits, next: null });
+    }
+    if (segments[0] === "entries" && segments[1] === ids.ingrid && segments.length === 2 && get) return ok(authorView());
+    if (segments[0] !== "entries" || segments[1] !== ids.article) return undefined;
+
+    const rest = segments.slice(2).join("/");
+    const layer = layerOf(get ? q.get("changeset") : body["changeset"]);
+    const localeParam = get ? q.get("locale") : body["locale"];
+    const locale = typeof localeParam === "string" && localeParam.length > 0 ? localeParam : "en";
+
+    if (rest === "" && get) {
+      const view = entryView(layer, locale);
+      return view ? ok(view) : refused(404, "not_found", "variantNotFound", "The article has no variant in that language here.");
+    }
+    if (rest === "" && call.method === "PATCH") {
+      const patch = body as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[] };
+      const changes: Change[] = [
+        ...Object.entries(patch.set ?? {}).map(([at, value]): Change => ({ kind: "set", path: at, value, base: undefined })),
+        ...(patch.unset ?? []).map((at): Change => ({ kind: "unset", path: at, value: null, base: undefined })),
+        ...(patch.ops ?? []).map((op): Change => ({ kind: "op", op })),
+      ];
+      const before = fieldsIn(layer, locale);
+      if (before === null) return refused(404, "not_found", "variantNotFound", "The article has no variant in that language here.");
+      const next = applyAsPatch(before as JsonObject, changes) as Fields;
+      const touched = [...new Set(changes.map((c) => (c.kind === "op" ? c.op.path : c.path).split(/[.[]/)[0] ?? ""))].filter((f) => f.length > 0);
+      if (!dryRun) write(layer, locale, next, touched);
+      const view = entryView(layer, locale)!;
+      return ok({ entry: dryRun ? { ...view, fields: next } : view, draft: { revision: view.sys.revision, changedFields: changesBetween(published[locale] ?? null, next).map((c) => c.path), conflicts: [] }, warnings: [] });
+    }
+    if (rest === "leases") return ok({ entry: ids.article, locale, changeset: layer === SHARED ? null : layer, held: true, lease: null, takenOver: false, renewAfter: 30 });
+    if (rest === "leases/release") return ok({ released: true });
+    if (rest === "references") return ok({ items: [], next: null });
+    if (rest === "events") return ok({ items: [...events].reverse(), next: null });
+    if (rest === "versions") return ok({ items: [...versions].reverse().map(versionItem), next: null });
+    if (segments[2] === "versions" && segments.length === 4 && get) {
+      const v = versions.find((x) => x.id === segments[3]);
+      return v ? ok({ entry: ids.article, type: "article", version: versionItem(v), parent: null, fields: v.fields }) : refused(404, "not_found", "versionNotFound", "No version has that id.");
+    }
+    if (segments[2] === "versions" && segments[4] === "restore") {
+      const v = versions.find((x) => x.id === segments[3]);
+      if (!v) return refused(404, "not_found", "versionNotFound", "No version has that id.");
+      const changes = changesBetween(fieldsIn(layer, v.locale), v.fields);
+      if (!dryRun && changes.length > 0) write(layer, v.locale, copy(v.fields), changes.map((c) => c.path));
+      const view = entryView(layer, v.locale)!;
+      return ok({ entry: view, target: { kind: layer === SHARED ? "shared" : "changeset" }, draft: { revision: view.sys.revision, changedFields: changes.map((c) => c.path), conflicts: [] }, changes, sideEffects: [], unchanged: changes.length === 0, warnings: [] }, dryRun ? { "aronia-confirm-token": "ct_restore" } : undefined);
+    }
+    if (rest === "checkpoints") {
+      const fields = fieldsIn(layer, locale);
+      if (fields === null) return refused(404, "not_found", "variantNotFound", "The article has no variant in that language here.");
+      const v = addVersion({ locale, kind: "checkpoint", reason: "manual", note: typeof body["note"] === "string" && body["note"].length > 0 ? body["note"] : null, changeset: layer === SHARED ? null : layer, actor: ingrid, createdAt: now(), current: false, fields: copy(fields) });
+      addEvent({ type: "entry.checkpointSaved", changeset: v.changeset, actor: ingrid, at: now(), payload: { locale } });
+      notify();
+      return created({ entry: ids.article, target: { kind: layer === SHARED ? "shared" : "changeset" }, versions: [versionItem(v)] });
+    }
+    if (rest === "diff") {
+      const from = q.get("from") ?? "published";
+      const to = q.get("to") ?? "draft";
+      const locales = q.get("locale") ? [q.get("locale")!] : localesIn(layer);
+      return ok({
+        entry: ids.article,
+        type: "article",
+        from,
+        to,
+        parts: locales.map((l) => {
+          const a = stateOf(from, layer, l);
+          const b = stateOf(to, layer, l);
+          return { locale: l, before: a !== null, after: b !== null, changes: changesBetween(a, b) };
+        }),
+      });
+    }
+    if (rest === "drafts/discard") {
+      const key = `${layer}|${locale}`;
+      const changes = changesBetween(fieldsIn(layer, locale), published[locale] ?? null);
+      if (dryRun) return ok({ entry: ids.article, target: { kind: layer === SHARED ? "shared" : "changeset" }, discarded: [{ locale }], changes }, { "aronia-confirm-token": "ct_discard" });
+      drafts.delete(key);
+      revisions.set(key, revisionOf(layer, locale) + 1);
+      addEvent({ type: "entry.draftDiscarded", changeset: layer === SHARED ? null : layer, actor: ingrid, at: now(), payload: { locale } });
+      notify();
+      return ok({ entry: ids.article, target: { kind: layer === SHARED ? "shared" : "changeset" }, discarded: [{ locale }], changes });
+    }
+    if (rest === "publish") {
+      const changes = changesBetween(published[locale] ?? null, fieldsIn(SHARED, locale));
+      if (!dryRun) publishLayer(SHARED, [locale]);
+      const view = entryView(SHARED, locale)!;
+      return ok({ entry: view, draft: null, changes, sideEffects: [], warnings: [], links: { preview: null, admin: null, live: null }, undo: null }, dryRun ? { "aronia-confirm-token": "ct_publish" } : undefined);
+    }
+    return undefined;
+  };
+
+  const changesetHandler = (call: Call): Answer => {
+    const url = new URL(call.path, "https://journal.example.com");
+    const path = url.pathname.slice(BASE.length);
+    const q = url.searchParams;
+    const body = (call.body ?? {}) as { [key: string]: Json };
+    const dryRun = q.get("dryRun") === "true";
+    const segments = path.split("/").filter((s) => s.length > 0);
+    if (segments[0] !== "changesets") return undefined;
+    if (segments.length === 1 && call.method === "GET") {
+      const all = [...changesets.values()];
+      const pick = (keep: (c: ChangesetState) => boolean) => ok({ items: all.filter(keep).map(changesetView), next: null });
+      if (q.get("awaitingMyReview")) return pick((c) => c.state === "in_review");
+      if (q.get("kind")) return pick((c) => c.kind === q.get("kind") && (q.get("state") === null || c.state === q.get("state")));
+      if (q.get("owner") === "me") return pick((c) => c.owner.id === ingrid.id && (q.get("state") === null || c.state === q.get("state")));
+      if (q.get("state")) return pick((c) => c.state === q.get("state"));
+      return pick(() => true);
+    }
+    const cs = changesets.get(segments[1] ?? "");
+    if (!cs) return refused(404, "not_found", "changesetNotFound", "No changeset has that id.");
+    const action = segments[2] ?? "";
+    const comment = typeof body["comment"] === "string" && body["comment"].length > 0 ? body["comment"] : null;
+    const confirmed = (token: string) => (dryRun ? { "aronia-confirm-token": token } : undefined);
+    if (action === "" && call.method === "GET") return ok(changesetView(cs));
+    if (action === "diff") return ok(changesetDiff(cs));
+    if (action === "validate") return ok({ valid: true, problem: null, contentHash: contentHash(cs.id) });
+    if (action === "request-review") {
+      if (!dryRun) {
+        cs.state = "in_review";
+        cs.steps.push({ kind: "requested", by: ingrid, at: now(), comment });
+      }
+      return ok({ ...changesetView(cs), state: "in_review" }, confirmed("ct_review"));
+    }
+    if (action === "approve") {
+      if (!dryRun) {
+        cs.state = "approved";
+        cs.steps.push({ kind: "approved", by: ingrid, at: now(), comment });
+      }
+      return ok(changesetView(cs), confirmed("ct_approve"));
+    }
+    if (action === "reject") {
+      if (!dryRun) {
+        cs.state = "open";
+        cs.steps.push({ kind: "rejected", by: ingrid, at: now(), comment });
+      }
+      return ok(changesetView(cs), confirmed("ct_reject"));
+    }
+    if (action === "publish") {
+      if (dryRun) return ok(publishPlan(cs, true), confirmed("ct_publish"));
+      const plan = publishPlan(cs, false);
+      publishLayer(cs.id, partsIn(cs.id));
+      cs.state = "published";
+      cs.publishedAt = now();
+      return ok({ ...plan, changeset: changesetView(cs) });
+    }
+    return undefined;
+  };
+
+  return {
+    handler: (call) => changesetHandler(call) ?? handler(call),
+    store: {
+      preview: (layer, locale) => fieldsIn(layer, locale),
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    },
+  };
+}
