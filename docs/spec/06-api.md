@@ -982,7 +982,7 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith`; numbers, dates, times, instants and
   enums the same without `startsWith`; decimals and booleans `eq ne (in nin) exists`; references and assets
   `eq ne in nin exists` (by id); reference lists and lists `contains` (every value given) and `exists`. System fields:
-  `type`, `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths),
+  `type`, `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths; a preview stack walks up the parents publishing it would leave),
   `publishedAt`, `updatedAt`, `createdAt`, `firstPublishedAt` (comparisons). `folder` is `notSupported` until the
   library has folders. `match` (M4-B) takes web-search syntax on a `[Filterable]` text or slug field, in the document
   locale's text-search configuration (computed per row, so it also matches drafts in a preview). Content `instant`

@@ -19,6 +19,8 @@ internal sealed class QuerySql
 {
     private readonly List<NpgsqlParameter> _parameters = [];
 
+    private ReadSource _source = new PublishedSource();
+
     public IReadOnlyList<NpgsqlParameter> Parameters => _parameters;
 
     private string Param(NpgsqlParameter parameter)
@@ -135,7 +137,7 @@ internal sealed class QuerySql
     /// <summary>The page query (one more row than the limit, to know whether there is a next page) and, with count, the count query.</summary>
     public static (string Page, string? Count, IReadOnlyList<NpgsqlParameter> Parameters) Compile(DocumentQuery query)
     {
-        var sql = new QuerySql();
+        var sql = new QuerySql { _source = query.Source };
         var from = sql.From(query);
         var where = query.Where is null ? "true" : sql.Predicate(query.Where);
         var filter = query.Visibility is { } seen ? $"{where} AND d.visibility = ANY({sql.Param(Sql.TextArray(seen))})" : where;
@@ -342,12 +344,30 @@ internal sealed class QuerySql
                 };
             }
             case SystemField.Ancestor:
-                // The page's ancestors: the placements' materialised tree paths (published placement; a stack reads the
-                // published tree too, see docs/spec/06-api.md).
+            {
+                var ancestor = Param(Sql.Uuid(Guid.Parse(texts[0]!)));
+                if (_source is not StackSource)
+                {
+                    // Published: the placements' materialised tree paths.
+                    return $"""
+                        EXISTS (SELECT 1 FROM placements p JOIN placements a ON a.entry_id = {ancestor}
+                                WHERE p.entry_id = d.entry_id AND p.tree_path LIKE a.tree_path || '/%')
+                        """;
+                }
+                // A stack reads the tree publishing it would leave (06, stack semantics), as parent, trees and breadcrumbs
+                // do: walk up from the document's parent through the stack's documents (its highest row per entry; an
+                // untouched entry's published one), so pages created or moved in the stack count. Bounded like breadcrumbs.
                 return $"""
-                    EXISTS (SELECT 1 FROM placements p JOIN placements a ON a.entry_id = {Param(Sql.Uuid(Guid.Parse(texts[0]!)))}
-                            WHERE p.entry_id = d.entry_id AND p.tree_path LIKE a.tree_path || '/%')
+                    EXISTS (WITH RECURSIVE up(id, depth) AS (
+                                SELECT (d.doc -> 'sys' ->> 'parent')::uuid, 1
+                                UNION ALL
+                                SELECT (SELECT (sd.doc -> 'sys' ->> 'parent')::uuid FROM {Relation(_source)} sd
+                                        WHERE sd.entry_id = up.id AND sd.site_id IS NOT DISTINCT FROM d.site_id ORDER BY sd.priority DESC LIMIT 1),
+                                       up.depth + 1
+                                FROM up WHERE up.id IS NOT NULL AND up.id <> {ancestor} AND up.depth < 64)
+                            SELECT 1 FROM up WHERE up.id = {ancestor})
                     """;
+            }
             default:
             {
                 var e = Sort(new SortKey(c.Field, false)).Expression;
