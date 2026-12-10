@@ -77,9 +77,9 @@ export const INTERNAL_LINK_SCHEME = "aronia:";
  */
 export const KEY_LINK_PREFIX = "aronia:$";
 
-/** The key of a key link (`aronia:$routes` is `routes`), or null when `href` isn't one. */
+/** The key of a key link (`aronia:$routes` is `routes`; `aronia:$` is an empty key, which no key resolves), or null when `href` isn't one. */
 export function keyOfLink(href: string): string | null {
-  return href.length > KEY_LINK_PREFIX.length && href.slice(0, KEY_LINK_PREFIX.length).toLowerCase() === KEY_LINK_PREFIX ? href.slice(KEY_LINK_PREFIX.length) : null;
+  return href.slice(0, KEY_LINK_PREFIX.length).toLowerCase() === KEY_LINK_PREFIX ? href.slice(KEY_LINK_PREFIX.length) : null;
 }
 
 /**

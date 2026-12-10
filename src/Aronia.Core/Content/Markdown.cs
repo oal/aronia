@@ -64,9 +64,9 @@ public static partial class Markdown
     /// </summary>
     public const string KeyLinkPrefix = "aronia:$";
 
-    /// <summary>The key of a key link (<c>aronia:$routes</c> is <c>routes</c>), or null when <paramref name="href"/> isn't one.</summary>
+    /// <summary>The key of a key link (<c>aronia:$routes</c> is <c>routes</c>; <c>aronia:$</c> is an empty key, which no key resolves), or null when <paramref name="href"/> isn't one.</summary>
     public static string? KeyOfLink(string href) =>
-        href.Length > KeyLinkPrefix.Length && href.StartsWith(KeyLinkPrefix, StringComparison.OrdinalIgnoreCase) ? href[KeyLinkPrefix.Length..] : null;
+        href.StartsWith(KeyLinkPrefix, StringComparison.OrdinalIgnoreCase) ? href[KeyLinkPrefix.Length..] : null;
 
     /// <summary>
     /// Whether a key can be a key link: no whitespace or control characters, and none of <c>#</c> (an anchor, later),
