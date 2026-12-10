@@ -96,7 +96,13 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
       label={label}
       readOnly={readOnly}
       invalid={warnings.length > 0 || held.length > 0}
-      onChange={(next: JsonValue) => (next === null && !field.nullable ? ctx.set(path, emptyValue(field), true) : ctx.set(path, next))}
+      onChange={(next: JsonValue) => {
+        // Plain text the page shows as it is follows on the page as the editor types (M17-B): before the write, from
+        // the value the field showed.
+        if (registered?.patches && !field.format && (typeof next === "string" || next === null)) ctx.patchPage?.(path, typeof value === "string" ? value : "", next ?? "");
+        if (next === null && !field.nullable) ctx.set(path, emptyValue(field), true);
+        else ctx.set(path, next);
+      }}
       onBlur={() => ctx.flush()}
     />
   );

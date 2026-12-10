@@ -1,11 +1,13 @@
 // The preview pane's side of the preview protocol (docs/spec/13-admin.md#preview, 07-frontend.md#visual-editing): the
 // preview link (the configured route with a preview token, the page's path and the admin's origin in the fragment, so
 // the front end's overlay learns whom to talk to once the CMS confirms it), and the messages with the site in the
-// pane's iframe: `aronia:ready` and `aronia:focus` from it, `aronia:highlight` to it, each with the protocol's version.
-// Paths are the form's own (`sections[k:7Hq2].headline`), the addresses `editable()` emits. Holds no rule.
+// pane's iframe: `aronia:ready` (with the overlay's features) and `aronia:focus` from it, `aronia:highlight` and, as a
+// plain text field changes, `aronia:patch` to it (M17-B, docs/spec/07-frontend.md#editing-on-the-page), each with the
+// protocol's version. Paths are the form's own (`sections[k:7Hq2].headline`), the addresses `editable()` emits. Holds
+// no rule.
 
-/** The preview protocol's version, on every message. */
-export const PROTOCOL_VERSION = 1;
+/** The preview protocol's version, on every message (2 since M17; a message with another version is ignored). */
+export const PROTOCOL_VERSION = 2;
 
 /** The devices the pane shows the site as: a desktop, a tablet or a phone. */
 export type DeviceWidth = "desktop" | "tablet" | "phone";
@@ -235,12 +237,18 @@ export interface FocusRequest {
   path: string;
 }
 
-/** Reads a message from the preview: `aronia:ready` (with the page's path) or `aronia:focus`; null for anything else. */
-export function readPreviewMessage(data: unknown): { kind: "ready"; path: string } | { kind: "focus"; focus: FocusRequest } | null {
+/**
+ * Reads a message from the preview: `aronia:ready` (with the page's path and what the overlay does beyond focus and
+ * highlight, its `features`) or `aronia:focus`; null for anything else.
+ */
+export function readPreviewMessage(data: unknown): { kind: "ready"; path: string; features: string[] } | { kind: "focus"; focus: FocusRequest } | null {
   if (typeof data !== "object" || data === null) return null;
-  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; path?: unknown };
+  const m = data as { type?: unknown; version?: unknown; entry?: unknown; locale?: unknown; path?: unknown; features?: unknown };
   if (m.version !== PROTOCOL_VERSION) return null;
-  if (m.type === "aronia:ready") return { kind: "ready", path: typeof m.path === "string" && m.path.startsWith("/") ? m.path : "/" };
+  if (m.type === "aronia:ready") {
+    const features = Array.isArray(m.features) ? m.features.filter((f): f is string => typeof f === "string") : [];
+    return { kind: "ready", path: typeof m.path === "string" && m.path.startsWith("/") ? m.path : "/", features };
+  }
   if (m.type === "aronia:focus" && typeof m.entry === "string" && typeof m.locale === "string" && typeof m.path === "string" && m.entry.length > 0 && m.path.length > 0) {
     return { kind: "focus", focus: { entry: m.entry, locale: m.locale, path: m.path } };
   }
@@ -253,24 +261,48 @@ export interface Highlight {
   path?: string;
 }
 
+/** A plain text field's value as the form shows it, for the page to follow (`previous`: what it showed before). */
+export interface PagePatch {
+  entry: string;
+  /** Null for an entry without variants (its fields read the same in every locale). */
+  locale: string | null;
+  path: string;
+  previous: string;
+  value: string;
+}
+
 /**
  * The channel to the site in the pane's iframe: messages go to the preview route's origin only (a page elsewhere in the
  * frame never gets them), and the last highlight goes again when the overlay says it is listening (after every load).
+ * Patches go only to an overlay that said it takes them (`features` in its `aronia:ready`), at most once per animation
+ * frame per field: a frame's keystrokes are one patch, from the value before the first to the value after the last.
  */
 export class PreviewChannel {
   private frame: HTMLIFrameElement | null = null;
   private last: Highlight | null = null;
+  private features: ReadonlySet<string> = new Set();
+  private readonly pending = new Map<string, PagePatch>();
+  private scheduled = false;
 
-  constructor(readonly origin: string) {}
+  constructor(
+    readonly origin: string,
+    private readonly schedule: (callback: () => void) => unknown = (callback) => requestAnimationFrame(() => callback()),
+  ) {}
 
   /** The iframe the site loads in, or null. */
   get element(): HTMLIFrameElement | null {
     return this.frame;
   }
 
-  /** The iframe the site loads in (null when it goes). */
+  /** The iframe the site loads in (null when it goes). A new frame's overlay says again what it does. */
   attach(frame: HTMLIFrameElement | null): void {
+    if (frame !== this.frame) this.features = new Set();
     this.frame = frame;
+  }
+
+  /** Whether the overlay in the frame said it does `feature` (`patch`, `stega`). */
+  has(feature: string): boolean {
+    return this.features.has(feature);
   }
 
   /** Whether a message came from the site in the pane (its window and origin). */
@@ -279,18 +311,43 @@ export class PreviewChannel {
     return window !== null && event.source === window && event.origin === this.origin;
   }
 
-  /** The overlay is listening (a page loaded): the last highlight goes again. */
-  ready(): void {
-    if (this.last !== null) this.post(this.last);
+  /** The overlay is listening (a page loaded) and does `features`: the last highlight goes again. */
+  ready(features: readonly string[] = []): void {
+    this.features = new Set(features);
+    if (this.last !== null) this.post(this.highlightMessage(this.last));
   }
 
   highlight(highlight: Highlight): void {
     this.last = highlight;
-    this.post(highlight);
+    this.post(this.highlightMessage(highlight));
   }
 
-  private post(highlight: Highlight): void {
-    const message = { type: "aronia:highlight", version: PROTOCOL_VERSION, entry: highlight.entry, ...(highlight.path !== undefined ? { path: highlight.path } : {}) };
+  /** A plain text field changed as the editor typed: the page follows (on the next animation frame). */
+  patch(patch: PagePatch): void {
+    if (!this.has("patch")) return;
+    const key = `${patch.entry}\u0000${patch.locale ?? ""}\u0000${patch.path}`;
+    const waiting = this.pending.get(key);
+    this.pending.set(key, waiting ? { ...waiting, value: patch.value } : patch);
+    if (this.scheduled) return;
+    this.scheduled = true;
+    this.schedule(() => this.flushPatches());
+  }
+
+  private flushPatches(): void {
+    this.scheduled = false;
+    const patches = [...this.pending.values()];
+    this.pending.clear();
+    if (!this.has("patch")) return;
+    for (const p of patches) {
+      if (p.value !== p.previous) this.post({ type: "aronia:patch", version: PROTOCOL_VERSION, entry: p.entry, locale: p.locale, path: p.path, previous: p.previous, value: p.value });
+    }
+  }
+
+  private highlightMessage(highlight: Highlight): object {
+    return { type: "aronia:highlight", version: PROTOCOL_VERSION, entry: highlight.entry, ...(highlight.path !== undefined ? { path: highlight.path } : {}) };
+  }
+
+  private post(message: object): void {
     try {
       this.frame?.contentWindow?.postMessage(message, this.origin);
     } catch {

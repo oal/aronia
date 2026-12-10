@@ -568,12 +568,10 @@ function Editor({
     translation,
     checked,
     sharedHint: target.locale !== null && defaultLocale !== null && target.locale !== defaultLocale,
+    // The page in the pane follows a plain text field as the editor types (M17-B): only to an overlay that takes
+    // patches (the channel checks), for this entry; an entry without variants names no locale.
+    ...(channel ? { patchPage: (path: string, previous: string, value: string) => channel.patch({ entry: target.entry, locale: type.localized ? target.locale : null, path, previous, value }) } : {}),
   });
-
-  // Focus a field named in the address (a problem in another locale linked here, a region clicked in the preview).
-  useEffect(() => {
-    if (focusField) revealPath(focusField);
-  }, [focusField]);
 
   // The preview: the main area of the Canvas layout on a wide screen, a sheet over the page otherwise; only with a
   // preview route, a site, the right to make a preview token, and a page to show (the entry's own, or one using it).
@@ -606,6 +604,15 @@ function Editor({
     form.addEventListener("focusin", onFocusIn);
     return () => form.removeEventListener("focusin", onFocusIn);
   }, [channel, target.entry, layout]);
+
+  // Focus a field named in the address (a problem in another locale linked here, a region clicked in the preview), and
+  // outline it in the preview itself: a form that just mounted can focus the field before the listener above is on it
+  // (the channel sends the outline again once the overlay is listening).
+  useEffect(() => {
+    if (!focusField) return;
+    channel?.highlight({ entry: target.entry, path: focusField });
+    revealPath(focusField);
+  }, [focusField, channel, target.entry]);
 
   // A region clicked in the preview: its field focused here (another locale's or another entry's form opened at it).
   const focusFromPreview = useLatest((focus: FocusRequest) => {

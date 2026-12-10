@@ -69,6 +69,11 @@ export interface FormContextValue {
   services: { upload: (file: File) => Promise<UploadedBlob> };
   warningsAt: (path: string) => readonly Warning[];
   conflictAt: (path: string) => ConflictView | undefined;
+  /**
+   * The page in the preview pane follows a plain text field as the editor types (`aronia:patch`, M17-B): the value the
+   * field showed before and the new one. Only an editor's own changes go here, never values from elsewhere.
+   */
+  patchPage?: (path: string, previous: string, value: string) => void;
   /** Changes the core refused at a path, held with their values (shown on the field with Try again and Discard). */
   heldAt: (path: string) => readonly Held[];
   /** Renders a field (the form's own row): what nested editors use for their children. */

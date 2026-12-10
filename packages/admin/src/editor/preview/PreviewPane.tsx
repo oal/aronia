@@ -245,7 +245,7 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
         showingRef.current = message.path;
         setShowing(message.path);
         setReady(true);
-        channel.ready();
+        channel.ready(message.features);
         if (!own && before !== null && !samePath(before, message.path)) follow(message.path);
       } else if (message?.kind === "focus" && activated(channel.element)) {
         onFocusRef.current(message.focus);

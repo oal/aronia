@@ -40,6 +40,7 @@ export function useFormValue({
   sharedHint = false,
   checked = [],
   changed = null,
+  patchPage,
 }: {
   session: EditorSession;
   model: FormModel;
@@ -54,6 +55,8 @@ export function useFormValue({
   checked?: readonly PlacedProblem[];
   /** Top fields changed in the working changeset, marked on their rows. */
   changed?: ChangedFields | null;
+  /** The preview pane's page following a plain text field as the editor types (M17-B), when there is a pane. */
+  patchPage?: (path: string, previous: string, value: string) => void;
 }): FormContextValue {
   const { api, upload } = useApp();
   const access = useAccess();
@@ -157,6 +160,7 @@ export function useFormValue({
     translation,
     markerAt: (field) => session.markers.find((m) => m.field === field && (m.locale === null || target.locale === null || m.locale === target.locale)),
     resolveMarker,
+    ...(patchPage ? { patchPage } : {}),
   };
 }
 

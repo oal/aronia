@@ -37,6 +37,12 @@ export interface FieldEditor {
    * as a group by the field's label).
    */
   labelling?: "input" | "group";
+  /**
+   * The editor holds plain text the page shows as it is (`text` without a format): as the editor types, the form posts
+   * each value to the preview pane's page (`aronia:patch`, docs/spec/13-admin.md#on-the-page), which follows before the
+   * autosave's refresh. A field with a format (an email, a URL) never patches, whichever editor it falls back to.
+   */
+  patches?: boolean;
 }
 
 /** Editors by `kind` and `kind:format`. */

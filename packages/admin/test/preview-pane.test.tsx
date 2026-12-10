@@ -10,7 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
 import { focusTarget, markTarget } from "../src/editor/EntryEditor.js";
-import { SLOT_CLAIM_MS, SLOT_SETTLE_MS, SLOT_STORAGE_KEY, TAB_SLOT, TabSlot, tabSlot, type SlotChannel, type SlotPage } from "../src/editor/preview/link.js";
+import { PreviewChannel, SLOT_CLAIM_MS, SLOT_SETTLE_MS, SLOT_STORAGE_KEY, TAB_SLOT, TabSlot, tabSlot, type SlotChannel, type SlotPage } from "../src/editor/preview/link.js";
 
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
@@ -35,6 +35,7 @@ const manifest: Json = {
         { key: "slug", kind: "slug", builtIn: true, required: true, localized: true, nullable: false },
         { key: "heading", kind: "text", label: "Heading", required: true, localized: true },
         { key: "summary", kind: "text", label: "Summary", localized: true, nullable: true },
+        { key: "contact", kind: "text", format: "email", label: "Contact", localized: true, nullable: true },
         { key: "author", kind: "ref", targets: ["author"], label: "Author", nullable: true },
         { key: "sections", kind: "components", components: ["hero"], label: "Sections", localized: true, default: [] },
       ],
@@ -73,6 +74,7 @@ function article(locale: string): Json {
       slug: locale === "nb" ? "hei" : "hello",
       heading: locale === "nb" ? "Hei" : "Hello",
       summary: null,
+      contact: null,
       author: null,
       sections: [{ key: "a1", type: "hero", sys: { ref: null }, fields: { headline: "Welcome" } }],
     },
@@ -221,7 +223,7 @@ describe("the preview pane", () => {
     await screen.findByRole("textbox", { name: /Headline/ });
     fireEvent.click(screen.getByRole("button", { name: /^Collapse/ }));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: /Headline/ })).toBeNull());
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "sections[k:a1].headline" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "sections[k:a1].headline" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /Headline/ })));
   });
 
@@ -230,18 +232,18 @@ describe("the preview pane", () => {
     await open(fake);
     const iframe = await frame();
     const headline = await screen.findByRole("textbox", { name: /Headline/ });
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "sections[k:a1].headline" }, "https://evil.example.net");
-    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "sections[k:a1].headline" });
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "sections[k:a1].headline" }, SITE_ORIGIN, window);
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "sections[k:a1].headline" }, "https://evil.example.net");
+    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "sections[k:a1].headline" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "sections[k:a1].headline" }, SITE_ORIGIN, window);
     await new Promise((r) => setTimeout(r, 50));
     expect(document.activeElement).not.toBe(headline);
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "sections[k:a1].headline" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "sections[k:a1].headline" });
     await waitFor(() => expect(document.activeElement).toBe(headline));
     // A field the form shows inside another: the closest one (a path the form has no row for).
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "heading.missing" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading.missing" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Heading/ })), { timeout: 3000 });
     // Another locale: its form opens with the field.
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "nb", path: "heading" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "nb", path: "heading" });
     await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}` && url(c).searchParams.get("locale") === "nb")).toBe(true));
     await waitFor(() => expect((document.activeElement as HTMLInputElement | null)?.value).toBe("Hei"));
     // And it keeps it: the shell's move to a new page's main heading leaves a form opened at a field alone.
@@ -289,7 +291,7 @@ describe("the preview pane", () => {
     await open(fake);
     const iframe = await frame();
     await screen.findByRole("textbox", { name: /Headline/ });
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: AUTHOR, locale: "en", path: "name" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Name/ })), { timeout: 3000 });
     // A new page: the shell's move to its main heading would take the focus from the field.
     await new Promise((r) => setTimeout(r, 700));
@@ -306,16 +308,16 @@ describe("the preview pane", () => {
     const resolves = () => fake.calls.filter((c) => pathOf(c) === "/api/query/v1/sites/main/resolve");
     const tokens = () => fake.calls.filter((c) => pathOf(c) === `${BASE}/preview-tokens`).length;
     // The pane's own load (the entry's page): nothing to follow.
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/hello" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
     await new Promise((r) => setTimeout(r, 20));
     expect(resolves()).toEqual([]);
     // A page that resolves to nothing (a listing, a 404): the editor stays.
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news" });
     await waitFor(() => expect(resolves()).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 20));
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ARTICLE2}`)).toBe(false);
     // Another entry's page: resolved in the frame's stack (the preview token), and that entry's form opens.
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/elsewhere" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/elsewhere" });
     await waitFor(() => expect(resolves()).toHaveLength(2));
     expect(resolves()[1]!.authorization).toBe("Bearer arp_abcdefghijklmnop");
     expect(url(resolves()[1]!).searchParams.get("path")).toBe("/news/elsewhere");
@@ -337,10 +339,10 @@ describe("the preview pane", () => {
     expect(iframe.getAttribute("data-showing")).toBe("/news/elsewhere");
     expect(tokens()).toBe(1);
     // A region clicked there now focuses this entry's field.
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ARTICLE2, locale: "en", path: "heading" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ARTICLE2, locale: "en", path: "heading" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Heading/ })));
     // Back in the frame to the first entry's page in another locale: its form in that locale.
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/nb/news/hei" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/nb/news/hei" });
     await waitFor(() => expect((screen.getByRole("textbox", { name: /^Heading/ }) as HTMLInputElement).value).toBe("Hei"));
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
     expect(iframe.src).toBe(src);
@@ -354,22 +356,22 @@ describe("the preview pane", () => {
     fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[0]!);
     let iframe = await frame();
     // The page chosen loads: the author's form stays.
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/hello" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
     await new Promise((r) => setTimeout(r, 30));
     expect(resolves()).toEqual([]);
     expect(screen.getByRole("textbox", { name: /^Name/ })).toBeTruthy();
     // A token renewal (the same page again) neither.
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/hello" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
     // Nor another page chosen in the pane.
     fireEvent.click(screen.getByRole("button", { name: /Other pages/ }));
     fireEvent.click(within(await screen.findByTestId("preview-uses")).getAllByRole("button")[1]!);
     iframe = await frame();
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/elsewhere" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/elsewhere" });
     await new Promise((r) => setTimeout(r, 30));
     expect(resolves()).toEqual([]);
     expect(screen.getByRole("textbox", { name: /^Name/ })).toBeTruthy();
     // A page the person goes to from there is followed.
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/hello" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
     await waitFor(() => expect((screen.getByRole("textbox", { name: /^Heading/ }) as HTMLInputElement).value).toBe("Hello"));
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
   });
@@ -380,8 +382,8 @@ describe("the preview pane", () => {
     await open(fake);
     const iframe = await frame();
     const src = iframe.src;
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/hello" });
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: AUTHOR, locale: "en", path: "name" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: AUTHOR, locale: "en", path: "name" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Name/ })), { timeout: 3000 });
     // The page it was clicked on uses it: the frame stays there, picked in the page picker.
     await waitFor(() => expect(screen.getByRole("button", { name: /Other pages/ })).toBeTruthy());
@@ -397,16 +399,83 @@ describe("the preview pane", () => {
     act(() => {
       screen.getByRole("textbox", { name: /^Heading/ }).focus();
     });
-    expect(post).toHaveBeenLastCalledWith({ type: "aronia:highlight", version: 1, entry: ID, path: "heading" }, SITE_ORIGIN);
+    expect(post).toHaveBeenLastCalledWith({ type: "aronia:highlight", version: 2, entry: ID, path: "heading" }, SITE_ORIGIN);
     // A list item's controls outline the item; the overlay saying it is ready gets the last outline again.
     act(() => {
       screen.getByRole("button", { name: /Collapse Hero/ }).focus();
     });
-    expect(post).toHaveBeenLastCalledWith({ type: "aronia:highlight", version: 1, entry: ID, path: "sections[k:a1]" }, SITE_ORIGIN);
+    expect(post).toHaveBeenLastCalledWith({ type: "aronia:highlight", version: 2, entry: ID, path: "sections[k:a1]" }, SITE_ORIGIN);
     post.mockClear();
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/hello" });
-    expect(post).toHaveBeenCalledWith({ type: "aronia:highlight", version: 1, entry: ID, path: "sections[k:a1]" }, SITE_ORIGIN);
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
+    expect(post).toHaveBeenCalledWith({ type: "aronia:highlight", version: 2, entry: ID, path: "sections[k:a1]" }, SITE_ORIGIN);
     expect(iframe.getAttribute("data-ready")).toBe("true");
+  });
+
+  it("lets the page follow a plain text field as the editor types, to an overlay that takes patches (M17-B)", async () => {
+    const fake = host();
+    await open(fake);
+    const iframe = await frame();
+    const post = siteOf(iframe).postMessage;
+    const patches = () => post.mock.calls.map((c) => c[0] as { type: string }).filter((m) => m.type === "aronia:patch");
+    const heading = screen.getByRole("textbox", { name: /^Heading/ });
+    // An overlay that doesn't say it takes patches (an older one, or none yet) gets none.
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega"] });
+    fireEvent.change(heading, { target: { value: "Hello t" } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(patches()).toEqual([]);
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch"] });
+    // Keystrokes in one frame are one patch, from the value the field showed before the first.
+    fireEvent.change(heading, { target: { value: "Hello th" } });
+    fireEvent.change(heading, { target: { value: "Hello the" } });
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(post).toHaveBeenLastCalledWith({ type: "aronia:patch", version: 2, entry: ID, locale: "en", path: "heading", previous: "Hello t", value: "Hello the" }, SITE_ORIGIN);
+    // A component's text field, by key; a field with a format (an email) never.
+    fireEvent.change(await screen.findByRole("textbox", { name: /Headline/ }), { target: { value: "Welcome back" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /^Contact/ }), { target: { value: "kari@example.com" } });
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(patches().at(-1)).toEqual({ type: "aronia:patch", version: 2, entry: ID, locale: "en", path: "sections[k:a1].headline", previous: "Welcome", value: "Welcome back" });
+    expect(patches()).toHaveLength(2);
+  });
+
+  it("posts patches at most once per animation frame per field, only after the overlay said it takes them, and none for a frame that went", () => {
+    const frames: (() => void)[] = [];
+    const channel = new PreviewChannel(SITE_ORIGIN, (callback) => frames.push(callback));
+    const site = { postMessage: vi.fn() };
+    const iframe = document.createElement("iframe");
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => site });
+    channel.attach(iframe);
+    const patch = { entry: ID, locale: null, path: "name", previous: "Ingrid", value: "Ingrid H" };
+    channel.patch(patch);
+    expect(frames).toHaveLength(0);
+    channel.ready(["stega", "patch"]);
+    channel.patch(patch);
+    channel.patch({ ...patch, previous: "Ingrid H", value: "Ingrid Ha" });
+    channel.patch({ ...patch, path: "bio", previous: "", value: "W" });
+    expect(frames).toHaveLength(1);
+    frames.shift()!();
+    expect(site.postMessage.mock.calls).toEqual([
+      [{ type: "aronia:patch", version: 2, entry: ID, locale: null, path: "name", previous: "Ingrid", value: "Ingrid Ha" }, SITE_ORIGIN],
+      [{ type: "aronia:patch", version: 2, entry: ID, locale: null, path: "bio", previous: "", value: "W" }, SITE_ORIGIN],
+    ]);
+    // Typed back to what it was: nothing to patch. A new frame element says again what it takes.
+    channel.patch({ ...patch, previous: "Ingrid Ha", value: "Ingrid Ha" });
+    frames.shift()!();
+    channel.attach(document.createElement("iframe"));
+    channel.patch(patch);
+    expect(frames).toHaveLength(0);
+    expect(site.postMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("outlines the field a freshly opened form focuses (another entry's region clicked in the frame)", async () => {
+    const fake = host();
+    await open(fake, `/admin/entries/${ID}?locale=en&field=summary`);
+    const iframe = await frame();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Summary/ })), { timeout: 3000 });
+    const post = siteOf(iframe).postMessage;
+    post.mockClear();
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello", features: ["stega", "patch"] });
+    expect(post).toHaveBeenCalledWith({ type: "aronia:highlight", version: 2, entry: ID, path: "summary" }, SITE_ORIGIN);
   });
 
   it("draws the site at a device's width scaled to fit the canvas, as tall as the canvas, and says so", async () => {
@@ -496,7 +565,7 @@ describe("the preview pane", () => {
     expect(screen.getByTestId("editor-inspector").closest("[inert]")).not.toBeNull();
     expect(screen.getByTestId("editor-header").closest("[inert]")).not.toBeNull();
     expect(sheet.closest("[inert]")).toBeNull();
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/elsewhere" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/elsewhere" });
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await waitFor(() => expect(document.activeElement).toBe(button));
@@ -528,8 +597,8 @@ describe("the preview pane", () => {
     const sheet = await screen.findByRole("dialog", { name: "Preview" });
     const iframe = await frame();
     const src = iframe.src;
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/hello" });
-    fromSite(iframe, { type: "aronia:ready", version: 1, path: "/news/elsewhere" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/hello" });
+    fromSite(iframe, { type: "aronia:ready", version: 2, path: "/news/elsewhere" });
     await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Elsewhere"));
     expect(screen.getByRole("dialog", { name: "Preview" })).toBe(sheet);
     expect(sheet.hidden).toBe(false);
@@ -559,17 +628,17 @@ describe("the preview pane", () => {
     const activation = { isActive: false };
     Object.defineProperty(navigator, "userActivation", { configurable: true, get: () => activation });
     try {
-      fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "heading" });
+      fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
       await new Promise((r) => setTimeout(r, 50));
       expect(document.activeElement).not.toBe(heading);
       // An activation from a gesture elsewhere in the admin (the frame doesn't have the focus) doesn't count either.
       activation.isActive = true;
       const elsewhere = screen.getByRole("button", { name: "Reload the preview" });
       act(() => elsewhere.focus());
-      fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "heading" }, SITE_ORIGIN, siteOf(iframe), false);
+      fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" }, SITE_ORIGIN, siteOf(iframe), false);
       await new Promise((r) => setTimeout(r, 50));
       expect(document.activeElement).toBe(elsewhere);
-      fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "heading" });
+      fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
       await waitFor(() => expect(document.activeElement).toBe(heading));
     } finally {
       Reflect.deleteProperty(navigator, "userActivation");
@@ -592,7 +661,7 @@ describe("the preview pane", () => {
     await open(fake);
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     const iframe = await frame();
-    fromSite(iframe, { type: "aronia:focus", version: 1, entry: ID, locale: "en", path: "heading" });
+    fromSite(iframe, { type: "aronia:focus", version: 2, entry: ID, locale: "en", path: "heading" });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Heading/ })));
     expect(screen.getByTestId("editor-canvas").hidden).toBe(true);
     cleanup();
