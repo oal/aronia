@@ -51,10 +51,16 @@ public sealed class YamlTests
         var plan = Yaml.Parse(File.ReadAllText(Repo.PathOf("samples", "seed", "plan.yaml")), "plan.yaml")!;
         Assert.Equal(1, (int)plan["version"]!);
         Assert.True((bool)plan["publish"]!);
-        var hello = plan["steps"]!.AsArray().Single(s => (string?)s!["key"] == "hello-world")!;
-        Assert.Equal("2027-03-02", (string?)hello["fields"]!["publishedOn"]);
-        Assert.Equal("C# code", (string?)hello["fields"]!["body"]!["content"]![1]!["content"]![1]!["text"]);
-        Assert.Null(hello["fields"]!["body"]!["content"]![3]!["attrs"]!["fields"]!["attribution"]);
+        var steps = plan["steps"]!.AsArray();
+        var layering = steps.Single(s => (string?)s!["key"] == "autumn-layering")!;
+        Assert.Equal("2026-10-14", (string?)layering["fields"]!["publishedOn"]);
+        Assert.Equal("The base layer", (string?)layering["fields"]!["body"]!["content"]![2]!["content"]![0]!["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("Ingrid Haugland", (string?)layering["fields"]!["body"]!["content"]![3]!["attrs"]!["fields"]!["attribution"]);
+        var ridge = steps.Single(s => (string?)s!["key"] == "ridge-run")!;
+        Assert.Equal("Tor's watch", (string?)ridge["fields"]!["factBox"]!["fields"]!["source"]!["name"]);
+        Assert.Null(ridge["fields"]!["factBox"]!["fields"]!["source"]!["link"]);
+        var tent = steps.Single(s => (string?)s!["key"] == "tent-field-test")!;
+        Assert.Equal("Field test: the Skjold 2 tent", (string?)tent["fields"]!["heading"]);
     }
 
     [Theory]

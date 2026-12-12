@@ -141,9 +141,9 @@ SEED_NS="$(sed -n 's/^namespace: *//p' samples/seed/plan.yaml)"
 uuid5() {
   node -e 'const c=require("crypto");const h=c.createHash("sha1").update(Buffer.concat([Buffer.from(process.argv[1].replace(/-/g,""),"hex"),Buffer.from(process.argv[2])])).digest();h[6]=(h[6]&15)|80;h[8]=(h[8]&63)|128;const x=h.subarray(0,16).toString("hex");console.log(x.slice(0,8)+"-"+x.slice(8,12)+"-"+x.slice(12,16)+"-"+x.slice(16,20)+"-"+x.slice(20))' "$SEED_NS" "$1"
 }
-ARTICLE_ID="$(uuid5 hello-world)"
-AUTHOR_ID="$(uuid5 kari)"
-api "$PROD" PATCH "/entries/$AUTHOR_ID" '{"set":{"email":"kari@example.com"}}' >/dev/null
+ARTICLE_ID="$(uuid5 autumn-layering)"
+AUTHOR_ID="$(uuid5 ingrid)"
+api "$PROD" PATCH "/entries/$AUTHOR_ID" '{"set":{"email":"ingrid@example.com"}}' >/dev/null
 api "$PROD" POST "/entries/$AUTHOR_ID/publish" >/dev/null
 [[ "$(api "$PROD" GET /status | json '$.identity.name')" == "prod" ]] || fail "prod didn't stamp its database as prod"
 # A read-only token of prod for dev's sync source.
@@ -174,9 +174,9 @@ pull "$WORK/pull.json" --scrub
 CHANGESET="$(json '$.data.changeset' <"$WORK/pull.json")"
 [[ "$(api "$DEV" GET "/changesets/$CHANGESET" | json '$.kind')" == "sync" ]] || fail "the pull didn't write a sync changeset"
 curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID?select=heading,hero" >"$WORK/dev-article.json"
-[[ "$(json '$.fields.heading' <"$WORK/dev-article.json")" == "Hello world" ]] || { cat "$WORK/dev-article.json" >&2; fail "dev doesn't serve the article by its id"; }
+[[ "$(json '$.fields.heading' <"$WORK/dev-article.json")" == "Layering for autumn hikes" ]] || { cat "$WORK/dev-article.json" >&2; fail "dev doesn't serve the article by its id"; }
 curl -fsS "$DEV/api/query/v1/entries/$AUTHOR_ID" >"$WORK/dev-author.json"
-[[ "$(json '$.fields.name' <"$WORK/dev-author.json")" == "Kari Nordmann" ]] || { cat "$WORK/dev-author.json" >&2; fail "dev doesn't serve the author"; }
+[[ "$(json '$.fields.name' <"$WORK/dev-author.json")" == "Ingrid Haugland" ]] || { cat "$WORK/dev-author.json" >&2; fail "dev doesn't serve the author"; }
 [[ "$(json '$.fields.email' <"$WORK/dev-author.json")" == "null" ]] || fail "the author's email ([PersonalData]) came over despite --scrub"
 ok "the seed came over by id in sync changeset $CHANGESET, published; the author's email was scrubbed"
 aronia sync pull --from prod --env "$DEV" --json >"$WORK/pull-again.json"
@@ -194,9 +194,9 @@ cmp -s "$WORK/hero-dev.jpg" "$WORK/hero-prod.jpg" || fail "dev served other byte
 ok "dev fetched the hero from prod when it was first asked for (checked by its SHA-256) and kept it"
 
 step "A conflict: dev and prod both change the article"
-api "$DEV" PATCH "/entries/$ARTICLE_ID" '{"locale":"en","set":{"heading":"Hello from dev"}}' >/dev/null
+api "$DEV" PATCH "/entries/$ARTICLE_ID" '{"locale":"en","set":{"heading":"Layering, from dev"}}' >/dev/null
 api "$DEV" POST "/entries/$ARTICLE_ID/publish" >/dev/null
-api "$PROD" PATCH "/entries/$ARTICLE_ID" '{"locale":"en","set":{"heading":"Hello from prod"}}' >/dev/null
+api "$PROD" PATCH "/entries/$ARTICLE_ID" '{"locale":"en","set":{"heading":"Layering, from prod"}}' >/dev/null
 api "$PROD" POST "/entries/$ARTICLE_ID/publish" >/dev/null
 for _ in $(seq 1 30); do
   aronia sync pull --from prod --env "$DEV" --json >"$WORK/pull-conflict.json" || { cat "$WORK/pull-conflict.json" >&2; fail "the pull failed"; }
@@ -204,10 +204,10 @@ for _ in $(seq 1 30); do
   sleep 0.5
 done
 [[ "$(json '$.data.conflicts[0].entry' <"$WORK/pull-conflict.json")" == "$ARTICLE_ID" ]] || { cat "$WORK/pull-conflict.json" >&2; fail "the pull didn't report the article as a conflict"; }
-[[ "$(curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID" | json '$.fields.heading')" == "Hello from dev" ]] || fail "the pull overwrote dev's change"
+[[ "$(curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID" | json '$.fields.heading')" == "Layering, from dev" ]] || fail "the pull overwrote dev's change"
 ok "the pull reported the article as a conflict and left dev's change"
 aronia sync pull --from prod --theirs --env "$DEV" --json >"$WORK/pull-theirs.json" || { cat "$WORK/pull-theirs.json" >&2; fail "the pull with --theirs failed"; }
-[[ "$(curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID" | json '$.fields.heading')" == "Hello from prod" ]] || { cat "$WORK/pull-theirs.json" >&2; fail "--theirs didn't take prod's change"; }
+[[ "$(curl -fsS "$DEV/api/query/v1/entries/$ARTICLE_ID" | json '$.fields.heading')" == "Layering, from prod" ]] || { cat "$WORK/pull-theirs.json" >&2; fail "--theirs didn't take prod's change"; }
 ok "--theirs took prod's state"
 
 step "An entry deleted on prod, then restored and published there, comes back on dev"

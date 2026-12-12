@@ -401,7 +401,7 @@ internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? hos
         if (settings)
         {
             // Documents its undelivered deliveries hold were read with the previous reader's rights: they go without them.
-            await ctx.Platform.WithholdDeliveryDocumentsAsync(updated.Id, null, WebhookDocuments.ReaderKey(updated.Reader), ct).ConfigureAwait(false);
+            await ctx.Platform.WithholdDeliveryDocumentsAsync(updated.Id, null, WebhookDocuments.CurrentReaderKey(updated), ct).ConfigureAwait(false);
         }
         return WebhookView.From(updated);
     }
@@ -475,7 +475,7 @@ internal sealed class RedeliverWebhookHandler : IOperationHandler<RedeliverWebho
         // (who may have moved the URL) goes without it.
         if (await ctx.Platform.GetWebhookAsync(delivery.WebhookId, ct).ConfigureAwait(false) is { } webhook)
         {
-            await ctx.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, WebhookDocuments.ReaderKey(webhook.Include is null ? null : webhook.Reader), ct).ConfigureAwait(false);
+            await ctx.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, WebhookDocuments.CurrentReaderKey(webhook), ct).ConfigureAwait(false);
         }
         await ctx.Platform.RequeueDeliveryAsync(op.Delivery, ctx.Now, ct).ConfigureAwait(false);
         return DeliveryView.From(await ctx.Platform.GetDeliveryAsync(op.Delivery, ct).ConfigureAwait(false) ?? delivery, payload: false);

@@ -274,7 +274,8 @@ generated `Schema`, with no `any`:
   the site's origin for their locale (`siteOrigin(site, locale)`: `origins[locale]`, else `origin`); an explicit
   `baseUrl` wins. A sitemap needs an origin (or `baseUrl`) and says so when there is none.
 
-The sample's news page lists its newest articles with a typed `select` (heading and date only).
+The sample's journal (its `newsPage`) and front page list the newest articles with a typed `select` (heading, summary,
+date, kind and lead image).
 
 As built (M8-C): `@aronia-cms/client/authoring` is the Authoring API client: `createAuthoringClient({ baseUrl, token,
 onUnauthorized })` and `client.call("changesets.approve", { changeset, contentHash })`, one typed call per operation
@@ -628,7 +629,7 @@ admin's origin and the site must let the admin frame it.
   pointer, after a short delay and fading in and out (not under reduced motion, and not on load), a region holding
   others (a list, an item) fainter, and keyboard focus outlines a region the same way; `aronia:highlight`
   from the admin outlines the matching regions. The sample front end marks its pages' headings, summaries, intros and
-  bodies, its sections' fields (by component key) and the news page's article headings (each its own entry); both
+  bodies, its sections' and fact box's fields (by component key) and the listed articles' headings (each its own entry); both
   starters (TanStack Start and Astro) mark their pages' headings and summaries, and the Astro adapter's overlay reads
   the session's `adminOrigin` as React's does.
 

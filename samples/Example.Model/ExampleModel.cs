@@ -7,7 +7,7 @@ namespace Example.Model;
 public sealed partial class ExampleModel : IContentModel;
 
 /// <summary>
-/// The sample site: English and Norwegian. English, the default locale, has no prefix ("/hello-world"); Norwegian
+/// The sample site: English and Norwegian. English, the default locale, has no prefix ("/about"); Norwegian
 /// pages sit under "/nb". Entries returned by reference fall back from nb to en.
 /// </summary>
 [Site("main", "en", "nb", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault)]

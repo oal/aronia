@@ -294,8 +294,9 @@ public interface IPlatformStore
     ValueTask<bool> RequeueDeliveryAsync(Guid id, DateTimeOffset now, CancellationToken ct);
 
     /// <summary>
-    /// Withholds the documents of deliveries read with another reader's rights (<c>document</c> null, <c>documentReason</c>
-    /// <c>documentWithheld</c>): a webhook's undelivered ones (<paramref name="delivery"/> null) or one delivery. Returns how many changed.
+    /// Withholds the documents of deliveries read with other rights than <paramref name="reader"/>'s (<c>document</c> null,
+    /// <c>documentReason</c> <c>documentWithheld</c>), a document without a recorded reader included: a webhook's undelivered
+    /// ones (<paramref name="delivery"/> null) or one delivery. Returns how many changed.
     /// </summary>
     ValueTask<int> WithholdDeliveryDocumentsAsync(Guid webhookId, Guid? delivery, string? reader, CancellationToken ct);
 
@@ -356,6 +357,12 @@ public interface IPlatformStore
     /// </summary>
     ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, IReadOnlyList<string> outboundConsumers, DateTimeOffset now, CancellationToken ct);
 
+    /// <summary>
+    /// Drops the webhook deliveries not yet sent (pending, or sending under a lease): they end as dead with
+    /// <paramref name="reason"/> as their last error, and are never sent. Returns how many.
+    /// </summary>
+    ValueTask<int> DropUnsentDeliveriesAsync(string reason, CancellationToken ct);
+
     // Environment sync (M10-B)
 
     /// <summary>Serialises syncs of one source (a transaction-scoped advisory lock: it assigns no transaction id, so entry locks may follow).</summary>
@@ -366,6 +373,14 @@ public interface IPlatformStore
     ValueTask<IReadOnlyList<SyncSourceRow>> ListSyncSourcesAsync(CancellationToken ct);
 
     ValueTask UpsertSyncSourceAsync(SyncSourceRow source, CancellationToken ct);
+
+    /// <summary>
+    /// Forgets every sync this environment applied (<c>system.reset</c>): each source's cursor, sync changeset and
+    /// identity, the bases and conflicts kept per entry and the hashes recorded for review, so the next sync reads its
+    /// source from the start as a first one does. The sources' configuration isn't stored here. Returns how many sources
+    /// had state.
+    /// </summary>
+    ValueTask<int> ResetSyncStateAsync(CancellationToken ct);
 
     /// <summary>The published-state hash the last sync from <paramref name="source"/> left on each of these entries.</summary>
     ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct);

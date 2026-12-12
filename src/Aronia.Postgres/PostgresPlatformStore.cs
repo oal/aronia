@@ -398,7 +398,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         (int)await ExecuteAsync("""
             UPDATE webhook_deliveries
             SET payload = jsonb_set(jsonb_set(payload, '{data,document}', 'null'::jsonb), '{data,documentReason}', '"documentWithheld"'::jsonb), reader = NULL
-            WHERE webhook_id = $1 AND reader IS NOT NULL AND reader IS DISTINCT FROM $3
+            WHERE webhook_id = $1 AND (reader IS NULL OR reader IS DISTINCT FROM $3)
               AND CASE WHEN $2::uuid IS NULL THEN state IN ('pending', 'sending') ELSE id = $2 END
               AND jsonb_typeof(payload -> 'data' -> 'document') = 'object'
             """, ct, Sql.Uuid(webhookId), Sql.Uuid(delivery), Sql.Text(reader)).ConfigureAwait(false);
@@ -476,8 +476,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     {
         var webhooks = await ExecuteAsync("UPDATE webhooks SET enabled = false, disabled_reason = $1, updated_at = $2 WHERE source = 'api' AND enabled",
             ct, Sql.Text(reason), Sql.Time(now)).ConfigureAwait(false);
-        var deliveries = await ExecuteAsync("UPDATE webhook_deliveries SET state = 'dead', last_error = $1, lease_until = NULL WHERE state IN ('pending', 'sending')",
-            ct, Sql.Text(reason)).ConfigureAwait(false);
+        var deliveries = await DropUnsentDeliveriesAsync(reason, ct).ConfigureAwait(false);
         await ExecuteAsync("""
             INSERT INTO consumers (name, tx_id, position, updated_at)
             SELECT c.name, coalesce(l.tx_id, '0'), coalesce(l.position, 0), $1
@@ -495,7 +494,15 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         return (webhooks, deliveries, runs, recoveries);
     }
 
+    public async ValueTask<int> DropUnsentDeliveriesAsync(string reason, CancellationToken ct) =>
+        await ExecuteAsync("UPDATE webhook_deliveries SET state = 'dead', last_error = $1, lease_until = NULL WHERE state IN ('pending', 'sending')",
+            ct, Sql.Text(reason)).ConfigureAwait(false);
+
     // Environment sync
+
+    // sync_entries and sync_pending_bases go with their source (ON DELETE CASCADE).
+    public async ValueTask<int> ResetSyncStateAsync(CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM sync_sources", ct).ConfigureAwait(false);
 
     public async ValueTask LockSyncSourceAsync(string name, CancellationToken ct) =>
         await ExecuteAsync("SELECT pg_advisory_xact_lock(hashtext('aronia.sync:' || current_schema() || ':' || $1))", ct, Sql.Text(name)).ConfigureAwait(false);

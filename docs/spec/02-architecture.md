@@ -34,11 +34,10 @@ builder.AddAronia(cms => cms
     .UsePostgres(builder.Configuration.GetConnectionString("aronia")!)
     .AddContentModel<SiteModel>()          // generated registry of content types in that assembly
     .AddSite<MainSite>()                   // site definition in code; its origin from configuration
-    .ConfigureModel<NewsPage>(m => m.AllowChild<PressRelease>())   // typed rules, never strings
+    .ConfigureModel<NewsPage>(m => m.AllowChild<PressRelease>())   // typed rules, never strings (not built yet)
     .UseFileSystemBlobs("./data/blobs")    // or .UseS3Blobs(...), .UseAzureBlobs(...)
-    .AddGraphQL()                          // optional, from v1: read-only GraphQL on the query engine
     .AddMcp(mcp => mcp.WithTools<SeoTools>())
-    .AddModule<NewsletterModule>());
+    .AddModule<NewsletterModule>());       // not built yet: today .AddOperations(...), 10's Modules
 
 var app = builder.Build();
 app.MapAronia();   // /api/authoring/v1, /api/query/v1, /oauth/*, /mcp, /.well-known/*

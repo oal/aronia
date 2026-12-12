@@ -3,9 +3,10 @@
 // destructive run, and the handlers' replay and confirmed skip.
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { AroniaError } from "@aronia-cms/client";
 import { systemHost, webhooks } from "../testing/fixtures.js";
 import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
-import { groupEvents, onlyEntryEvents, type EventType } from "../src/pages/system/Webhooks.js";
+import { errorsByField, groupEvents, onlyEntryEvents, type EventType } from "../src/pages/system/Webhooks.js";
 import { axeViolations, fakeHost, renderAt } from "./harness.js";
 
 afterEach(() => {
@@ -190,5 +191,25 @@ describe("the event picker's rules", () => {
       ["changesets", ["changeset.entryAdded", "changeset.created"]],
       ["other", ["webhook.test"]],
     ]);
+  });
+});
+
+describe("the webhook form's field errors", () => {
+  const problem = (detail: string, errors: { pointer: string; code: string; message: string }[]) =>
+    new AroniaError({ title: "Invalid input", status: 400, code: "usage", reason: "badInput", detail, hint: null, fix: null, errors });
+
+  it("shows each error's own message under its field when a problem names several", () => {
+    const found = errorsByField(problem("The webhook's filters don't fit the model.", [
+      { pointer: "/where/nosuchfield", code: "badInput", message: "No type the webhook gets has the field 'nosuchfield'." },
+      { pointer: "/select", code: "badInput", message: "There is no field 'nope' to select." },
+      { pointer: "/where/other", code: "badInput", message: "A second one under where." },
+    ]));
+    expect(found).toEqual({ where: "No type the webhook gets has the field 'nosuchfield'.", select: "There is no field 'nope' to select." });
+  });
+
+  it("shows the problem's detail when it is about its one error", () => {
+    expect(errorsByField(problem("An events webhook needs the event types it gets.", [{ pointer: "/events", code: "required", message: "missing" }])))
+      .toEqual({ events: "An events webhook needs the event types it gets." });
+    expect(errorsByField(new Error("no"))).toEqual({});
   });
 });

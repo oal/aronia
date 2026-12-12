@@ -255,9 +255,21 @@ public static class WebhookDocuments
 
     /// <summary>
     /// The key of whose rights read a delivery's document: kind, id and token, so a person signed in through another token
-    /// is another reader. Null for no reader (a webhook without documents, or one from configuration).
+    /// is another reader (the system's for a webhook from configuration). Null for no reader.
     /// </summary>
     internal static string? ReaderKey(Actor? reader) => reader is null ? null : $"{reader.Kind}:{reader.Id}:{reader.TokenId?.ToString("N") ?? ""}";
+
+    /// <summary>
+    /// The key of whose rights <paramref name="webhook"/> reads documents with now: null when it carries none, the system's
+    /// for one from configuration, else its reader's. A delivery whose document another key read (or none, as deliveries
+    /// stored before readers were recorded) goes without it.
+    /// </summary>
+    internal static string? CurrentReaderKey(WebhookRow webhook) =>
+        webhook.Include is null ? null : webhook.Source == "config" ? ReaderKey(Actor.System) : ReaderKey(webhook.Reader);
+
+    /// <summary>Whether <paramref name="delivery"/> carries a document read with other rights than <paramref name="webhook"/> reads with now.</summary>
+    internal static bool ReadByAnother(DeliveryRow delivery, WebhookRow webhook) =>
+        delivery.Payload["data"]?["document"] is JsonObject && (delivery.Reader is null || delivery.Reader != CurrentReaderKey(webhook));
 
     /// <summary>
     /// A stored delivery's payload as <paramref name="viewer"/> may see it: without the fields (and derived <c>sys</c>

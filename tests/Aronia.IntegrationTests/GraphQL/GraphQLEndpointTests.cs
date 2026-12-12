@@ -48,7 +48,7 @@ public sealed class GraphQLEndpointTests
         var (response, body) = await GetAsync(host, Listing);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/graphql-response+json", response.Content.Headers.ContentType!.MediaType);
-        Assert.Equal(["Hello world", "A guide to plans"], body["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
+        Assert.Equal(["Layering for autumn hikes", "A long day on the ridge"], body["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
         Assert.True(response.Headers.CacheControl!.Public);
         Assert.Equal(TimeSpan.FromSeconds(60), response.Headers.CacheControl.SharedMaxAge);
         Assert.Contains("Authorization", response.Headers.Vary);
@@ -105,19 +105,19 @@ public sealed class GraphQLEndpointTests
     public async Task Read_tokens_and_visibility_work_as_in_REST()
     {
         await using var host = await SampleContent.StartAsync();
-        var hidden = SampleContent.Id("plans-guide");
+        var hidden = SampleContent.Id("ridge-run");
         await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid", hidden.ToString());
         var members = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Members", ["site"] = "main", ["groups"] = new JsonArray("members") }))
             .Expect(HttpStatusCode.Created).Json["secret"]!;
 
         var (anonymous, anonymousBody) = await GetAsync(host, Listing);
-        Assert.DoesNotContain("A guide to plans", anonymousBody["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
+        Assert.DoesNotContain("A long day on the ridge", anonymousBody["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
         var restAnonymous = (await host.Query.GetJson("entries?site=main&type=article&sort=-publishedOn&limit=2&select=heading")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(restAnonymous["items"]!.AsArray().Select(i => (string?)i!["fields"]!["heading"]), anonymousBody["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
         Assert.True(anonymous.Headers.CacheControl!.Public);
 
         var (member, memberBody) = await GetAsync(host, Listing, Bearer(members));
-        Assert.Contains("A guide to plans", memberBody["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
+        Assert.Contains("A long day on the ridge", memberBody["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
         Assert.True(member.Headers.CacheControl!.Private);
         Assert.False(member.Headers.CacheControl.Public);
     }
@@ -126,17 +126,17 @@ public sealed class GraphQLEndpointTests
     public async Task A_preview_token_reads_its_stack_and_turns_caching_off()
     {
         await using var host = await SampleContent.StartAsync();
-        var article = SampleContent.Id("hello-world");
+        var article = SampleContent.Id("autumn-layering");
         var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Rename" })).Expect(HttpStatusCode.Created).Json["id"]!;
-        (await host.Authoring.PatchJson($"entries/{article}", new JsonObject { ["changeset"] = changeset, ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Hello again" } }))
+        (await host.Authoring.PatchJson($"entries/{article}", new JsonObject { ["changeset"] = changeset, ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Layering, revised" } }))
             .Expect(HttpStatusCode.OK);
         var token = await PreviewTests.PreviewTokenAsync(host, "main", false, changeset);
         var query = $"{{ entry(id: \"{article}\") {{ ... on Article {{ heading }} }} }}";
 
         var (published, publishedBody) = await GetAsync(host, query);
-        Assert.Equal("Hello world", (string?)publishedBody["data"]!["entry"]!["heading"]);
+        Assert.Equal("Layering for autumn hikes", (string?)publishedBody["data"]!["entry"]!["heading"]);
         var (preview, previewBody) = await GetAsync(host, query, Bearer(token));
-        Assert.Equal("Hello again", (string?)previewBody["data"]!["entry"]!["heading"]);
+        Assert.Equal("Layering, revised", (string?)previewBody["data"]!["entry"]!["heading"]);
         Assert.True(preview.Headers.CacheControl!.Private);
         Assert.True(preview.Headers.CacheControl.NoStore);
         Assert.True(published.Headers.CacheControl!.Public);

@@ -5,7 +5,7 @@ using Aronia.Testing;
 
 namespace Aronia.IntegrationTests.GraphQL;
 
-/// <summary>The sample model's host with a slice of the sample site published (the seed plan's shape, without the hero image).</summary>
+/// <summary>The sample model's host with a slice of the sample site published (the seed plan's shape, with its own dates, without the lead images).</summary>
 internal static class SampleContent
 {
     public static readonly Guid Namespace = Guid.Parse("3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6");
@@ -19,26 +19,26 @@ internal static class SampleContent
             {
               "version": 1, "namespace": "{{Namespace}}", "changeset": { "title": "Seed" }, "publish": true,
               "steps": [
-                { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann", "bio": "Writes about content models." } },
-                { "create": "tag", "key": "guides", "locale": "en", "fields": { "label": "Guides" } },
-                { "create": "tag", "key": "releases", "locale": "en", "fields": { "label": "Releases" } },
-                { "create": "landingPage", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Home", "summary": "The front page." } },
-                { "create": "newsPage", "key": "news", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": { "slug": "news", "heading": "News" } },
-                { "create": "siteSettings", "key": "settings", "site": "main", "fields": { "newsPage": { "$key": "news" },
-                    "menu": [ { "key": "home", "fields": { "label": "Home", "target": { "kind": "internal", "ref": { "$key": "home" } } } } ] } },
-                { "create": "article", "key": "hello-world", "site": "main", "locale": "en", "fields": {
-                    "slug": "hello-world", "heading": "Hello world", "summary": "A first article.", "publishedOn": "2027-03-02", "kind": "guide",
-                    "author": { "$key": "kari" }, "tags": [ { "$key": "guides" } ],
-                    "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "Hello." } ] } ] },
+                { "create": "author", "key": "ingrid", "fields": { "name": "Ingrid Haugland", "bio": "Designs our shells and insulation layers." } },
+                { "create": "tag", "key": "hiking", "locale": "en", "fields": { "label": "Hiking" } },
+                { "create": "tag", "key": "camping", "locale": "en", "fields": { "label": "Camping" } },
+                { "create": "landingPage", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Halvard Outdoor", "summary": "Gear for long days in the mountains." } },
+                { "create": "newsPage", "key": "journal", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": { "slug": "journal", "heading": "Journal" } },
+                { "create": "siteSettings", "key": "settings", "site": "main", "fields": { "newsPage": { "$key": "journal" },
+                    "menu": [ { "key": "journal", "fields": { "label": "Journal", "target": { "kind": "internal", "ref": { "$key": "journal" } } } } ] } },
+                { "create": "article", "key": "autumn-layering", "site": "main", "locale": "en", "fields": {
+                    "slug": "layering-for-autumn-hikes", "heading": "Layering for autumn hikes", "summary": "Three layers for a mountain day.", "publishedOn": "2027-03-02", "kind": "guide",
+                    "author": { "$key": "ingrid" }, "tags": [ { "$key": "hiking" } ],
+                    "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "Dress in layers." } ] } ] },
                     "sections": [
-                      { "type": "hero", "key": "start", "fields": { "headline": "Start here", "callToAction": { "kind": "internal", "ref": { "$key": "home" } } } },
-                      { "type": "quote", "key": "editor", "fields": { "text": "Fewer surprises.", "attribution": "An editor" } } ],
-                    "seo": { "title": "Hello", "description": null, "noIndex": false } } },
-                { "create": "article", "key": "plans-guide", "site": "main", "locale": "en", "fields": {
-                    "slug": "a-guide-to-plans", "heading": "A guide to plans", "publishedOn": "2027-02-20", "kind": "guide",
-                    "author": { "$key": "kari" }, "tags": [ { "$key": "guides" }, { "$key": "releases" } ] } },
+                      { "type": "hero", "key": "start", "fields": { "headline": "Built in layers", "callToAction": { "kind": "internal", "ref": { "$key": "home" } } } },
+                      { "type": "quote", "key": "tester", "fields": { "text": "Dry all day.", "attribution": "A tester" } } ],
+                    "seo": { "title": "Layering", "description": null, "noIndex": false } } },
+                { "create": "article", "key": "ridge-run", "site": "main", "locale": "en", "fields": {
+                    "slug": "a-long-day-on-the-ridge", "heading": "A long day on the ridge", "publishedOn": "2027-02-20", "kind": "guide",
+                    "author": { "$key": "ingrid" }, "tags": [ { "$key": "hiking" }, { "$key": "camping" } ] } },
                 { "create": "article", "key": "older", "site": "main", "locale": "en", "fields": {
-                    "slug": "older", "heading": "An older one", "publishedOn": "2026-11-01", "tags": [ { "$key": "releases" } ] } }
+                    "slug": "older", "heading": "Notes from the archive", "publishedOn": "2026-11-01", "tags": [ { "$key": "camping" } ] } }
               ]
             }
             """)!;

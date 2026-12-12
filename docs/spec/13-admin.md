@@ -274,8 +274,8 @@ form changes the invariant part.
 | `blob` | An upload (asset types; [Assets](#assets)) |
 
 Every editor, built in or later a plugin's, is registered by key in one registry
-(`{ kind, format?, component }`), which the form looks up per field. A module's custom field type gets its editor the
-same way ([04](04-schema.md#field-types)); until it has one, the field shows as read-only JSON.
+(`{ kind, format?, component }`), which the form looks up per field. A module's custom field type (not built yet) will get its
+editor the same way ([04](04-schema.md#field-types)); until it has one, the field shows as read-only JSON.
 
 **The entry picker** searches entries of the allowed types in the current layer (`entries.search`, `entries.find`),
 shows title, type, status and locale, and offers **Create new**: the new entry's form opens in a dialog, writes where
@@ -1173,7 +1173,9 @@ the dry run answers.
   session-bound token (`Actor.SessionId`: the admin's) needs a step-up within `Aronia:Approvals:StepUpWindow`, as
   approving does, and refuses with `stepUpRequired` and `stepUp` (the step-up page, returning to
   `/admin/system/jobs`). A token without a session (the CLI's, a service's, an agent's) isn't asked: it has no session
-  to step up, and `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
+  to step up, and `allowDestructive` stays its confirmation; a session can't mint one to get past this (`tokens.create`,
+  `clients.create` and `clients.rotateSecret` from a session need the step-up, returning to `/admin/settings/connections`;
+  the admin makes neither today). The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
   it once, if the nonce is this tab's and under 15 minutes old (the approval page's pattern); the address loses the
   nonce at once.

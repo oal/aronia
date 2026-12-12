@@ -268,8 +268,11 @@ published version names as its parent, a part's newest version, and a layer's ne
 draft of the part (two statements: lock the candidates `FOR UPDATE SKIP LOCKED`, then delete those still prunable on a
 fresh snapshot). `blobs.collect` (destructive)
 removes unreferenced blobs and `transforms.cleanup` unused cached transforms. `system.reset` clears content and what is
-derived from it (search documents, consumers' cursors, idempotency keys), not webhooks, jobs or blobs (blobs.collect
-removes those nothing references any more).
+derived from it or names it (search documents, the event log and consumers' cursors, runs, idempotency keys, content
+migrations' records, which name their changesets, and the sync state in `sync_sources`, `sync_entries` and
+`sync_pending_bases`), drops webhook deliveries not yet sent, and starts the event log again with `content.reset`; not
+webhooks, jobs, `tree_versions` (counters that only go up: the reset's event moves them), or blobs (blobs.collect
+removes those nothing references any more) ([11](11-dx-testing.md#the-local-dev-loop)).
 
 Maintenance work runs as **declared** jobs (see [10 Platform](10-platform.md#jobs)), each marked destructive or not.
 None of them runs on a restored database until an operator enables the scheduler for that environment.

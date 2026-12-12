@@ -164,7 +164,8 @@ internal sealed class RunJobHandler(JobScheduler scheduler) : IOperationHandler<
     /// <summary>
     /// A destructive run from a person's session on the host's pages (a session-bound token: the admin) needs a recent
     /// step-up, as approving does (docs/spec/13-admin.md#system). A token without a session (the CLI's, a service's)
-    /// isn't asked: it has no session to step up, and <c>allowDestructive</c> is its confirmation.
+    /// isn't asked: it has no session to step up, and <c>allowDestructive</c> is its confirmation. A session can't mint
+    /// one to get past this: <c>tokens.create</c> from a session needs the same step-up.
     /// </summary>
     private static async ValueTask RequireStepUpAsync(OperationContext ctx, string job, CancellationToken ct)
     {
@@ -172,19 +173,9 @@ internal sealed class RunJobHandler(JobScheduler scheduler) : IOperationHandler<
         {
             return;
         }
-        var session = await ctx.Session.Identity.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
-        if (session is null || session.UserId != ctx.Actor.Id || session.RevokedAt is not null || session.ExpiresAt <= ctx.Now)
-        {
-            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The session this token belongs to has ended.", "Sign in again on the host's pages.");
-        }
-        var window = ctx.Approvals.Options.StepUpWindow;
-        if (session.SteppedUpAt is not { } at || at + window < ctx.Now || session.StepUpMethod is null)
-        {
-            var stepUp = Operations.Changesets.ChangesetReviews.StepUpPath(JobsPath);
-            throw Fail.Refused(RefusedReason.StepUpRequired,
-                $"Running '{job}' removes data, so from a session it needs a step-up within the last {window.TotalMinutes:0} minutes: confirm it's you with your passkey (or your identity provider's multi-factor sign-in).",
-                $"Confirm it's you ({stepUp}), then run it again.", null, new JsonObject { ["stepUp"] = stepUp });
-        }
+        await Operations.Users.StepUps.RequireAsync(ctx, sessionId, JobsPath,
+            window => $"Running '{job}' removes data, so from a session it needs a step-up within the last {window.TotalMinutes:0} minutes: confirm it's you with your passkey (or your identity provider's multi-factor sign-in).",
+            stepUp => $"Confirm it's you ({stepUp}), then run it again.", ct).ConfigureAwait(false);
     }
 
     /// <summary>The admin's jobs page, where a step-up comes back to.</summary>
