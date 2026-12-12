@@ -4,7 +4,7 @@ For three weeks this summer our test team slept in the new Skjold 2, a two-perso
 
 The Skjold pitches outer-first, so the inner stays dry when it rains while you set up. With practice it takes four minutes. The colour-coded pole sleeves help in the dark.
 
-:::quote{#tent-quote text="The first night it rained sideways. The second night it rained harder. We stayed dry both times." attribution="Sunniva Brekke"}
+:::quote{#tent-quote text="The first night it rained sideways. The next night it rained harder. We stayed dry both times." attribution="Sunniva Brekke"}
 :::
 
 ## What worked

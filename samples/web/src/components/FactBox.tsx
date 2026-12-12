@@ -30,7 +30,7 @@ export function FactBox({ entry, box }: { entry: Article; box: FactBoxComponent 
       )}
       {source.name !== null && (
         <p className="fact-source">
-          {words.source}: {sourceHref !== null ? <a href={sourceHref}>{source.name}</a> : source.name}
+          {`${words.source}: `}{sourceHref !== null ? <a href={sourceHref}>{source.name}</a> : source.name}
         </p>
       )}
     </aside>

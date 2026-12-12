@@ -240,7 +240,7 @@ steps:
         - type: quote
           key: tester
           fields:
-            text: I stopped carrying a second jacket the year I learned to layer.
+            text: I stopped carrying a spare jacket the year I learned to layer.
             attribution: A reader from the west coast
       seo:
         title: Layering for autumn hikes

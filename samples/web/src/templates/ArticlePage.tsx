@@ -42,7 +42,7 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
         {summary !== null && <p className="summary" {...editable(entry, "summary")}>{summary}</p>}
         <p className="byline">
           {/* The author is a reference stub: its title is enough for a byline. */}
-          {author !== null && <span className="author">{words.by} {author.sys.title}</span>}
+          {author !== null && <span className="author">{`${words.by} ${author.sys.title ?? ""}`}</span>}
           <time dateTime={publishedOn}>{formatDate(publishedOn, entry.locale)}</time>
         </p>
       </header>
@@ -69,7 +69,7 @@ export function ArticlePage({ entry, page }: TemplateProps<Schema, "article">) {
         )}
         {graphqlAuthor !== null && (
           <aside className="author-card">
-            <h2>{words.aboutAuthor} {graphqlAuthor.name}</h2>
+            <h2>{`${words.aboutAuthor} ${graphqlAuthor.name}`}</h2>
             {graphqlAuthor.bio !== null && <p>{graphqlAuthor.bio}</p>}
           </aside>
         )}
