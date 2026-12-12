@@ -535,7 +535,8 @@ the first one's id and number at the top for single-part entries, the locales th
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
   dropped and new ones appended at the end (so an item inserted anywhere else, or a move, reports it).
 - `sideEffects` shows what hooks changed. Clients would otherwise have to reconstruct it, because event
-  handlers that rewrite saves do so invisibly.
+  handlers that rewrite saves do so invisibly. *As built*: always empty, since the hooks (`IBeforeSave<T>`,
+  [10](10-platform.md#modules)) are not built yet.
 - `undo` is an operation call that reverses this one.
 - *As built (M11-D)*: `leasedBy` comes on every result that carries `warnings` (entry writes, `ChangesetView` from
   `changesets.addEntry` and `changesets.removeEntry`, `DraftDiscardResult` from `drafts.discard`, and `plans.apply`)

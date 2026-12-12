@@ -616,7 +616,7 @@ public sealed class NewsletterModule : IAroniaModule
 | `IValidator<T>`, `IChangesetValidator` | Synchronous, in the transaction | On save and on validation |
 | `IBeforeSave<T>` | Synchronous, in the transaction; its changes are reported as `sideEffects` | On save |
 | Operations | Through the executor | Requests |
-| Event consumers | Asynchronous, from the outbox | After commit |
+| Event consumers ([event handlers](#event-handlers), M18-A) | Asynchronous, from the outbox | After commit |
 | Jobs | Scheduled | The worker |
 | Endpoints | Plain ASP.NET Core, beside the CMS | Requests |
 | Admin extensions | Later | – |
@@ -634,6 +634,22 @@ As built (M3): `AddModule` and the module builder come later; a host adds a modu
 same source generator) and the source-generated JSON contract of its inputs and results. Its operations run through
 the executor with Aronia's own (authorization, validation, dry runs, idempotency, confirm tokens, events), and appear
 on HTTP, in `GET /operations` and in OpenAPI.
+
+Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and the module builder (`AddContentTypes`,
+`AddMigrations`, `ConfigureModel`); content types and field types from a module (a host has one content model,
+`AddContentModel`, and the field kinds of [04](04-schema.md#field-types)); and the validation and save hooks
+(`IValidator<T>`, `IChangesetValidator`, `IBeforeSave<T>`; [04](04-schema.md#validation)). Event consumers come with
+M18-A's event handlers, and admin extensions later. What a module does today, from the host's `AddAronia`:
+
+- operations with `cms.AddOperations(…)`, as above, and MCP tools with `[McpTool]` on them
+  ([08](08-agents.md#module-tools));
+- jobs with `cms.AddJob<T>()` ([Jobs](#jobs));
+- endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
+  admin, identity and MCP packages do);
+- its own tables, made by a startup task (an `IAroniaStartupTask` registered in `cms.Services`, as
+  `Aronia.Search.Vector` makes its tables) rather than migrations Aronia runs;
+- services through `cms.Services`, and an extension method on the builder to bundle all of this
+  (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
 
 ## EF Core beside Aronia
 
