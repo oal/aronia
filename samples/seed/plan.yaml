@@ -1,5 +1,6 @@
-# The sample site's content. Apply it with `aronia seed` (or `aronia apply seed/plan.yaml`) from samples/.
-# Ids are UUIDv5(namespace, key), so applying it again finds every entry and repairs what drifted.
+# The sample site's content: Halvard Outdoor, a made-up maker of outdoor gear, in English and Norwegian (bokmål).
+# Apply it with `aronia seed` (or `aronia apply seed/plan.yaml`) from samples/. Ids are UUIDv5(namespace, key), so
+# applying it again finds every entry and repairs what drifted. The lead images are drawn by images.py.
 version: 1
 namespace: 3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6
 changeset:
@@ -8,68 +9,101 @@ publish: true
 steps:
   # Shared entries: authors and tags.
   - create: author
-    key: kari
+    key: ingrid
     fields:
-      name: Kari Nordmann
-      bio: Writes about content models and the people who edit them.
-  - set: { $key: kari }
+      name: Ingrid Haugland
+      bio: Designs our shells and insulation layers, and tests every one of them in the rain.
+  - set: { $key: ingrid }
     locale: nb
     fields:
-      bio: Skriver om innholdsmodeller og menneskene som redigerer dem.
+      bio: Tegner skalljakkene og isolasjonslagene våre, og tester hver eneste en i regnet.
   - create: author
-    key: ola
+    key: tor
     fields:
-      name: Ola Nordmann
-  - create: tag
-    key: guides
-    locale: en
-    fields:
-      label: Guides
-  - set: { $key: guides }
+      name: Tor Eide
+      bio: Runs the long routes first and writes about them afterwards.
+  - set: { $key: tor }
     locale: nb
     fields:
-      label: Veiledninger
-  - create: tag
-    key: releases
-    locale: en
+      bio: Løper de lange rutene først og skriver om dem etterpå.
+  - create: author
+    key: sunniva
     fields:
-      label: Releases
-  - set: { $key: releases }
+      name: Sunniva Brekke
+      bio: Leads our field tests, from the coast to the high plateau.
+  - set: { $key: sunniva }
     locale: nb
     fields:
-      label: Utgivelser
+      bio: Leder felttestene våre, fra kysten til høyfjellet.
+  - create: tag
+    key: hiking
+    locale: en
+    fields:
+      label: Hiking
+  - set: { $key: hiking }
+    locale: nb
+    fields:
+      label: Fottur
+  - create: tag
+    key: trail-running
+    locale: en
+    fields:
+      label: Trail running
+  - set: { $key: trail-running }
+    locale: nb
+    fields:
+      label: Terrengløp
+  - create: tag
+    key: camping
+    locale: en
+    fields:
+      label: Camping
+  - set: { $key: camping }
+    locale: nb
+    fields:
+      label: Telttur
+  - create: tag
+    key: field-tests
+    locale: en
+    fields:
+      label: Field tests
+  - set: { $key: field-tests }
+    locale: nb
+    fields:
+      label: Felttester
 
-  # The tree: the front page, an about page, and the news page articles are mounted under.
+  # The tree: the front page, an about page, and the journal articles are mounted under.
   - create: landingPage
     key: home
     site: main
     locale: en
     fields:
       slug: home
-      heading: Home
-      summary: The front page of the example site.
-      body: { $markdown: "Welcome to the **Aronia** sample site. Read the [news](/news), or find out [about](/about) it." }
+      heading: Halvard Outdoor
+      summary: Clothing and equipment for long days in the mountains, made by the fjord since 1998.
+      body: { $markdown: "@texts/home.md" }
   - set: { $key: home }
     locale: nb
     fields:
       slug: home
-      heading: Hjem
-      summary: Forsiden til eksempelnettstedet.
+      heading: Halvard Outdoor
+      summary: Klær og utstyr for lange dager på fjellet, laget ved fjorden siden 1998.
+      body: { $markdown: "@texts/home.nb.md" }
   - create: newsPage
-    key: news
+    key: journal
     site: main
     parent: { $key: home }
     locale: en
     fields:
-      slug: news
-      heading: News
-      intro: What's new on the sample site.
-  - set: { $key: news }
+      slug: journal
+      heading: Journal
+      intro: Field notes, guides and stories from our designers, testers and runners.
+  - set: { $key: journal }
     locale: nb
     fields:
-      slug: nyheter
-      heading: Nyheter
-      intro: Det siste fra eksempelnettstedet.
+      slug: journalen
+      heading: Journalen
+      intro: Feltnotater, veiledninger og historier fra designerne, testerne og løperne våre.
   - create: landingPage
     key: about
     site: main
@@ -77,115 +111,311 @@ steps:
     locale: en
     fields:
       slug: about
-      heading: About
-      summary: What this site is, and how its content is made.
+      heading: About Halvard
+      summary: A small workshop by the fjord that makes gear for hiking, running and camping.
       body: { $markdown: "@texts/about.md" }
   - set: { $key: about }
     locale: nb
     fields:
-      slug: om
-      heading: Om nettstedet
+      slug: om-oss
+      heading: Om Halvard
+      summary: Et lite verksted ved fjorden som lager utstyr for fotturer, løping og telting.
+      body: { $markdown: "@texts/about.nb.md" }
 
   # The site's settings: where articles are mounted, and the main menu.
   - create: siteSettings
     key: settings
     site: main
     fields:
-      newsPage: { $key: news }
+      newsPage: { $key: journal }
       menu:
-        - key: home
-          fields: { label: Home, target: { kind: internal, ref: { $key: home } } }
-        - key: news
-          fields: { label: News, target: { kind: internal, ref: { $key: news } } }
+        - key: journal
+          fields: { label: Journal, target: { kind: internal, ref: { $key: journal } } }
         - key: about
           fields: { label: About, target: { kind: internal, ref: { $key: about } } }
-        - key: docs
-          fields: { label: Docs, target: { kind: external, href: "https://docs.example.org/" } }
+        - key: help
+          fields: { label: Help, target: { kind: external, href: "https://help.example.com/" } }
 
-  # Articles, mounted under the news page by year.
+  # Articles, mounted under the journal by year. The first body is written as the document format itself; the others
+  # as Markdown, with their pull quotes as directives.
   - create: article
-    key: hello-world
+    key: autumn-layering
     site: main
     locale: en
     fields:
-      slug: hello-world
-      heading: Hello world
-      summary: A first article, created and patched over HTTP.
-      publishedOn: 2027-03-02
+      slug: layering-for-autumn-hikes
+      heading: Layering for autumn hikes
+      summary: Frost in the shade, sun on the summit and rain on the way down. Three layers keep you comfortable through all of it.
+      publishedOn: 2026-10-14
       kind: guide
-      author: { $key: kari }
-      hero: { $asset: "@files/hero.jpg", alt: "A blue and green gradient, like dawn over a fjord" }
+      author: { $key: ingrid }
+      hero: { $asset: "@files/autumn-fjord.jpg", alt: "Grey mountains and a rust-coloured hillside reflected in a still fjord under a pale sun" }
       tags:
-        - { $key: guides }
+        - { $key: hiking }
       body:
         type: doc
         attrs: { schemaVersion: 1 }
         content:
-          - type: heading
-            attrs: { level: 2, id: why }
-            content:
-              - { type: text, text: Why Aronia }
           - type: paragraph
             content:
-              - { type: text, text: "Content types are " }
-              - type: text
-                text: C# code
-                marks:
-                  - { type: bold }
-              - { type: text, text: " & the front end is typed. Read " }
-              - type: text
-                text: the guide
-                marks:
-                  - type: link
-                    attrs: { kind: external, href: "https://docs.example.org/guide" }
-              - { type: text, text: . }
+              - { type: text, text: "Autumn in the mountains gives you every season in one day. With three layers you adjust instead of freezing or sweating." }
+          - type: heading
+            attrs: { level: 2, id: three-layers }
+            content:
+              - { type: text, text: "Three layers, three jobs" }
           - type: bulletList
             content:
               - type: listItem
                 content:
                   - type: paragraph
                     content:
-                      - { type: text, text: Drafts first }
+                      - { type: text, text: The base layer, marks: [{ type: bold }] }
+                      - { type: text, text: " moves moisture away from your skin. Choose wool or synthetics, never cotton." }
               - type: listItem
                 content:
                   - type: paragraph
                     content:
-                      - { type: text, text: Publishing is exact }
+                      - { type: text, text: The mid layer, marks: [{ type: bold }] }
+                      - { type: text, text: " keeps the warmth in. A thin fleece or a light insulated jacket is enough most days." }
+              - type: listItem
+                content:
+                  - type: paragraph
+                    content:
+                      - { type: text, text: The shell, marks: [{ type: bold }] }
+                      - { type: text, text: " stops wind and rain. It should breathe, and its hood should fit over a hat." }
           - type: component
             attrs:
-              key: pullquote
+              key: layering-quote
               componentType: quote
               fields:
-                text: Types all the way down.
-                attribution: null
+                text: Take a layer off before you start to sweat, not after.
+                attribution: Ingrid Haugland
+          - type: heading
+            attrs: { level: 2, id: when-to-adjust }
+            content:
+              - { type: text, text: When to adjust }
+          - type: paragraph
+            content:
+              - { type: text, text: "Stop for a minute before a long climb and take the mid layer off. At the top, put it back on " }
+              - { type: text, text: before, marks: [{ type: italic }] }
+              - { type: text, text: " you get cold. That short stop saves you a wet shirt and a cold descent." }
+          - type: heading
+            attrs: { level: 2, id: in-the-pack }
+            content:
+              - { type: text, text: What goes in the pack }
+          - type: paragraph
+            content:
+              - { type: text, text: "A spare hat, thin gloves and a dry base layer in a waterproof bag. There is more on " }
+              - type: text
+                text: packing lists
+                marks:
+                  - type: link
+                    attrs: { kind: external, href: "https://help.example.com/packing" }
+              - { type: text, text: " in our help centre." }
+      factBox:
+        type: factBox
+        key: facts
+        fields:
+          title: Layering at a glance
+          facts:
+            - key: base
+              fields: { text: "Base layer: merino or synthetic, close-fitting" }
+            - key: mid
+              fields: { text: "Mid layer: 100–200 g fleece or light insulation" }
+            - key: shell
+              fields: { text: "Shell: waterproof, breathable, with a helmet-sized hood" }
+            - key: spare
+              fields: { text: "Spare: hat, gloves and a dry base layer" }
+          source:
+            name: Halvard test team
+            link: { kind: external, href: "https://help.example.com/layering" }
+          note: { $markdown: "Weights are for a **typical October day** above the tree line." }
       sections:
         - type: hero
-          key: start
+          key: shop-layers
           fields:
-            headline: Start here
-            callToAction: { kind: internal, ref: { $key: home } }
+            headline: Built in layers
+            text: Every layer we make is designed to work with the others. Read how we design them.
+            callToAction: { kind: internal, ref: { $key: about } }
         - type: quote
-          key: editor
+          key: tester
           fields:
-            text: Fewer surprises.
-            attribution: An editor
-  - set: { $key: hello-world }
+            text: I stopped carrying a second jacket the year I learned to layer.
+            attribution: A reader from the west coast
+      seo:
+        title: Layering for autumn hikes
+        description: How to dress in three layers for a mountain day in autumn, and when to adjust them.
+        noIndex: false
+  - set: { $key: autumn-layering }
     locale: nb
     fields:
-      slug: hei-verden
-      heading: Hei verden
+      slug: lag-pa-lag-for-hostturer
+      heading: Lag på lag for høstturer
+      summary: Frost i skyggen, sol på toppen og regn på vei ned. Med tre lag har du det godt hele veien.
+      body: { $markdown: "@texts/layering.nb.md" }
+      factBox:
+        type: factBox
+        key: facts
+        fields:
+          title: Lag på lag i korte trekk
+          facts:
+            - key: base
+              fields: { text: "Innerlag: merinoull eller syntetisk, tettsittende" }
+            - key: mid
+              fields: { text: "Mellomlag: 100–200 g fleece eller lett isolasjon" }
+            - key: shell
+              fields: { text: "Ytterlag: vanntett, pustende, med hjelmvennlig hette" }
+            - key: spare
+              fields: { text: "Ekstra: lue, hansker og et tørt innerlag" }
+          source:
+            name: Halvards testteam
+            link: { kind: external, href: "https://help.example.com/layering" }
+          note: { $markdown: "Vektene gjelder en **vanlig oktoberdag** over tregrensen." }
+      sections:
+        - type: hero
+          key: shop-layers
+          fields:
+            headline: Bygget i lag
+            text: Hvert lag vi lager er tegnet for å fungere med de andre. Les hvordan vi tegner dem.
+            callToAction: { kind: internal, ref: { $key: about } }
+        - type: quote
+          key: tester
+          fields:
+            text: Jeg sluttet å bære med meg en ekstra jakke det året jeg lærte å kle meg i lag.
+            attribution: En leser fra Vestlandet
+      seo:
+        title: Lag på lag for høstturer
+        description: Slik kler du deg i tre lag for en fjelldag om høsten, og når du bør justere.
+        noIndex: false
   - create: article
-    key: plans-guide
+    key: ridge-run
     site: main
     locale: en
     fields:
-      slug: a-guide-to-plans
-      heading: A guide to plans
-      summary: How a plan seeds, imports and exports content.
-      publishedOn: 2027-02-20
-      kind: guide
-      author: { $key: ola }
+      slug: a-long-day-on-the-ridge
+      heading: A long day on the ridge
+      summary: Twenty-eight kilometres, two wrong turns and one very good waffle. Notes from an autumn trail run.
+      publishedOn: 2026-09-20
+      kind: story
+      author: { $key: tor }
+      hero: { $asset: "@files/ridge-dawn.jpg", alt: "Layered violet ridges at dawn, with a trail along the nearest crest" }
       tags:
-        - { $key: guides }
-        - { $key: releases }
-      body: { $markdown: "@texts/plans-guide.md" }
+        - { $key: trail-running }
+        - { $key: hiking }
+      body: { $markdown: "@texts/ridge-run.md" }
+      factBox:
+        type: factBox
+        key: facts
+        fields:
+          title: The route
+          facts:
+            - key: distance
+              fields: { text: "Distance: 28 km" }
+            - key: climb
+              fields: { text: "Ascent: 1 650 m" }
+            - key: time
+              fields: { text: "Moving time: 5 h 40 min" }
+          source:
+            name: Tor's watch
+            link: null
+      sections:
+        - type: hero
+          key: plan-yours
+          fields:
+            headline: Plan your own ridge
+            text: Start with what to wear. Our layering guide covers the whole day.
+            callToAction: { kind: internal, ref: { $key: autumn-layering } }
+  - set: { $key: ridge-run }
+    locale: nb
+    fields:
+      slug: en-lang-dag-pa-ryggen
+      heading: En lang dag på ryggen
+      summary: Tjueåtte kilometer, to feilsvinger og en veldig god vaffel. Notater fra et terrengløp om høsten.
+      body: { $markdown: "@texts/ridge-run.nb.md" }
+      factBox:
+        type: factBox
+        key: facts
+        fields:
+          title: Ruten
+          facts:
+            - key: distance
+              fields: { text: "Lengde: 28 km" }
+            - key: climb
+              fields: { text: "Stigning: 1 650 høydemeter" }
+            - key: time
+              fields: { text: "Tid i bevegelse: 5 t 40 min" }
+          source:
+            name: Klokka til Tor
+            link: null
+      sections:
+        - type: hero
+          key: plan-yours
+          fields:
+            headline: Planlegg din egen rygg
+            text: Begynn med hva du skal ha på deg. Veiledningen vår om lag på lag dekker hele dagen.
+            callToAction: { kind: internal, ref: { $key: autumn-layering } }
+  - create: article
+    key: tent-field-test
+    site: main
+    locale: en
+    fields:
+      slug: field-test-the-skjold-2-tent
+      heading: "Field test: the Skjold 2 tent"
+      summary: Three weeks, three kinds of terrain and a great deal of rain. What our testers learned about our new two-person tent.
+      publishedOn: 2026-08-28
+      kind: story
+      author: { $key: sunniva }
+      hero: { $asset: "@files/tent-night.jpg", alt: "A small lit tent below dark mountains under a full moon and stars" }
+      tags:
+        - { $key: camping }
+        - { $key: field-tests }
+      body: { $markdown: "@texts/tent-test.md" }
+      factBox:
+        type: factBox
+        key: facts
+        fields:
+          title: Skjold 2 in numbers
+          facts:
+            - key: weight
+              fields: { text: "Packed weight: 2.4 kg" }
+            - key: sleeps
+              fields: { text: "Sleeps: two, with two porches" }
+            - key: pitch
+              fields: { text: "Pitching time: about four minutes" }
+            - key: seasons
+              fields: { text: "Seasons: spring to autumn, above the tree line" }
+          source:
+            name: Halvard test team, summer 2026
+          note: { $markdown: "Measured on our prototypes; the final weight may differ by a few grams." }
+      seo:
+        title: "Field test: Skjold 2"
+        description: Three weeks in the Skjold 2 two-person tunnel tent, from coastal heath to high plateau.
+        noIndex: false
+  - set: { $key: tent-field-test }
+    locale: nb
+    fields:
+      slug: felttest-skjold-2
+      heading: "Felttest: teltet Skjold 2"
+      summary: Tre uker, tre slags terreng og svært mye regn. Dette lærte testerne om det nye tomannsteltet vårt.
+      body: { $markdown: "@texts/tent-test.nb.md" }
+      factBox:
+        type: factBox
+        key: facts
+        fields:
+          title: Skjold 2 i tall
+          facts:
+            - key: weight
+              fields: { text: "Pakkvekt: 2,4 kg" }
+            - key: sleeps
+              fields: { text: "Plass til: to, med to apsider" }
+            - key: pitch
+              fields: { text: "Oppsett: omtrent fire minutter" }
+            - key: seasons
+              fields: { text: "Sesong: vår til høst, over tregrensen" }
+          source:
+            name: Halvards testteam, sommeren 2026
+          note: { $markdown: "Målt på prototypene; den endelige vekten kan avvike med noen gram." }
+      seo:
+        title: "Felttest: Skjold 2"
+        description: Tre uker i tunnelteltet Skjold 2 for to, fra kystlynghei til høyfjellet.
+        noIndex: false
