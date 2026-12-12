@@ -380,6 +380,81 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_reset_waits_for_a_pull_in_flight_and_then_clears_what_it_wrote()
+    {
+        // A pull holds its source's lock while it reads the source over HTTP; a reset committing meanwhile would let it
+        // write a sync changeset and a cursor past everything the reset deleted (#27 again).
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+        var flaky = new FlakySource { Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var target = await TargetAsync(source, flaky: flaky);
+
+        var pull = target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" });
+        await flaky.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var reset = target.Authoring.PostJson("system/reset", null);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (await Database.ScalarAsync(target,
+                   "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())") == 0)
+        {
+            Assert.False(reset.IsCompleted, "the reset waits for the pull in flight");
+            Assert.True(DateTime.UtcNow < deadline, "the reset waits for the pull's source lock");
+            await Task.Delay(20, Ct);
+        }
+        Assert.False(reset.IsCompleted);
+        flaky.Hold.SetResult();
+        flaky.Hold = null;
+        (await pull).Expect(HttpStatusCode.OK);
+        (await reset).Expect(HttpStatusCode.OK);
+
+        // The pull committed first, so the reset cleared what it wrote: the next pull is a first one.
+        foreach (var table in new[] { "sync_sources", "sync_entries", "entries" })
+        {
+            Assert.Equal(0, await Database.ScalarAsync(target, $"SELECT count(*) FROM aronia.{table}"));
+        }
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        (await target.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task The_feed_refuses_a_cursor_read_before_the_source_was_reset_and_a_target_is_told_how_to_go_on()
+    {
+        await using var source = await SourceAsync();
+        var authors = new List<string>();
+        for (var i = 0; i < 2; i++)
+        {
+            authors.Add(await Entries.CreateAndPublishAsync(source, Entries.Author($"Author {i}")));
+        }
+        await WaitForFeedAsync(source, items => authors.All(a => Shows(items, a)));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        var cursor = await CursorAsync(target);
+        Assert.NotNull(cursor);
+
+        // The source starts over with one of the two authors.
+        (await source.Authoring.PostJson("system/reset", null)).Expect(HttpStatusCode.OK);
+        var kept = await Entries.CreateAndPublishAsync(source, Entries.Author("Nora"));
+        await WaitForFeedAsync(source, items => Shows(items, kept));
+        // Its feed refuses the cursor read before the reset (the feed names none of what went)...
+        (await source.Authoring.GetJson($"sync/changes?since={Uri.EscapeDataString(cursor!)}")).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+        // ...and from the start it reads past the reset.
+        (await source.Authoring.GetJson("sync/changes")).Expect(HttpStatusCode.OK);
+
+        // The target is told, and how to go on; nothing starts over by itself.
+        var refused = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Problem(HttpStatusCode.Conflict, "conflict", "syncSourceChanged");
+        Assert.Contains("--reset", (string?)refused["hint"], StringComparison.Ordinal);
+        Assert.Equal(cursor, await CursorAsync(target));
+
+        // Pulling with reset brings the source as it is now, and keeps here what the source deleted.
+        Assert.Equal("published", (string?)(await PullAsync(target, new JsonObject { ["reset"] = true }))[^1]["step"]);
+        (await target.Query.GetJson($"entries/{kept}?site=docs")).Expect(HttpStatusCode.OK);
+        foreach (var author in authors)
+        {
+            (await target.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
+        }
+    }
+
+    [Fact]
     public async Task A_push_waits_for_approval_on_a_production_like_target_and_applies_directly_in_development()
     {
         await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
@@ -775,16 +850,29 @@ public sealed class SyncTests : IDisposable
 
         public int FilesOpened => _opened;
 
+        /// <summary>While set, a read of the source's feed waits for it (a pull in flight, holding its source's lock).</summary>
+        public TaskCompletionSource? Hold { get; set; }
+
+        /// <summary>Set once a read of the feed waits for <see cref="Hold"/>.</summary>
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private int _opened;
 
         public ISyncSourceClient Wrap(ISyncSourceClient inner) => new Client(this, inner);
 
         private sealed class Client(FlakySource owner, ISyncSourceClient inner) : ISyncSourceClient
         {
-            public ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null) =>
-                owner.Failing
+            public async ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null)
+            {
+                if (owner.Hold is { } hold)
+                {
+                    owner.Reached.TrySetResult();
+                    await hold.Task.WaitAsync(cancellationToken);
+                }
+                return owner.Failing
                     ? throw Fail.Unavailable(UnavailableReason.SyncSourceUnavailable, "The source is down.")
-                    : inner.GetChangesAsync(source, since, limit, scrub, cancellationToken, entries);
+                    : await inner.GetChangesAsync(source, since, limit, scrub, cancellationToken, entries);
+            }
 
             public async ValueTask<Stream?> OpenAssetAsync(string source, Guid asset, string name, CancellationToken cancellationToken)
             {

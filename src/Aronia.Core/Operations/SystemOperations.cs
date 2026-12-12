@@ -250,7 +250,8 @@ public sealed record ResetResult(long Entries, bool DryRun);
 /// </summary>
 public sealed record ContentResetPayload(long Entries, int SyncSources, int DeliveriesDropped);
 
-internal sealed class ResetContentHandler(HostInfo? host = null, Hosting.EnvironmentState? environment = null, ILogger<ResetContentHandler>? logger = null)
+internal sealed class ResetContentHandler(HostInfo? host = null, Hosting.EnvironmentState? environment = null, Sync.SyncOptions? syncOptions = null,
+    ILogger<ResetContentHandler>? logger = null)
     : IOperationHandler<ResetContent, ResetResult>
 {
     public async ValueTask<ResetResult> Handle(ResetContent op, OperationContext ctx, CancellationToken ct)
@@ -270,17 +271,37 @@ internal sealed class ResetContentHandler(HostInfo? host = null, Hosting.Environ
             throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"This database belongs to the {stored.Name} environment ({stored.Kind}), not to {host.Name}, so it isn't reset from here.",
                 "Check the connection string; for a restored copy meant for this environment, adopt it first (aronia env adopt).");
         }
-        // The dry run counts with a plain read and locks nothing; the real call locks the content and the event log before
-        // it reads the state a confirm token binds to, so no write lands between the check and the reset. Nothing is
-        // deleted until the call is real and confirmed where it must be.
-        var invariant = System.Globalization.CultureInfo.InvariantCulture;
-        var (count, lastEvent, events) = await ctx.Content.GetResetStateAsync(lockForReset: !ctx.DryRun, ct).ConfigureAwait(false);
-        ctx.Observe("entries", count.ToString(invariant));
-        ctx.Observe("events", $"{lastEvent.ToString(invariant)}:{events.ToString(invariant)}");
         // A deployed test environment is shared, so every client confirms what the dry run counted, people included. In
         // development only the clients that confirm destructive operations do (agents, 08); the executor would ask them
         // after the handler, so they are asked here, before anything is deleted.
-        if (test || ctx.ConfirmsPublishedChanges)
+        var confirms = test || ctx.ConfirmsPublishedChanges;
+        // The dry run counts with a plain read and locks nothing, and so does a real call that will stop for its confirm
+        // token. A call that goes on locks before it reads the state a confirm token binds to, so no write lands between
+        // the check and the reset: first every sync source's lock, in name order (a pull holds its source's while it
+        // reads the source over HTTP, and would otherwise write a cursor past the reset when it commits; ADR 0022), then
+        // the content and the event log.
+        var proceeds = !ctx.DryRun && (!confirms || ctx.Confirmed);
+        if (proceeds)
+        {
+            var sources = new SortedSet<string>(StringComparer.Ordinal);
+            if (syncOptions is not null)
+            {
+                sources.UnionWith(syncOptions.Sources.Keys);
+            }
+            foreach (var row in await ctx.Platform.ListSyncSourcesAsync(ct).ConfigureAwait(false))
+            {
+                sources.Add(row.Name);
+            }
+            foreach (var source in sources)
+            {
+                await ctx.Platform.LockSyncSourceAsync(source, ct).ConfigureAwait(false);
+            }
+        }
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var (count, lastEvent, events) = await ctx.Content.GetResetStateAsync(lockForReset: proceeds, ct).ConfigureAwait(false);
+        ctx.Observe("entries", count.ToString(invariant));
+        ctx.Observe("events", $"{lastEvent.ToString(invariant)}:{events.ToString(invariant)}");
+        if (confirms)
         {
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "A reset needs confirming",
                 $"Resetting the {host.Name} environment deletes all {count} entries and everything derived from them; users, tokens, sites and the schema stay.");

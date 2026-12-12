@@ -131,12 +131,13 @@ public sealed class ToolSupportTests
             Name = "Claude", Client = "Claude", Agent = true, Scopes = ["admin"],
         })).Secret);
 
-        // A reader holds versions, a table a TRUNCATE would wait for: neither the dry run nor an agent's unconfirmed call does.
+        // A reader holds versions, entries and events, tables a TRUNCATE (and the real call's table locks) would wait for:
+        // neither the dry run nor an agent's unconfirmed call does.
         await using (var reader = new Npgsql.NpgsqlConnection(host.ConnectionString))
         {
             await reader.OpenAsync(ct);
             await using var holding = await reader.BeginTransactionAsync(ct);
-            await using (var read = new Npgsql.NpgsqlCommand("SELECT count(*) FROM aronia.versions", reader, holding))
+            await using (var read = new Npgsql.NpgsqlCommand("SELECT (SELECT count(*) FROM aronia.versions) + (SELECT count(*) FROM aronia.entries) + (SELECT count(*) FROM aronia.events)", reader, holding))
             {
                 await read.ExecuteScalarAsync(ct);
             }

@@ -150,8 +150,12 @@ Then the loop is:
   What refers to the deleted content goes with it: **the sync state** (each source's cursor, sync changeset and
   identity, the per-entry bases and conflicts, the hashes recorded for review), so the next `sync pull` (or a push into
   this environment) is a first one and brings everything the source publishes again; the sources' configuration
-  (`Aronia:Sync:Sources`) stays. **Webhook deliveries not yet sent** are dropped (dead, `content reset by …`, as
-  `environment.adopt` drops a restored copy's); the webhooks stay. **Content migrations' records** go with the
+  (`Aronia:Sync:Sources`) stays. The real call takes every sync source's lock (configured or stored, in name order)
+  before its table locks, so a pull in flight (which holds its source's lock while it reads the source) commits first
+  and is cleared, or waits and reads from the start ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md));
+  a dry run, and a call that stops for its confirm token, lock nothing. **Webhook deliveries not yet sent** are dropped,
+  for every event type (dead, `content reset by …`, as `environment.adopt` drops a restored copy's): the audit events'
+  (`user.*`, `token.*` and the rest) too, not only content's; the webhooks stay. **Content migrations' records** go with the
   migration changesets they name: a migration runs only through `migrations.run`, never at startup, so it runs again
   only when someone asks, over the content that came in after the reset (a seed in the current shape usually gives it
   nothing to do; whatever it would change shows in its dry run and its changeset). The new event log starts with
@@ -160,8 +164,13 @@ Then the loop is:
   from the front end's cache, `meta.treeVersion` moves, and the vector search index builds again, which removes the
   chunks of the deleted entries (`vector_chunks` is the package's own table; the core doesn't know it). Files stay:
   `blobs.collect` removes the ones nothing references any more. Job runs, `jobs`' state and the transform cache name
-  files and jobs, not content, and stay. An environment that syncs *from* a reset one doesn't learn of the deletions
-  (the feed names no entries for them): reset it too, or it keeps what it pulled. Since M6, Aspire and the template
+  files and jobs, not content, and stay. Readers of a feed learn of it: `GET /feed` and `sync.changes` refuse a cursor read before the reset
+  (`usage`/`badCursor`) once the read reaches `content.reset`, since the feed names none of the entries it deleted.
+  `@aronia-cms/astro`'s loader then reads every route again (dropping the pages that went). A target that syncs *from*
+  the reset environment gets `conflict`/`syncSourceChanged` from its next `sync pull` (nothing starts over by itself:
+  pulling from the start would keep there what the source deleted): reset it too and pull again, or pull with
+  `--reset` to keep what it has. A push from the reset environment reads its own feed from the target's cursor, so
+  it is refused (`badCursor`) until it is sent with `--reset`. Since M6, Aspire and the template
   apply the seed on a host's first run.
 - Aspire gives one dashboard for logs, traces and metrics across the host and the front end. This replaces hand-written dev orchestration and per-worktree port juggling.
 

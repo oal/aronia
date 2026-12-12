@@ -369,6 +369,48 @@ public sealed class QueryApiTests
     }
 
     [Fact]
+    public async Task The_feed_refuses_a_cursor_read_before_a_reset_so_its_reader_starts_over()
+    {
+        // A reader resuming from its cursor would never learn of the entries a reset deleted (the feed names none of them).
+        await using var host = await StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        string? next = null;
+        var shown = false;
+        for (var attempt = 0; attempt < 100 && !shown; attempt++)
+        {
+            var feed = (await host.Query.GetJson($"feed?site=docs{(next is null ? "" : "&since=" + Uri.EscapeDataString(next))}")).Expect(HttpStatusCode.OK).Json;
+            shown = feed["items"]!.AsArray().Any(i => (string?)i!["id"] == root);
+            next = (string)feed["next"]!;
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+        Assert.True(shown);
+
+        (await host.Authoring.PostJson("system/reset", null)).Expect(HttpStatusCode.OK);
+        // Once the read reaches content.reset (other tests' transactions can hold it back a moment), the cursor is refused.
+        var refused = false;
+        for (var attempt = 0; attempt < 100 && !refused; attempt++)
+        {
+            var response = await host.Query.GetJson($"feed?site=docs&since={Uri.EscapeDataString(next!)}");
+            if (response.Status == HttpStatusCode.BadRequest)
+            {
+                response.Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+                refused = true;
+            }
+            else
+            {
+                Assert.Empty(response.Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
+        }
+        Assert.True(refused);
+
+        // From the start the feed reads past the reset, and its cursor goes on.
+        var fresh = (await host.Query.GetJson("feed?site=docs")).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(fresh["items"]!.AsArray());
+        (await host.Query.GetJson($"feed?site=docs&since={Uri.EscapeDataString((string)fresh["next"]!)}")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task List_queries_on_filterable_and_sortable_fields_can_use_their_expression_indexes()
     {
         await using var host = await StartAsync();

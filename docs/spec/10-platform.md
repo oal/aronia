@@ -33,7 +33,7 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor). As built
     (audit class): `content.reset`, the first event of the log `system.reset` leaves (how many entries went, how many
     sources' sync state and unsent webhook deliveries it cleared), tagged `s:{site}` and `r:{site}:{locale}` for every
-    site and locale, so revalidate webhooks purge every site.
+    site and locale, so revalidate webhooks purge every site. A feed (`GET /feed`, `sync.changes`) reaching it from an earlier cursor refuses that cursor (`badCursor`).
 
   Payloads are typed records in C# and appear in the OpenAPI document as webhook schemas.
 
@@ -101,6 +101,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   - the change feed (`GET /feed`, published changes only, filtered per site);
   - environment sync ([11 DX](11-dx-testing.md#environment-sync); as built, M10-B, `sync.changes` reads the log in
     transaction order from a cursor the target keeps).
+
+  Both feeds refuse a cursor read before a reset with `usage`/`badCursor` when the read reaches `content.reset` (the
+  first event of the log `system.reset` leaves): the reset names none of the entries it deleted, so a reader going on
+  would keep them. The refusal tells it to start over ([06](06-api.md#query-api), [11](11-dx-testing.md#the-local-dev-loop)).
 
 ## Webhooks
 
