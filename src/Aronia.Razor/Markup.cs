@@ -12,10 +12,27 @@ internal static class Markup
 {
     private static readonly string[] RawText = ["script", "style", "title", "textarea"];
 
-    public static ReadOnlyMemory<byte> WithMarksInTextOnly(MemoryStream page)
+    /// <summary>The page with its structured data where <see cref="SiteHead"/> left room for it.</summary>
+    public static ReadOnlyMemory<byte> WithStructuredData(ReadOnlyMemory<byte> page, string script)
     {
-        var html = Encoding.UTF8.GetString(page.GetBuffer().AsSpan(0, (int)page.Length));
-        return html.Contains(Stega.Delimiter, StringComparison.Ordinal) ? Encoding.UTF8.GetBytes(WithMarksInTextOnly(html)) : page.GetBuffer().AsMemory(0, (int)page.Length);
+        var room = Encoding.UTF8.GetBytes(SiteHead.StructuredData);
+        var at = page.Span.IndexOf(room);
+        if (at < 0)
+        {
+            return page;
+        }
+        var added = Encoding.UTF8.GetBytes(script);
+        var result = new byte[page.Length - room.Length + added.Length];
+        page.Span[..at].CopyTo(result);
+        added.CopyTo(result.AsSpan(at));
+        page.Span[(at + room.Length)..].CopyTo(result.AsSpan(at + added.Length));
+        return result;
+    }
+
+    public static ReadOnlyMemory<byte> WithMarksInTextOnly(ReadOnlyMemory<byte> page)
+    {
+        var html = Encoding.UTF8.GetString(page.Span);
+        return html.Contains(Stega.Delimiter, StringComparison.Ordinal) ? Encoding.UTF8.GetBytes(WithMarksInTextOnly(html)) : page;
     }
 
     internal static string WithMarksInTextOnly(string html)

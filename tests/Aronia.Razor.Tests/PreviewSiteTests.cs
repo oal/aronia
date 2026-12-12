@@ -98,6 +98,7 @@ public sealed class PreviewSiteTests
         Assert.Contains("<article class=\"Drafted\">", page.Text, StringComparison.Ordinal);
         Assert.Contains("name=\"description\" content=\"Stir it.\"", page.Text, StringComparison.Ordinal);
         Assert.Contains("noindex", page.Text, StringComparison.Ordinal);
+        Assert.Contains("\"headline\":\"Drafted\"", page.Text, StringComparison.Ordinal);
         Assert.Contains($"data-aronia=\"{Id("jam")}:en:seo.description\"", page.Text, StringComparison.Ordinal);
         Assert.Contains($"<aside data-aronia=\"{Id("jam")}:en:fact.text\">", page.Text, StringComparison.Ordinal);
         Assert.Contains($"<blockquote data-aronia=\"{Id("jam")}:en:body[k:q].text\">", page.Text, StringComparison.Ordinal);

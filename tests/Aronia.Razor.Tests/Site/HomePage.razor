@@ -20,6 +20,10 @@
 @code {
     private EntryPage<Story>? _stories;
 
+    // What was read after the first render counts: it is asked when the page is done.
+    protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+        [new() { ["@type"] = "ItemList", ["itemListElement"] = new JsonArray([.. (_stories?.Items ?? []).Select(s => JsonValue.Create(s.Entry.Heading))]) }];
+
     protected override async Task OnInitializedAsync()
     {
         var query = Request.HttpContext.Request.Query;

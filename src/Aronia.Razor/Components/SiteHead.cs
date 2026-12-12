@@ -14,6 +14,9 @@ public sealed class SiteHead : ComponentBase
 {
     internal static readonly object Section = new();
 
+    /// <summary>Where the structured data goes: it is made when the page has finished rendering, with the title and template it ended up with.</summary>
+    internal const string StructuredData = "<!--aronia:structured-data-->";
+
     /// <inheritdoc/>
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
@@ -23,5 +26,6 @@ public sealed class SiteHead : ComponentBase
         builder.OpenComponent<SectionOutlet>(1);
         builder.AddComponentParameter(2, nameof(SectionOutlet.SectionId), Section);
         builder.CloseComponent();
+        builder.AddMarkupContent(3, StructuredData);
     }
 }

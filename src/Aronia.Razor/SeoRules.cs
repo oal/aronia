@@ -18,19 +18,6 @@ internal static class SeoRules
     /// <summary>One row of the routes listing.</summary>
     public readonly record struct Route(string Path, string Locale, string LastModified, IReadOnlyDictionary<string, string> Alternates);
 
-    /// <summary>A path on an origin; a URL, or a path without an origin, as it is.</summary>
-    public static string Absolute(string path, string? origin) =>
-        origin is null || HasScheme(path) ? path : origin.TrimEnd('/') + (path.StartsWith('/') ? path : "/" + path);
-
-    private static bool HasScheme(string url)
-    {
-        var colon = url.IndexOf(':', StringComparison.Ordinal);
-        return colon > 0 && char.IsAsciiLetter(url[0]) && url.AsSpan(0, colon).IndexOfAnyExcept(SchemeCharacters) < 0;
-    }
-
-    private static readonly System.Buffers.SearchValues<char> SchemeCharacters =
-        System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-");
-
     /// <summary>The page in every locale it has a path in, sorted, with <c>x-default</c> for the locale named. A page shown at another locale's URL from its fallback's content is left out: its own URL is among its alternates.</summary>
     public static IReadOnlyList<AlternateLink> Alternates(PageUrls page, SiteAddress address, string? xDefault)
     {
@@ -47,18 +34,18 @@ internal static class SeoRules
         {
             paths[page.Locale] = page.Url;
         }
-        var links = paths.Select(p => new AlternateLink(p.Key, Absolute(p.Value, address.OriginOf(p.Key)))).ToList();
+        var links = paths.Select(p => new AlternateLink(p.Key, SiteAddress.Absolute(p.Value, address.OriginOf(p.Key)))).ToList();
         if (xDefault is not null && paths.TryGetValue(xDefault, out var fallback))
         {
-            links.Add(new AlternateLink("x-default", Absolute(fallback, address.OriginOf(xDefault))));
+            links.Add(new AlternateLink("x-default", SiteAddress.Absolute(fallback, address.OriginOf(xDefault))));
         }
         return links;
     }
 
     /// <summary>The canonical URL of a resolved page: the route's own canonical path (a fallback locale's content), else the page's URL.</summary>
     public static string Canonical(PageUrls page, string path, string? canonical, string? canonicalLocale, SiteAddress address) =>
-        canonical is not null ? Absolute(canonical, address.OriginOf(canonicalLocale ?? page.Locale))
-        : Absolute(page.Url ?? path, address.OriginOf(page.Url is null ? page.Locale : page.UrlLocale ?? page.Locale));
+        canonical is not null ? SiteAddress.Absolute(canonical, address.OriginOf(canonicalLocale ?? page.Locale))
+        : SiteAddress.Absolute(page.Url ?? path, address.OriginOf(page.Url is null ? page.Locale : page.UrlLocale ?? page.Locale));
 
     /// <summary>
     /// Where a link to something in <paramref name="locale"/> goes from a page in <paramref name="from"/>: its path, or on a
@@ -70,7 +57,7 @@ internal static class SeoRules
         {
             return url;
         }
-        return from is not null && address.OriginOf(from) == origin ? url : Absolute(url, origin);
+        return from is not null && address.OriginOf(from) == origin ? url : SiteAddress.Absolute(url, origin);
     }
 
     /// <summary>A sitemap (sitemaps.org) with each page's other locales; <paramref name="locale"/> keeps one locale's, for a site with a host per locale.</summary>
@@ -79,12 +66,12 @@ internal static class SeoRules
         var xml = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n");
         foreach (var route in routes.Where(r => locale is null || r.Locale == locale))
         {
-            xml.Append("  <url>\n    <loc>").Append(Escape(Absolute(route.Path, originOf(route.Locale)))).Append("</loc>\n    <lastmod>").Append(Escape(route.LastModified)).Append("</lastmod>\n");
+            xml.Append("  <url>\n    <loc>").Append(Escape(SiteAddress.Absolute(route.Path, originOf(route.Locale)))).Append("</loc>\n    <lastmod>").Append(Escape(route.LastModified)).Append("</lastmod>\n");
             if (route.Alternates.Count > 0)
             {
                 foreach (var (other, path) in route.Alternates.Where(a => a.Key != route.Locale).Append(KeyValuePair.Create(route.Locale, route.Path)).OrderBy(a => a.Key, StringComparer.Ordinal))
                 {
-                    xml.Append("    <xhtml:link rel=\"alternate\" hreflang=\"").Append(Escape(other)).Append("\" href=\"").Append(Escape(Absolute(path, originOf(other)))).Append("\"/>\n");
+                    xml.Append("    <xhtml:link rel=\"alternate\" hreflang=\"").Append(Escape(other)).Append("\" href=\"").Append(Escape(SiteAddress.Absolute(path, originOf(other)))).Append("\"/>\n");
                 }
             }
             xml.Append("  </url>\n");

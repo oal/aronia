@@ -214,7 +214,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             return;
         }
         Finish(context, request, response.StatusCode, cacheControl);
-        var html = request.Site.Scope.Stega ? Markup.WithMarksInTextOnly(page) : page.GetBuffer().AsMemory(0, (int)page.Length);
+        var html = Markup.WithStructuredData(page.GetBuffer().AsMemory(0, (int)page.Length), StructuredData(request));
+        html = request.Site.Scope.Stega ? Markup.WithMarksInTextOnly(html) : html;
         response.ContentType ??= "text/html; charset=utf-8";
         response.ContentLength = html.Length;
         if (!HttpMethods.IsHead(context.Request.Method))
@@ -222,6 +223,13 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             await body.WriteAsync(html, context.RequestAborted).ConfigureAwait(false);
         }
     }
+
+    /// <summary>The page's structured data as a script for its head (docs/spec/07-frontend.md#structured-data); nothing on a page that isn't an entry's.</summary>
+    private string StructuredData(SiteRequest request) =>
+        options.StructuredData && request.Page is { } page && JsonLdGraph.Build(page, request.CanonicalUrl, request.Address, new JsonLdOptions
+        {
+            Title = request.Head?.Title, Description = request.Head?.Description, SiteName = options.SiteName, Organization = options.Organization, Nodes = request.JsonLd,
+        }) is { } graph ? $"<script type=\"application/ld+json\">{JsonLdGraph.Text(graph)}</script>" : "";
 
     /// <summary>The headers every answer has: how it may be cached, what it was made from, and where it may be framed.</summary>
     private void Finish(HttpContext context, SiteRequest request, int status, string? cacheControl = null)

@@ -15,5 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Core.Tests" />
+    <!-- Its fixture tests make a resolved page from JSON. -->
+    <InternalsVisibleTo Include="Aronia.Razor.Tests" />
   </ItemGroup>
 </Project>

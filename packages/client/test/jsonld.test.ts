@@ -1,5 +1,5 @@
 // Structured data (docs/spec/07-frontend.md#structured-data) against the shared fixtures, which the Razor front end's
-// page head runs too (M19-B).
+// graph (JsonLdGraph) runs too.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

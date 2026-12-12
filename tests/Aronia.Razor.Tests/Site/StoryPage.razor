@@ -24,3 +24,10 @@
         <a class="crumb" href="@UrlOf(crumb)">@crumb.Title</a>
     }
 </article>
+
+@code {
+    protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+    [
+        Entry.Intro is null ? null : new() { ["@type"] = "Article", ["headline"] = Entry.Heading, ["description"] = Entry.Intro, ["image"] = context.Absolute(Entry.Hero?.File?.Url), ["publisher"] = new JsonObject { ["@id"] = context.Ids.Organization } },
+    ];
+}

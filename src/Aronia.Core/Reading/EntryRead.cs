@@ -21,6 +21,7 @@ public sealed class EntryRead<T> where T : class
         UrlLocale = Url is null ? null : (string?)sys["locale"] ?? Locale;
         Alternates = (sys["alternates"] as JsonObject ?? []).Where(p => p.Value is not null).ToDictionary(p => p.Key, p => (string)p.Value!, StringComparer.Ordinal);
         PublishedAt = Instant(sys["publishedAt"]);
+        FirstPublishedAt = Instant(sys["firstPublishedAt"]);
         UpdatedAt = Instant(sys["updatedAt"]);
     }
 
@@ -51,6 +52,9 @@ public sealed class EntryRead<T> where T : class
 
     /// <summary>When it was last published; null for a draft in a preview.</summary>
     public DateTimeOffset? PublishedAt { get; }
+
+    /// <summary>When it was published for the first time; null for a draft that never was.</summary>
+    public DateTimeOffset? FirstPublishedAt { get; }
 
     public DateTimeOffset? UpdatedAt { get; }
 

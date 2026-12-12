@@ -3,6 +3,9 @@
     <PageTitle>@title</PageTitle>
 }
 <SectionContent SectionId="SiteHead.Section">
+    @{
+        Request.Head = this;
+    }
     @if (!string.IsNullOrEmpty(Description))
     {
         <meta name="description" content="@Description" />

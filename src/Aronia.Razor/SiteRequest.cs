@@ -92,6 +92,12 @@ public sealed class SiteRequest
     /// </summary>
     public string? UrlOf(string? url, string? locale) => SeoRules.LinkTo(url, locale, Locale, Address);
 
+    /// <summary>The head the page has in the end: the last <see cref="PageHead"/> rendered.</summary>
+    internal PageHead? Head { get; set; }
+
+    /// <summary>What the page's template adds to its structured data.</summary>
+    internal Func<JsonLdContext, IEnumerable<JsonObject?>>? JsonLd { get; set; }
+
     /// <summary>What the page shows: a component with its parameters.</summary>
     internal (Type Component, IReadOnlyDictionary<string, object?> Parameters) Body { get; set; }
 

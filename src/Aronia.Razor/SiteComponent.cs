@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Components;
 using Aronia.Content;
 using Aronia.Reading;
@@ -97,6 +98,20 @@ public abstract class PageTemplate<T> : SiteComponent where T : class
 
     /// <summary>The attributes that make an element open a field in the admin's preview pane: <c>&lt;h1 @attributes="Edit(a => a.Heading)"&gt;</c>. Null outside a preview.</summary>
     protected IReadOnlyDictionary<string, object>? Edit(Expression<Func<T, object?>> field) => EditHere(field);
+
+    /// <summary>
+    /// What the page is about, for search engines (docs/spec/07-frontend.md#structured-data): schema.org nodes with a
+    /// <c>@type</c>, the main one first. Only what the page shows belongs in it. Null and empty values are left out, so optional
+    /// fields need no conditions. It is asked once, when the page has finished rendering.
+    /// </summary>
+    protected virtual IEnumerable<JsonObject?> JsonLd(JsonLdContext context) => [];
+
+    /// <inheritdoc/>
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        Request.JsonLd = JsonLd;
+        return base.SetParametersAsync(parameters);
+    }
 }
 
 /// <summary>

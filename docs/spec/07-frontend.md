@@ -517,6 +517,11 @@ app.Run();
 - **The head.** `PageHead` takes a title, a description, `NoIndex`, `XDefault` and, as its content, any other tags (Open
   Graph, JSON-LD). It adds the canonical URL, `hreflang`, and `noindex` where [`seoHead`](#seo-and-i18n-helpers) does. Every
   page has one with the entry's title; the last one rendered counts, whole.
+- **Structured data** is written by `SiteHead` when the page has finished rendering, so it has the title and description the
+  page ended up with and what its template read on the way. `options.SiteName` and `options.Organization` are the site's parts,
+  `PageTemplate<T>.JsonLd(JsonLdContext)` the template's, and `options.StructuredData = false` leaves the graph out for a site
+  that writes its own. 404, error and app pages have none. The building is `JsonLdGraph` in `Aronia.Reading` (the core), which
+  needs no Razor: a resolved page, its canonical URL and the site's address. `EntryRead<T>.FirstPublishedAt` came with it.
 - **`Picture`** writes the markup the other adapters' `Image` does (a `<source>` per format, `srcset`, `sizes`, the size, the
   focal point as `object-position`, the asset's text alternative unless `Alt` says another, `Priority`). A preset the model
   doesn't have throws and lists those it has. There is no placeholder: no host makes one and no adapter shows one.
@@ -1457,8 +1462,8 @@ seoHead(page, { ...pageHead(templates, page), site, siteName: "Example", organiz
   separators for Astro's `SeoHead`, and TanStack Router writes its own `script:ld+json`.
 
 `jsonLd(page, options)` and `jsonLdText(graph)` are in `@aronia-cms/client`, for any front end. What the graph is, case by
-case, is in `tests/fixtures/jsonld/cases.json`, which `jsonld.test.ts` runs and the [Razor front
-end](#the-razor-front-end-m19) will (M19-B).
+case, is in `tests/fixtures/jsonld/cases.json`, which `jsonld.test.ts` runs and so does the [Razor front
+end](#the-razor-front-end-m19) (`JsonLdGraph`, M19-B).
 
 ## SEO and i18n helpers
 

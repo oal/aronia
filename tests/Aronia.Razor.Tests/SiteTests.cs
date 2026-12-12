@@ -65,6 +65,36 @@ public sealed class SiteTests
     }
 
     [Fact]
+    public async Task A_page_has_structured_data_of_the_site_and_what_its_template_says()
+    {
+        void Named(RazorSiteOptions site) => (site.SiteName, site.Organization) = ("Jams", new JsonObject { ["@type"] = "Organization", ["name"] = "Jams AS" });
+        await using var host = await SiteHost.StartAsync(Named).SeededAsync(Page("story", "evil", "home", "</script><script>alert(1)</script>", "\"rank\": 9, \"intro\": \"<!-- <script> & å\""));
+        var nodes = Graph(await host.GetAsync("/en/jam"));
+        Assert.Equal(["Organization", "WebSite", "WebPage", "BreadcrumbList", "Article"], nodes.Select(n => (string)n["@type"]!));
+        Assert.Equal(("Jams", "https://www.example.com/#organization"), ((string?)nodes[1]["name"], (string?)nodes[1]["publisher"]!["@id"]));
+        Assert.Equal(("https://www.example.com/en/jam", "Jam", "Boil it.", "en"), ((string?)nodes[2]["@id"], (string?)nodes[2]["name"], (string?)nodes[2]["description"], (string?)nodes[2]["inLanguage"]));
+        var published = JsonNode.Parse((await host.GetAsync("/api/query/v1/sites/main/resolve?path=/en/jam")).Text)!["entry"]!["sys"]!;
+        Assert.Equal(((string?)published["firstPublishedAt"], (string?)published["publishedAt"]), ((string?)nodes[2]["datePublished"], (string?)nodes[2]["dateModified"]));
+        Assert.Equal(["Hjem på Ås 🫙", "Jam"], nodes[3]["itemListElement"]!.AsArray().Select(i => (string)i!["name"]!));
+        Assert.Equal(("https://www.example.com/en/jam", "https://www.example.com/#organization"), ((string?)nodes[4]["mainEntityOfPage"]!["@id"], (string?)nodes[4]["publisher"]!["@id"]));
+
+        // What an editor wrote can't end the script, and what the template read while it rendered is in it.
+        var evil = await host.GetAsync("/en/evil");
+        Assert.Equal("</script><script>alert(1)</script>", (string?)Graph(evil)[^1]["headline"]);
+        Assert.DoesNotContain("<script>alert", evil.Text, StringComparison.Ordinal);
+        Assert.Equal(["Jam", "Chutney"], Graph(await host.GetAsync("/en"))[^1]["itemListElement"]!.AsArray().Select(i => (string)i!));
+
+        // No page, no graph; nor for a site that writes its own, or one without an address.
+        Assert.DoesNotContain("ld+json", (await host.GetAsync("/en/nothing")).Text, StringComparison.Ordinal);
+        await using var off = await SiteHost.StartAsync(o => o.StructuredData = false).SeededAsync();
+        Assert.DoesNotContain("ld+json", (await off.GetAsync("/en/jam")).Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("aronia:structured-data", (await off.GetAsync("/en/jam")).Text, StringComparison.Ordinal);
+
+        static JsonObject[] Graph(Reply page) =>
+            [.. JsonNode.Parse(Regex.Match(page.Text[..page.Text.IndexOf("</head>", StringComparison.Ordinal)], "<script type=\"application/ld\\+json\">([^<>&]+)</script>").Groups[1].Value)!["@graph"]!.AsArray().OfType<JsonObject>()];
+    }
+
+    [Fact]
     public async Task Paths_redirect_and_end_as_the_query_api_says()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync();
@@ -128,7 +158,7 @@ public sealed class SiteTests
                 """));
         var page = await host.GetAsync("/en/bad");
         Assert.Equal(HttpStatusCode.OK, page.Status);
-        Assert.DoesNotContain("<script", page.Text, StringComparison.Ordinal);
+        Assert.Equal("<script type=\"application/ld+json\">", Assert.Single(Regex.Matches(page.Text, "<script[^>]*>")).Value);
         Assert.DoesNotContain("<b>", page.Text, StringComparison.Ordinal);
         // In the title, an attribute, a paragraph, rich text and a component.
         Assert.True(Regex.Matches(page.Text, "&lt;script&gt;").Count >= 6, page.Text);

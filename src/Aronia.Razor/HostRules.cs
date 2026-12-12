@@ -71,6 +71,6 @@ internal static class HostRules
             return redirect.Location;
         }
         return preview ? PreviewRules.WithParameter(redirect.Location, PreviewRules.LocaleParameter, redirect.Locale)
-            : address.OriginOf(redirect.Locale) is { } origin ? SeoRules.Absolute(redirect.Location, origin) : redirect.Location;
+            : address.OriginOf(redirect.Locale) is { } origin ? SiteAddress.Absolute(redirect.Location, origin) : redirect.Location;
     }
 }

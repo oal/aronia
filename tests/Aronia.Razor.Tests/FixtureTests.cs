@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Net;
 using Aronia.Content;
+using Aronia.Reading;
 
 namespace Aronia.Razor.Tests;
 
@@ -67,7 +68,7 @@ public sealed class FixtureTests
             Assert.Equal((string?)c["location"], location);
             Assert.Equal(Strings(c["setCookies"]), set);
         });
-        Each("redirects", c => Assert.Equal((string?)c["to"], HostRules.RedirectTo(new Aronia.Reading.ResolvedRedirect((string)c["location"]!, 301, (string?)c["redirectLocale"]), (string?)c["locale"],
+        Each("redirects", c => Assert.Equal((string?)c["to"], HostRules.RedirectTo(new ResolvedRedirect((string)c["location"]!, 301, (string?)c["redirectLocale"]), (string?)c["locale"],
             (bool)c["preview"]!, Address(c["origins"]!))));
 
         void Each(string name, Action<JsonObject> check)
@@ -152,6 +153,63 @@ public sealed class FixtureTests
         Assert.Equal((string?)cases["sitemapNb"], SeoRules.Sitemap(routes, l => site.OriginOf(l)!, "nb"));
         Assert.Equal((string?)cases["robots"]!["indexable"], SeoRules.Robots(true, "https://example.com/sitemap.xml"));
         Assert.Equal((string?)cases["robots"]!["not"], SeoRules.Robots(false, "https://example.com/sitemap.xml"));
+    }
+
+    [Fact]
+    public void Structured_data()
+    {
+        var cases = Fixture("jsonld/cases.json");
+        foreach (var c in cases["cases"]!.AsArray())
+        {
+            var (name, options) = ((string)c!["name"]!, c["options"]!);
+            var (page, address) = Resolved(c);
+            var asked = new JsonArray();
+            var graph = JsonLdGraph.Build(page, Canonical(page, address), address, new JsonLdOptions
+            {
+                Title = (string?)options["title"], Description = (string?)options["description"], SiteName = (string?)options["siteName"], Organization = options["organization"] as JsonObject,
+                Nodes = context =>
+                {
+                    foreach (var pair in c["absolute"]?.AsArray() ?? [])
+                    {
+                        asked.Add(new JsonArray((string?)pair![0], context.Absolute((string?)pair[0])));
+                    }
+                    return (c["pieces"]?.AsArray() ?? []).Select(p => p as JsonObject);
+                },
+            });
+            Assert.True(JsonNode.DeepEquals(c["graph"], graph?["@graph"]), $"{name}:\n{c["graph"]}\n\nC#:\n{graph?["@graph"]}");
+            Assert.True(JsonNode.DeepEquals(c["absolute"] ?? new JsonArray(), asked), $"{name}: {asked}");
+        }
+        foreach (var value in Strings(cases["text"]))
+        {
+            var graph = new JsonObject { ["@context"] = "https://schema.org", ["@graph"] = new JsonArray(new JsonObject { ["@type"] = "Thing", ["name"] = value }) };
+            var text = JsonLdGraph.Text(graph);
+            Assert.DoesNotMatch("[<>&\\u2028\\u2029]", text);
+            Assert.True(JsonNode.DeepEquals(graph, JsonNode.Parse(text)), text);
+        }
+
+        // The organization is named to templates by the id the site gave it, and a time is written as the Query API writes one.
+        var (first, site) = Resolved(cases["cases"]![0]!);
+        var nodes = JsonLdGraph.Build(first, Canonical(first, site), site, new JsonLdOptions
+        {
+            Organization = new JsonObject { ["@type"] = "Organization", ["@id"] = "https://example.org/#us", ["name"] = "Example" },
+            Nodes = context => [new() { ["@type"] = "Article", ["dateModified"] = first.Page.PublishedAt, ["wordCount"] = double.NaN, ["publisher"] = new JsonObject { ["@id"] = context.Ids.Organization } }],
+        })!["@graph"]!.AsArray();
+        Assert.Equal("https://example.org/#us", (string?)nodes[^1]!["publisher"]!["@id"]);
+        Assert.Equal("2027-03-04T08:00:00Z", (string?)nodes[^1]!["dateModified"]);
+        Assert.Null(nodes[^1]!["wordCount"]);
+
+        static string Canonical(ResolvedPage page, SiteAddress address) =>
+            SeoRules.Canonical(new SeoRules.PageUrls(page.Page.Locale, page.Page.Url, page.Page.UrlLocale, page.Page.Alternates), page.Path, page.Canonical, page.CanonicalLocale, address);
+
+        // A resolved page from what the Query API returned; a baseUrl is this front end's site on that origin.
+        static (ResolvedPage, SiteAddress) Resolved(JsonNode c)
+        {
+            var (entry, route, options) = ((JsonObject)c["page"]!["entry"]!.DeepClone(), c["page"]!["route"]!, c["options"]!);
+            entry["id"] = Guid.Empty.ToString();
+            var crumbs = c["page"]!["breadcrumbs"]!.AsArray().Select(b => new Breadcrumb(Guid.Empty, (string)b!["type"]!, (string?)b["sys"]!["title"], (string?)b["sys"]!["url"], (string?)b["sys"]!["locale"]));
+            var page = new ResolvedPage(new EntryRead<IPage>(entry, null!), (string)route["path"]!, (string)route["locale"]!, [.. crumbs]) { Canonical = (string?)route["canonical"], CanonicalLocale = (string?)route["canonicalLocale"] };
+            return (page, options["baseUrl"] is { } own ? new SiteAddress((string)own!, [], true) : Address(options["site"]!["origins"]!));
+        }
     }
 
     [Fact]

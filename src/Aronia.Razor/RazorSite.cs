@@ -1,4 +1,5 @@
 using System.Text.Encodings.Web;
+using System.Text.Json.Nodes;
 using System.Text.Unicode;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
@@ -46,6 +47,21 @@ public sealed class RazorSiteOptions
     /// <see cref="PageHead"/>'s.
     /// </summary>
     public Func<SiteReader, CancellationToken, Task<IReadOnlyCollection<Guid>>>? HiddenFromSearch { get; set; }
+
+    /// <summary>The site's name in the pages' structured data, as search results may show it.</summary>
+    public string? SiteName { get; set; }
+
+    /// <summary>
+    /// Who publishes the site, in the pages' structured data, as schema.org describes an <c>Organization</c>:
+    /// <c>new JsonObject { ["@type"] = "Organization", ["name"] = "Example AS" }</c>.
+    /// </summary>
+    public JsonObject? Organization { get; set; }
+
+    /// <summary>
+    /// Whether pages have structured data (docs/spec/07-frontend.md#structured-data): a graph of the site and the page, with what
+    /// a template's <see cref="PageTemplate{T}.JsonLd"/> adds. False for a site that writes its own.
+    /// </summary>
+    public bool StructuredData { get; set; } = true;
 
     /// <summary>
     /// <c>Cache-Control</c> of pages anyone may see, and of their redirects and 404s: a CDN keeps them until a publish
