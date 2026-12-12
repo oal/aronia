@@ -1186,6 +1186,8 @@ URL among `sys.alternates`, which `alternateLinks` and `canonicalUrl` use). `url
 `sys.locale`, else its `locale`), and rich text does the
 same with `links: { locale, origins }` (`toHtml`'s option, the React `RichText`'s and Astro `RichText.astro`'s `links`
 prop). The adapters send `Vary: Host` with every page of such a site, which puts the host in the tag cache's key,
-since `/` is a different page on each. A site whose front end can't read the site gets
+since `/` is a different page on each. Most CDNs (Cloudflare, Fastly, CloudFront, Varnish) key on the host already;
+some (Akamai by default) don't cache a response that varies on anything but `Accept-Encoding`, so configure them to
+ignore `Vary: Host` there. A site whose front end can't read the site gets
 `missingLocale` from every resolve: nothing names the locale. In the admin's pane, which frames one origin, the link
 names the locale (below).
