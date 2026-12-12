@@ -64,7 +64,7 @@ public sealed record SyncBlob(string Sha256, long Size, string MediaType, int? W
 [HttpEndpoint("GET", "sync/changes")]
 [OperationExample("The change feed from the start", "{}")]
 [OperationExample("The next page, scrubbed", """{ "since": "812.4410", "limit": 100, "scrub": true }""")]
-[OperationReasons(UsageReason.BadInput)]
+[OperationReasons(UsageReason.BadInput, UsageReason.BadCursor)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GetSyncChanges : IOperation<SyncChanges>
 {
@@ -219,6 +219,12 @@ internal sealed class GetSyncChangesHandler(IStorage storage, SyncOptions option
             var events = await storage.EventLog.ReadAsync(next, EventPage, ct).ConfigureAwait(false);
             foreach (var logged in events)
             {
+                if (logged.Event.Type == EventTypes.ContentReset.Name && since != EventCursor.Start)
+                {
+                    // The content this cursor was read over is gone (system.reset): the feed names no entries for what was
+                    // deleted, so a reader going on from here would keep it. It starts over instead.
+                    throw SyncCursor.ResetSince(op.Since!);
+                }
                 var ids = SyncCursor.EntriesOf(logged).Where(id => !seen.Contains(id)).Distinct().ToList();
                 if (order.Count + ids.Count > limit && order.Count > 0)
                 {
@@ -370,6 +376,15 @@ internal static class SyncCursor
         throw Fail.Usage(UsageReason.BadInput, $"'{cursor}' isn't a sync cursor.", "Send the next value of the previous page, or leave since out to start over.",
             [new ProblemError("/since", "badInput", cursor)]);
     }
+
+    /// <summary>
+    /// A cursor read before <c>system.reset</c> deleted this environment's content: it can't go on (the feed doesn't name
+    /// what was deleted), so the reader starts over.
+    /// </summary>
+    public static ProblemException ResetSince(string cursor) =>
+        Fail.Usage(UsageReason.BadCursor, $"This environment's content was reset (system.reset) after '{cursor}', so the change feed can't go on from it: it doesn't name what the reset deleted.",
+            "Read the feed from the start (leave since out). A target that synced from here: reset it too (aronia reset) and pull again, or pull with reset (aronia sync pull --reset), which keeps there what was deleted here; push with --reset from here.",
+            [new ProblemError("/since", "badCursor", cursor)]);
 
     public static string Format(EventCursor cursor) =>
         cursor.TxId.ToString(System.Globalization.CultureInfo.InvariantCulture) + "." + cursor.Position.ToString(System.Globalization.CultureInfo.InvariantCulture);

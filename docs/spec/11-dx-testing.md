@@ -138,16 +138,40 @@ Then the loop is:
   nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users and
   tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
   operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
-  from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. There the domain core always
-  asks for the confirm token from a dry run (whoever calls, people included; the token binds to the entry count and the
-  event log's last position and size), deletes nothing before it is confirmed (the confirmed call locks the content
-  and the event log before it reads what the token binds to, so nothing is written between the check and the reset), refuses a database another environment stamped
-  (restored mode: a connection string pointing elsewhere, or a copy not yet adopted), and the host logs who reset it,
-  since the event log goes with the content. A reset isn't a publish: approvals and four-eyes don't apply to it; its
-  permissions (`settings.manage` and `content.delete`) are the gate. `staging` stays refused: it often holds a copy of
-  production's content. Not yet handled on a deployed host: the front end isn't told (no event survives the reset, so
-  pages the seed doesn't recreate stay in its page cache until restarted), and sync cursors, webhook deliveries
-  already queued and vector search's chunks (`vector_chunks`, its own table) outlive the reset. Since M6, Aspire and the template apply the seed on a host's first run.
+  from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. In both environments the dry
+  run counts with a plain read (the entry count and the event log's last position and size, which a confirm token
+  binds to) and locks nothing, and nothing is deleted before the call is real and confirmed: the real call locks the
+  content and the event log before it reads that state, so nothing is written between the check and the reset. In
+  `test` the domain core always asks for the confirm token (whoever calls, people included) and refuses a database
+  another environment stamped (restored mode: a connection string pointing elsewhere, or a copy not yet adopted); in
+  `development` only the clients that confirm destructive operations (agents) are asked. The host logs who reset it.
+  A reset isn't a publish: approvals and four-eyes don't apply to it; its permissions (`settings.manage` and
+  `content.delete`) are the gate. `staging` stays refused: it often holds a copy of production's content.
+  What refers to the deleted content goes with it: **the sync state** (each source's cursor, sync changeset and
+  identity, the per-entry bases and conflicts, the hashes recorded for review), so the next `sync pull` (or a push into
+  this environment) is a first one and brings everything the source publishes again; the sources' configuration
+  (`Aronia:Sync:Sources`) stays. The real call takes every sync source's lock (configured or stored, in name order)
+  before its table locks, so a pull in flight (which holds its source's lock while it reads the source) commits first
+  and is cleared, or waits and reads from the start ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md));
+  a dry run, and a call that stops for its confirm token, lock nothing. **Webhook deliveries not yet sent** are dropped,
+  for every event type (dead, `content reset by …`, as `environment.adopt` drops a restored copy's): the audit events'
+  (`user.*`, `token.*` and the rest) too, not only content's; the webhooks stay. **Content migrations' records** go with the
+  migration changesets they name: a migration runs only through `migrations.run`, never at startup, so it runs again
+  only when someone asks, over the content that came in after the reset (a seed in the current shape usually gives it
+  nothing to do; whatever it would change shows in its dry run and its changeset). The new event log starts with
+  **`content.reset`** (audit: how many entries went, how many sources' sync state and unsent deliveries it cleared),
+  tagged `s:{site}` and `r:{site}:{locale}` for every site and locale, so revalidate webhooks purge each site's pages
+  from the front end's cache, `meta.treeVersion` moves, and the vector search index builds again, which removes the
+  chunks of the deleted entries (`vector_chunks` is the package's own table; the core doesn't know it). Files stay:
+  `blobs.collect` removes the ones nothing references any more. Job runs, `jobs`' state and the transform cache name
+  files and jobs, not content, and stay. Readers of a feed learn of it: `GET /feed` and `sync.changes` refuse a cursor read before the reset
+  (`usage`/`badCursor`) once the read reaches `content.reset`, since the feed names none of the entries it deleted.
+  `@aronia-cms/astro`'s loader then reads every route again (dropping the pages that went). A target that syncs *from*
+  the reset environment gets `conflict`/`syncSourceChanged` from its next `sync pull` (nothing starts over by itself:
+  pulling from the start would keep there what the source deleted): reset it too and pull again, or pull with
+  `--reset` to keep what it has. A push from the reset environment reads its own feed from the target's cursor, so
+  it is refused (`badCursor`) until it is sent with `--reset`. Since M6, Aspire and the template
+  apply the seed on a host's first run.
 - Aspire gives one dashboard for logs, traces and metrics across the host and the front end. This replaces hand-written dev orchestration and per-worktree port juggling.
 
 As built (M6-B):
