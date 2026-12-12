@@ -55,7 +55,7 @@ function defaults(call: Call): Answer {
     case `${BASE}/access`:
       return { status: 200, body: accessOf() };
     case `${BASE}/sites`:
-      return { status: 200, body: { items: [{ id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", hosts: [] }] } };
+      return { status: 200, body: { items: [{ id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false }] } };
     case `${BASE}/changesets`:
       return { status: 200, body: { items: [], next: null } };
     case `${BASE}/entries`:

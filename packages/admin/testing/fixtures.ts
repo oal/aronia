@@ -271,6 +271,8 @@ function typeList(type: string): Json[] {
 export interface LibraryOptions {
   /** The second site (events.example.org) beside the library's: the site switcher shows. */
   twoSites?: boolean;
+  /** The second site has no origin configured (Settings → Sites warns). */
+  noEventsOrigin?: boolean;
   /** Ola may approve (Home's Waiting for your review). Default true. */
   approve?: boolean;
   /** Nothing in any list (Home's empty states). */
@@ -313,8 +315,10 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     if (path === `${BASE}/sites`)
       return ok({
         items: [
-          { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", hosts: ["library.example.com"] },
-          ...(options.twoSites ? [{ id: "events", locales: ["en"], defaultLocale: "en", urlStrategy: "prefix", hosts: ["events.example.org"] }] : []),
+          { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://library.example.com", aliases: ["library.example.org"], indexable: true },
+          ...(options.twoSites
+            ? [{ id: "events", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: options.noEventsOrigin ? null : "https://events.example.org", aliases: [], indexable: false }]
+            : []),
         ],
       });
     if (path === `${BASE}/schema`) return ok({ hash: "h", applied: true, appliedHash: "h", manifest });
@@ -1042,10 +1046,13 @@ export interface SettingsOptions {
   noUser?: boolean;
   passkeys?: number;
   noConnections?: boolean;
+  /** A second site (events), with no origin configured when `noEventsOrigin`. */
+  twoSites?: boolean;
+  noEventsOrigin?: boolean;
 }
 
 export function settingsHost(options: SettingsOptions = {}): Handler {
-  const library = libraryHost();
+  const library = libraryHost({ ...(options.twoSites ? { twoSites: true } : {}), ...(options.noEventsOrigin ? { noEventsOrigin: true } : {}) });
   return (call: Call) => {
     const path = new URL(call.path, "https://cms.example.com").pathname;
     if (path === `${BASE}/access`)

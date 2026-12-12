@@ -73,8 +73,8 @@ describe("the shell", () => {
             status: 200,
             body: {
               items: [
-                { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "prefix", hosts: ["www.example.com"] },
-                { id: "docs", locales: ["en"], defaultLocale: "en", urlStrategy: "prefix", hosts: ["docs.example.org"] },
+                { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: "https://www.example.com", aliases: [], indexable: true },
+                { id: "docs", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: "https://docs.example.org", aliases: [], indexable: true },
               ],
             },
           }

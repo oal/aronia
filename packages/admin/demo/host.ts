@@ -394,7 +394,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     const segments = path.split("/").filter((s) => s.length > 0);
 
     if (path === "/access") return ok(accessOf({ actor: { ...ingrid, agent: false }, operations, approve: true, sites: [{ site: SITE, types: [] }] }));
-    if (path === "/sites") return ok({ items: [{ id: SITE, locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", hosts: ["journal.example.com"] }] });
+    if (path === "/sites") return ok({ items: [{ id: SITE, locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://journal.example.com", aliases: [], indexable: true }] });
     if (path === "/schema") return ok({ hash: "demo", applied: true, appliedHash: "demo", manifest });
     if (path === "/users/me/preferences") return ok({ language: body["language"] ?? null });
     if (path === `/sites/${SITE}/tree`) return ok({ site: SITE, changeset: q.get("changeset"), items: [], next: null });
