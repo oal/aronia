@@ -481,6 +481,25 @@ describe("publishing from the editor", () => {
     expect(problems.textContent).toContain("Publish that first");
   });
 
+  it("says in the page's words that an address belongs to the CMS", async () => {
+    const fake = editorHost((call) =>
+      pathOf(call) === `${BASE}/entries/${E1}/publish`
+        ? problem(422, "validation", "addressReserved", "'x' would be at '/admin' in 'main' (en), which belongs to the CMS.", "Choose another address.", {
+            path: "/admin",
+            reserved: "/admin",
+            sharedHostName: "www.example.com",
+            errors: [{ pointer: "/fields/slug", code: "addressReserved", message: "'/admin' is reserved", entry: E1, locale: "en" }],
+          })
+        : undefined,
+    );
+    renderAt(`/admin/entries/${E1}?locale=en`, fake);
+    fireEvent.click(await screen.findByTestId("editor-publish"));
+    const dialog = await screen.findByTestId("publish-entry");
+    expect((await within(dialog).findByTestId("publish-problems")).textContent).toContain("This address belongs to the CMS or to the site itself.");
+    expect(within(dialog).getByText("This address can't be used")).toBeTruthy();
+    expect(within(dialog).getByText(/one of the CMS's own addresses on www\.example\.com/)).toBeTruthy();
+  });
+
   it("where publishing needs approval, moves the shared draft into a new changeset sent for review and opens it", async () => {
     const fake = editorHost(
       (call) => {
