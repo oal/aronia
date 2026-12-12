@@ -275,8 +275,9 @@ on a schedule or queued.
       new() { Key = $"pdf:{entryId}", ConcurrencyKey = $"pdf:{entryId}", NotBefore = later }, ct);
   ```
 
-  Inside an event handler or an operation it joins that transaction, so a rollback queues nothing; elsewhere it uses
-  its own. `Key` deduplicates: while a run of the job with that key is queued, queueing again returns that run (this
+  Inside an event handler (`context.Jobs`) or an operation (`ctx.Jobs` on the `OperationContext`, for a module's
+  operations) it joins that transaction, so a rollback or a dry run queues nothing; the `IJobQueue` resolved from DI
+  uses its own. A run queued in a handler or an operation records who queued it as the run's actor. `Key` deduplicates: while a run of the job with that key is queued, queueing again returns that run (this
   generalises the `request` trigger, which becomes `code`). `NotBefore` delays it.
 - **Concurrency per run.** `ConcurrencyKey` can be given per run, falling back to the definition's key and then the
   job's name; `Aronia:Jobs:MaxConcurrent` (default 4) caps the running runs per worker.
@@ -348,7 +349,11 @@ public sealed class NotifySlack : IEventHandler
   that today names `webhooks` only).
 - **Changing content.** Only through operations: `EventHandlerContext.ExecuteAsync` runs one as `system:{handler name}`,
   holding only what `Aronia:Access:Grants` gives it (reading content by default). A handler skips events its own actor
-  caused unless its definition sets `IncludeOwnEvents`, so a handler that edits on publish can't feed itself.
+  caused unless its definition sets `IncludeOwnEvents`, so a handler that edits on publish can't feed itself. The
+  same goes for the recommended pattern, a job that does the edit: a run queued through the handler's context records
+  the handler as its actor, the job then acts as `system:{job}` with the handler as its **origin** (the actor's
+  `origin`, carried on through jobs it queues in turn), and the handler skips events whose actor has it as origin. A
+  handler and a job can't share a name (they would be one actor): the host refuses to start.
 - **Operations.** `handlers.list` (definitions, cursor, lag), `handlers.failures`, `handlers.replay` (one parked event or
   all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission
   `handlers.manage`; the CLI's `aronia handlers ls|failures|replay|skip|forget`. No curated MCP tool.
@@ -373,6 +378,12 @@ public sealed class NotifySlack : IEventHandler
   the handler's transaction) stays the exactly-once way. `handlers.skip` parks the event it passes (it stays
   replayable) rather than dropping it. `handlers.forget` is `POST handlers/{handler}/forget` (no operation is a
   `DELETE`). Doctor reports parked events, a handler waiting on a failing event, and handlers no longer declared.
+  Verification fixes: a handler's transaction sets `statement_timeout` to its timeout, and a timed-out attempt whose
+  session can't roll back (a statement still running) has its connection ended (`IStorageSession.AbortAsync`) before
+  the failure is recorded, so the claim is free for it; a retrying row the cursor passes (an event the handler stopped
+  matching) is dropped, and "waiting on" counts only rows after the cursor; `system.reset` truncates
+  `handler_failures`, and adoption deletes the outbound handlers' failures with their cursors; `handlers.replay`
+  counts only what it marked and refuses a handler no longer declared; a replay that fails is recorded under the claim.
 
 ## Search
 

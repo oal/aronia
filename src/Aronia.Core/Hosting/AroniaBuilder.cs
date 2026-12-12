@@ -81,6 +81,10 @@ public sealed class AroniaBuilder
         {
             throw new InvalidOperationException($"Aronia: two jobs are named '{definition.Name}'.");
         }
+        if (_handlerNames.Contains(definition.Name))
+        {
+            throw new InvalidOperationException(SharedName(definition.Name));
+        }
         _jobNames.Add(definition.Name);
         Services.AddSingleton(registration);
     }
@@ -99,10 +103,19 @@ public sealed class AroniaBuilder
         {
             throw new InvalidOperationException($"Aronia: two event handlers are named '{definition.Name}'.");
         }
+        if (_jobNames.Contains(definition.Name))
+        {
+            throw new InvalidOperationException(SharedName(definition.Name));
+        }
         Services.AddSingleton(new Events.EventHandlerRegistration(definition, typeof(THandler)));
         Services.TryAddScoped<THandler>();
         return this;
     }
+
+    // A handler and a job act as system:{name} alike, so one name for both would make them one actor (and the handler's
+    // loop guard would skip the job's events as its own).
+    private static string SharedName(string name) =>
+        $"Aronia: an event handler and a job are both named '{name}'. They act as system:{{name}}, so they need different names.";
 
     private readonly HashSet<string> _handlerNames = new(StringComparer.Ordinal);
 

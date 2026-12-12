@@ -446,6 +446,9 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             FROM unnest($2::text[]) c(name) LEFT JOIN LATERAL (SELECT tx_id, position FROM events ORDER BY tx_id DESC, position DESC LIMIT 1) l ON true
             ON CONFLICT (name) DO UPDATE SET tx_id = excluded.tx_id, position = excluded.position, updated_at = excluded.updated_at
             """, ct, Sql.Time(now), Sql.TextArray(outboundConsumers)).ConfigureAwait(false);
+        // Outbound handlers' failures were the source environment's: their cursors moved to the end, and a parked event
+        // replayed here would act on another environment's events.
+        await ExecuteAsync("DELETE FROM handler_failures WHERE 'handler:' || handler = ANY ($1::text[])", ct, Sql.TextArray(outboundConsumers)).ConfigureAwait(false);
         var runs = await ExecuteAsync("UPDATE job_runs SET state = 'failed', error = $1, finished_at = $2, lease_until = NULL WHERE state IN ('queued', 'running')",
             ct, Sql.Text(reason), Sql.Time(now)).ConfigureAwait(false);
         // Runs' input came with the copy and may hold another environment's data: it goes with the runs it was for.

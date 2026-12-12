@@ -74,6 +74,18 @@ public interface IStorageSession : IAsyncDisposable
     ValueTask CommitAsync(CancellationToken cancellationToken);
 
     ValueTask RollbackAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Limits how long any one statement of this transaction may run, server side (an event handler's timeout: a
+    /// statement stuck in a lock wait or a sleep is cancelled by the database, not left holding the transaction).
+    /// </summary>
+    ValueTask LimitStatementsAsync(TimeSpan timeout, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Ends the session's connection server side when it can't be rolled back (a statement still runs on it): the
+    /// transaction and its locks go with it. Disposing afterwards is still safe.
+    /// </summary>
+    ValueTask AbortAsync() => ValueTask.CompletedTask;
 }
 
 public interface ISchemaStore
@@ -861,6 +873,9 @@ public interface IEventStore
 
     /// <summary>Marks a handler's parked events (one, or all when <paramref name="eventId"/> is null) for replay. Returns how many.</summary>
     ValueTask<int> MarkHandlerReplayAsync(string handler, Guid? eventId, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Removes a handler's retrying failures at or before <paramref name="cursor"/> (events its cursor passed). Returns how many.</summary>
+    ValueTask<int> DeleteRetryingHandlerFailuresAsync(string handler, EventCursor cursor, CancellationToken cancellationToken);
 
     /// <summary>Removes every failure of a handler. Returns how many.</summary>
     ValueTask<int> DeleteHandlerFailuresAsync(string handler, CancellationToken cancellationToken);

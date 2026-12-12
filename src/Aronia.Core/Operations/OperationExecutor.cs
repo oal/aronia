@@ -84,6 +84,7 @@ public sealed partial class OperationExecutor(
                     RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
                     Approvals = Approvals,
                     Access = access,
+                    JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue,
                 };
                 try
                 {
@@ -327,6 +328,7 @@ public sealed partial class OperationExecutor(
             RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
             Approvals = Approvals,
             Access = services.GetService(typeof(Access.AccessOptions)) as Access.AccessOptions ?? new(),
+            JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue,
         };
         try
         {

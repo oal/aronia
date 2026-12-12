@@ -157,9 +157,19 @@ internal static class HandlerViews
         return null;
     }
 
-    /// <summary>The failing event a handler waits on: its oldest retrying failure (the cursor stays before it).</summary>
-    public static async ValueTask<HandlerFailureRow?> WaitingOnAsync(OperationContext ctx, string name, CancellationToken ct) =>
-        (await ctx.Session.Events.ListHandlerFailuresAsync(name, HandlerFailureStates.Retrying, 1, ct).ConfigureAwait(false)).FirstOrDefault();
+    /// <summary>
+    /// The failing event a handler waits on: its oldest retrying failure after its cursor (the cursor stays before it). A
+    /// retrying row the cursor has passed (an event the handler stopped wanting) is no wait.
+    /// </summary>
+    public static async ValueTask<HandlerFailureRow?> WaitingOnAsync(OperationContext ctx, string name, CancellationToken ct)
+    {
+        if (await ctx.Session.Events.GetConsumerCursorAsync(EventHandlers.ConsumerOf(name), ct).ConfigureAwait(false) is not { } cursor)
+        {
+            return null;
+        }
+        return (await ctx.Session.Events.ListHandlerFailuresAsync(name, HandlerFailureStates.Retrying, 1000, ct).ConfigureAwait(false))
+            .FirstOrDefault(f => f.Cursor.IsAfter(cursor));
+    }
 }
 
 internal sealed class ListHandlersHandler(EventHandlers handlers, IStorage storage, HostInfo? host = null, Hosting.EnvironmentState? environment = null)
@@ -171,7 +181,9 @@ internal sealed class ListHandlersHandler(EventHandlers handlers, IStorage stora
             .Where(c => c.Name.StartsWith(EventHandlers.ConsumerPrefix, StringComparison.Ordinal))
             .ToDictionary(c => c.Name[EventHandlers.ConsumerPrefix.Length..], StringComparer.Ordinal);
         var counts = await ctx.Session.Events.CountHandlerFailuresAsync(ct).ConfigureAwait(false);
+        // A handler waits on a retrying event only while its cursor is before it.
         var waiting = (await ctx.Session.Events.ListHandlerFailuresAsync(null, HandlerFailureStates.Retrying, 10_000, ct).ConfigureAwait(false))
+            .Where(f => consumers.TryGetValue(f.Handler, out var c) && f.Cursor.IsAfter(c.Cursor))
             .GroupBy(f => f.Handler, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var names = handlers.Handlers.Select(h => h.Definition.Name).Concat(consumers.Keys).Concat(counts.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
         var items = new List<HandlerView>();
@@ -203,14 +215,20 @@ internal sealed class ReplayHandlerEventsHandler(EventHandlers handlers) : IOper
 {
     public async ValueTask<HandlerReplayResult> Handle(ReplayHandlerEvents op, OperationContext ctx, CancellationToken ct)
     {
-        await HandlerViews.FindAsync(handlers, ctx, op.Handler, ct).ConfigureAwait(false);
+        if (await HandlerViews.FindAsync(handlers, ctx, op.Handler, ct).ConfigureAwait(false) is null)
+        {
+            // Nothing would handle them: only a declared handler's loop replays.
+            throw Fail.NotFound(NotFoundReason.Handler, $"The event handler '{op.Handler}' is no longer declared, so its parked events can't be replayed.",
+                $"Declare it again to replay them, or remove its cursor and parked events with handlers.forget (aronia handlers forget {op.Handler}).");
+        }
         if (op.Event is { } id && await ctx.Session.Events.GetHandlerFailureAsync(op.Handler, id, ct).ConfigureAwait(false) is not { State: HandlerFailureStates.Parked or HandlerFailureStates.Replay })
         {
             throw Fail.NotFound(NotFoundReason.HandlerFailure, $"The event handler '{op.Handler}' has no parked event {id}.",
                 $"List its parked events with handlers.failures (aronia handlers failures {op.Handler}).");
         }
+        // Counts the events this call marked: one already waiting to be replayed isn't counted again.
         var marked = await ctx.Session.Events.MarkHandlerReplayAsync(op.Handler, op.Event, ctx.Now, ct).ConfigureAwait(false);
-        return new HandlerReplayResult(op.Handler, op.Event is null ? marked : 1);
+        return new HandlerReplayResult(op.Handler, marked);
     }
 }
 

@@ -87,7 +87,7 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
     /// a retry of the run must not repeat it.
     /// </summary>
     public Task<TResult> ExecuteAsync<TResult>(Operations.IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
-        CodeActors.ExecuteAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken);
+        CodeActors.ExecuteAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor));
 
     private sealed class EmptyServices : IServiceProvider
     {
@@ -101,11 +101,11 @@ public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage stora
 internal static class CodeActors
 {
     public static async Task<TResult> ExecuteAsync<TResult>(IServiceProvider services, string name, Operations.IOperation<TResult> operation, string? idempotencyKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? origin = null)
     {
         var executor = services.GetRequiredService<OperationExecutor>();
         var access = services.GetService<Operations.Access.AccessOptions>() ?? new Operations.Access.AccessOptions();
-        var actor = Actor.ForCode(name, access);
+        var actor = Actor.ForCode(name, access, origin);
         return await executor.ExecuteAsync(operation, new ExecutionOptions(actor) { IdempotencyKey = idempotencyKey }, cancellationToken).ConfigureAwait(false);
     }
 }
@@ -205,7 +205,8 @@ public sealed record QueuedJobRun(Guid Run, string Job, bool Existing);
 
 /// <summary>
 /// Queues job runs from code (trigger <c>code</c>). In an event handler (<c>EventHandlerContext.Jobs</c>) or an operation
-/// it joins that transaction, so a rollback queues nothing; resolved from DI it queues in its own.
+/// (<c>OperationContext.Jobs</c>) it joins that transaction, so a rollback (or a dry run) queues nothing; resolved from DI
+/// it queues in its own.
 /// </summary>
 public interface IJobQueue
 {
@@ -218,10 +219,14 @@ public interface IJobQueue
 }
 
 /// <summary>The job queue, in a session's transaction or (without one) in its own.</summary>
-public sealed class JobQueue(JobScheduler scheduler, IStorage storage, IStorageSession? session = null) : IJobQueue
+public sealed class JobQueue(JobScheduler scheduler, IStorage storage, IStorageSession? session = null, Action<Action>? onCommitted = null, ActorRef? queuedBy = null) : IJobQueue
 {
-    /// <summary>A queue that joins <paramref name="session"/>'s transaction.</summary>
-    public JobQueue In(IStorageSession session) => new(scheduler, storage, session);
+    /// <summary>
+    /// A queue that joins <paramref name="session"/>'s transaction (a rollback, or a dry run's, queues nothing);
+    /// <paramref name="onCommitted"/> registers a callback for its commit (to wake the scheduler then), and
+    /// <paramref name="queuedBy"/> is recorded as the runs' actor (an event handler's, so its loop guard knows the jobs' events).
+    /// </summary>
+    public JobQueue In(IStorageSession session, Action<Action>? onCommitted = null, ActorRef? queuedBy = null) => new(scheduler, storage, session, onCommitted, queuedBy);
 
     public Task<QueuedJobRun> QueueAsync<TJob, TInput>(TInput input, JobQueueOptions? options = null, CancellationToken ct = default)
         where TJob : IJob<TInput> where TInput : class
@@ -242,7 +247,8 @@ public sealed class JobQueue(JobScheduler scheduler, IStorage storage, IStorageS
         }
         if (session is not null)
         {
-            var (run, existing) = await scheduler.QueueFromCodeAsync(session, job, input, options, ct).ConfigureAwait(false);
+            var (run, existing) = await scheduler.QueueFromCodeAsync(session, job, input, options, ct, queuedBy).ConfigureAwait(false);
+            onCommitted?.Invoke(scheduler.Wake);
             return new QueuedJobRun(run.Id, name, existing);
         }
         await using var own = await storage.BeginAsync(ct).ConfigureAwait(false);
@@ -378,12 +384,12 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
     /// run of the job with that key waiting to start is returned instead. Workers are woken when the transaction commits.
     /// </summary>
     public async Task<(JobRunRow Run, bool Existing)> QueueFromCodeAsync(IStorageSession session, JobRegistration job, JsonNode? input, JobQueueOptions? options,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, ActorRef? queuedBy = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(job);
         var now = clock.GetUtcNow();
-        var run = NewRun(job, JobRunTriggers.Code, null, now) with
+        var run = NewRun(job, JobRunTriggers.Code, queuedBy, now) with
         {
             Input = input?.DeepClone(),
             Key = options?.Key,
