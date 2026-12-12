@@ -10,6 +10,6 @@ Halvard Outdoor lager klær og utstyr for fotturer, terrengløp og netter i telt
 
 ## Menneskene
 
-Vi er designere, syersker, fjellførere og noen sta løpere. Les hva vi lærer underveis i [journalen](/nb/journalen).
+Vi er designere, syersker, fjellførere og noen sta løpere. Besøk [verkstedet vårt](aronia:$workshop), eller [jobb sammen med oss](aronia:$careers). Les hva vi lærer underveis i [journalen](aronia:$journal).
 
 > En god pakkeliste er kort, og alt på den har fortjent plassen sin.

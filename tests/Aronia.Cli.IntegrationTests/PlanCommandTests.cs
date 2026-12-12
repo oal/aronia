@@ -25,8 +25,28 @@ public sealed class PlanCommandTests
         Assert.Equal("Tor Eide", (string?)ridge["fields"]!["author"]!["sys"]!["title"]);
         // A Markdown directive in @texts became the body's quote component.
         Assert.Contains(ridge["fields"]!["body"]!["content"]!.AsArray(), n => (string?)n!["attrs"]?["componentType"] == "quote");
-        var settings = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/singletons/siteSettings", TestContext.Current.CancellationToken))!;
-        Assert.Equal(["Journal", "About", "Help"], (settings["entry"] ?? settings)["fields"]!["menu"]!.AsArray().Select(m => (string?)m!["fields"]!["label"]));
+        // The seed's internal links are key links (aronia:$key): internal links to the entries, which follow their URLs.
+        Assert.Contains("\"url\":\"/journal/2026/layering-for-autumn-hikes\",\"locale\":\"en\"}},\"kind\":\"internal\"", ridge["fields"]!["body"]!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("\"url\":\"/nb/om-oss/verkstedet\"", (await Resolve("/nb/om-oss"))["entry"]!["fields"]!["body"]!.ToJsonString(), StringComparison.Ordinal);
+
+        // The menus are the built-in Menu type, a singleton per key, with labels per locale; the footer's nest.
+        async Task<IEnumerable<string?>> Labels(string key, string locale) =>
+            JsonNode.Parse(await host.Query.GetStringAsync($"sites/main/singletons/menu?key={key}&locale={locale}", TestContext.Current.CancellationToken))!["fields"]!["items"]!
+                .AsArray().Select(m => (string?)m!["fields"]!["label"]);
+        Assert.Equal(["Journal", "About", "Help"], await Labels("main", "en"));
+        Assert.Equal(["Journalen", "Om oss", "Hjelp"], await Labels("main", "nb"));
+        Assert.Equal(["Halvard", "Read", "Help"], await Labels("footer", "en"));
+        Assert.Equal(["Halvard", "Les", "Hjelp"], await Labels("footer", "nb"));
+
+        // About has two pages below it, in the seed's order, in the tree.
+        var tree = JsonNode.Parse(await host.Query.GetStringAsync($"sites/main/tree?root={(string?)(await Resolve("/about"))["entry"]!["id"]}&depth=1&locale=nb", TestContext.Current.CancellationToken))!;
+        Assert.Equal(["/nb/om-oss", "/nb/om-oss/verkstedet", "/nb/om-oss/jobb"], tree["items"]!.AsArray().Select(i => (string?)i!["sys"]!["url"]));
+
+        // The old site's addresses redirect: an exact path per locale, and a prefix that keeps the rest of the path.
+        var old = await Resolve("/nb/om-halvard");
+        Assert.Equal(("redirect", "/nb/om-oss", 301), ((string?)old["kind"], (string?)old["location"], (int?)old["status"]));
+        var blog = await Resolve("/blog/2026/a-long-day-on-the-ridge");
+        Assert.Equal(("/journal/2026/a-long-day-on-the-ridge", 308), ((string?)blog["location"], (int?)blog["status"]));
 
         // Idempotent: every step finds its entry by id and changes nothing, and an empty changeset isn't published.
         var second = (await cli.RunAsync("seed")).Ok();
@@ -70,10 +90,11 @@ public sealed class PlanCommandTests
         (await from.RunAsync("seed")).Ok();
         var article = (string)(await from.RunAsync("find", "article", "--q", "Layering for autumn hikes")).Ok().Data!["items"]![0]!["id"]!;
         var folder = Path.Combine(from.Home, "export");
-        // The article with what it references (its author and tags, its lead image, the page its banner links to and that
-        // page's parent), each with its nb variant...
+        // The article with what it references (its author and tags, its lead image, the page its banner links to, the
+        // pages that page's text links to (the workshop, careers and the journal) and their parents), each with its nb
+        // variant...
         var closure = (await from.RunAsync("export", article, "--with-refs", "-o", Path.Combine(from.Home, "closure"))).Ok();
-        Assert.Equal(11, (int)closure.Data!["steps"]!);
+        Assert.Equal(17, (int)closure.Data!["steps"]!);
         // ...the image's file beside the plan, named with $blob...
         Assert.Single(Directory.GetFiles(Path.Combine(from.Home, "closure", "files"), "*-autumn-fjord.jpg"));
         Assert.Contains("$blob: \"@files/", File.ReadAllText(Path.Combine(from.Home, "closure", "plan.yaml")), StringComparison.Ordinal);
@@ -261,11 +282,18 @@ public sealed class PlanCommandTests
                 site: main
                 fields:
                   newsPage: { $key: news }
-                  menu:
-                    - key: out
-                      fields: { label: Elsewhere, target: { kind: external, href: "https://example.com" } }
-                    - key: in
-                      fields: { label: A, target: { kind: internal, ref: { $key: a } } }
+              - create: menu
+                key: main-menu
+                site: main
+                fields:
+                  key: main
+                  items:
+                    - type: menuItem
+                      key: out
+                      fields: { label: Elsewhere, link: { kind: external, href: "https://example.com" } }
+                    - type: menuItem
+                      key: in
+                      fields: { label: A, link: { kind: internal, ref: { $key: a } } }
               - create: hero
                 key: shared-hero
                 fields: { headline: Shared }
@@ -326,11 +354,11 @@ public sealed class PlanCommandTests
         // Steps that didn't change are written as they were, with the comments before them: the author and the page by id
         // (no key added).
         foreach (var kept in new[] { "  # Shared entries.\n  - create: author\n    key: kari\n    fields: { name: Kari Nordmann, bio: Writes. }\n",
-            $"\n  # A page by id, without a key.\n  - create: landingPage\n    id: {byId}\n", "fields: { label: Elsewhere, target: { kind: external, href: \"https://example.com\" } }\n" })
+            $"\n  # A page by id, without a key.\n  - create: landingPage\n    id: {byId}\n", "fields: { label: Elsewhere, link: { kind: external, href: \"https://example.com\" } }\n" })
         {
             Assert.Contains(kept, yaml, StringComparison.Ordinal);
         }
-        // The settings with their links (no computed url) and the article with its shared component (by $key, without
+        // The settings, the menu with its links (no computed url) and the article with its shared component (by $key, without
         // the fields read with it).
         var settings = original.IndexOf("  - create: siteSettings", StringComparison.Ordinal);
         Assert.Contains(original[settings..original.IndexOf("publish: true", settings, StringComparison.Ordinal)], yaml, StringComparison.Ordinal);

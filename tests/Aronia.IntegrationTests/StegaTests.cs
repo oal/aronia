@@ -92,9 +92,12 @@ public sealed class StegaTests
         Assert.Equal(Addr(Author, "name"), Stega.Decode((string)author["fields"]!["name"]!));
         Assert.Equal(Addr(Author, "bio"), Stega.Decode((string)author["fields"]!["bio"]!));
 
-        // A keyed list of objects is addressed by key; a singleton's menu label maps to its field.
-        var settings = (await host.Query.GetJson("sites/main/singletons/siteSettings", Marked(token))).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal($"{SampleContent.Id("settings")}:en:menu[k:journal].label", Stega.Decode((string)settings["fields"]!["menu"]![0]!["fields"]!["label"]!));
+        // A keyed list of objects is addressed by key, inside a component too.
+        var article = (await host.Query.GetJson($"entries/{Article}?site=main&select=factBox", Marked(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Addr(Article, "factBox.facts[k:base].text"), Stega.Decode((string)article["fields"]!["factBox"]!["fields"]!["facts"]![0]!["fields"]!["text"]!));
+        // A keyed singleton's (a menu's) nested label maps to its field.
+        var menu = (await host.Query.GetJson("sites/main/singletons/menu?key=main", Marked(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal($"{SampleContent.Id("main-menu")}:en:items[k:journal].label", Stega.Decode((string)menu["fields"]!["items"]![0]!["fields"]!["label"]!));
     }
 
     [Fact]

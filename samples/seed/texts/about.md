@@ -10,6 +10,6 @@ Halvard Outdoor makes clothing and equipment for hiking, trail running and night
 
 ## The people
 
-We are designers, seamstresses, mountain guides and a few stubborn runners. Read what we learn along the way in the [journal](/journal).
+We are designers, seamstresses, mountain guides and a few stubborn runners. Visit [our workshop](aronia:$workshop), or [work with us](aronia:$careers). Read what we learn along the way in the [journal](aronia:$journal).
 
 > A good kit list is short, and every item on it has earned its place.

@@ -105,7 +105,10 @@
     <value>Artiklene listes under denne siden.</value>
   </data>
   <data name="siteSettings.menu" xml:space="preserve">
-    <value>Meny</value>
+    <value>Meny (utgått)</value>
+  </data>
+  <data name="siteSettings.menu:description" xml:space="preserve">
+    <value>Erstattet av hovedmenyen og bunnmenyen.</value>
   </data>
   <data name="MenuLink.label" xml:space="preserve">
     <value>Tekst</value>

@@ -177,7 +177,8 @@ public sealed class GraphQLRootTests
             {
               __typename
               entry(id: "{{article}}") { id locale ... on Article { heading tags { sys { title } } author { name } } }
-              siteSettings { newsPage { id } menu { label } }
+              siteSettings { newsPage { id } }
+              menu(key: "main") { items { label link { url } } }
             }
             """);
         Assert.True(body["errors"] is null, body.ToJsonString());
@@ -188,9 +189,12 @@ public sealed class GraphQLRootTests
         Assert.Equal((string?)rest["fields"]!["heading"], (string?)entry["heading"]);
         Assert.Equal((string?)rest["fields"]!["author"]!["fields"]!["name"], (string?)entry["author"]!["name"]);
         Assert.Equal(rest["fields"]!["tags"]!.AsArray().Select(t => (string?)t!["sys"]!["title"]), entry["tags"]!.AsArray().Select(t => (string?)t!["sys"]!["title"]));
-        var settings = (await host.Query.GetJson("sites/main/singletons/siteSettings?select=newsPage,menu")).Expect(HttpStatusCode.OK).Json;
+        var settings = (await host.Query.GetJson("sites/main/singletons/siteSettings?select=newsPage")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal((string?)settings["fields"]!["newsPage"]!["id"], (string?)body["data"]!["siteSettings"]!["newsPage"]!["id"]);
-        Assert.Equal(Tags(new JsonArray([.. rest["meta"]!["cacheTags"]!.AsArray().Concat(settings["meta"]!["cacheTags"]!.AsArray()).Select(t => (JsonNode)(string)t!).DistinctBy(t => (string)t!)])),
+        var menu = (await host.Query.GetJson("sites/main/singletons/menu?key=main")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal((string?)menu["fields"]!["items"]![0]!["fields"]!["link"]!["url"], (string?)body["data"]!["menu"]!["items"]![0]!["link"]!["url"]);
+        Assert.Equal(Tags(new JsonArray([.. rest["meta"]!["cacheTags"]!.AsArray().Concat(settings["meta"]!["cacheTags"]!.AsArray()).Concat(menu["meta"]!["cacheTags"]!.AsArray())
+                .Select(t => (JsonNode)(string)t!).DistinctBy(t => (string)t!)])),
             Tags(body["extensions"]!["cacheTags"]));
     }
 

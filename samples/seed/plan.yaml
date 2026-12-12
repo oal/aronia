@@ -72,7 +72,7 @@ steps:
     fields:
       label: Felttester
 
-  # The tree: the front page, an about page, and the journal articles are mounted under.
+  # The tree: the front page, an about page with two pages below it, and the journal articles are mounted under.
   - create: landingPage
     key: home
     site: main
@@ -121,20 +121,153 @@ steps:
       heading: Om Halvard
       summary: Et lite verksted ved fjorden som lager utstyr for fotturer, løping og telting.
       body: { $markdown: "@texts/about.nb.md" }
+  - create: landingPage
+    key: workshop
+    site: main
+    parent: { $key: about }
+    locale: en
+    fields:
+      slug: workshop
+      heading: Our workshop
+      summary: Where every product is designed, sewn, tested and mended.
+      body: { $markdown: "@texts/workshop.md" }
+  - set: { $key: workshop }
+    locale: nb
+    fields:
+      slug: verkstedet
+      heading: Verkstedet vårt
+      summary: Der alt vi lager blir tegnet, sydd, testet og reparert.
+      body: { $markdown: "@texts/workshop.nb.md" }
+  - create: landingPage
+    key: careers
+    site: main
+    parent: { $key: about }
+    locale: en
+    fields:
+      slug: careers
+      heading: Careers
+      summary: A small team by the fjord, hiring a few people each year.
+      body: { $markdown: "@texts/careers.md" }
+  - set: { $key: careers }
+    locale: nb
+    fields:
+      slug: jobb
+      heading: Jobb hos oss
+      summary: Et lite lag ved fjorden som ansetter noen få hvert år.
+      body: { $markdown: "@texts/careers.nb.md" }
 
-  # The site's settings: where articles are mounted, and the main menu.
+  # The site's settings: where articles are mounted. (Its old menu field is retired: the menus are below.)
   - create: siteSettings
     key: settings
     site: main
     fields:
       newsPage: { $key: journal }
-      menu:
-        - key: journal
-          fields: { label: Journal, target: { kind: internal, ref: { $key: journal } } }
-        - key: about
-          fields: { label: About, target: { kind: internal, ref: { $key: about } } }
-        - key: help
-          fields: { label: Help, target: { kind: external, href: "https://help.example.com/" } }
+
+  # The menus: the built-in Menu type, one per key and site, with labels per locale. The header shows `main`; the
+  # footer shows `footer`, whose items without a link are headings over their nested items.
+  - create: menu
+    key: main-menu
+    site: main
+    locale: en
+    fields:
+      key: main
+      items:
+        - { type: menuItem, key: journal, fields: { label: Journal, link: { kind: internal, ref: { $key: journal } } } }
+        - { type: menuItem, key: about, fields: { label: About, link: { kind: internal, ref: { $key: about } } } }
+        - { type: menuItem, key: help, fields: { label: Help, link: { kind: external, href: "https://help.example.com/" } } }
+  - set: { $key: main-menu }
+    locale: nb
+    fields:
+      items:
+        - { type: menuItem, key: journal, fields: { label: Journalen, link: { kind: internal, ref: { $key: journal } } } }
+        - { type: menuItem, key: about, fields: { label: Om oss, link: { kind: internal, ref: { $key: about } } } }
+        - { type: menuItem, key: help, fields: { label: Hjelp, link: { kind: external, href: "https://help.example.com/" } } }
+  - create: menu
+    key: footer-menu
+    site: main
+    locale: en
+    fields:
+      key: footer
+      items:
+        - type: menuItem
+          key: company
+          fields:
+            label: Halvard
+            items:
+              - { type: menuItem, key: about, fields: { label: About us, link: { kind: internal, ref: { $key: about } } } }
+              - { type: menuItem, key: workshop, fields: { label: Our workshop, link: { kind: internal, ref: { $key: workshop } } } }
+              - { type: menuItem, key: careers, fields: { label: Careers, link: { kind: internal, ref: { $key: careers } } } }
+        - type: menuItem
+          key: read
+          fields:
+            label: Read
+            items:
+              - { type: menuItem, key: journal, fields: { label: The journal, link: { kind: internal, ref: { $key: journal } } } }
+              - { type: menuItem, key: layering, fields: { label: Layering guide, link: { kind: internal, ref: { $key: autumn-layering } } } }
+        - type: menuItem
+          key: help
+          fields:
+            label: Help
+            items:
+              - { type: menuItem, key: centre, fields: { label: Help centre, link: { kind: external, href: "https://help.example.com/" } } }
+              - { type: menuItem, key: packing, fields: { label: Packing lists, link: { kind: external, href: "https://help.example.com/packing" } } }
+  - set: { $key: footer-menu }
+    locale: nb
+    fields:
+      items:
+        - type: menuItem
+          key: company
+          fields:
+            label: Halvard
+            items:
+              - { type: menuItem, key: about, fields: { label: Om oss, link: { kind: internal, ref: { $key: about } } } }
+              - { type: menuItem, key: workshop, fields: { label: Verkstedet vårt, link: { kind: internal, ref: { $key: workshop } } } }
+              - { type: menuItem, key: careers, fields: { label: Jobb hos oss, link: { kind: internal, ref: { $key: careers } } } }
+        - type: menuItem
+          key: read
+          fields:
+            label: Les
+            items:
+              - { type: menuItem, key: journal, fields: { label: Journalen, link: { kind: internal, ref: { $key: journal } } } }
+              - { type: menuItem, key: layering, fields: { label: Lag på lag, link: { kind: internal, ref: { $key: autumn-layering } } } }
+        - type: menuItem
+          key: help
+          fields:
+            label: Hjelp
+            items:
+              - { type: menuItem, key: centre, fields: { label: Hjelpesenteret, link: { kind: external, href: "https://help.example.com/" } } }
+              - { type: menuItem, key: packing, fields: { label: Pakkelister, link: { kind: external, href: "https://help.example.com/packing" } } }
+
+  # Redirects from the old site, which had a blog and Norwegian paths without a prefix: built-in Redirect entries. An
+  # exact path per locale (a page link: it follows the page if it moves), and a prefix (`/*`) that keeps the rest of
+  # the path, so /blog/2026/a-long-day-on-the-ridge goes to /journal/2026/a-long-day-on-the-ridge. 301 unless `status`
+  # says otherwise.
+  - create: redirect
+    key: old-about
+    site: main
+    fields:
+      from: /about-us
+      to: { kind: internal, ref: { $key: about } }
+  - create: redirect
+    key: old-about-nb
+    site: main
+    fields:
+      from: /nb/om-halvard
+      to: { kind: internal, ref: { $key: about } }
+  - create: redirect
+    key: old-blog
+    site: main
+    fields:
+      from: /blog/*
+      to: { kind: internal, ref: { $key: journal } }
+      status: 308
+  - create: redirect
+    key: old-blog-nb
+    site: main
+    fields:
+      from: /nb/blogg/*
+      to: { kind: internal, ref: { $key: journal } }
+      status: 308
 
   # Articles, mounted under the journal by year. The first body is written as the document format itself; the others
   # as Markdown, with their pull quotes as directives.
@@ -419,3 +552,34 @@ steps:
         title: "Felttest: Skjold 2"
         description: Tre uker i tunnelteltet Skjold 2 for to, fra kystlynghei til høyfjellet.
         noIndex: false
+  # A page for dealers, kept out of search engines until the range is announced: `seo.noIndex` makes the front end
+  # write `<meta name="robots" content="noindex">` and leave it out of the sitemap.
+  - create: article
+    key: dealer-preview
+    site: main
+    locale: en
+    fields:
+      slug: spring-2027-for-dealers
+      heading: "For dealers: a first look at spring 2027"
+      summary: The new tent, a lighter shell and repair kits for every jacket. A preview for our dealers before the catalogue.
+      publishedOn: 2026-06-05
+      kind: story
+      author: { $key: sunniva }
+      tags:
+        - { $key: camping }
+      body: { $markdown: "@texts/dealer-preview.md" }
+      seo:
+        title: Spring 2027 for dealers
+        description: A first look at Halvard's spring 2027 range, for dealers.
+        noIndex: true
+  - set: { $key: dealer-preview }
+    locale: nb
+    fields:
+      slug: var-2027-for-forhandlere
+      heading: "For forhandlere: en første titt på våren 2027"
+      summary: Det nye teltet, en lettere regnjakke og reparasjonssett for alle jakker. En forsmak for forhandlerne før katalogen.
+      body: { $markdown: "@texts/dealer-preview.nb.md" }
+      seo:
+        title: Våren 2027 for forhandlere
+        description: En første titt på vårkolleksjonen 2027 fra Halvard, for forhandlere.
+        noIndex: true
