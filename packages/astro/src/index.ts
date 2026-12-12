@@ -9,7 +9,7 @@ export type { AroniaLocals } from "./locals.js";
 export { resolvePage } from "./page.js";
 export type { PageContext, PageResult, ResolvedPage } from "./page.js";
 export { defineTemplates, pageHead, templateFor } from "./templates.js";
-export type { Template, TemplateHead, TemplateProps, Templates } from "./templates.js";
+export type { PageHead, Template, TemplateHead, TemplateProps, Templates } from "./templates.js";
 export { seoHead } from "./seo.js";
 export type { AroniaHead } from "./seo.js";
 export { richTextSegments } from "./richtext.js";

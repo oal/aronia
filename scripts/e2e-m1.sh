@@ -305,6 +305,8 @@ expect_contains "$page" '<a href="/about">About</a>' "the header's menu is the m
 expect_contains "$page" '<meta name="robots" content="noindex"/>' "a development site isn't indexable, so every page is noindex"
 expect_contains "$page" '<link rel="canonical" href="https://www.example.com/journal/2026/layering-for-autumn-hikes"/>' "the canonical link is absolute on the site's origin"
 expect_contains "$page" '<link rel="alternate" hrefLang="nb" href="https://www.example.com/nb/journalen/2026/lag-pa-lag-for-hostturer"/>' "hreflang alternates are absolute too"
+expect_contains "$page" '"@type":"Article","@id":"https://www.example.com/journal/2026/layering-for-autumn-hikes#article"' "the structured data describes the article"
+expect_contains "$page" '"@type":"BreadcrumbList","@id":"https://www.example.com/journal/2026/layering-for-autumn-hikes#breadcrumbs"' "the structured data has the breadcrumbs"
 expect_contains "$page" '<h2 id="footer-company">Halvard</h2><ul aria-labelledby="footer-company"><li><a href="/about">About us</a></li><li><a href="/about/workshop">Our workshop</a></li>' "the footer shows the footer menu's nested groups"
 grep -qi "^cache-tag: .*e:$CHILD_ID" "$WORK/layering.headers" || fail "the page has no Cache-Tag header for its entry"
 ok "the page response carries the entry's cache tag"

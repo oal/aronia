@@ -284,6 +284,7 @@ expect_contains "$WORK/page.html" "<h1>Welcome</h1>" "the front end renders the 
 # The AppHost makes the front end the site's origin (Aronia:Sites:main:Origin), so the head's links are absolute, and a
 # development host's site isn't indexable.
 expect_contains "$WORK/page.html" "<link rel=\"canonical\" href=\"$WEB/\"/>" "the page head has its canonical link, absolute on the site's origin"
+expect_contains "$WORK/page.html" "\"@type\":\"WebPage\",\"@id\":\"$WEB/\"" "the page head has its structured data"
 expect_contains "$WORK/page.html" '<meta name="robots" content="noindex"/>' "the page head asks not to be indexed (development)"
 curl -fsS -o "$WORK/about.html" "$WEB/about"
 expect_contains "$WORK/about.html" "<h1>About</h1>" "a page under the front page renders through the catch-all route"
@@ -422,6 +423,7 @@ grep -qE "<h1( [^>]*)?>Welcome</h1>" "$WORK/astro.html" || { tail -30 "$WORK/dev
 ok "the Astro front end renders the seeded front page (the catch-all page over resolve)"
 # aronia dev makes the front end the only site's origin, so SeoHead's links are absolute, and noindex in development.
 expect_contains "$WORK/astro.html" "<link rel=\"canonical\" href=\"$WEB/\">" "the page head has its canonical link, absolute on the site's origin (SeoHead)"
+expect_contains "$WORK/astro.html" "\"@type\":\"WebPage\",\"@id\":\"$WEB/\"" "the page head has its structured data (SeoHead)"
 expect_contains "$WORK/astro.html" '<meta name="robots" content="noindex">' "the page head asks not to be indexed (development)"
 curl -fsS -o "$WORK/astro-about.html" "$WEB/about"
 grep -qE "<h1( [^>]*)?>About</h1>" "$WORK/astro-about.html" || fail "a page under the front page doesn't render through the catch-all page"

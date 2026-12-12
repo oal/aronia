@@ -12,8 +12,7 @@ export const Route = createFileRoute("/$")({
   loader: ({ location }) => resolvePage({ data: location.pathname }),
   head: ({ loaderData }) => {
     if (!loaderData) return {};
-    const { title, description } = pageHead<Schema>(templates, loaderData.page);
-    return seoHead(loaderData.page, { title, description, site: loaderData.site, noIndex: loaderData.preview !== null });
+    return seoHead(loaderData.page, { ...pageHead<Schema>(templates, loaderData.page), site: loaderData.site, noIndex: loaderData.preview !== null });
   },
   component: CatchAll,
 });

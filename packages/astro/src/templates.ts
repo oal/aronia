@@ -1,4 +1,4 @@
-import type { PageKeyOf, ResolvedEntry, SchemaShape, Selected } from "@aronia-cms/client";
+import type { JsonLdContext, JsonLdPieces, PageKeyOf, ResolvedEntry, SchemaShape, Selected } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
 
 /** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
@@ -21,6 +21,8 @@ export interface TemplateHead {
 export interface Template<S extends SchemaShape, K extends S["pageTypes"], X = undefined> {
   component: (props: TemplateProps<S, K, X>) => unknown;
   head?: (entry: Selected<S, K, X>) => TemplateHead;
+  /** What the page is about, for its structured data (docs/spec/07-frontend.md#structured-data). */
+  jsonLd?: (entry: Selected<S, K, X>, context: JsonLdContext) => ReturnType<JsonLdPieces>;
 }
 
 /** One template per page type: a page type without one is a type error, unless the registry has a `fallback`. */
@@ -49,14 +51,27 @@ export function templateFor<S extends SchemaShape, X = undefined>(templates: Tem
   return template;
 }
 
+/** What `pageHead` returns, for `seoHead`: `seoHead(page, { ...pageHead(templates, page), site })`. */
+export interface PageHead {
+  title: string | null;
+  description: string | null;
+  /** The template's `jsonLd` for this page, when it has one. */
+  jsonLd?: JsonLdPieces;
+}
+
 /**
- * The page's head data: the template's `head`, over the entry's title. Works for every page type. What it returns goes
- * outside the body, so it carries no stega marks (docs/spec/07-frontend.md#stega).
+ * The page's head data: the template's `head`, over the entry's title, and its `jsonLd`. Works for every page type. The
+ * title and description go outside the body, so they carry no stega marks (docs/spec/07-frontend.md#stega).
  */
 export function pageHead<S extends SchemaShape, X = undefined>(
   templates: Templates<S, X>,
   page: ResolvedEntry<Selected<S, PageKeyOf<S>, X>>,
-): { title: string | null; description: string | null } {
-  const own = templateFor(templates, page.entry.type).head?.(page.entry as Selected<S, S["pageTypes"], X>) ?? {};
-  return stegaClean({ title: own.title ?? page.entry.sys.title, description: own.description ?? null });
+): PageHead {
+  const template = templateFor(templates, page.entry.type);
+  const entry = page.entry as Selected<S, S["pageTypes"], X>;
+  const own = template.head?.(entry) ?? {};
+  return {
+    ...stegaClean({ title: own.title ?? page.entry.sys.title, description: own.description ?? null }),
+    ...(template.jsonLd ? { jsonLd: (context: JsonLdContext) => template.jsonLd!(entry, context) } : {}),
+  };
 }

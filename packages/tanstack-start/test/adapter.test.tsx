@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createMemoryHistory, createRootRoute, createRouter, HeadContent, RouterProvider } from "@tanstack/react-router";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createClient, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
 import { seoHead } from "../src/index.js";
 
@@ -360,7 +362,7 @@ describe("aroniaHandler", () => {
 describe("seoHead", () => {
   it("builds the title, description, canonical and hreflang links", () => {
     const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
-    expect(seoHead(page, { description: "Welcome", baseUrl: "https://www.example.com", xDefault: "en" })).toEqual({
+    expect(seoHead(page, { description: "Welcome", baseUrl: "https://www.example.com", xDefault: "en", jsonLd: false })).toEqual({
       meta: [{ title: "Home" }, { name: "description", content: "Welcome" }],
       links: [
         { rel: "canonical", href: "https://www.example.com/" },
@@ -377,13 +379,47 @@ describe("seoHead", () => {
     const head = seoHead(page, { site });
     expect(head.meta).toContainEqual({ name: "robots", content: "noindex" });
     expect(head.links[0]).toEqual({ rel: "canonical", href: "https://www.example.com/" });
-    expect(seoHead(page, { site: { ...site, indexable: true }, baseUrl: "http://localhost:3000" })).toEqual({
+    expect(seoHead(page, { site: { ...site, indexable: true }, baseUrl: "http://localhost:3000", jsonLd: false })).toEqual({
       meta: [{ title: "Home" }],
       links: [
         { rel: "canonical", href: "http://localhost:3000/" },
         { rel: "alternate", hrefLang: "en", href: "http://localhost:3000/" },
         { rel: "alternate", hrefLang: "nb", href: "http://localhost:3000/nb" },
       ],
+    });
+  });
+});
+
+describe("structured data in the head", () => {
+  const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+  const graphOf = (head: ReturnType<typeof seoHead>) => head.meta.flatMap((m) => ("script:ld+json" in m ? [m["script:ld+json"]["@graph"]] : []))[0];
+
+  it("goes in with the title and description, the site and the template's nodes; not without an absolute URL", () => {
+    const head = seoHead(page, {
+      title: "Welcome",
+      description: "Hello",
+      baseUrl: "https://www.example.com",
+      siteName: "Example",
+      organization: { "@type": "Organization", name: "Example AS" },
+      jsonLd: ({ ids }) => ({ "@type": "Event", name: "Opening", organizer: { "@id": ids.organization } }),
+    });
+    expect(graphOf(head)).toMatchObject([
+      { "@type": "Organization", name: "Example AS" },
+      { "@type": "WebSite", name: "Example" },
+      { "@type": "WebPage", name: "Welcome", description: "Hello" },
+      { "@type": "Event", organizer: { "@id": "https://www.example.com/#organization" } },
+    ]);
+    expect(graphOf(seoHead(page, {}))).toBeUndefined();
+  });
+
+  it("is escaped by the router's script", () => {
+    const head = seoHead(page, { title: "</script><script>alert(1)</script>", baseUrl: "https://www.example.com" });
+    const root = createRootRoute({ head: () => head, component: () => <HeadContent /> });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    return router.load().then(() => {
+      const html = renderToStaticMarkup(<RouterProvider router={router} />);
+      expect(html).toContain('<script type="application/ld+json">{');
+      expect(html).not.toContain("<script>alert");
     });
   });
 });

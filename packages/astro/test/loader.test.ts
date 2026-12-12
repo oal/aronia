@@ -164,6 +164,10 @@ describe("a static Astro build over the loader", () => {
     expect(html("")).toContain('<p class="author">Kari</p>');
     expect(html("")).toContain('<div class="body"><p>About Welcome.</p><figure class="code" data-language="ts"><pre><code class="language-ts">let x = 1 &lt; 2;</code></pre></figure></div>');
     expect(html("")).toContain('<link rel="canonical" href="/">');
+    // The structured data: one script, only for the head with absolute URLs, and nothing in it ends the script.
+    const scripts = [...html("").matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)];
+    expect(scripts).toHaveLength(1);
+    expect(JSON.parse(scripts[0]![1]!)["@graph"][1]).toMatchObject({ "@type": "WebPage", "@id": "https://www.example.com/", name: "</script><b>" });
     expect(html("")).toMatch(/<picture><source type="image\/avif" srcset="[^"]+fmt=avif 750w"/);
     // An editing attribute passed to the image lands on its <img>, so the preview can outline and open the field.
     expect(html("")).toMatch(/<img class="[^"]*" data-aronia="fixture:en:hero"|<img data-aronia="fixture:en:hero"/);
