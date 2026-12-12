@@ -48,19 +48,19 @@ public sealed class EntityFrameworkBridgeTests
         return db;
     }
 
-    private static readonly Guid Hello = SampleContent.Id("hello-world");
-    private static readonly Guid Plans = SampleContent.Id("plans-guide");
+    private static readonly Guid Layering = SampleContent.Id("autumn-layering");
+    private static readonly Guid Ridge = SampleContent.Id("ridge-run");
     private static readonly Guid Older = SampleContent.Id("older");
-    private static readonly Guid Kari = SampleContent.Id("kari");
+    private static readonly Guid Ingrid = SampleContent.Id("ingrid");
 
     private static async Task SeedReviewsAsync(ShopDb db)
     {
         db.Reviews.AddRange(
-            new Review { Article = Hello, Reviewer = Kari, Rating = 5 },
-            new Review { Article = Plans, Rating = 4 },
+            new Review { Article = Layering, Reviewer = Ingrid, Rating = 5 },
+            new Review { Article = Ridge, Rating = 4 },
             new Review { Article = Older, Rating = 5 },
             new Review { Article = Guid.NewGuid(), Rating = 5 }, // an entry that isn't published
-            new Review { Article = Hello, Rating = 2 });
+            new Review { Article = Layering, Rating = 2 });
         await db.SaveChangesAsync(Ct);
         db.ChangeTracker.Clear();
     }
@@ -84,15 +84,15 @@ public sealed class EntityFrameworkBridgeTests
         Assert.DoesNotContain("#>", sql, StringComparison.Ordinal);
 
         var rows = await query.ToListAsync(Ct);
-        Assert.Equal(["Hello world", "A guide to plans"], rows.Select(r => r.Heading));
+        Assert.Equal(["Layering for autumn hikes", "A long day on the ridge"], rows.Select(r => r.Heading));
         Assert.Equal([new DateOnly(2027, 3, 2), new DateOnly(2027, 2, 20)], rows.Select(r => r.On));
-        Assert.All(rows, r => Assert.Equal(new Ref<Author>(Kari), r.Author));
+        Assert.All(rows, r => Assert.Equal(new Ref<Author>(Ingrid), r.Author));
         Assert.All(rows, r => Assert.Equal("en", r.Locale));
 
         // Equality on a text field compares JSON with JSON, as the Query API's where does.
-        Assert.Equal(Plans, (await db.Published<Article>(MainSite.Definition, "en").Where(d => d.Field(a => a.Heading) == "A guide to plans").SingleAsync(Ct)).Id.Id);
+        Assert.Equal(Ridge, (await db.Published<Article>(MainSite.Definition, "en").Where(d => d.Field(a => a.Heading) == "A long day on the ridge").SingleAsync(Ct)).Id.Id);
         // References on the app's rows filter as uuids.
-        Assert.Single(await db.Reviews.Where(r => r.Reviewer == new Ref<Author>(Kari)).ToListAsync(Ct));
+        Assert.Single(await db.Reviews.Where(r => r.Reviewer == new Ref<Author>(Ingrid)).ToListAsync(Ct));
     }
 
     [Fact]
@@ -101,11 +101,11 @@ public sealed class EntityFrameworkBridgeTests
         await using var host = await SampleContent.StartAsync();
         await using var db = await ShopAsync(host);
 
-        var hello = new Ref<Article>(Hello);
-        var article = (await db.Published<Article>(MainSite.Definition, "en").SingleAsync(d => d.Id == hello, Ct)).Entry;
-        Assert.Equal("Hello world", article.Heading);
+        var layering = new Ref<Article>(Layering);
+        var article = (await db.Published<Article>(MainSite.Definition, "en").SingleAsync(d => d.Id == layering, Ct)).Entry;
+        Assert.Equal("Layering for autumn hikes", article.Heading);
         Assert.Equal(new DateOnly(2027, 3, 2), article.PublishedOn);
-        Assert.Equal(Kari, article.Author!.Id);
+        Assert.Equal(Ingrid, article.Author!.Id);
         Assert.Equal(2, article.Sections.Count);
 
         // In a projection too (the document is read and materialized in memory).
@@ -113,11 +113,11 @@ public sealed class EntityFrameworkBridgeTests
             .OrderBy(d => d.Field(a => a.PublishedOn))
             .Select(d => new { d.Id, d.Entry })
             .ToListAsync(Ct);
-        Assert.Equal(["An older one", "A guide to plans", "Hello world"], projected.Select(p => p.Entry.Heading));
+        Assert.Equal(["Notes from the archive", "A long day on the ridge", "Layering for autumn hikes"], projected.Select(p => p.Entry.Heading));
 
         // A shared type (authors have no site).
         var author = await db.Published<Author>(MainSite.Definition, "en").SingleAsync(Ct);
-        Assert.Equal("Kari Nordmann", author.Entry.Name);
+        Assert.Equal("Ingrid Haugland", author.Entry.Name);
         Assert.Null(author.SiteId);
     }
 
@@ -188,13 +188,13 @@ public sealed class EntityFrameworkBridgeTests
         // Optional fields are stored as JSON null ("summary": null), which isn't SQL NULL; one document lacks the key
         // altogether, as one written by an older manifest would.
         Assert.Equal(1, await Database.ScalarAsync(host,
-            $"SELECT count(*) FROM aronia.published_documents WHERE entry_id = '{Plans}' AND doc -> 'fields' -> 'summary' = 'null'::jsonb"));
+            $"SELECT count(*) FROM aronia.published_documents WHERE entry_id = '{Ridge}' AND doc -> 'fields' -> 'summary' = 'null'::jsonb"));
         await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET doc = doc #- '{{fields,summary}}' WHERE entry_id = '{Older}'");
 
         var articles = db.Published<Article>(MainSite.Definition, "en");
-        Assert.Equal(Sorted(Older, Plans), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) == null).Select(d => d.Id).ToListAsync(Ct)]));
-        Assert.Equal(Sorted(Hello), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) != null).Select(d => d.Id).ToListAsync(Ct)]));
-        Assert.Equal(Sorted(Older, Plans), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) != "A first article.").Select(d => d.Id).ToListAsync(Ct)]));
+        Assert.Equal(Sorted(Older, Ridge), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) == null).Select(d => d.Id).ToListAsync(Ct)]));
+        Assert.Equal(Sorted(Layering), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) != null).Select(d => d.Id).ToListAsync(Ct)]));
+        Assert.Equal(Sorted(Older, Ridge), Sorted([.. await articles.Where(d => d.Field(a => a.Summary) != "Three layers for a mountain day.").Select(d => d.Id).ToListAsync(Ct)]));
         Assert.Equal(2, await articles.CountAsync(d => d.Field(a => a.Author) != null, Ct));
     }
 
@@ -209,11 +209,11 @@ public sealed class EntityFrameworkBridgeTests
         await using var db = await ShopAsync(host);
         var articles = db.Published<Article>(MainSite.Definition, "en");
 
-        var headings = new[] { "Hello world", "An older one" };
+        var headings = new[] { "Layering for autumn hikes", "Notes from the archive" };
         Assert.Equal(2, await articles.CountAsync(d => headings.Contains(d.Field(a => a.Heading)), Ct));
-        var ids = new[] { new Ref<Article>(Hello), new Ref<Article>(Plans) };
+        var ids = new[] { new Ref<Article>(Layering), new Ref<Article>(Ridge) };
         Assert.Equal(2, await articles.CountAsync(d => ids.Contains(d.Id), Ct));
-        var authors = new[] { new Ref<Author>(Kari) };
+        var authors = new[] { new Ref<Author>(Ingrid) };
         Assert.Equal(2, await articles.CountAsync(d => authors.Contains(d.Field(a => a.Author)!), Ct));
         // Lifting a field to nullable is the one conversion Field() takes.
         Assert.Equal(3, await articles.CountAsync(d => d.Field(a => (DateOnly?)a.PublishedOn) != null, Ct));
@@ -223,8 +223,8 @@ public sealed class EntityFrameworkBridgeTests
             join au in db.Published<Author>(MainSite.Definition, "en") on a.Field(x => x.Author) equals au.Id
             orderby a.Field(x => x.PublishedOn)
             select new { Heading = a.Field(x => x.Heading), Name = au.Field(x => x.Name) }).ToListAsync(Ct);
-        Assert.Equal(["A guide to plans", "Hello world"], bylines.Select(b => b.Heading));
-        Assert.All(bylines, b => Assert.Equal("Kari Nordmann", b.Name));
+        Assert.Equal(["A long day on the ridge", "Layering for autumn hikes"], bylines.Select(b => b.Heading));
+        Assert.All(bylines, b => Assert.Equal("Ingrid Haugland", b.Name));
     }
 
     [Fact]
@@ -235,7 +235,7 @@ public sealed class EntityFrameworkBridgeTests
         var articles = db.Published<Article>(MainSite.Definition, "en");
 
         // The stored value is JSON, not text: string functions would fail in Postgres (jsonb ~~ unknown).
-        Assert.Throws<NotSupportedException>(() => articles.Where(d => d.Field(a => a.Heading).StartsWith("Hello")).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => articles.Where(d => d.Field(a => a.Heading).StartsWith("Layering")).ToQueryString());
         Assert.Throws<NotSupportedException>(() => articles.Where(d => d.Field(a => a.Heading).Contains("world")).ToQueryString());
         Assert.Throws<NotSupportedException>(() => articles.Where(d => EF.Functions.ILike(d.Field(a => a.Heading), "%world%")).ToQueryString());
         // The lambda reads a property as its own type: no cast to something else.
@@ -251,10 +251,10 @@ public sealed class EntityFrameworkBridgeTests
         PublishedDocument<Article> document;
         await using (var db = await ShopAsync(host))
         {
-            var hello = new Ref<Article>(Hello);
-            document = await db.Published<Article>(MainSite.Definition, "en").SingleAsync(d => d.Id == hello, Ct);
+            var layering = new Ref<Article>(Layering);
+            document = await db.Published<Article>(MainSite.Definition, "en").SingleAsync(d => d.Id == layering, Ct);
         }
-        Assert.Equal("Hello world", document.Entry.Heading);
+        Assert.Equal("Layering for autumn hikes", document.Entry.Heading);
     }
 
     private static ReadOnlyDb TestModelDb(AroniaTestHost host) =>

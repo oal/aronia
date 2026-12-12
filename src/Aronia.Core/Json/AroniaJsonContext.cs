@@ -166,6 +166,7 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(Aronia.Operations.AdoptEnvironment))]
 [JsonSerializable(typeof(Aronia.Operations.EnvironmentView))]
 [JsonSerializable(typeof(Aronia.Operations.EnvironmentAdoptedPayload))]
+[JsonSerializable(typeof(Aronia.Operations.ContentResetPayload))]
 [JsonSerializable(typeof(Aronia.Sync.GetSyncChanges))]
 [JsonSerializable(typeof(Aronia.Sync.SyncChanges))]
 [JsonSerializable(typeof(Aronia.Sync.SyncPull))]

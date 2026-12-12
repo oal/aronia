@@ -544,19 +544,10 @@ public static class ChangesetReviews
                 "Only a person in a session on the host's own pages can approve; a token with API scopes alone (personal, OAuth, service or agent) can't.",
                 $"Open the approval page in a browser ({returnPath}) and approve there.", null, new JsonObject { ["approvalPath"] = returnPath });
         }
-        var session = await ctx.Session.Identity.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
-        if (session is null || session.UserId != actor.Id || session.RevokedAt is not null || session.ExpiresAt <= ctx.Now)
-        {
-            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The session this token belongs to has ended.", "Sign in again on the host's pages.");
-        }
-        var window = ctx.Approvals.Options.StepUpWindow;
-        if (session.SteppedUpAt is not { } at || at + window < ctx.Now || session.StepUpMethod is not { } method)
-        {
-            var stepUp = StepUpPath(returnPath);
-            throw Fail.Refused(RefusedReason.StepUpRequired,
-                $"Approving needs a step-up within the last {window.TotalMinutes:0} minutes: confirm it's you with your passkey (or your identity provider's multi-factor sign-in).",
-                $"Confirm it's you ({stepUp}), then approve again.", null, new JsonObject { ["stepUp"] = stepUp });
-        }
+        var session = await Users.StepUps.RequireAsync(ctx, sessionId, returnPath,
+            window => $"Approving needs a step-up within the last {window.TotalMinutes:0} minutes: confirm it's you with your passkey (or your identity provider's multi-factor sign-in).",
+            stepUp => $"Confirm it's you ({stepUp}), then approve again.", ct).ConfigureAwait(false);
+        var method = session.StepUpMethod!;
         return method;
     }
 }

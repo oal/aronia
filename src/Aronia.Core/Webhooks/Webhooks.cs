@@ -226,6 +226,9 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
                 var (more, found) = await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken).ConfigureAwait(false);
                 deliveries.AddRange(more);
                 warnings = found;
+                // Inserted in the order of the events, whichever kind of webhook a delivery is for.
+                var order = batch.Events.Select((e, i) => (e.Event.Id, i)).ToDictionary(x => x.Id, x => x.i);
+                deliveries = [.. deliveries.OrderBy(d => d.EventId is { } id && order.TryGetValue(id, out var i) ? i : int.MaxValue)];
             }
             if (deliveries.Count > 0 || warnings.Count > 0)
             {
@@ -299,6 +302,27 @@ public sealed partial class WebhookSender : IDisposable
                 var now = _clock.GetUtcNow();
                 claimed = await session.Platform.ClaimDeliveriesAsync(now, now + _options.Timeout + TimeSpan.FromSeconds(30), 20, cancellationToken).ConfigureAwait(false);
                 webhooks = (await session.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(w => w.Id);
+                // A document read with other rights than the webhook's reader's now goes without it: a delivery the
+                // dispatcher inserted after a settings save withheld the queued ones (it read the webhook before the save).
+                // The claimed rows are locked here, so a save's own withholding waits for this transaction.
+                var withheld = new HashSet<Guid>();
+                foreach (var delivery in claimed)
+                {
+                    if (webhooks.TryGetValue(delivery.WebhookId, out var webhook) && WebhookDocuments.ReadByAnother(delivery, webhook)
+                        && await session.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, WebhookDocuments.CurrentReaderKey(webhook), cancellationToken).ConfigureAwait(false) > 0)
+                    {
+                        withheld.Add(delivery.Id);
+                    }
+                }
+                if (withheld.Count > 0)
+                {
+                    var sent = new List<DeliveryRow>(claimed.Count);
+                    foreach (var delivery in claimed)
+                    {
+                        sent.Add(withheld.Contains(delivery.Id) ? await session.Platform.GetDeliveryAsync(delivery.Id, cancellationToken).ConfigureAwait(false) ?? delivery : delivery);
+                    }
+                    claimed = sent;
+                }
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             if (claimed.Count == 0)

@@ -100,7 +100,13 @@ files work with older CLIs.
 | `preview.url` | The front end's preview URL with `{token}` where the preview token goes (`aronia cs preview`, the MCP's `preview_link`). |
 | `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's) and `webPort` (default 5181). |
 
-The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root.
+The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root. It is the website of
+Halvard Outdoor, a made-up maker of outdoor gear, in English and Norwegian: a front page, an about page and a journal
+(the `newsPage`, at `/journal`) whose articles are mounted at `/journal/{yyyy}/{slug}`, seeded by
+`samples/seed/plan.yaml` (its lead images are drawn by `samples/seed/images.py`). Its front end
+(`samples/web`) renders the site settings' menu, a language switcher from the page's alternates and the page's locale
+as `<html lang>`. The tests, the E2E scripts and the `aronia-test` blocks check its content, so a change to the seed
+is a change to them.
 
 ### Engineering baseline
 
@@ -133,11 +139,45 @@ Then the loop is:
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
   invitation and recovery emails go to the host's log (the development sender).
 - **The seed is idempotent.** It is applied on first run, and `aronia seed` repairs it later. `aronia reset` drops
-  and reseeds the local database, and is refused unless the environment is `development`. As built (M5-B): `aronia
+  and reseeds the database, and is refused unless the environment is `development` or `test`. As built (M5-B): `aronia
   seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and publishes
-  nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, tokens and
-  consumers; the domain core refuses it outside `development`, and it is confirmed like any destructive operation),
-  then applies the seed again. Since M6, Aspire and the template apply the seed on a host's first run.
+  nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users and
+  tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
+  operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
+  from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. In both environments the dry
+  run counts with a plain read (the entry count and the event log's last position and size, which a confirm token
+  binds to) and locks nothing, and nothing is deleted before the call is real and confirmed: the real call locks the
+  content and the event log before it reads that state, so nothing is written between the check and the reset. In
+  `test` the domain core always asks for the confirm token (whoever calls, people included) and refuses a database
+  another environment stamped (restored mode: a connection string pointing elsewhere, or a copy not yet adopted); in
+  `development` only the clients that confirm destructive operations (agents) are asked. The host logs who reset it.
+  A reset isn't a publish: approvals and four-eyes don't apply to it; its permissions (`settings.manage` and
+  `content.delete`) are the gate. `staging` stays refused: it often holds a copy of production's content.
+  What refers to the deleted content goes with it: **the sync state** (each source's cursor, sync changeset and
+  identity, the per-entry bases and conflicts, the hashes recorded for review), so the next `sync pull` (or a push into
+  this environment) is a first one and brings everything the source publishes again; the sources' configuration
+  (`Aronia:Sync:Sources`) stays. The real call takes every sync source's lock (configured or stored, in name order)
+  before its table locks, so a pull in flight (which holds its source's lock while it reads the source) commits first
+  and is cleared, or waits and reads from the start ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md));
+  a dry run, and a call that stops for its confirm token, lock nothing. **Webhook deliveries not yet sent** are dropped,
+  for every event type (dead, `content reset by …`, as `environment.adopt` drops a restored copy's): the audit events'
+  (`user.*`, `token.*` and the rest) too, not only content's; the webhooks stay. **Content migrations' records** go with the
+  migration changesets they name: a migration runs only through `migrations.run`, never at startup, so it runs again
+  only when someone asks, over the content that came in after the reset (a seed in the current shape usually gives it
+  nothing to do; whatever it would change shows in its dry run and its changeset). The new event log starts with
+  **`content.reset`** (audit: how many entries went, how many sources' sync state and unsent deliveries it cleared),
+  tagged `s:{site}` and `r:{site}:{locale}` for every site and locale, so revalidate webhooks purge each site's pages
+  from the front end's cache, `meta.treeVersion` moves, and the vector search index builds again, which removes the
+  chunks of the deleted entries (`vector_chunks` is the package's own table; the core doesn't know it). Files stay:
+  `blobs.collect` removes the ones nothing references any more. Job runs, `jobs`' state and the transform cache name
+  files and jobs, not content, and stay. Readers of a feed learn of it: `GET /feed` and `sync.changes` refuse a cursor read before the reset
+  (`usage`/`badCursor`) once the read reaches `content.reset`, since the feed names none of the entries it deleted.
+  `@aronia-cms/astro`'s loader then reads every route again (dropping the pages that went). A target that syncs *from*
+  the reset environment gets `conflict`/`syncSourceChanged` from its next `sync pull` (nothing starts over by itself:
+  pulling from the start would keep there what the source deleted): reset it too and pull again, or pull with
+  `--reset` to keep what it has. A push from the reset environment reads its own feed from the target's cursor, so
+  it is refused (`badCursor`) until it is sent with `--reset`. Since M6, Aspire and the template
+  apply the seed on a host's first run.
 - Aspire gives one dashboard for logs, traces and metrics across the host and the front end. This replaces hand-written dev orchestration and per-worktree port juggling.
 
 As built (M6-B):

@@ -550,6 +550,11 @@ so production can't be mistaken for anything else.
     (MCP hosts, the CLI), service tokens and clients and agent tokens can't approve, whatever their scopes. The session
     is read again when approving: live, the token's user, and stepped up within `Aronia:Approvals:StepUpWindow` (10
     minutes), else `refused`/`stepUpRequired` with `stepUp`, the step-up page (`/auth/step-up?return=…`).
+  - The same rule (`StepUps` in the core) guards what a session-bound token does that matters as much: changing
+    passkeys, a destructive `jobs.run` (M18-C), and, since M18-C's verification, minting a credential that acts without
+    a session (`tokens.create`, `clients.create`, `clients.rotateSecret`), so a session can't make a token to run a
+    destructive job unasked; its `stepUp` returns to `/admin/settings/connections`. Tokens without a session (the CLI's
+    sign-in minting its agent token, a service's) aren't asked.
   - **Step-up** is recorded on the session (`stepped_up_at`, `step_up_method`): signing in with a passkey (user
     verification is always required) is one; so is signing in through an identity provider whose ID token meets the
     provider's rule (`Aronia:Identity:Providers:{name}:StepUpAmr`, default `mfa` in `amr`, or `StepUpAcr`, or

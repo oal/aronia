@@ -4372,6 +4372,7 @@ export interface JobsListResult {
     inputRequired: boolean;
   })[];
   schedulerOn: boolean;
+  restored: boolean;
 }
 
 export interface JobsRunInput {
@@ -5560,6 +5561,7 @@ export interface WebhooksCreateResult {
     } | null;
     documentWarning?: string | null;
     documentWarningAt?: string | null;
+    failingSince?: string | null;
   };
   secret: string;
 }
@@ -5629,6 +5631,7 @@ export interface WebhooksGetResult {
   } | null;
   documentWarning?: string | null;
   documentWarningAt?: string | null;
+  failingSince?: string | null;
 }
 
 export type WebhooksListInput = { [key: string]: never };
@@ -5661,6 +5664,7 @@ export interface WebhooksListResult {
     } | null;
     documentWarning?: string | null;
     documentWarningAt?: string | null;
+    failingSince?: string | null;
   })[];
 }
 
@@ -5748,6 +5752,7 @@ export interface WebhooksUpdateResult {
   } | null;
   documentWarning?: string | null;
   documentWarningAt?: string | null;
+  failingSince?: string | null;
 }
 
 export type Run = {
@@ -5892,7 +5897,7 @@ export interface AuthoringOperations {
   "jobs.getRun": { input: JobsGetRunInput; result: JobsGetRunResult };
   /** List the declared jobs: each one's schedule, whether it is destructive, when it runs next and its latest run; and whether this host's scheduler runs jobs. */
   "jobs.list": { input: JobsListInput; result: JobsListResult };
-  /** Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies. */
+  /** Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies, and from a person's session on the host's pages (the admin) a recent step-up as approving does. */
   "jobs.run": { input: JobsRunInput; result: JobsRunResult };
   /** Run a registered content migration: its changes to every published entry of its type go into a migration changeset, published when asked. A migration that was applied before writes nothing. */
   "migrations.run": { input: MigrationsRunInput; result: MigrationsRunResult };
@@ -5936,7 +5941,7 @@ export interface AuthoringOperations {
   "sync.push": { input: SyncPushInput; result: SyncPushResult };
   /** The environments this one has synced from: each source's environment, the cursor in its change feed applied so far, and the sync changeset being written or waiting for approval; and the sources configured for sync pull. */
   "sync.sources": { input: SyncSourcesInput; result: SyncSourcesResult };
-  /** Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites and tokens: aronia reset, before the seed is applied again. Refused in every environment that isn't development. */
+  /** Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run. */
   "system.reset": { input: SystemResetInput; result: SystemResetResult };
   /** The host's health as aronia doctor reads it: the environment, the roles this process runs, whether the worker loops and the jobs scheduler are on, the schema state, each event consumer's lag, whether the database was restored from another environment (restored: outbound work off until environment.adopt), and the connections this process may open beside the database's max_connections. */
   "system.status": { input: SystemStatusInput; result: SystemStatusResult };

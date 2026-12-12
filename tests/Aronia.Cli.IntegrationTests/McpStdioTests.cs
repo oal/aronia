@@ -73,10 +73,10 @@ public sealed class McpStdioTests
         Assert.True((bool)(await mcp.CallAsync("whoami", [], ct))["actor"]!["agent"]!);
         var article = (await mcp.CallAsync("describe_schema", new JsonObject { ["type"] = "article" }, ct));
         Assert.Contains(article["fields"]!.AsArray(), f => (string?)f!["key"] == "body");
-        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "hello" }, ct);
+        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering" }, ct);
         var id = (string)found["items"]![0]!["id"]!;
         var read = await mcp.CallAsync("get_entry", new JsonObject { ["entry"] = id }, ct);
-        Assert.Equal("Hello world", (string?)read["fields"]!["heading"]);
+        Assert.Equal("Layering for autumn hikes", (string?)read["fields"]!["heading"]);
 
         // Update it with Markdown: the change goes to the agent's per-client changeset.
         var updated = await mcp.CallAsync("update_entry", new JsonObject
@@ -94,8 +94,8 @@ public sealed class McpStdioTests
         Assert.Null(updated["entry"]!["fields"]);
         Assert.Equal(id, (string?)updated["entry"]!["id"]);
         Assert.Equal("heading", (string?)updated["changes"]!.AsArray().Single(c => (string?)c!["path"] == "body")!["after"]!["content"]![0]!["type"]);
-        var stillPublished = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", ct))!;
-        Assert.Equal("A first article, created and patched over HTTP.", (string?)stillPublished["entry"]!["fields"]!["summary"]);
+        var stillPublished = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!;
+        Assert.Equal("Frost in the shade, sun on the summit and rain on the way down. Three layers keep you comfortable through all of it.", (string?)stillPublished["entry"]!["fields"]!["summary"]);
 
         // The changeset's diff, a page at a time: the first page with its total and next.
         var withDiff = await mcp.CallAsync("get_changeset", new JsonObject { ["changeset"] = changeset, ["diff"] = true }, ct);
@@ -114,8 +114,8 @@ public sealed class McpStdioTests
         Assert.True((bool)asked["needsConfirmation"]!);
         Assert.NotNull(asked["dryRun"]);
         var token = (string)asked["confirmToken"]!;
-        var unchanged = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", ct))!;
-        Assert.Equal("A first article, created and patched over HTTP.", (string?)unchanged["entry"]!["fields"]!["summary"]);
+        var unchanged = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!;
+        Assert.Equal("Frost in the shade, sun on the summit and rain on the way down. Three layers keep you comfortable through all of it.", (string?)unchanged["entry"]!["fields"]!["summary"]);
         // A refusal is a tool error with the server's reason and hint, never a crash.
         var refused = await mcp.CallAsync("publish_changeset", new JsonObject { ["changeset"] = changeset, ["confirmToken"] = "not-a-token" }, ct, expectError: true);
         Assert.Equal("badConfirmToken", (string?)refused["error"]!["reason"]);
@@ -125,7 +125,7 @@ public sealed class McpStdioTests
         // The user agreed: confirm with the token.
         var published = await mcp.CallAsync("publish_changeset", new JsonObject { ["changeset"] = changeset, ["confirmToken"] = token }, ct);
         Assert.Equal("published", (string?)published["changeset"]?["state"] ?? (string?)published["state"]);
-        var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", ct))!;
+        var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!;
         Assert.Equal("Rewritten by a coding agent.", (string?)live["entry"]!["fields"]!["summary"]);
         Assert.Equal("Updated", (string?)live["entry"]!["fields"]!["body"]!["content"]![0]!["content"]![0]!["text"]);
 
@@ -159,7 +159,7 @@ public sealed class McpStdioTests
             ["clientInfo"] = new JsonObject { ["name"] = "test-agent", ["version"] = "1.0" },
         }, ct);
         await mcp.NotifyAsync("notifications/initialized", ct);
-        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "hello" }, ct);
+        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering" }, ct);
         var id = (string)found["items"]![0]!["id"]!;
         var updated = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = id, ["set"] = new JsonObject { ["summary"] = "Confirmed through elicitation." } }, ct);
         var changeset = (string)updated["target"]!["changeset"]!["id"]!;
@@ -172,7 +172,7 @@ public sealed class McpStdioTests
         await mcp.RespondAsync(question["id"]!, new JsonObject { ["action"] = "accept", ["content"] = new JsonObject { ["confirm"] = true } }, ct);
         var published = await mcp.ReadResponseAsync(call, ct);
         Assert.False((bool)published["isError"]!, published.ToJsonString());
-        var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", ct))!;
+        var live = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", ct))!;
         Assert.Equal("Confirmed through elicitation.", (string?)live["entry"]!["fields"]!["summary"]);
 
         // A question nobody answers: closing stdin ends the server anyway.
@@ -205,7 +205,7 @@ public sealed class McpStdioTests
         }, ct);
         Assert.Contains("can't approve", (string?)init["instructions"], StringComparison.Ordinal);
         await mcp.NotifyAsync("notifications/initialized", ct);
-        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "hello" }, ct);
+        var found = await mcp.CallAsync("find_entries", new JsonObject { ["type"] = new JsonArray("article"), ["q"] = "layering" }, ct);
         var updated = await mcp.CallAsync("update_entry", new JsonObject { ["entry"] = (string)found["items"]![0]!["id"]!, ["set"] = new JsonObject { ["summary"] = "For review." } }, ct);
         var changeset = (string)updated["target"]!["changeset"]!["id"]!;
 

@@ -190,6 +190,9 @@ public sealed record WebhookView(
 
     public DateTimeOffset? DocumentWarningAt { get; init; }
 
+    /// <summary>When its current run of failed attempts began; null while its last attempt succeeded.</summary>
+    public DateTimeOffset? FailingSince { get; init; }
+
     public static WebhookView From(WebhookRow w) => new(w.Id, w.Name, w.Kind, w.Source, w.Url, w.Events, w.Sites, w.Types, w.Locales, [.. w.Headers.Select(h => h.Key)],
         w.Enabled, w.Failures, w.DisabledReason, w.CreatedAt, w.UpdatedAt)
     {
@@ -199,6 +202,7 @@ public sealed record WebhookView(
         Reader = w.Include is null ? null : w.Reader?.ToRef(),
         DocumentWarning = w.Include is null ? null : w.DocumentWarning,
         DocumentWarningAt = w.Include is null ? null : w.DocumentWarningAt,
+        FailingSince = w.FailingSince,
     };
 }
 
@@ -381,6 +385,11 @@ internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? hos
         {
             throw Fail.Usage(UsageReason.BadInput, "include: none stops carrying documents, so it takes no where or select.", errors: [new ProblemError("/include", "badInput", "none")]);
         }
+        if (include is null && op.Include is not "none" && (op.Where is { Count: > 0 } || op.Select is { Length: > 0 }))
+        {
+            throw Fail.Usage(UsageReason.BadInput, "where and select filter and shape the document a delivery carries, so they need include: \"document\".",
+                "Send include: \"document\" with them.", [new ProblemError(op.Where is { Count: > 0 } ? "/where" : "/select", "badInput", "needs include")]);
+        }
         if (settings)
         {
             WebhookDocuments.Check(engine, updated.Kind, updated.Events, updated.Types, updated.Include, updated.Where, updated.Select);
@@ -389,6 +398,11 @@ internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? hos
             updated = updated with { Reader = updated.Include is null ? null : ctx.Actor, DocumentWarning = null, DocumentWarningAt = null };
         }
         await ctx.Platform.UpdateWebhookAsync(updated, ct).ConfigureAwait(false);
+        if (settings)
+        {
+            // Documents its undelivered deliveries hold were read with the previous reader's rights: they go without them.
+            await ctx.Platform.WithholdDeliveryDocumentsAsync(updated.Id, null, WebhookDocuments.CurrentReaderKey(updated), ct).ConfigureAwait(false);
+        }
         return WebhookView.From(updated);
     }
 }
@@ -443,7 +457,11 @@ internal sealed class ListDeliveriesHandler : IOperationHandler<ListDeliveries, 
     {
         await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
         var rows = await ctx.Platform.ListDeliveriesAsync(op.Webhook, Math.Clamp(op.Limit ?? 50, 1, 200), ct).ConfigureAwait(false);
-        return new DeliveryList([.. rows.Select(d => DeliveryView.From(d, op.Payloads))]);
+        // A stored document was read with its webhook's reader's rights: the list shows it only as the caller may read it.
+        return new DeliveryList([.. rows.Select(d => DeliveryView.From(d, op.Payloads) with
+        {
+            Payload = op.Payloads ? WebhookDocuments.ForViewer(d.Payload, ctx.Schema, ctx.Actor) : null,
+        })]);
     }
 }
 
@@ -453,6 +471,12 @@ internal sealed class RedeliverWebhookHandler : IOperationHandler<RedeliverWebho
     {
         var delivery = await ctx.Platform.GetDeliveryAsync(op.Delivery, ct).ConfigureAwait(false)
             ?? throw Fail.NotFound(NotFoundReason.Delivery, $"There is no delivery {op.Delivery}.", "List a webhook's deliveries with webhooks.deliveries.");
+        // Sent again to the webhook as it is now: a document read with the rights of someone other than its reader now
+        // (who may have moved the URL) goes without it.
+        if (await ctx.Platform.GetWebhookAsync(delivery.WebhookId, ct).ConfigureAwait(false) is { } webhook)
+        {
+            await ctx.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, WebhookDocuments.CurrentReaderKey(webhook), ct).ConfigureAwait(false);
+        }
         await ctx.Platform.RequeueDeliveryAsync(op.Delivery, ctx.Now, ct).ConfigureAwait(false);
         return DeliveryView.From(await ctx.Platform.GetDeliveryAsync(op.Delivery, ct).ConfigureAwait(false) ?? delivery, payload: false);
     }

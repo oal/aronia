@@ -37,7 +37,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - **After v2 (M18, [12](docs/spec/12-roadmap.md#reacting-to-events-m18)):** M18-A event handlers on the event log
   (a handler decides, a job does) and jobs with typed input queued from code, with `handlers.*` and the CLI's
   `handlers` verbs and the starter's example handler (`AroniaStarter.Cms/Reactions`); M18-B documents in webhook
-  deliveries (`include: document`, `where`, `select`, `events.types`).
+  deliveries (`include: document`, `where`, `select`, `events.types`); M18-C the admin's System section (webhooks,
+  jobs with the JSON input editor and step-up for destructive runs, event handlers; [13](docs/spec/13-admin.md#system)).
 
 ## Build and test
 
@@ -529,7 +530,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   55434, 5184 and 3291 (`ARONIA_E2E_ADMIN_*`); screenshots in `artifacts/e2e-admin/shots`. Since M14-A it restarts the
   host after the main pass with its preview site on `http://127.0.0.1` (another site) for `crossSiteFlow`;
   `E2E_ONLY=m14a` (or `m14b`, M14-B's media library, focal point, where used, palette and delete warning
-  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`) skips the other milestones' flows while iterating (never as the gate).
+  into `artifacts/admin-shots/m14-b/`, `m15b`, or `m17a`/`m17b`/`m17c`: stega marks, the page following the form and editing on the page, into `artifacts/admin-shots/m17-*/`, or `m18c`: the System section into `artifacts/admin-shots/m18-c/`) skips the other milestones' flows while iterating (never as the gate).
+  The host runs with the sample's demonstration reactions (`Example__Reactions__Enabled=true`: the `demo.published` handler,
+  which fails while `Example:Reactions:FailWhile`'s file exists, and the `demo.report` job with input); `m18cFlow` starts
+  its own webhook receiver on loopback.
   Since M15-B its last phase restarts the host with `Aronia:Approvals:FourEyes` (`E2E_PHASE=four-eyes`,
   `fourEyesFlow`, reusing Ola's and Nora's passkeys saved under the run's work folder), and `m15bFlow` covers People,
   an editor invited in Norwegian going the whole way, a keyboard-only pass (`tabStops`: every stop must show a ring),

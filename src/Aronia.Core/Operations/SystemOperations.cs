@@ -3,6 +3,7 @@ using Aronia.Events;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
+using Microsoft.Extensions.Logging;
 
 namespace Aronia.Operations;
 
@@ -235,26 +236,93 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
 
 [Operation("system.reset", Effect = Effect.Destructive, Scope = Scopes.Admin, Destructive = true,
     Permissions = [Access.Permissions.SettingsManage, Access.Permissions.ContentDelete],
-    Summary = "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites and tokens: aronia reset, before the seed is applied again. Refused in every environment that isn't development.")]
+    Summary = "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run.")]
 [HttpEndpoint("POST", "system/reset")]
 [OperationExample("Start the local database over", "{}")]
-[OperationReasons(RefusedReason.EnvironmentPolicy)]
+[OperationReasons(RefusedReason.EnvironmentPolicy, NeedsConfirmationReason.ConfirmTokenRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ResetContent : IOperation<ResetResult>;
 
 /// <summary>What <c>system.reset</c> removed: how many entries there were.</summary>
 public sealed record ResetResult(long Entries, bool DryRun);
 
-internal sealed class ResetContentHandler(HostInfo? host = null) : IOperationHandler<ResetContent, ResetResult>
+/// <summary>
+/// The <c>content.reset</c> event, the first of the event log a reset leaves: how many entries went, and what else it
+/// cleared (the sync state of how many sources, how many webhook deliveries not yet sent).
+/// </summary>
+public sealed record ContentResetPayload(long Entries, int SyncSources, int DeliveriesDropped);
+
+internal sealed class ResetContentHandler(HostInfo? host = null, Hosting.EnvironmentState? environment = null, Sync.SyncOptions? syncOptions = null,
+    ILogger<ResetContentHandler>? logger = null)
+    : IOperationHandler<ResetContent, ResetResult>
 {
     public async ValueTask<ResetResult> Handle(ResetContent op, OperationContext ctx, CancellationToken ct)
     {
-        if (host?.Environment != "development")
+        // Development and test environments start over; staging often holds a copy of production's content, and
+        // production is never reset (docs/spec/11-dx-testing.md#the-local-dev-loop).
+        if (host?.Environment is not ("development" or "test"))
         {
-            throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"A reset deletes all content, so only a development environment allows it (this one is {host?.Environment ?? "production"}).",
-                "Reset a local development database instead; elsewhere, change content through changesets.");
+            throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"A reset deletes all content, so only a development or test environment allows it (this one is {host?.Environment ?? "production"}).",
+                "Reset a development or test database instead; elsewhere, change content through changesets.");
+        }
+        var test = host.Environment != "development";
+        if (test && environment is { Restored: true, Stored: { } stored })
+        {
+            // A deployed test host trusts its configuration only for a database it stamped itself: one stamped by another
+            // environment (a connection string pointing elsewhere, a restore not yet adopted) isn't its to delete.
+            throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"This database belongs to the {stored.Name} environment ({stored.Kind}), not to {host.Name}, so it isn't reset from here.",
+                "Check the connection string; for a restored copy meant for this environment, adopt it first (aronia env adopt).");
+        }
+        // A deployed test environment is shared, so every client confirms what the dry run counted, people included. In
+        // development only the clients that confirm destructive operations do (agents, 08); the executor would ask them
+        // after the handler, so they are asked here, before anything is deleted.
+        var confirms = test || ctx.ConfirmsPublishedChanges;
+        // The dry run counts with a plain read and locks nothing, and so does a real call that will stop for its confirm
+        // token. A call that goes on locks before it reads the state a confirm token binds to, so no write lands between
+        // the check and the reset: first every sync source's lock, in name order (a pull holds its source's while it
+        // reads the source over HTTP, and would otherwise write a cursor past the reset when it commits; ADR 0022), then
+        // the content and the event log.
+        var proceeds = !ctx.DryRun && (!confirms || ctx.Confirmed);
+        if (proceeds)
+        {
+            var sources = new SortedSet<string>(StringComparer.Ordinal);
+            if (syncOptions is not null)
+            {
+                sources.UnionWith(syncOptions.Sources.Keys);
+            }
+            foreach (var row in await ctx.Platform.ListSyncSourcesAsync(ct).ConfigureAwait(false))
+            {
+                sources.Add(row.Name);
+            }
+            foreach (var source in sources)
+            {
+                await ctx.Platform.LockSyncSourceAsync(source, ct).ConfigureAwait(false);
+            }
+        }
+        var invariant = System.Globalization.CultureInfo.InvariantCulture;
+        var (count, lastEvent, events) = await ctx.Content.GetResetStateAsync(lockForReset: proceeds, ct).ConfigureAwait(false);
+        ctx.Observe("entries", count.ToString(invariant));
+        ctx.Observe("events", $"{lastEvent.ToString(invariant)}:{events.ToString(invariant)}");
+        if (confirms)
+        {
+            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "A reset needs confirming",
+                $"Resetting the {host.Name} environment deletes all {count} entries and everything derived from them; users, tokens, sites and the schema stay.");
+        }
+        if (ctx.DryRun)
+        {
+            return new ResetResult(count, DryRun: true);
         }
         var entries = await ctx.Content.ResetContentAsync(ct).ConfigureAwait(false);
-        return new ResetResult(entries, ctx.DryRun);
+        var actor = ctx.Actor.Name ?? ctx.Actor.Id;
+        // What names the deleted content outside it: the sync state goes, so the next pull reads its source from the start
+        // (the sources' configuration stays); deliveries not yet sent describe content that no longer exists.
+        var syncSources = await ctx.Platform.ResetSyncStateAsync(ct).ConfigureAwait(false);
+        var deliveries = await ctx.Platform.DropUnsentDeliveriesAsync($"content reset by {actor}", ct).ConfigureAwait(false);
+        // The new event log starts with the reset: it purges every site's cached pages and trees (revalidate webhooks,
+        // meta.treeVersion), and tells the event consumers (the vector index drops what it held) that everything went.
+        string[] tags = [.. ctx.Schema.Sites.SelectMany(s => s.Locales.Select(l => $"r:{s.Id}:{l}").Prepend($"s:{s.Id}"))];
+        ctx.Emit(EventTypes.ContentReset, null, new ContentResetPayload(entries, syncSources, deliveries), Json.AroniaJson.Context.ContentResetPayload, tags);
+        ctx.OnCommitted(() => logger?.LogWarning("Content reset in the {Environment} environment by {Actor}: {Entries} entries deleted.", host.Name, actor, entries));
+        return new ResetResult(entries, DryRun: false);
     }
 }

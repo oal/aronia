@@ -18,7 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
+import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -44,10 +44,11 @@ const m15bOut = join(repo, "artifacts/admin-shots/m15-b");
 const m17aOut = join(repo, "artifacts/admin-shots/m17-a");
 const m17bOut = join(repo, "artifacts/admin-shots/m17-b");
 const m17cOut = join(repo, "artifacts/admin-shots/m17-c");
+const m18cOut = join(repo, "artifacts/admin-shots/m18-c");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b and m17c likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c and m18c likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
@@ -316,6 +317,9 @@ try {
   // 9n. M17-C: editing on the page (the heading double-clicked and typed into in the pane, the form following with its
   // row marked, Enter committing; the summary with Ctrl+Enter; Escape cancelling; Norwegian and dark); m17-c.
   if (runs("m17c")) files.push(...(await pageEditFlow({ browser, host, storageState: state, out: m17cOut, dev: devToken, article: editor.article })));
+  // 9o. M18-C: the System section (a filtered webhook made in the form, a delivery to a local receiver redelivered, a job
+  // with input, a destructive job after stepping up, a parked event replayed; Norwegian and dark, phone, reflow); m18-c.
+  if (runs("m18c")) files.push(...(await m18cFlow({ browser, host, storageState: state, out: m18cOut, dev: devToken, passkeys: olaPasskeys, flag: env("E2E_DEMO_FLAG") })));
   writeFileSync(join(work, "shots.txt"), files.join("\n"));
 
   // 10. Sign out from the person's menu: the session ends; the page's token stops working.

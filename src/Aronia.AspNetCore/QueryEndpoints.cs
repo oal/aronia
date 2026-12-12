@@ -834,7 +834,7 @@ internal static class QueryApi
                     await Engine(context).RoutesAsync(scope, Query(context, "locale"), Int(context, "limit"), Query(context, "cursor"), context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
             }),
         new("feed", "feed", "The change feed: { items, next, more } with an upsert per locale where a changed entry is live and a remove where it isn't, since the cursor. Poll with next.",
-            [SiteQuery, new("since", "query", "string", "The next value of the previous call (left out: from the start)."), LimitQuery], "Feed",
+            [SiteQuery, new("since", "query", "string", "The next value of the previous call (left out: from the start). One read before the content was reset (system.reset) is refused with badCursor: read everything again."), LimitQuery], "Feed",
             async context =>
             {
                 var scope = await QueryEndpoints.ScopeAsync(context, Query(context, "site")).ConfigureAwait(false);

@@ -11,7 +11,8 @@
 // Standalone (against a host left running with ARONIA_E2E_ADMIN_KEEP=1, reusing the saved browser session):
 //
 //   E2E_HOST=http://localhost:5184 node scripts/admin-shots.mjs <playwright dir> <work dir>
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
@@ -2213,6 +2214,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
+    const refreshes = serverCalls(page);
     await page.goto(`${host}/admin/entries/${article}?locale=en`);
     await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
     await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the article's preview didn't load"));
@@ -2220,7 +2222,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
     await site.locator("h1").first().waitFor({ timeout: 15_000 });
     // The overlay heard which fields it may edit.
     await until("the overlay never heard aronia:fields", async () => (await site.locator("body").evaluate(() => window.__aroniaMessages.some((m) => m.includes('"aronia:fields"')))), 40);
-    return { context, page, site, errors };
+    return { context, page, site, errors, refreshes };
   };
   const report = async (page, site) => {
     const admin = await page.evaluate(() => window.__aroniaMessages.slice(-12));
@@ -2300,11 +2302,13 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   const framePath = () => a.page.locator('[data-testid="preview-pane"] .preview-path').textContent();
   const crumb = a.site.locator("nav.breadcrumbs a").last();
   const crumbHref = await crumb.getAttribute("href");
+  // The breadcrumb is a plain link (a full-page navigation): the refreshes after the edits above finish first (#30).
+  await a.refreshes.settled("the page after the edits on it");
   await crumb.click();
   await until(async () => `a click on the breadcrumb (${crumbHref}) didn't follow it in the pane (the pane shows ${JSON.stringify(await framePath())})${await report(a.page, a.site)}`, async () => (await framePath())?.trim() === crumbHref, 40);
   await until(async () => `the form didn't follow the page to ${crumbHref} (the admin is at ${a.page.url()})`, async () => !a.page.url().includes(article), 40);
   ok(`a plain click on a breadcrumb in a region-filled page follows it (${crumbHref}), and the editor opens that page's form`);
-  const listed = a.site.locator("ul.latest a[data-aronia]").first();
+  const listed = a.site.locator("ul.cards a[data-aronia]").first();
   await listed.waitFor({ timeout: 15_000 });
   const listedRef = await listed.getAttribute("data-aronia");
   const listedEntry = listedRef.split(":")[0];
@@ -2352,6 +2356,50 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   if (back.heading !== originals.heading) fail("the heading couldn't be put back");
   ok(`editing on the page works; ${written.length} screenshots in ${out}`);
   return written;
+}
+
+/**
+ * Follows the server-function calls (`/_serverFn`, the loaders a preview refresh re-runs through `router.invalidate()`)
+ * that a page's preview frame makes. A full-page navigation or reload of the frame while one is in
+ * flight aborts it, and the route's error boundary logs "Failed to fetch" (issue #30), so a test waits with
+ * `settled` before one: until no call is in flight and none started for `quiet` ms (longer than the bridge's 150 ms
+ * debounce), and with `after` (a `mark()` taken before an edit) until a call started after it has finished too, since
+ * the stream's change event, and so the refresh, can come after the edit's patch has already shown in the page.
+ */
+function serverCalls(page) {
+  const ours = (request) => request.frame() !== page.mainFrame() && new URL(request.url()).pathname.startsWith("/_serverFn");
+  const pending = new Set();
+  let seq = 0;
+  let finished = 0;
+  let lastActivity = 0;
+  const started = new Map();
+  page.on("request", (request) => {
+    if (!ours(request)) return;
+    pending.add(request);
+    started.set(request, ++seq);
+    lastActivity = Date.now();
+  });
+  const done = (request) => {
+    if (!pending.delete(request)) return;
+    finished = Math.max(finished, started.get(request));
+    started.delete(request);
+    lastActivity = Date.now();
+  };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  return {
+    mark: () => seq,
+    settled: async (what, { after = null, quiet = 500, timeout = 30_000 } = {}) => {
+      const from = Date.now();
+      for (;;) {
+        const now = Date.now();
+        const refreshed = after === null || finished > after;
+        if (refreshed && pending.size === 0 && now - Math.max(lastActivity, from) >= quiet) return;
+        if (now - from > timeout) fail(`${what}: the preview didn't settle (${pending.size} server call(s) in flight${refreshed ? "" : ", no refresh after the edit"})`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    },
+  };
 }
 
 /**
@@ -2435,7 +2483,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await openTree(a.page);
   const nav = a.page.getByRole("navigation", { name: "Sections" });
   const sections = await nav.getByRole("link").allTextContents();
-  if (sections.join("|") !== "Home|Content|Assets|Changesets|People|Settings") fail(`the sections aren't Home, Content, Assets, Changesets, People, Settings: ${sections.join(", ")}`);
+  if (sections.join("|") !== "Home|Content|Assets|Changesets|People|System|Settings") fail(`the sections aren't Home, Content, Assets, Changesets, People, System, Settings: ${sections.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Open in a form by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
   await row(a.page, "About us").getByText(/Norwegian Bokmål: Draft/).waitFor({ timeout: 10_000 }).catch(() => fail("About us doesn't show its Norwegian draft"));
   await check(a.page, a.errors, "page tree (en, light, desktop)");
@@ -2502,7 +2550,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const choice = a.page.getByTestId("new-entry-types");
   await choice.waitFor({ timeout: 10_000 });
   const offered = await choice.locator(".radio-label").allTextContents();
-  if (offered.join("|") !== "Landing page|News page") fail(`New child page offered ${offered.join(", ")}, not Landing page and News page`);
+  if (offered.join("|") !== "Landing page|Journal") fail(`New child page offered ${offered.join(", ")}, not Landing page and Journal`);
   await check(a.page, a.errors, "New child page (en, light, desktop)");
   await shoot(a.page, "new-child-en-light-desktop");
   await choice.getByRole("button", { name: "Next" }).click();
@@ -2669,6 +2717,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const tabA = two.page;
   const tabB = await two.context.newPage();
   tabB.on("pageerror", (e) => two.errors.push(String(e)));
+  const refreshesA = serverCalls(tabA);
   await tabA.goto(editorUrl(article));
   const siteA = await frameReady(tabA, "tab A (shared)");
   await tabB.goto(editorUrl(article, `&changeset=${layer}`));
@@ -2679,6 +2728,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   // Tab A refreshes after an edit (the stream's change): it must still read the shared drafts, though tab B set its cookies last.
   await tabA.bringToFront();
   const editedA = `${shared0} (shared edit)`;
+  const editA = refreshesA.mark();
   await tabA.locator('[data-path="heading"] input').fill(editedA);
   await tabA.locator('[data-path="summary"] textarea, [data-path="summary"] input').first().focus();
   await tabA.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
@@ -2698,7 +2748,10 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   };
   const [slotA, slotB] = [slotOf(tabA), slotOf(tabB)];
   if (!slotA || !slotB || slotA === slotB) fail(`the frames don't name their own slots: ${slotA}, ${slotB}`);
-  // A full-page navigation inside tab A's site (a plain link, not the router's) keeps tab A's slot and layer.
+  // A full-page navigation inside tab A's site (a plain link, not the router's) keeps tab A's slot and layer. The
+  // heading above arrived by aronia:patch; the refresh after tab A's edit (its loaders) may still be running, and
+  // leaving the page now would abort it, which the page logs as an error (issue #30): let it finish first.
+  await refreshesA.settled("tab A's refresh after its edit", { after: editA });
   await tabA.bringToFront();
   const frameA = tabA.frames().find((f) => f.url().startsWith(new URL(previewSite).origin)) ?? fail("no frame in tab A");
   await frameA.evaluate(() => {
@@ -2709,7 +2762,8 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
     link.click();
   });
   await until("tab A's full-page navigation didn't keep its slot", async () => slotOf(tabA) === slotA && (await h1(tabA.frameLocator('[data-testid="preview-frame"]')).catch(() => null)) === editedA);
-  // Tab A once more: a refresh after tab B's.
+  // Tab A once more: a refresh after tab B's (once anything the navigated page asked for has finished, as above).
+  await refreshesA.settled("tab A after its full-page navigation");
   await tabA.bringToFront();
   await tabA.getByRole("button", { name: "Reload the preview" }).click();
   const reA = await frameReady(tabA, "tab A reloaded");
@@ -4013,5 +4067,206 @@ export async function fourEyesFlow({ browser, host, storageState, out, dev, pass
   await shoot(o.page, "four-eyes-agent-published-en-light-desktop", { fullPage: true });
   await o.context.close();
   ok("four-eyes: the agent's changeset was approved by Ola, who didn't write it, and published");
+  return written;
+}
+
+/**
+ * M18-C: the System section. A receiver on loopback; a webhook made in the form with only entry events, its documents
+ * filtered by where and narrowed by select (checked by the dry run: an unknown field is refused under the filter); an
+ * article published, delivered with its document, redelivered from the deliveries list; a job with input (refused, then
+ * run and its result shown); a destructive job after stepping up and coming back; a parked event of the demonstration
+ * handler replayed; Norwegian and dark, phone width with reflow, a keyboard pass. Screenshots in
+ * artifacts/admin-shots/m18-c/. The host runs the sample's demonstration reactions (Example__Reactions__Enabled) and its
+ * handler fails while `flag` exists.
+ */
+export async function m18cFlow({ browser, host, storageState, out, dev, passkeys, flag }) {
+  mkdirSync(out, { recursive: true });
+  rmSync(flag, { force: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  // The receiver: every request kept, answered 200.
+  const received = [];
+  const receiver = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      received.push({ headers: req.headers, body: body ? JSON.parse(body) : null });
+      res.writeHead(200, { "Content-Type": "application/json" }).end('{"ok":true}');
+    });
+  });
+  await new Promise((r) => receiver.listen(0, "127.0.0.1", r));
+  const hookUrl = `http://127.0.0.1:${receiver.address().port}/hooks/aronia`;
+  try {
+    // 1. System from the sidebar: the first tab is Webhooks.
+    const a = await open({ storageState, passkeys });
+    await a.page.goto(`${host}/admin/`);
+    await a.page.getByRole("link", { name: "System" }).first().click();
+    await a.page.waitForURL(/\/admin\/system\/webhooks$/, { timeout: 15_000 });
+    await a.page.getByRole("heading", { level: 1, name: "System" }).waitFor({ timeout: 15_000 });
+    const tabs = a.page.getByRole("navigation", { name: "System sections" });
+    if ((await tabs.getByRole("link").allInnerTexts()).map((t) => t.trim()).join("|") !== "Webhooks|Jobs|Event handlers") fail(`the System tabs: ${await tabs.innerText()}`);
+    ok("System opens from the sidebar on its first tab, with a tab for each permission");
+
+    // 2. A webhook made in the form: entry events only offer the document; the dry run refuses an unknown field.
+    await a.page.getByTestId("webhook-new").click();
+    const form = a.page.getByTestId("webhook-dialog");
+    // A checkbox is its label (the input is drawn over by its box).
+    const tick = (name) => form.locator(".checkbox", { hasText: name }).first().click();
+    await form.getByRole("textbox", { name: "Name" }).fill("search-index");
+    await form.getByRole("textbox", { name: "Address" }).fill(hookUrl);
+    await tick(/Changeset created/);
+    if ((await form.getByTestId("webhook-documents").count()) !== 0) fail("the form offers documents for a changeset event");
+    await tick(/Changeset created/);
+    await tick(/Entry published/);
+    await form.getByText("Filters").click();
+    await form.getByRole("textbox", { name: "Content types" }).fill("article");
+    await tick(/Send each entry/);
+    const where = form.getByRole("textbox", { name: /where/ });
+    await where.fill('{"rating": {"gte": 3}}');
+    await form.locator(".field-error").filter({ hasText: /rating/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dry run didn't refuse an unknown field under the filter: ${await form.innerText()}`));
+    await check(a.page, a.errors, "Webhook form with a refused filter", { strict: true });
+    await shoot(a.page, "webhook-form-refused-en-light-desktop");
+    await where.fill('{"publishedOn": {"gte": "2020-01-01"}}');
+    await form.getByRole("textbox", { name: /select/ }).fill("heading,summary");
+    await until("the refusal under the filter stays after fixing it", async () => (await form.locator(".field-error").count()) === 0);
+    await form.getByTestId("webhook-save").click();
+    const secret = a.page.getByTestId("webhook-secret-value");
+    await secret.waitFor({ timeout: 15_000 });
+    if (!(await secret.inputValue()).startsWith("whsec_")) fail(`the secret shown: ${await secret.inputValue()}`);
+    await check(a.page, a.errors, "The secret shown once", { strict: true });
+    await shoot(a.page, "webhook-secret-en-light-desktop");
+    await a.page.getByTestId("webhook-secret-done").click();
+    await a.page.waitForURL(/\/admin\/system\/webhooks\/[0-9a-f-]+$/, { timeout: 15_000 });
+    const hook = (await asDev("GET", "webhooks")).items.find((w) => w.name === "search-index") ?? fail("the webhook wasn't made");
+    if (hook.include !== "document" || hook.select !== "heading,summary" || JSON.stringify(hook.where) !== '{"publishedOn":{"gte":"2020-01-01"}}' || hook.types.join() !== "article" || hook.events.join() !== "entry.published")
+      fail(`the webhook as made: ${JSON.stringify(hook)}`);
+    ok("a webhook with documents filtered by where and narrowed by select was made in the form; the dry run refused an unknown field");
+
+    // 3. An article published: delivered with its document; then redelivered from the deliveries list.
+    writeFileSync(flag, "fail");
+    const made = await asDev("POST", "entries", { type: "article", site: "main", fields: { slug: "webhook-news", heading: "News for the receiver", summary: "Sent with its document.", publishedOn: "2026-12-11", body: { $markdown: "Hello." } } });
+    await asDev("POST", `entries/${made.entry.id}/publish`, {});
+    await until("the receiver got no entry.published with the document", async () => received.some((r) => r.body?.type === "entry.published" && r.body?.data?.document?.body?.fields?.heading === "News for the receiver"), 160);
+    const first = received.find((r) => r.body?.data?.document?.body?.fields?.heading === "News for the receiver");
+    if (first.body.data.document.body.fields.body !== undefined) fail(`select didn't narrow the document: ${JSON.stringify(first.body.data.document.body.fields)}`);
+    await a.page.reload();
+    const deliveries = a.page.getByTestId("delivery-list");
+    await deliveries.locator('tr[data-state="succeeded"]').first().waitFor({ timeout: 30_000 });
+    await check(a.page, a.errors, "A webhook's page with a delivery", { strict: true });
+    await shoot(a.page, "webhook-deliveries-en-light-desktop", { fullPage: true });
+    const before = received.length;
+    await deliveries.locator('tr[data-state="succeeded"]').first().getByTestId("delivery-redeliver").click();
+    await a.page.getByTestId("webhook-done").waitFor({ timeout: 15_000 });
+    await until("the redelivery didn't reach the receiver", async () => received.length > before, 160);
+    if (received.at(-1).headers["webhook-id"] !== first.headers["webhook-id"]) fail(`the redelivery's message id changed: ${received.at(-1).headers["webhook-id"]} vs ${first.headers["webhook-id"]}`);
+    ok("the article's publish reached the receiver with its narrowed document, and was redelivered from the list with the same message id");
+
+    // 4. A job with input: refused by the core, then run; its result on the job's page.
+    await a.page.goto(`${host}/admin/system/jobs`);
+    const report = a.page.getByTestId("job-list").locator('tr[data-job="demo.report"]');
+    await report.waitFor({ timeout: 15_000 });
+    await report.getByTestId("job-run").click();
+    const run = a.page.getByTestId("job-dialog");
+    const input = run.getByRole("textbox", { name: "Input" });
+    await input.fill('{"count": 2}');
+    await run.locator(".field-error").filter({ hasText: /title/i }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the core didn't refuse input without a title: ${await run.innerText()}`));
+    await check(a.page, a.errors, "Job input refused", { strict: true });
+    await shoot(a.page, "job-input-refused-en-light-desktop");
+    await input.fill('{"title": "Weekly", "count": 2}');
+    await until("the refusal stays after fixing the input", async () => (await run.locator(".field-error").count()) === 0);
+    await run.getByTestId("job-run-confirm").click();
+    await a.page.getByTestId("job-queued").waitFor({ timeout: 15_000 });
+    await a.page.getByTestId("job-queued").getByRole("link").click();
+    await a.page.getByTestId("run-list").locator('tr[data-state="succeeded"]').first().waitFor({ timeout: 60_000 });
+    if (!(await a.page.getByTestId("run-result").first().innerText()).includes('"title":"Weekly"')) fail(`the run's result: ${await a.page.getByTestId("run-list").innerText()}`);
+    await check(a.page, a.errors, "A job's runs", { strict: true });
+    await shoot(a.page, "job-runs-en-light-desktop", { fullPage: true });
+    ok("a job with input ran after the core refused input without a title; its result shows on the job's page");
+
+    // 5. A destructive job: confirmed, sent to step up, run on the way back (once).
+    const runsBefore = (await asDev("GET", "jobs/versions.prune?limit=50")).runs.length;
+    await a.page.goto(`${host}/admin/system/jobs`);
+    await a.page.getByTestId("job-list").locator('tr[data-job="versions.prune"]').getByTestId("job-run").click();
+    const destructive = a.page.getByTestId("job-dialog");
+    await destructive.getByTestId("job-destructive").waitFor({ timeout: 10_000 });
+    await check(a.page, a.errors, "A destructive job's dialog", { strict: true });
+    await shoot(a.page, "job-destructive-en-light-desktop");
+    await destructive.getByTestId("job-run-confirm").click();
+    const outcome = await Promise.race([
+      a.page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
+      a.page.getByTestId("job-queued").waitFor({ timeout: 15_000 }).then(() => "queued"),
+    ]);
+    if (outcome !== "step-up") fail("a destructive run from a session that hadn't stepped up recently wasn't sent to step up");
+    await a.page.getByRole("button", { name: "Confirm with your passkey" }).click();
+    await a.page.waitForURL(/\/admin\/system\/jobs/, { timeout: 15_000 });
+    await a.page.getByTestId("job-queued").filter({ hasText: "You confirmed it's you" }).waitFor({ timeout: 15_000 });
+    if (a.page.url().includes("resume=")) fail(`the resume nonce stayed in the address: ${a.page.url()}`);
+    await until("the destructive run wasn't queued once", async () => (await asDev("GET", "jobs/versions.prune?limit=50")).runs.length === runsBefore + 1);
+    await a.page.reload();
+    await a.page.getByTestId("job-list").waitFor({ timeout: 15_000 });
+    if ((await asDev("GET", "jobs/versions.prune?limit=50")).runs.length !== runsBefore + 1) fail("reloading after the step-up ran the job again");
+    await shoot(a.page, "jobs-en-light-desktop", { fullPage: true });
+    ok("a destructive job ran after confirming and stepping up, once, and the address lost its nonce");
+
+    // 6. The demonstration handler parked the publish (the flag file was there); replayed after the cause is gone.
+    await a.page.goto(`${host}/admin/system/handlers`);
+    const card = a.page.getByTestId("handler-list").locator('[data-handler="demo.published"]');
+    await until("the demonstration handler didn't park the publish", async () => {
+      await a.page.reload();
+      await card.waitFor({ timeout: 15_000 });
+      return (await card.getByTestId("handler-replay").count()) > 0;
+    }, 60);
+    await check(a.page, a.errors, "Event handlers with a parked event", { strict: true });
+    await shoot(a.page, "handlers-parked-en-light-desktop", { fullPage: true });
+    rmSync(flag, { force: true });
+    await card.getByTestId("handler-replay").first().click();
+    await a.page.getByTestId("handlers-done").waitFor({ timeout: 15_000 });
+    await until("the replayed event stayed parked", async () => {
+      const failures = await asDev("GET", "handlers/failures?handler=demo.published");
+      return failures.items.length === 0;
+    }, 160);
+    await a.page.reload();
+    await card.waitFor({ timeout: 15_000 });
+    if ((await card.getByTestId("handler-replay").count()) !== 0) fail("the handler still lists a parked event after its replay");
+    ok("a parked event was replayed from the handler's card and handled");
+
+    // 7. A keyboard pass over the jobs tab: every stop shows where focus is.
+    await a.page.goto(`${host}/admin/system/jobs`);
+    await a.page.getByTestId("job-list").waitFor({ timeout: 15_000 });
+    await tabStops(a.page, 30, "Jobs (keyboard)");
+    ok("the jobs tab's keyboard pass shows focus at every stop");
+    await a.context.close();
+
+    // 8. Norwegian and dark; phone width and reflow at 320 px on every tab.
+    const nb = await open({ storageState, lang: "nb", theme: "dark" });
+    for (const [tab, name] of [["webhooks", "webhooks"], [`webhooks/${hook.id}`, "webhook"], ["jobs", "jobs"], ["jobs/demo.report", "job"], ["handlers", "handlers"]]) {
+      await nb.page.goto(`${host}/admin/system/${tab}`);
+      await nb.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
+      await check(nb.page, nb.errors, `System ${tab} (nb, dark)`, { strict: true });
+      await shoot(nb.page, `system-${name}-nb-dark-desktop`, { fullPage: true });
+    }
+    await nb.context.close();
+    const phone = await open({ storageState, device: "phone" });
+    for (const tab of ["webhooks", "jobs", "handlers"]) {
+      await phone.page.goto(`${host}/admin/system/${tab}`);
+      await phone.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
+      await check(phone.page, phone.errors, `System ${tab} (phone)`, { strict: true });
+      await noSidewaysScroll(phone.page, `System ${tab} at phone width`);
+      await shoot(phone.page, `system-${tab}-en-light-phone`, { fullPage: true });
+    }
+    await phone.context.close();
+    const narrow = await open({ storageState, viewport: { width: 320, height: 640 } });
+    for (const tab of ["webhooks", `webhooks/${hook.id}`, "jobs", "handlers"]) {
+      await narrow.page.goto(`${host}/admin/system/${tab}`);
+      await narrow.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
+      await noSidewaysScroll(narrow.page, `System ${tab} at 320 px`);
+    }
+    await narrow.context.close();
+    ok("System in Norwegian and dark, at phone width and reflowed at 320 px, axe and CSP clean");
+  } finally {
+    rmSync(flag, { force: true });
+    await new Promise((r) => receiver.close(r));
+  }
   return written;
 }

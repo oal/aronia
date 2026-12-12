@@ -30,7 +30,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     (`tokensRevoked`, `connectionsRevoked`, `sessionsEnded`, `clientSecretsCleared`) adopting quieted; all zeros on a
     production host) and `sync.applied` (a page
     of another environment's changes written into a sync changeset, entries set aside before it publishes (`setAside`,
-    M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor).
+    M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor). As built
+    (audit class): `content.reset`, the first event of the log `system.reset` leaves (how many entries went, how many
+    sources' sync state and unsent webhook deliveries it cleared), tagged `s:{site}` and `r:{site}:{locale}` for every
+    site and locale, so revalidate webhooks purge every site. A feed (`GET /feed`, `sync.changes`) reaching it from an earlier cursor refuses that cursor (`badCursor`).
 
   Payloads are typed records in C# and appear in the OpenAPI document as webhook schemas.
 
@@ -98,6 +101,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   - the change feed (`GET /feed`, published changes only, filtered per site);
   - environment sync ([11 DX](11-dx-testing.md#environment-sync); as built, M10-B, `sync.changes` reads the log in
     transaction order from a cursor the target keeps).
+
+  Both feeds refuse a cursor read before a reset with `usage`/`badCursor` when the read reaches `content.reset` (the
+  first event of the log `system.reset` leaves): the reset names none of the entries it deleted, so a reader going on
+  would keep them. The refusal tells it to start over ([06](06-api.md#query-api), [11](11-dx-testing.md#the-local-dev-loop)).
 
 ## Webhooks
 
@@ -253,11 +260,35 @@ As built (M18-B):
   document, then those that match), through `QueryEngine.DeliveryDocumentsAsync` (`DocumentQuery.EntryIds`, the
   listing's SQL with `entry_id = ANY`); a draft is read as a preview stack of its one layer reads it. Nothing is read
   per event, and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
+- **Verification fixes (M18-C).** A document is read with its reader's rights, so nothing else hands it on with
+  them: each delivery records its reader (`webhook_deliveries.reader`: kind, id and token); `webhooks.deliveries` with
+  `payloads` shows a stored document only as the caller may read it (gated fields stripped, no document without
+  `content.read`, then `documentWithheld`); a settings save that changes the reader withholds the documents of that
+  webhook's undelivered deliveries (`document: null`, `documentWithheld`), and `webhooks.redeliver` does the same to a
+  delivery read by someone other than the current reader, since either may now go to a URL the new reader chose.
+  The dispatcher reads a webhook before it reads documents and inserts deliveries, so a save in between can leave a
+  delivery read by the previous reader; the sender checks each claimed delivery's reader against the webhook's current
+  one (`WebhookDocuments.CurrentReaderKey`: none without `include`, the system for a webhook from configuration, else its
+  reader) and withholds a document read by another before it posts, in the claim's transaction. A document with no
+  recorded reader (stored before readers were) counts as another's.
+  Retention keeps a revoked OAuth token's row while a webhook's reader names it (`PruneOAuthTokensSql`), so the recheck
+  keeps refusing it. Events of an entry whose row is gone by dispatch (a created entry removed, its changeset abandoned)
+  go out with ids only and `documentGone`; the webhook's `types` and `sites` filters use what the batch's events say of
+  the entry (its creation names its type and site; a draft save names neither, so with a type filter and no creation in
+  the same batch such an event is not delivered). A `where` field is gated when it is gated on any of the webhook's
+  types. The `sys` values derived from a gated field are nulled in the body and every document or stub in it
+  (`sys.title` from a gated title field; `sys.url` and `sys.alternates` from a gated slug or a field the route names).
+  `webhooks.update` refuses `where` or `select` (non-empty) on a webhook without `include` (`badInput`, pointer
+  `/where` or `/select`) instead of dropping them. Deliveries of a batch are inserted in event order (ids within a
+  millisecond are still random, so the sender's order within one is not guaranteed). Known limits, kept: reads are not
+  shared across webhooks with the same source, layer, site and locale (each webhook's `where` and `select` shape its
+  own read); `entry.restored` of an entry never published reads the published source (there is none, so
+  `documentGone`); `entry.moved` of an unplaced page names no route, so it fans out to every locale of its site.
 
 ## Jobs
 
 A small Postgres-backed scheduler, with no external dependency.
-
+ The admin's form needed refusals it can place: a delivery's `types`, `where` and `select` refused by the query engine now carry a pointer to that field (`/types`, `/where…`, `/select`), and a webhook says since when it fails (`failingSince`, set with the first failure in a row and cleared by a success).
 - **Jobs are declared in code** with a name, a schedule (cron or interval), a timeout, a concurrency key and
   **`Destructive: true|false`**. As built, the declaration is a static member, so registering a job reads no attributes
   at run time (`cms.AddJob<PruneVersions>()`):
@@ -286,7 +317,11 @@ A small Postgres-backed scheduler, with no external dependency.
   is cancelled; a failure is retried after 30 s, doubling, up to the job's attempts (default 3); a worker that died
   leaves its run to be taken over when the lease runs out. `jobs.list`, `jobs.get`, `jobs.run` (202, queued; a
   destructive job needs `allowDestructive: true`) and `jobs.getRun` need `jobs.run`; `aronia jobs ls|show|run` wraps
-  them. Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
+  them. *M18-C*: a destructive run from a session-bound token (the admin's) also needs a step-up within
+  `Aronia:Approvals:StepUpWindow`, as approving does (`stepUpRequired`, with `stepUp` naming the step-up page that
+  returns to `/admin/system/jobs`); a token without a session isn't asked, and a session can't mint one to get past it
+  (`tokens.create`, `clients.create` and `clients.rotateSecret` from a session need the step-up too, [09](09-security.md#approvals)). `jobs.list` says whether a restored database
+  holds jobs back (`restored`), beside `schedulerOn` ([13](13-admin.md#system)). Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
   nothing until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
@@ -484,7 +519,7 @@ public sealed class NotifySlack : IEventHandler
   - **The indexer** (`VectorIndexer`, consumer `search.vector`, the worker role's `VectorIndexService` every
     `IndexInterval`, 5 s, or when events are committed) works like the full-text one: it claims the events after its
     cursor, re-embeds every entry they name (and removes what is no longer published), rebuilds everything after
-    `schema.applied` or when the index was made anew, and acknowledges. A chunk's embedding is first looked up by the
+    `schema.applied` or `content.reset` (which removes the deleted entries' chunks) or when the index was made anew, and acknowledges. A chunk's embedding is first looked up by the
     SHA-256 of the model and its text among the stored chunks, so unchanged text (a republish, a rebuild) costs no
     provider call; the provider gets batches of `BatchSize` (64) texts at most `MaxRequestsPerMinute` (300) a minute. A
     failing provider fails the pass before the batch is acknowledged, so the next pass tries again; indexing is
@@ -699,7 +734,7 @@ public sealed class NewsletterModule : IAroniaModule
 | `IValidator<T>`, `IChangesetValidator` | Synchronous, in the transaction | On save and on validation |
 | `IBeforeSave<T>` | Synchronous, in the transaction; its changes are reported as `sideEffects` | On save |
 | Operations | Through the executor | Requests |
-| Event consumers | Asynchronous, from the outbox | After commit |
+| Event consumers ([event handlers](#event-handlers), M18-A) | Asynchronous, from the outbox | After commit |
 | Jobs | Scheduled | The worker |
 | Endpoints | Plain ASP.NET Core, beside the CMS | Requests |
 | Admin extensions | Later | – |
@@ -717,6 +752,22 @@ As built (M3): `AddModule` and the module builder come later; a host adds a modu
 same source generator) and the source-generated JSON contract of its inputs and results. Its operations run through
 the executor with Aronia's own (authorization, validation, dry runs, idempotency, confirm tokens, events), and appear
 on HTTP, in `GET /operations` and in OpenAPI.
+
+Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and the module builder (`AddContentTypes`,
+`AddMigrations`, `ConfigureModel`); content types and field types from a module (a host has one content model,
+`AddContentModel`, and the field kinds of [04](04-schema.md#field-types)); and the validation and save hooks
+(`IValidator<T>`, `IChangesetValidator`, `IBeforeSave<T>`; [04](04-schema.md#validation)). Event consumers come with
+M18-A's event handlers, and admin extensions later. What a module does today, from the host's `AddAronia`:
+
+- operations with `cms.AddOperations(…)`, as above, and MCP tools with `[McpTool]` on them
+  ([08](08-agents.md#module-tools));
+- jobs with `cms.AddJob<T>()` ([Jobs](#jobs));
+- endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
+  admin, identity and MCP packages do);
+- its own tables, made by a startup task (an `IAroniaStartupTask` registered in `cms.Services`, as
+  `Aronia.Search.Vector` makes its tables) rather than migrations Aronia runs;
+- services through `cms.Services`, and an extension method on the builder to bundle all of this
+  (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
 
 ## EF Core beside Aronia
 

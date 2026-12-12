@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:0e0d0038e3198e50040f573431ffb7814ded8c714199ab84dd11e81d0160fa1d"
+    "x-aronia-catalog-hash": "sha256:d30e16945e656346a5aa8e5ceda0ef640f62f314badaa4b2acce6ae3952aafe6"
   },
   "servers": [
     {
@@ -1793,7 +1793,8 @@
         "x-aronia-reasons": [
           "refused/missingPermission",
           "refused/missingScope",
-          "refused/serviceClient"
+          "refused/serviceClient",
+          "refused/stepUpRequired"
         ]
       },
       "get": {
@@ -2080,7 +2081,8 @@
         "x-aronia-reasons": [
           "not_found/client",
           "refused/missingPermission",
-          "refused/serviceClient"
+          "refused/serviceClient",
+          "refused/stepUpRequired"
         ]
       }
     },
@@ -6657,7 +6659,7 @@
     "/jobs/{job}/run": {
       "post": {
         "operationId": "jobs.run",
-        "summary": "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies.",
+        "summary": "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies, and from a person's session on the host's pages (the admin) a recent step-up as approving does.",
         "tags": [
           "jobs"
         ],
@@ -6748,6 +6750,7 @@
         "x-aronia-reasons": [
           "not_found/job",
           "refused/destructiveNotAllowed",
+          "refused/stepUpRequired",
           "usage/badInput"
         ]
       }
@@ -8452,7 +8455,8 @@
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
-          "usage/badInput"
+          "usage/badInput",
+          "usage/badCursor"
         ],
         "x-aronia-examples": [
           {
@@ -8734,7 +8738,7 @@
     "/system/reset": {
       "post": {
         "operationId": "system.reset",
-        "summary": "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites and tokens: aronia reset, before the seed is applied again. Refused in every environment that isn't development.",
+        "summary": "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run.",
         "tags": [
           "system"
         ],
@@ -8816,7 +8820,8 @@
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
-          "refused/environmentPolicy"
+          "refused/environmentPolicy",
+          "needs_confirmation/confirmTokenRequired"
         ]
       }
     },
@@ -8921,7 +8926,8 @@
         "x-aronia-reasons": [
           "refused/missingPermission",
           "refused/missingScope",
-          "refused/serviceClient"
+          "refused/serviceClient",
+          "refused/stepUpRequired"
         ]
       },
       "get": {
@@ -33636,11 +33642,15 @@
           },
           "schedulerOn": {
             "type": "boolean"
+          },
+          "restored": {
+            "type": "boolean"
           }
         },
         "required": [
           "items",
-          "schedulerOn"
+          "schedulerOn",
+          "restored"
         ]
       },
       "JobsRunInput": {
@@ -39391,6 +39401,13 @@
                   "null"
                 ],
                 "format": "date-time"
+              },
+              "failingSince": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
               }
             },
             "required": [
@@ -39723,6 +39740,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -39881,6 +39905,13 @@
                   ]
                 },
                 "documentWarningAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "failingSince": {
                   "type": [
                     "string",
                     "null"
@@ -40345,6 +40376,13 @@
             ]
           },
           "documentWarningAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failingSince": {
             "type": [
               "string",
               "null"
@@ -40901,8 +40939,8 @@
           {
             "code": "refused",
             "reason": "stepUpRequired",
-            "description": "Approving needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
-            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then approve again."
+            "description": "Approving, changing passkeys, a destructive job run or minting a token or a client secret from a session needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
+            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then try again."
           },
           {
             "code": "refused",
