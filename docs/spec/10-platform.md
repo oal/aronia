@@ -262,8 +262,8 @@ A small Postgres-backed scheduler, with no external dependency.
 
 ### Jobs with input (M18-A)
 
-Decided in M18's design (not built yet). A job is no longer only maintenance: it is any work declared in code that the
-worker's scheduler runs, on a schedule or queued.
+Built in M18-A. A job is no longer only maintenance: it is any work declared in code that the worker's scheduler runs,
+on a schedule or queued.
 
 - **Typed input.** A job that takes input implements `IJob<TInput>`; the input is a record in a JSON serializer context
   (source-generated, so the core stays AOT-safe), stored on the run (`job_runs.input jsonb`), and its JSON schema is in
@@ -288,10 +288,22 @@ worker's scheduler runs, on a schedule or queued.
 - **Changing content.** A site's jobs change content only through operations: `JobContext.ExecuteAsync` runs one as
   `system:{job name}`, an actor holding only what `Aronia:Access:Grants` gives it (reading content by default), with
   every rule applying as for any caller. Built-in jobs keep their direct storage access.
+- **As built (M18-A).** A job with input is registered with `cms.AddJob<TJob, TInput>()` and declares
+  `static JsonTypeInfo<TInput> InputType` (its JSON schema comes from that contract, as operations' do); a job with a
+  schedule and input sets `InputOptional = true`. `IJobQueue` is in DI (its own transaction) and is
+  `EventHandlerContext.Jobs` in a handler (the handler's); input that doesn't fit the contract throws there, and
+  `jobs.run` refuses it with `badInput` and the errors under `/input`. `Key` deduplicates only against a run that is
+  queued and was never attempted (`job_runs_waiting_key`), so a run being retried or running doesn't swallow new work.
+  `job_runs` has `input jsonb` and `key text`; the trigger is `schedule`, `manual` or `code` (rows that said `request`
+  became `code`). `Aronia:Jobs:MaxConcurrent` (default 4) runs that many at once in `RunPendingAsync` too. `jobs.get`
+  shows `inputSchema` and `inputRequired`, a run its `input`, `key`, `concurrencyKey` and `notBefore`. Deviation:
+  `aronia sync pull` carries no job runs, so there is nothing to scrub there; instead adopting a restored database
+  (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` runs
+  an operation as `system:{job}` in its own transaction (`Actor.ForCode`).
 
 ## Event handlers
 
-Decided in M18's design (not built yet; [ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)). An **event
+Built in M18-A ([ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)). An **event
 handler** is the site's own code reacting to events after they commit. It never runs before a write and can't veto or
 change one: rules stay in the core.
 
@@ -341,6 +353,23 @@ public sealed class NotifySlack : IEventHandler
   all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission
   `handlers.manage`; the CLI's `aronia handlers ls|failures|replay|skip|forget`. No curated MCP tool.
 - **Tests** run them like the other loops: `EventHandlers.RunAsync()` on an `AroniaTestHost`, or the `worker` role.
+- **As built (M18-A).** `src/Aronia.Core/Events/EventHandlers.cs`; the worker loop wakes on the event log's
+  notifications and polls every `Aronia:EventHandlers:Interval` (5 s; `Enabled`, `BatchSize` 100 and `SlowAfter` 5 s
+  are there too). Each event is one transaction: the handler's consumer claimed with a transaction-scoped advisory
+  lock, its cursor read, the event handled in the session, the cursor moved, committed; a failure rolls that back and
+  records it (`handler_failures`, re-checking the cursor didn't move) in a transaction of its own. Backoff is 30 s
+  doubling, at most an hour; a blocking handler never parks. A replay marks parked rows `replay`; they are handled
+  first, out of order, and their rows go with that commit. `EventFilters.Matches` is the one filter webhooks and
+  handlers share. A handler's consumer is created at startup at the end of the log (or its beginning with
+  `StartAt = Beginning`); restored mode and adoption treat every handler without `RunsWhenRestored` as outbound, beside
+  `webhooks`. `system:{name}` actors (`Actor.ForCode`) take their grants from `Aronia:Access:Grants` under that id, and
+  are not Aronia itself (`Actor.IsAronia`: no approval, lease or confirmation is waived for them); `StoredActors`
+  derives them again. Deviations: an operation a handler runs through `ExecuteAsync` commits in its own transaction
+  (the executor owns one per operation), so it is at least once, not tied to the cursor; `context.IdempotencyKey`
+  (`{handler}:{event id}`) is the key to pass for writes that must happen once, and queueing a job (which does join
+  the handler's transaction) stays the exactly-once way. `handlers.skip` parks the event it passes (it stays
+  replayable) rather than dropping it. `handlers.forget` is `POST handlers/{handler}/forget` (no operation is a
+  `DELETE`). Doctor reports parked events, a handler waiting on a failing event, and handlers no longer declared.
 
 ## Search
 

@@ -64,6 +64,11 @@ public sealed class HandlerCommandTests
         Assert.Equal(1, (int)handler["parked"]!);
         var failures = (await cli.RunAsync("handlers", "failures", "cli.failing", "--state", "parked")).Ok();
         Assert.Contains("always fails", (string?)failures.Data!["items"]![0]!["error"], StringComparison.Ordinal);
+        // Doctor names the parked event and what to run.
+        var doctor = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();
+        var parkedFinding = Assert.Single(doctor, f => (string?)f!["check"] == "handlers")!;
+        Assert.Equal("warning", (string?)parkedFinding["severity"]);
+        Assert.Contains("aronia handlers failures cli.failing", parkedFinding["fix"]!.ToJsonString(), StringComparison.Ordinal);
         Assert.Equal(1, (int)(await cli.RunAsync("handlers", "replay", "cli.failing")).Ok().Data!["replaying"]!);
         var skip = await cli.RunAsync("handlers", "skip", "cli.failing");
         Assert.Equal("handlerNotBlocked", (string?)skip.Problem["reason"]);

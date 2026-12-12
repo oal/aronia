@@ -34,6 +34,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   phase (`*FixTests` classes). Open decisions before anything is published: the Homebrew and winget names (npm's
   `@aronia-cms` and `aronia-cms` and NuGet's `Aronia.*` are decided; `.github/workflows/nuget.yml` publishes) and code signing ([12](docs/spec/12-roadmap.md#open-decisions)). The licence is MPL-2.0, and MIT-0 for the template's
   content (ADR 0027): keep starter code that users are meant to copy in the template.
+- **After v2 (M18, [12](docs/spec/12-roadmap.md#reacting-to-events-m18)):** M18-A event handlers on the event log
+  (a handler decides, a job does) and jobs with typed input queued from code, with `handlers.*` and the CLI's
+  `handlers` verbs and the starter's example handler (`AroniaStarter.Cms/Reactions`).
 
 ## Build and test
 
@@ -370,7 +373,18 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `CliSession.Delay` to advance the host's clock (polling waits use `CliContext.Delay`).
 - New jobs: a class implementing `IJob` with a static `JobDefinition Definition` (name, schedule, `Destructive`), added
   with `cms.AddJob<T>()`. Maintenance that removes data is a destructive job; nothing runs it by hand without
-  `allowDestructive`.
+  `allowDestructive`. A job with input (M18-A) is `IJob<TInput>` with a static `InputType` from a source-generated
+  JSON context, added with `cms.AddJob<T, TInput>()`; code queues it through `IJobQueue` (`EventHandlerContext.Jobs`
+  inside a handler, which joins its transaction). A site's jobs change content only through `context.ExecuteAsync`
+  (as `system:{name}`, `Actor.ForCode`); built-in jobs keep their direct storage access.
+- Event handlers (M18-A, `src/Aronia.Core/Events/EventHandlers.cs`, ADR 0030): a consumer per handler
+  (`handler:{name}`), one transaction per event with the cursor's move, failures in `handler_failures` (written in a
+  transaction of their own after the rollback). Tests call `EventHandlers.RunAsync()` (or `RunAsync(name)`) as they do
+  the other loops, then `JobScheduler.RunPendingAsync` for what the handler queued; `EventHandlerTests` hold the crash,
+  park, block, restored-mode and loop-guard cases. Test database templates carry no `handler:%` consumer rows, so a
+  handler starts where its test does. A new outbound consumer joins `EventHandlers.OutboundConsumers` (adoption
+  moves them to the end of the log), and the core's own consumers keep blocking. Only `Actor.IsAronia` (Aronia
+  itself) is trusted as stored; `system:{name}` actors go through every rule (approvals, leases, confirmations).
 - If `dotnet test Aronia.slnx` hangs at the end on such a setup, MSBuild nodes it left behind (orphaned, parent
   `conmon`) hold the output pipe: run the test projects one by one, and kill only those nodes by PID.
 - Event log tests poll: the consumer horizon is cluster-wide, so other tests' transactions on the shared Postgres

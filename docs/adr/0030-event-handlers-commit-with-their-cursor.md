@@ -43,3 +43,7 @@ reverse once sites depend on them.
 - Ordering is per handler. Within one handler it holds except across a parked event, which is replayed out of order.
 - Adopting a restored database moves every outbound consumer's cursor to the end of the log, not only the webhook
   dispatcher's.
+- As built (M18-A): an operation run through `EventHandlerContext.ExecuteAsync` commits in its own transaction (the
+  executor owns one per operation), so it doesn't share the cursor's commit: it is at least once, and the context's
+  `IdempotencyKey` (`{handler}:{event id}`) makes a write happen once. Queueing a job does share it, so that stays the
+  exactly-once path.
