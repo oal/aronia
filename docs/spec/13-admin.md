@@ -9,9 +9,11 @@ field, a child type, an approval, a lease) is the core's, and the admin shows wh
 
 ## Scope
 
-- **Who it is for: editors.** People doing day-to-day content work. Developers keep the CLI, MCP and plans; views only
-  developers need (schema plans beyond their approval page, tokens, webhooks, jobs, runs, sync, GraphQL documents) stay
-  there.
+- **Who it is for: editors, and the people who run the site's integrations.** Editors do day-to-day content work.
+  Since M18, the people who look after what the site is connected to and its maintenance (webhooks, jobs, event
+  handlers) have the System section; they are defined by permissions, not a role of their own. Developers keep the
+  CLI, MCP and plans; views only developers need (schema plans beyond their approval page, tokens, runs, sync, GraphQL
+  documents) stay there.
 - **A complete editing surface.** An editor can do every content task by hand. Agents work in their own changesets
   ([08](08-agents.md)), and the admin is where people review, preview, approve and publish that work. There is no
   embedded chat ([01](01-vision-scope.md#non-goals)).
@@ -36,6 +38,7 @@ The header holds the **site switcher** (the sites the actor can see), the **work
 | **Changesets** | Every changeset the actor can see; creating, working in, scheduling, publishing; the review pages ([Changesets](#changesets)) |
 | **People** | Users, invitations and roles, for administrators ([People](#people)) |
 | **Settings** | The person's own language, passkeys and connections, and the sites as configured ([Settings](#settings)) |
+| **System** | Webhooks, jobs and event handlers, for whoever holds their permissions ([System](#system), M18-C) |
 
 Sections, actions and fields the actor may not use are hidden or disabled, from `access.mine`
 ([Permissions in the admin](#permissions-in-the-admin)). Signing in lands on Home; `/admin/changesets/{id}` and
@@ -1116,6 +1119,30 @@ without an origin gets a warning naming the key to set. A site with a host per l
 aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
 `Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the host of the form's locale's origin.
 Stories: two sites, a site without an origin, a host per locale, one site, a phone.
+
+## System
+
+Decided in M18's design (not built yet; M18-C). A section of its own, not part of Settings (the person's own things and
+the sites as configured), shown when the actor holds any of `webhooks.manage`, `jobs.run` or `handlers.manage`, with a
+tab for each it holds:
+
+- **Webhooks**: the list (kind, URL, events, enabled, failing since), creating and editing, the deliveries (status,
+  attempts, the start of the response, redeliver), and "Send test" with the receiver's answer. The secret is shown
+  once, when it is made, with a copy button; header values never (the API returns their names). Webhooks from
+  configuration are read only, saying so; a disabled one says why and offers to enable it again. The event picker
+  comes from `events.types` (grouped: entries, changesets, schema, people; labels in en and nb); `where` and `select`
+  show only when every chosen event is an entry event and are validated by `webhooks.create`'s dry run as the person
+  types, as the editor validates fields ([10](10-platform.md#documents-in-deliveries-m18-b)). A webhook whose creator
+  can no longer read its documents shows the warning.
+- **Jobs**: each job's schedule, next run, last outcome and its runs (trigger, actor, input, result, error). "Run now"
+  for a job without required input; "Run with input…" opens a JSON editor validated against the job's schema. A
+  destructive job's run opens a dialog saying what it deletes and asks for a stepped-up session (as approvals do)
+  before sending `allowDestructive: true`. When the database is restored the tab says that jobs are off on this copy
+  until it is adopted.
+- **Event handlers**: read only: what each listens to, its lag, parked events with their error and replay (one or all),
+  and handlers no longer declared (forget). Skipping a blocked event takes the confirm token's dialog.
+
+Later: a form generated from a job's input schema.
 
 ## Permissions in the admin
 
