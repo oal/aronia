@@ -157,12 +157,47 @@ public sealed class SiteOrigins : IUrlSites
                     problems.Add($"Aronia:Sites:{site}:Aliases has '{name}', which isn't a host name (with an optional port), such as example.com or www.example.org:8443.");
                     continue;
                 }
-                if (origin is { } o && o.Host == alias.Host && o.Port == alias.Port)
+                if (origin is { } o && MatchesOrigin(o, alias))
                 {
-                    problems.Add($"Aronia:Sites:{site}:Aliases has '{name}', which is the origin's host ({o.Origin}). Remove it from the aliases.");
+                    problems.Add($"Aronia:Sites:{site}:Aliases has '{name}', which is the origin's host ({o.Origin}): a URL on it would redirect to itself. Remove it from the aliases.");
                     continue;
                 }
                 Take(site, name.Trim(), alias.Host, alias.Port);
+            }
+        }
+        return problems;
+    }
+
+    /// <summary>
+    /// Whether an alias names the origin itself: the same host, and no port, or the port the origin is on (its own, or
+    /// its scheme's default when it names none). <see cref="Match"/> prefers a name with a port, so such an alias would
+    /// win over the origin and redirect a URL to itself.
+    /// </summary>
+    private static bool MatchesOrigin((string Origin, string Host, int? Port) origin, (string Host, int? Port) alias) =>
+        origin.Host == alias.Host && (alias.Port is null || alias.Port == (origin.Port ?? new Uri(origin.Origin).Port));
+
+    /// <summary>The keys a site's section takes (<c>Aronia:Sites:{site}:…</c>).</summary>
+    internal static readonly string[] SiteKeys = ["Origin", "Aliases", "Indexable"];
+
+    /// <summary>
+    /// The problems of <c>Aronia:Sites</c> that only the raw configuration shows: a key no site takes (a typo such as
+    /// <c>Orgin</c> would otherwise be ignored), and the old <c>Hosts</c>, renamed to <c>Origin</c> and <c>Aliases</c>.
+    /// </summary>
+    internal static List<string> ConfigurationProblems(Microsoft.Extensions.Configuration.IConfiguration sites)
+    {
+        var problems = new List<string>();
+        foreach (var site in sites.GetChildren())
+        {
+            foreach (var key in site.GetChildren())
+            {
+                if (string.Equals(key.Key, "Hosts", StringComparison.OrdinalIgnoreCase))
+                {
+                    problems.Add($"Aronia:Sites:{site.Key}:Hosts was renamed: set Aronia:Sites:{site.Key}:Origin (where the site is public, such as https://www.example.com) and Aronia:Sites:{site.Key}:Aliases (other host names, which redirect to the origin).");
+                }
+                else if (!SiteKeys.Contains(key.Key, StringComparer.OrdinalIgnoreCase))
+                {
+                    problems.Add($"Aronia:Sites:{site.Key}:{key.Key} isn't a setting of a site. A site takes {string.Join(", ", SiteKeys)}.");
+                }
             }
         }
         return problems;

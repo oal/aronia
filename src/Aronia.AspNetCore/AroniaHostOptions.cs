@@ -82,7 +82,7 @@ public sealed class AroniaWorkerOptions
     public TimeSpan SearchIndexInterval { get; set; } = TimeSpan.FromSeconds(2);
 }
 
-internal sealed class AroniaHostOptionsValidator : IValidateOptions<AroniaHostOptions>
+internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configuration.IConfiguration? configuration = null) : IValidateOptions<AroniaHostOptions>
 {
     public ValidateOptionsResult Validate(string? name, AroniaHostOptions options)
     {
@@ -118,6 +118,10 @@ internal sealed class AroniaHostOptionsValidator : IValidateOptions<AroniaHostOp
         if (options.Plans.DryRunStepLimit < 1 || options.Plans.ChunkSize < 1)
         {
             failures.Add("Aronia:Plans:DryRunStepLimit and Aronia:Plans:ChunkSize must be at least 1.");
+        }
+        if (configuration is not null)
+        {
+            failures.AddRange(SiteOrigins.ConfigurationProblems(configuration.GetSection(AroniaHostOptions.Section + ":Sites")));
         }
         failures.AddRange(SiteOrigins.Problems(options.Sites));
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

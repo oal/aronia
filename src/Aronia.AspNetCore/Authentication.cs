@@ -123,6 +123,8 @@ public sealed record QueryAccess(Aronia.Query.Reader Reader, Aronia.Query.ReadSo
 /// </summary>
 internal sealed class TokenQueryAccess(TokenAuthenticator tokens, Aronia.Query.QueryOptions options) : IQueryAccess
 {
+    private static readonly object AuthenticatedKey = new();
+
     public async ValueTask<QueryAccess> AuthorizeAsync(HttpContext context, string siteId)
     {
         var header = context.Request.Headers.Authorization.ToString();
@@ -141,7 +143,13 @@ internal sealed class TokenQueryAccess(TokenAuthenticator tokens, Aronia.Query.Q
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, "The token isn't valid on the Query API.", "Send a read token: 'Authorization: Bearer arr_…'.");
         }
-        var row = await tokens.AuthenticateQueryTokenAsync(token, context.RequestAborted).ConfigureAwait(false);
+        // Once per request: GET /sites asks for every served site with the same token.
+        if (context.Items.TryGetValue(AuthenticatedKey, out var kept) is false || kept is not (string keptToken, Aronia.Storage.TokenRow keptRow) || keptToken != token)
+        {
+            keptRow = await tokens.AuthenticateQueryTokenAsync(token, context.RequestAborted).ConfigureAwait(false);
+            context.Items[AuthenticatedKey] = (token, keptRow);
+        }
+        var row = keptRow;
         if (row.SiteId != siteId)
         {
             throw Fail.Refused(RefusedReason.MissingPermission, $"The {row.Kind} token is for the site '{row.SiteId}', not '{siteId}'.", $"Use a {row.Kind} token for this site.");

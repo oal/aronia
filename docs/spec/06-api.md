@@ -1035,8 +1035,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   read with the site's access rules (a private site's alias redirects only for a token that reads it). The URL's path is
   decoded as a URL path: a `+` in it stays a `+`. In `path=`, the path is itself a query parameter, so form decoding
   turns an unescaped `+` into a space; send `%2B` there for a literal plus (neither is changed: both follow their
-  standards). An origin or aliases naming a site the host doesn't serve, malformed ones, or one host given to two sites
-  fail at startup. `batch` resolves by site and path only. Assets, the transform policy and the preview handshake check
+  standards). An origin or aliases naming a site the host doesn't serve, malformed ones, one host given to two sites,
+  an alias that is the origin itself (its host on the origin's port, which would redirect to itself), the renamed
+  `Hosts` key or any other key a site doesn't take fail at startup. `batch` resolves by site and path only. Assets, the transform policy and the preview handshake check
   are M6-A's, the preview stream M6-B's (below).
 
 ### Sites
@@ -1064,7 +1065,10 @@ locale will fill it in without changing the shape (empty when there is no origin
 `Aronia:Sites:{site}:Indexable`, by default true only in a production environment. Aliases are never listed: they are
 the host's business (`resolve?url=` redirects from them), and `sites.list` on the Authoring API shows them. The
 answer changes only when the host restarts: it carries an ETag and the usual `Cache-Control` (public with `s-maxage`
-without a token), no cache tags, and `Aronia-Schema`. The client reads it with `cms.site()` and `cms.sites()`
+without a token), no cache tags, and `Aronia-Schema`. Since nothing purges it (configuration isn't content, so no
+publish names it), a cache may serve the old answer for up to `s-maxage` plus `stale-while-revalidate` after a
+restart with new configuration; so may an alias's redirect from `resolve?url=`, which carries no cache tags either.
+The client keeps a `site()` or `sites()` answer for 60 seconds itself. The client reads it with `cms.site()` and `cms.sites()`
 ([07](07-frontend.md#seo-and-i18n-helpers)).
 
 ### Trees

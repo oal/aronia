@@ -218,7 +218,9 @@ _Avoid_: Application, channel, tenant
 Where a site is public in one environment: a scheme, a host and an optional port (`https://www.example.com`), from the
 environment's configuration (`Aronia:Sites:{site}:Origin`), never from the database. Front ends build absolute URLs
 (canonical links, sitemaps) from it. A site's **aliases** are other host names it answers on; a URL on one redirects
-to the origin.
+to the origin. A site's aliases are host names only (`example.com`), unlike the "alias" words used elsewhere: entry
+aliases (a path or URL naming an entry in operation input, `EntryAliases`), a field's deprecated alias after a rename,
+and the stored redirect a moved page leaves (a **Redirect**, never an alias).
 _Avoid_: Domain, base URL, site URL, hostname (for the whole origin)
 
 **Page**:

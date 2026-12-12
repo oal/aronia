@@ -130,12 +130,32 @@ public sealed class ResolveUrlTests
         await FailsAsync(new() { ["Aronia:Sites:main:Origin"] = "https://example.com", ["Aronia:Sites:main:Aliases:0"] = "https://example.org/" }, "isn't a host name");
         await FailsAsync(new() { ["Aronia:Sites:main:Aliases:0"] = "example.org" }, "an alias redirects to the origin");
         await FailsAsync(new() { ["Aronia:Sites:main:Origin"] = "https://example.com", ["Aronia:Sites:main:Aliases:0"] = "EXAMPLE.com" }, "which is the origin's host");
+        // An alias on the port the origin is on (its scheme's default) would win over the origin and redirect to itself.
+        await FailsAsync(new() { ["Aronia:Sites:main:Origin"] = "https://example.com", ["Aronia:Sites:main:Aliases:0"] = "example.com:443" }, "would redirect to itself");
+        await FailsAsync(new() { ["Aronia:Sites:main:Origin"] = "http://example.com", ["Aronia:Sites:main:Aliases:0"] = "example.com:80" }, "would redirect to itself");
+        await FailsAsync(new() { ["Aronia:Sites:main:Origin"] = "http://localhost:3000", ["Aronia:Sites:main:Aliases:0"] = "localhost:3000" }, "would redirect to itself");
+        // The old key and a typo fail rather than being ignored.
+        await FailsAsync(new() { ["Aronia:Sites:main:Hosts:0"] = "www.example.com" }, "Aronia:Sites:main:Hosts was renamed: set Aronia:Sites:main:Origin");
+        await FailsAsync(new() { ["Aronia:Sites:main:Orgin"] = "https://www.example.com" }, "Aronia:Sites:main:Orgin isn't a setting of a site");
         await FailsAsync(new() { ["Aronia:Sites:main:Origin"] = "https://example.com", ["Aronia:Sites:docs:Origin"] = "http://example.com" },
             "to both 'docs' and 'main'");
         await FailsAsync(new()
         {
             ["Aronia:Sites:main:Origin"] = "https://example.com", ["Aronia:Sites:docs:Origin"] = "https://docs.example.com", ["Aronia:Sites:docs:Aliases:0"] = "example.com",
         }, "to both 'docs' and 'main'");
+    }
+
+    [Fact]
+    public async Task An_alias_on_another_port_or_scheme_of_the_origins_host_redirects_to_the_origin()
+    {
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Origin"] = "https://example.com", ["Aronia:Sites:main:Aliases:0"] = "example.com:80", ["Aronia:Sites:main:Aliases:1"] = "example.com:8443",
+        });
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        Assert.Equal("https://example.com/", (string?)(await host.Query.GetJson(Url("http://example.com/"))).Expect(HttpStatusCode.OK).Json["location"]);
+        Assert.Equal("https://example.com/", (string?)(await host.Query.GetJson(Url("https://example.com:8443/"))).Expect(HttpStatusCode.OK).Json["location"]);
+        Assert.Equal("entry", (string?)(await host.Query.GetJson(Url("https://example.com/"))).Expect(HttpStatusCode.OK).Json["kind"]);
     }
 
     private static string Flatten(Exception error) => error.InnerException is null ? error.Message : error.Message + " " + Flatten(error.InnerException);

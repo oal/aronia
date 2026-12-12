@@ -648,7 +648,9 @@ by environment sync, keeps the environment's own addresses.
 A host name without a port matches its host on any port; one with a port only that port (the scheme's default when
 the URL has none); a name with a port wins over the same name without one. Startup stops with a clear message on an
 origin that isn't one (or has a path, a query or a user), an alias that isn't a host name, aliases without an origin,
-an alias that is the origin's host, a host given to two sites, or a site the host doesn't serve.
+an alias that is the origin's host (without a port, or on the port the origin is on: it would redirect to itself), a
+host given to two sites, a site the host doesn't serve, the old `Hosts` key (renamed to `Origin` and `Aliases`), or a
+key a site doesn't take (a typo such as `Orgin`).
 
 Not built yet: an origin per locale (the "host per locale" URL strategy: `Aronia:Sites:{site}:Origins:{locale}`
 beside `Origin`; `GET /sites` already answers with `origins` per locale, each the site's origin for now, so adding it

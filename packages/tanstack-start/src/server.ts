@@ -106,10 +106,28 @@ export async function withRequest<S extends SchemaShape, T>(
   }
 }
 
+let siteWarned = false;
+
+/** The site for the head (`cms.site()`), or null with a warning (once per process) when the host can't say. */
+async function readSite<S extends SchemaShape>(client: AroniaClient<S>): Promise<Site | null> {
+  try {
+    return await client.site();
+  } catch (error) {
+    if (!siteWarned) {
+      siteWarned = true;
+      (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
+        "Aronia: the site couldn't be read (GET /sites/{site}), so pages are rendered noindex and without absolute URLs until it can.",
+        error,
+      );
+    }
+    return null;
+  }
+}
+
 /**
  * What the catch-all route's loader gets: the page, the preview session (null outside preview), and the site as the
  * host configures it in this environment (`cms.site()`: its origin and whether it may be indexed, for `seoHead`; null
- * when it couldn't be read).
+ * when it couldn't be read, which `seoHead` renders `noindex`).
  */
 export interface LoadedPage<E extends AnyEntry> {
   page: ResolvedEntry<E>;
@@ -127,8 +145,9 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
     cms,
     async (client, preview) => {
       try {
-        // The site is only for the head: a host that can't say leaves the page without absolute URLs, not broken.
-        const [result, site] = await Promise.all([client.resolve(path), Promise.resolve().then(() => client.site()).catch((): Site | null => null)]);
+        // The site is only for the head: a host that can't say leaves the page without absolute URLs and `noindex`
+        // (seoHead fails closed on a null site), not broken.
+        const [result, site] = await Promise.all([client.resolve(path), readSite(client)]);
         if (result.kind === "redirect") {
           throw redirect({ href: result.location, statusCode: result.status });
         }

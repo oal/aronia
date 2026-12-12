@@ -518,10 +518,11 @@ export interface AroniaClient<S extends SchemaShape> {
    * A served site as the host is configured in this environment (`GET /sites/{site}`; default: the client's site): its
    * locales, URL strategy, `origin` (and `origins` per locale) and whether search engines may `indexable` it. Pass it
    * to the SEO helpers (`sitemap`, `canonicalUrl`, `alternateLinks`, `robots`) for absolute URLs without hard-coding a
-   * domain. It changes only when the host restarts.
+   * domain. It changes only when the host restarts, so the answer is kept for 60 seconds (`SITE_CACHE_MS`, the
+   * response's `s-maxage`) per client, site and token; a failed read isn't kept.
    */
   site(id?: SiteOf<S>, options?: RequestOptions): Promise<Site>;
-  /** The served sites the request may read (`GET /sites`; a private site only with a token for it). */
+  /** The served sites the request may read (`GET /sites`; a private site only with a token for it), kept as `site()` is. */
   sites(options?: RequestOptions): Promise<SiteList>;
   /**
    * Several queries in one round trip: `GET /batch` with the canonical encoding (CDN-cacheable), or a POST when the
@@ -569,7 +570,20 @@ export interface AroniaClient<S extends SchemaShape> {
  * ```
  */
 export function createClient<S extends SchemaShape>(options: ClientOptions<S>): AroniaClient<S> {
-  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false });
+  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false }, new Map());
+}
+
+/**
+ * How long `site()` and `sites()` keep an answer, per client (and the clients made from it), URL and token: the
+ * response's own `s-maxage`. Sites come from the host's configuration and change only when it restarts, and the
+ * adapters read the site for every page's head.
+ */
+export const SITE_CACHE_MS = 60_000;
+
+/** A kept `site()`/`sites()` answer: until when it is fresh. A failed read is never kept. */
+interface KeptSite {
+  expires: number;
+  value: Promise<unknown>;
 }
 
 interface Config {
@@ -647,7 +661,7 @@ function args<T extends object>(base: Record<string, unknown>, options?: object,
 /** The stale trusted-document entries already reported, per documents module (once per operation, not per call). */
 const staleReported = new WeakMap<TrustedDocuments, Set<string>>();
 
-function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string, Promise<Fetched>>, scope: Scope): AroniaClient<S> {
+function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string, Promise<Fetched>>, scope: Scope, sitesKept: Map<string, KeptSite>): AroniaClient<S> {
   const siteFor = (site: string | undefined): string => {
     const id = site ?? config.site;
     if (!id) {
@@ -731,6 +745,22 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
   };
 
   async function run<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
+    if (query.kind === "site" || query.kind === "sites") {
+      const key = `${buildUrl(config.baseUrl, query)}\n${options?.token ?? scope.token ?? ""}`;
+      const now = Date.now();
+      const kept = sitesKept.get(key);
+      if (kept !== undefined && kept.expires > now) return kept.value as Promise<T>;
+      const value = send_(query, options);
+      sitesKept.set(key, { expires: now + SITE_CACHE_MS, value });
+      value.catch(() => {
+        if (sitesKept.get(key)?.value === value) sitesKept.delete(key);
+      });
+      return value;
+    }
+    return send_(query, options);
+  }
+
+  async function send_<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
     let url = buildUrl(config.baseUrl, query);
     let body: string | undefined;
     if (query.kind === "batch" && url.length > config.batchGetLimit) {
@@ -936,13 +966,13 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     graphql,
     pages,
     withTags(collector) {
-      return makeClient<S>(config, inFlight, { ...scope, collector });
+      return makeClient<S>(config, inFlight, { ...scope, collector }, sitesKept);
     },
     withToken(token) {
-      return makeClient<S>(config, inFlight, { ...scope, token: token ?? null });
+      return makeClient<S>(config, inFlight, { ...scope, token: token ?? null }, sitesKept);
     },
     withStega(on) {
-      return makeClient<S>(config, inFlight, { ...scope, stega: on });
+      return makeClient<S>(config, inFlight, { ...scope, stega: on }, sitesKept);
     },
   };
 }

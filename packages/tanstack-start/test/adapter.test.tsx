@@ -82,6 +82,33 @@ describe("loadPage", () => {
   });
 });
 
+describe("loadPage and a site that can't be read", () => {
+  beforeEach(() => {
+    headers.clear();
+    cookie = undefined;
+  });
+
+  it("fails closed: the site is null, the head noindex, and the warning comes once", async () => {
+    // This fake CMS has no GET /sites/{site}: reading the site fails.
+    vi.resetModules();
+    const fresh = await import("../src/server.js");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const first = await fresh.loadPage(client, "/", options);
+      const second = await fresh.loadPage(client, "/", options);
+      expect(first.site).toBeNull();
+      expect(second.site).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("noindex");
+      expect(seoHead(first.page, { site: first.site }).meta).toContainEqual({ name: "robots", content: "noindex" });
+      // No site at all (none passed) is the caller's choice: indexable.
+      expect(seoHead(first.page, {}).meta).not.toContainEqual({ name: "robots", content: "noindex" });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe("withRequest", () => {
   beforeEach(() => {
     headers.clear();

@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   buildUrl,
   createClient,
@@ -162,6 +162,38 @@ describe("resolve", () => {
     expect(all.items[0]!.id).toBe("main");
     expect(() => toBatchEntry(cms.q.site())).toThrow(/batch/);
     expect(() => toBatchEntry(cms.q.sites())).toThrow(/batch/);
+  });
+
+  it("keeps a site's answer for a minute per site and token, and never a failure", async () => {
+    const site = { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: null, origins: {}, indexable: false, meta: { cacheTags: [] } };
+    const failure = { title: "Unavailable", status: 503, code: "internal", reason: "unavailable", detail: null, hint: null, fix: null, errors: [] };
+    const { impl, calls } = fakeFetch([
+      () => json(failure, { status: 503, headers: { "content-type": "application/problem+json" } }),
+      () => json(failure, { status: 503, headers: { "content-type": "application/problem+json" } }),
+      () => json(site),
+    ]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      await expect(cms.site()).rejects.toBeInstanceOf(AroniaError);
+      await expect(cms.site()).rejects.toBeInstanceOf(AroniaError);
+      expect(calls.length).toBe(2);
+      expect((await cms.site()).id).toBe("main");
+      // Kept: the same client, and those made from it with the same token, read it once.
+      await cms.site();
+      await cms.withTags(createTagCollector()).site();
+      expect(calls.length).toBe(3);
+      // Another token is another answer.
+      await cms.withToken("arr_other").site();
+      expect(calls.length).toBe(4);
+      expect(calls[3]!.headers["authorization"] ?? calls[3]!.headers["Authorization"]).toBe("Bearer arr_other");
+      now += 60_001;
+      await cms.site();
+      expect(calls.length).toBe(5);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("throws a typed not_found error with the problem's details", async () => {

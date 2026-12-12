@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { APIContext } from "astro";
 import { createClient, createTagCache, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
 import { toHtml, type RichText } from "@aronia-cms/richtext";
@@ -97,6 +97,33 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(context.locals.aronia?.preview?.changesets).toEqual(["cs"]);
     expect(cache.size).toBe(0);
+  });
+
+  it("fails closed when the site can't be read: the site is null, the head noindex, and the warning comes once", async () => {
+    // This fake CMS has no GET /sites/{site}: reading the site fails.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      vi.resetModules();
+      const fresh = await import("../src/index.js");
+      const middleware = fresh.aroniaMiddleware(client, { ...options, cache: null });
+      const sites: unknown[] = [];
+      for (let i = 0; i < 2; i++) {
+        const context = contextFor(new Request("https://www.example.com/"));
+        await middleware(context, async () => {
+          const result = await fresh.resolvePage(context);
+          if (result.kind === "page") {
+            sites.push(result.site);
+            expect(fresh.seoHead(result.page, { site: result.site }).noIndex).toBe(true);
+          }
+          return new Response("ok");
+        });
+      }
+      expect(sites).toEqual([null, null]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("noindex");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("returns a redirect's response and an empty 404, still tagging the miss", async () => {
