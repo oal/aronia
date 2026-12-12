@@ -42,6 +42,21 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         return author;
     }
 
+    /// <summary>
+    /// An event handler this host doesn't declare (one removed from its code), with a cursor and a failure in
+    /// <paramref name="state"/>: what handlers.replay, skip and forget act on.
+    /// </summary>
+    private async Task<string> HandlerAsync(string state)
+    {
+        var name = Next("handler");
+        await Database.ExecuteAsync(host, "INSERT INTO aronia.consumers (name, updated_at) VALUES ($1, now())", "handler:" + name);
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.handler_failures (handler, event_id, tx_id, position, event_type, state, attempts, error, first_failed_at, last_failed_at, next_attempt_at)
+            VALUES ($1, $2, '1', 1, 'entry.published', $3, 2, 'InvalidOperationException: it failed', now(), now(), CASE WHEN $3 = 'retrying' THEN now() END)
+            """, name, Guid.CreateVersion7(), state);
+        return name;
+    }
+
     public static async Task<WriteFixtures> CreateAsync(AroniaTestHost host)
     {
         var fixtures = new WriteFixtures(host);
@@ -273,6 +288,9 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         ("webhooks.delete", async () => ($"webhooks/{await WebhookAsync()}/delete", null)),
         ("webhooks.test", () => Task.FromResult(($"webhooks/{Guid.NewGuid()}/test", (JsonObject?)null))),
         ("webhooks.redeliver", () => Task.FromResult(($"webhooks/deliveries/{Guid.NewGuid()}/redeliver", (JsonObject?)null))),
+        ("handlers.replay", async () => ($"handlers/{await HandlerAsync("parked")}/replay", null)),
+        ("handlers.skip", async () => ($"handlers/{await HandlerAsync("retrying")}/skip", null)),
+        ("handlers.forget", async () => ($"handlers/{await HandlerAsync("parked")}/forget", null)),
         ("testModule.echo", () => Task.FromResult(("test-module/echo", (JsonObject?)new JsonObject { ["message"] = "Hello" }))),
         // Last: it deletes the content the cases above made (and the fixtures they share).
         ("system.reset", () => Task.FromResult(("system/reset", (JsonObject?)null))),

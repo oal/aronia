@@ -533,21 +533,27 @@ public sealed partial class EventHandlers(
         timeout.CancelAfter(definition.Timeout);
         var started = Stopwatch.GetTimestamp();
         var work = instance.HandleAsync(context, e, timeout.Token);
-        using (var slow = new CancellationTokenSource())
+        using (var waits = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
-            var warning = Task.Delay(options.SlowAfter, slow.Token);
-            if (await Task.WhenAny(work, warning).ConfigureAwait(false) == warning && !work.IsCompleted)
+            var deadline = Task.Delay(definition.Timeout, waits.Token);
+            if (options.SlowAfter < definition.Timeout && await Task.WhenAny(work, Task.Delay(options.SlowAfter, waits.Token), deadline).ConfigureAwait(false) != work
+                && !work.IsCompleted && !deadline.IsCompleted)
             {
                 LogSlow(logger, definition.Name, e.Event.Type, e.Event.Id, options.SlowAfter.TotalSeconds);
             }
-            await slow.CancelAsync().ConfigureAwait(false);
+            if (!work.IsCompleted && await Task.WhenAny(work, deadline).ConfigureAwait(false) != work)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // A handler that ignores its token is left behind: its transaction is rolled back under it.
+                throw new EventHandlerTimeoutException(TimedOut(definition));
+            }
+            await waits.CancelAsync().ConfigureAwait(false);
         }
         try
         {
-            var left = definition.Timeout - Stopwatch.GetElapsedTime(started);
-            await work.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, cancellationToken).ConfigureAwait(false);
+            await work.ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is TimeoutException || (ex is OperationCanceledException && timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested))
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new EventHandlerTimeoutException(TimedOut(definition));
         }

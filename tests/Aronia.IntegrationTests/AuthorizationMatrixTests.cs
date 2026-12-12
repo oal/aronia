@@ -39,7 +39,7 @@ public sealed partial class AuthorizationMatrixTests
     private static readonly HashSet<string> BuiltIn = new(StringComparer.Ordinal)
     {
         "content.read", "content.write", "content.publish", "content.delete", "changesets.approve", "assets.upload", "schema.apply",
-        "users.manage", "roles.manage", "settings.manage", "webhooks.manage", "jobs.run", "tokens.manage", "audit.read",
+        "users.manage", "roles.manage", "settings.manage", "webhooks.manage", "jobs.run", "handlers.manage", "tokens.manage", "audit.read",
         "graphql.register", "sync.readPersonalData",
     };
 

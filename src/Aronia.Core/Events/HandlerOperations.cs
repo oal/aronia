@@ -64,7 +64,7 @@ public sealed record SkipHandlerEvent : IOperation<HandlerSkipResult>
 
 [Operation("handlers.forget", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Permissions.HandlersManage],
     Summary = "Remove the cursor and the parked events of an event handler that is no longer declared (a renamed or removed handler). A declared handler can't be forgotten.")]
-[HttpEndpoint("DELETE", "handlers/{handler}")]
+[HttpEndpoint("POST", "handlers/{handler}/forget")]
 [OperationExample("Forget a removed handler", """{ "handler": "slack.articles" }""")]
 [OperationReasons(NotFoundReason.Handler, ConflictReason.HandlerDeclared)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

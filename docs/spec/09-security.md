@@ -401,7 +401,7 @@ below). The principles below hold in both.
 | `assets.upload` | Uploading blobs |
 | `schema.apply` | Applying schema plans and running content migrations |
 | `users.manage`, `roles.manage` | Identity administration |
-| `settings.manage`, `webhooks.manage`, `jobs.run`, `tokens.manage` | Platform administration |
+| `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage` | Platform administration (`handlers.manage`, M18-A: event handlers' cursors, parked events, replays and skips) |
 | `audit.read` | Reading the event log beyond your own actions |
 | `graphql.register` | Registering trusted GraphQL documents (M9-B2): what a front end's deploy pipeline needs, under the `admin` scope; no built-in role but `admin` has it |
 | `sync.readPersonalData` | Reading `[PersonalData]` values unscrubbed from a sync source's change feed where `Aronia:Sync:RequireScrub` is off (M10-B2); covered by the `content:read` scope. An explicit permission: `*` doesn't stand for it and no built-in role has it (name it in a role); the local developer, an identity of development only, holds it |

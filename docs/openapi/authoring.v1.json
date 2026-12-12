@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:aad76410f6a48fd499c61fbab0f0748029ad997e47c31742ccb975cb6577817a"
+    "x-aronia-catalog-hash": "sha256:091c592265b1cfce4be9dbe96f545b5e36f9d42e8963484af079e7f4af9e2365"
   },
   "servers": [
     {
@@ -5967,6 +5967,456 @@
         ]
       }
     },
+    "/handlers": {
+      "get": {
+        "operationId": "handlers.list",
+        "summary": "List the event handlers: each declared one's events and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget).",
+        "tags": [
+          "handlers"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlersListResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "admin",
+        "x-aronia-permissions": [
+          "handlers.manage"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "refused/missingPermission"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Every event handler",
+            "value": {}
+          }
+        ]
+      }
+    },
+    "/handlers/failures": {
+      "get": {
+        "operationId": "handlers.failures",
+        "summary": "List the events event handlers failed on: parked (the handler moved on; replay them with handlers.replay), retrying (the handler waits) or waiting to be replayed, with the error and the attempts.",
+        "tags": [
+          "handlers"
+        ],
+        "parameters": [
+          {
+            "name": "handler",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "parked",
+                "retrying",
+                "replay"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlersFailuresResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "admin",
+        "x-aronia-permissions": [
+          "handlers.manage"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "refused/missingPermission"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Every handler's parked events",
+            "value": {
+              "state": "parked"
+            }
+          },
+          {
+            "summary": "One handler's failures",
+            "value": {
+              "handler": "slack.articles"
+            }
+          }
+        ]
+      }
+    },
+    "/handlers/{handler}/forget": {
+      "post": {
+        "operationId": "handlers.forget",
+        "summary": "Remove the cursor and the parked events of an event handler that is no longer declared (a renamed or removed handler). A declared handler can't be forgotten.",
+        "tags": [
+          "handlers"
+        ],
+        "parameters": [
+          {
+            "name": "handler",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandlersForgetBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Forget a removed handler",
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlersForgetResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "admin",
+        "x-aronia-permissions": [
+          "handlers.manage"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "not_found/handler",
+          "conflict/handlerDeclared"
+        ]
+      }
+    },
+    "/handlers/{handler}/replay": {
+      "post": {
+        "operationId": "handlers.replay",
+        "summary": "Replay a handler's parked events (one, or all of them): the worker handles them again, before the events at its cursor, and a replay that fails is parked again with its new error.",
+        "tags": [
+          "handlers"
+        ],
+        "parameters": [
+          {
+            "name": "handler",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandlersReplayBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Replay every parked event of a handler",
+                  "value": {}
+                },
+                "example2": {
+                  "summary": "Replay one parked event",
+                  "value": {
+                    "event": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlersReplayResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "admin",
+        "x-aronia-permissions": [
+          "handlers.manage"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "not_found/handler",
+          "not_found/handlerFailure"
+        ]
+      }
+    },
+    "/handlers/{handler}/skip": {
+      "post": {
+        "operationId": "handlers.skip",
+        "summary": "Move a handler past the event it is waiting on (one it keeps failing on, a blocking handler's above all): the event is parked, so it can still be replayed, and the handler goes on with the next. Needs the confirm token from a dry run.",
+        "tags": [
+          "handlers"
+        ],
+        "parameters": [
+          {
+            "name": "handler",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandlersSkipBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Skip the event a handler is stuck on",
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlersSkipResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "admin",
+        "x-aronia-permissions": [
+          "handlers.manage"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "not_found/handler",
+          "conflict/handlerNotBlocked",
+          "needs_confirmation/confirmTokenRequired"
+        ]
+      }
+    },
     "/jobs": {
       "get": {
         "operationId": "jobs.list",
@@ -6082,7 +6532,7 @@
     "/jobs/{job}": {
       "get": {
         "operationId": "jobs.get",
-        "summary": "Read a job with its recent runs, newest first.",
+        "summary": "Read a job with its recent runs, newest first, and the JSON schema of its input (for a job with input).",
         "tags": [
           "jobs"
         ],
@@ -6157,7 +6607,7 @@
     "/jobs/{job}/run": {
       "post": {
         "operationId": "jobs.run",
-        "summary": "Queue a run of a job now; the worker runs it (poll jobs.getRun). A destructive job needs allowDestructive: true, which nothing else implies.",
+        "summary": "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies.",
         "tags": [
           "jobs"
         ],
@@ -6247,7 +6697,8 @@
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
           "not_found/job",
-          "refused/destructiveNotAllowed"
+          "refused/destructiveNotAllowed",
+          "usage/badInput"
         ]
       }
     },
@@ -31779,6 +32230,466 @@
           "schemaHash"
         ]
       },
+      "HandlersFailuresInput": {
+        "type": "object",
+        "properties": {
+          "handler": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "parked",
+              "retrying",
+              "replay"
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false
+      },
+      "HandlersFailuresResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "handler": {
+                  "type": "string"
+                },
+                "event": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "eventType": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "firstFailedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "lastFailedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "nextAttemptAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "handler",
+                "event",
+                "eventType",
+                "state",
+                "attempts",
+                "error",
+                "firstFailedAt",
+                "lastFailedAt",
+                "nextAttemptAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "HandlersForgetInput": {
+        "type": "object",
+        "properties": {
+          "handler": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handler"
+        ],
+        "additionalProperties": false
+      },
+      "HandlersForgetResult": {
+        "type": "object",
+        "properties": {
+          "handler": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "boolean"
+          },
+          "failures": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "handler",
+          "cursor",
+          "failures"
+        ]
+      },
+      "HandlersForgetBody": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "HandlersListInput": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "HandlersListResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "declared": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "sites": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "types": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "locales": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "onFailure": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "startAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "maxAttempts": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "timeoutSeconds": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "runsWhenRestored": {
+                  "type": "boolean"
+                },
+                "includeOwnEvents": {
+                  "type": "boolean"
+                },
+                "cursor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "cursorUpdatedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "pending": {
+                  "type": "integer"
+                },
+                "oldestPendingAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "parked": {
+                  "type": "integer"
+                },
+                "retrying": {
+                  "type": "integer"
+                },
+                "replaying": {
+                  "type": "integer"
+                },
+                "waitingOn": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "handler": {
+                      "type": "string"
+                    },
+                    "event": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "eventType": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "firstFailedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "lastFailedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "nextAttemptAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "handler",
+                    "event",
+                    "eventType",
+                    "state",
+                    "attempts",
+                    "error",
+                    "firstFailedAt",
+                    "lastFailedAt",
+                    "nextAttemptAt"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "declared",
+                "description",
+                "events",
+                "sites",
+                "types",
+                "locales",
+                "onFailure",
+                "startAt",
+                "maxAttempts",
+                "timeoutSeconds",
+                "runsWhenRestored",
+                "includeOwnEvents",
+                "cursor",
+                "cursorUpdatedAt",
+                "pending",
+                "oldestPendingAt",
+                "parked",
+                "retrying",
+                "replaying",
+                "waitingOn"
+              ]
+            }
+          },
+          "runnerOn": {
+            "type": "boolean"
+          },
+          "restored": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "runnerOn",
+          "restored"
+        ]
+      },
+      "HandlersReplayInput": {
+        "type": "object",
+        "properties": {
+          "handler": {
+            "type": "string"
+          },
+          "event": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "handler"
+        ],
+        "additionalProperties": false
+      },
+      "HandlersReplayResult": {
+        "type": "object",
+        "properties": {
+          "handler": {
+            "type": "string"
+          },
+          "replaying": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "handler",
+          "replaying"
+        ]
+      },
+      "HandlersReplayBody": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "HandlersSkipInput": {
+        "type": "object",
+        "properties": {
+          "handler": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handler"
+        ],
+        "additionalProperties": false
+      },
+      "HandlersSkipResult": {
+        "type": "object",
+        "properties": {
+          "handler": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "object",
+            "properties": {
+              "handler": {
+                "type": "string"
+              },
+              "event": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "eventType": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              },
+              "firstFailedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastFailedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "nextAttemptAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "handler",
+              "event",
+              "eventType",
+              "state",
+              "attempts",
+              "error",
+              "firstFailedAt",
+              "lastFailedAt",
+              "nextAttemptAt"
+            ]
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "handler",
+          "skipped",
+          "cursor"
+        ]
+      },
+      "HandlersSkipBody": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
       "JobsGetInput": {
         "type": "object",
         "properties": {
@@ -31905,6 +32816,20 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "input": true,
+                  "key": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "concurrencyKey": {
+                    "type": "string"
+                  },
+                  "notBefore": {
+                    "type": "string",
+                    "format": "date-time"
                   }
                 },
                 "required": [
@@ -31918,8 +32843,16 @@
                   "startedAt",
                   "finishedAt",
                   "result",
-                  "error"
+                  "error",
+                  "input",
+                  "key",
+                  "concurrencyKey",
+                  "notBefore"
                 ]
+              },
+              "inputSchema": true,
+              "inputRequired": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -31929,7 +32862,9 @@
               "destructive",
               "timeoutSeconds",
               "nextRunAt",
-              "lastRun"
+              "lastRun",
+              "inputSchema",
+              "inputRequired"
             ]
           },
           "runs": {
@@ -31980,6 +32915,20 @@
                     "string",
                     "null"
                   ]
+                },
+                "input": true,
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "concurrencyKey": {
+                  "type": "string"
+                },
+                "notBefore": {
+                  "type": "string",
+                  "format": "date-time"
                 }
               },
               "required": [
@@ -31993,7 +32942,11 @@
                 "startedAt",
                 "finishedAt",
                 "result",
-                "error"
+                "error",
+                "input",
+                "key",
+                "concurrencyKey",
+                "notBefore"
               ]
             }
           }
@@ -32088,6 +33041,20 @@
               "string",
               "null"
             ]
+          },
+          "input": true,
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "concurrencyKey": {
+            "type": "string"
+          },
+          "notBefore": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -32101,7 +33068,11 @@
           "startedAt",
           "finishedAt",
           "result",
-          "error"
+          "error",
+          "input",
+          "key",
+          "concurrencyKey",
+          "notBefore"
         ]
       },
       "JobsListInput": {
@@ -32216,6 +33187,20 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "input": true,
+                    "key": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "concurrencyKey": {
+                      "type": "string"
+                    },
+                    "notBefore": {
+                      "type": "string",
+                      "format": "date-time"
                     }
                   },
                   "required": [
@@ -32229,8 +33214,16 @@
                     "startedAt",
                     "finishedAt",
                     "result",
-                    "error"
+                    "error",
+                    "input",
+                    "key",
+                    "concurrencyKey",
+                    "notBefore"
                   ]
+                },
+                "inputSchema": true,
+                "inputRequired": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -32240,7 +33233,9 @@
                 "destructive",
                 "timeoutSeconds",
                 "nextRunAt",
-                "lastRun"
+                "lastRun",
+                "inputSchema",
+                "inputRequired"
               ]
             }
           },
@@ -32261,7 +33256,8 @@
           },
           "allowDestructive": {
             "type": "boolean"
-          }
+          },
+          "input": true
         },
         "required": [
           "job"
@@ -32340,6 +33336,20 @@
               "string",
               "null"
             ]
+          },
+          "input": true,
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "concurrencyKey": {
+            "type": "string"
+          },
+          "notBefore": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -32353,7 +33363,11 @@
           "startedAt",
           "finishedAt",
           "result",
-          "error"
+          "error",
+          "input",
+          "key",
+          "concurrencyKey",
+          "notBefore"
         ]
       },
       "JobsRunBody": {
@@ -32361,7 +33375,8 @@
         "properties": {
           "allowDestructive": {
             "type": "boolean"
-          }
+          },
+          "input": true
         },
         "additionalProperties": false
       },
@@ -38802,6 +39817,10 @@
               "fieldConflict",
               "fieldInvalid",
               "gone",
+              "handler",
+              "handlerDeclared",
+              "handlerFailure",
+              "handlerNotBlocked",
               "host",
               "idempotencyKeyReused",
               "imageTooLarge",
@@ -39306,6 +40325,18 @@
           },
           {
             "code": "not_found",
+            "reason": "handler",
+            "description": "No event handler of the name is declared here, and none has a cursor.",
+            "hint": "List the event handlers with handlers.list (aronia handlers ls)."
+          },
+          {
+            "code": "not_found",
+            "reason": "handlerFailure",
+            "description": "The event handler has no parked event (or failing one) with the id.",
+            "hint": "List its parked events with handlers.failures (aronia handlers failures)."
+          },
+          {
+            "code": "not_found",
             "reason": "delivery",
             "description": "There is no webhook delivery with the id (deliveries are kept 30 days).",
             "hint": "List a webhook's deliveries with webhooks.deliveries."
@@ -39459,6 +40490,18 @@
             "reason": "syncSourceChanged",
             "description": "The sync source is another environment or database than the one the stored cursor was read from (it was restored or replaced).",
             "hint": "Pull again with reset: true (aronia sync pull --reset) to read its change feed from the start; the three-way check still protects this environment's changes."
+          },
+          {
+            "code": "conflict",
+            "reason": "handlerDeclared",
+            "description": "The event handler is declared by this host, so its cursor and parked events stay.",
+            "hint": "Remove the handler from the host's code and deploy first; forget it after that."
+          },
+          {
+            "code": "conflict",
+            "reason": "handlerNotBlocked",
+            "description": "The event handler isn't waiting on a failing event, so there is nothing to skip.",
+            "hint": "See handlers.list for where it is; parked events are replayed with handlers.replay."
           },
           {
             "code": "conflict",

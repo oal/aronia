@@ -417,6 +417,55 @@ Register trusted documents with the host (graphql.registerDocuments): each is ch
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
 
+## `aronia handlers`
+
+Event handlers, the site's own code reacting to events: list them, their failures, replay parked events, skip a blocking one, forget a removed one.
+
+Subcommands: `failures`, `forget`, `ls`, `replay`, `skip`.
+
+## `aronia handlers failures [handler]`
+
+The events handlers failed on: parked (the handler moved on), retrying (it waits) or waiting to be replayed, with the error (handlers.failures).
+
+| Option | Description |
+|---|---|
+| `--state` | Only failures in this state: parked, retrying or replay. |
+
+## `aronia handlers forget <handler>`
+
+Remove the cursor and parked events of an event handler that is no longer declared (handlers.forget).
+
+| Option | Description |
+|---|---|
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
+## `aronia handlers ls`
+
+List the event handlers: events, cursor and lag, parked events, the failing event one waits on, and handlers no longer declared (handlers.list).
+
+## `aronia handlers replay <handler>`
+
+Replay a handler's parked events (one, or all): the worker handles them again before the events at its cursor (handlers.replay).
+
+| Option | Description |
+|---|---|
+| `--event` | The parked event to replay (its id); every parked event of the handler when left out. |
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
+## `aronia handlers skip <handler>`
+
+Move a handler past the failing event it waits on (a blocking handler's above all); the event is parked, so it can still be replayed. Confirmed with the token from a dry run (handlers.skip).
+
+| Option | Description |
+|---|---|
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
 ## `aronia history <ref> [version]`
 
 An entry's history (entries.versions), newest first: published versions and draft checkpoints (saves, the autosave history) with who and when. With a version, read that one (entries.getVersion).
@@ -446,6 +495,7 @@ Queue a run of a job now and follow it to its end (jobs.run, then jobs.getRun); 
 | Option | Description |
 |---|---|
 | `--allow-destructive` | Run a destructive job (one that removes data). Nothing else implies it. |
+| `--input` | The run's input, for a job with input: JSON inline, @file.json or - for stdin, checked against the schema aronia jobs show prints. |
 | `--no-wait` | Return the run (202) instead of following it to its end. |
 
 ## `aronia jobs show <name>`

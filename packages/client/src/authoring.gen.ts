@@ -4095,6 +4095,106 @@ export interface GraphqlRegisterDocumentsResult {
   schemaHash: string;
 }
 
+export interface HandlersFailuresInput {
+  handler?: string | null;
+  state?: "parked" | "retrying" | "replay" | null;
+  limit?: number | null;
+}
+
+export interface HandlersFailuresResult {
+  items: ({
+    handler: string;
+    event: string;
+    eventType: string;
+    state: string;
+    attempts: number;
+    error: string;
+    firstFailedAt: string;
+    lastFailedAt: string;
+    nextAttemptAt: string | null;
+  })[];
+}
+
+export interface HandlersForgetInput {
+  handler: string;
+}
+
+export interface HandlersForgetResult {
+  handler: string;
+  cursor: boolean;
+  failures: number;
+}
+
+export type HandlersListInput = { [key: string]: never };
+
+export interface HandlersListResult {
+  items: ({
+    name: string;
+    declared: boolean;
+    description: string | null;
+    events: string[];
+    sites: string[];
+    types: string[];
+    locales: string[];
+    onFailure: string | null;
+    startAt: string | null;
+    maxAttempts: number | null;
+    timeoutSeconds: number | null;
+    runsWhenRestored: boolean;
+    includeOwnEvents: boolean;
+    cursor: string | null;
+    cursorUpdatedAt: string | null;
+    pending: number;
+    oldestPendingAt: string | null;
+    parked: number;
+    retrying: number;
+    replaying: number;
+    waitingOn: {
+      handler: string;
+      event: string;
+      eventType: string;
+      state: string;
+      attempts: number;
+      error: string;
+      firstFailedAt: string;
+      lastFailedAt: string;
+      nextAttemptAt: string | null;
+    } | null;
+  })[];
+  runnerOn: boolean;
+  restored: boolean;
+}
+
+export interface HandlersReplayInput {
+  handler: string;
+  event?: string | null;
+}
+
+export interface HandlersReplayResult {
+  handler: string;
+  replaying: number;
+}
+
+export interface HandlersSkipInput {
+  handler: string;
+}
+
+export interface HandlersSkipResult {
+  handler: string;
+  skipped: {
+    handler: string;
+    event: string;
+    eventType: string;
+    state: string;
+    attempts: number;
+    error: string;
+    firstFailedAt: string;
+    lastFailedAt: string;
+    nextAttemptAt: string | null;
+  };
+  cursor: string;
+}
+
 export interface JobsGetInput {
   job: string;
   limit?: number | null;
@@ -4124,7 +4224,13 @@ export interface JobsGetResult {
       finishedAt: string | null;
       result: JsonValue;
       error: string | null;
+      input: JsonValue;
+      key: string | null;
+      concurrencyKey: string;
+      notBefore: string;
     } | null;
+    inputSchema: JsonValue;
+    inputRequired: boolean;
   };
   runs: ({
     id: string;
@@ -4142,6 +4248,10 @@ export interface JobsGetResult {
     finishedAt: string | null;
     result: JsonValue;
     error: string | null;
+    input: JsonValue;
+    key: string | null;
+    concurrencyKey: string;
+    notBefore: string;
   })[];
 }
 
@@ -4165,6 +4275,10 @@ export interface JobsGetRunResult {
   finishedAt: string | null;
   result: JsonValue;
   error: string | null;
+  input: JsonValue;
+  key: string | null;
+  concurrencyKey: string;
+  notBefore: string;
 }
 
 export type JobsListInput = { [key: string]: never };
@@ -4193,7 +4307,13 @@ export interface JobsListResult {
       finishedAt: string | null;
       result: JsonValue;
       error: string | null;
+      input: JsonValue;
+      key: string | null;
+      concurrencyKey: string;
+      notBefore: string;
     } | null;
+    inputSchema: JsonValue;
+    inputRequired: boolean;
   })[];
   schedulerOn: boolean;
 }
@@ -4201,6 +4321,7 @@ export interface JobsListResult {
 export interface JobsRunInput {
   job: string;
   allowDestructive?: boolean;
+  input?: JsonValue;
 }
 
 export interface JobsRunResult {
@@ -4219,6 +4340,10 @@ export interface JobsRunResult {
   finishedAt: string | null;
   result: JsonValue;
   error: string | null;
+  input: JsonValue;
+  key: string | null;
+  concurrencyKey: string;
+  notBefore: string;
 }
 
 export interface MigrationsRunInput {
@@ -5641,13 +5766,23 @@ export interface AuthoringOperations {
   "graphql.listDocuments": { input: GraphqlListDocumentsInput; result: GraphqlListDocumentsResult };
   /** Register trusted GraphQL documents, which the Query API runs in production by id (GET /api/query/v1/graphql?id=<sha256>): a front end's deploy pipeline sends the documents aronia codegen extracted (aronia graphql register). Each is checked against the current schema (parsed, within the limits, valid) and stored by the SHA-256 of its text, so registering one again changes nothing. One that doesn't check refuses the whole call. */
   "graphql.registerDocuments": { input: GraphqlRegisterDocumentsInput; result: GraphqlRegisterDocumentsResult };
-  /** Read a job with its recent runs, newest first. */
+  /** List the events event handlers failed on: parked (the handler moved on; replay them with handlers.replay), retrying (the handler waits) or waiting to be replayed, with the error and the attempts. */
+  "handlers.failures": { input: HandlersFailuresInput; result: HandlersFailuresResult };
+  /** Remove the cursor and the parked events of an event handler that is no longer declared (a renamed or removed handler). A declared handler can't be forgotten. */
+  "handlers.forget": { input: HandlersForgetInput; result: HandlersForgetResult };
+  /** List the event handlers: each declared one's events and filters, its cursor and lag, its parked events and whether it is waiting on a failing event; handlers that have a cursor but are no longer declared are listed too (forget them with handlers.forget). */
+  "handlers.list": { input: HandlersListInput; result: HandlersListResult };
+  /** Replay a handler's parked events (one, or all of them): the worker handles them again, before the events at its cursor, and a replay that fails is parked again with its new error. */
+  "handlers.replay": { input: HandlersReplayInput; result: HandlersReplayResult };
+  /** Move a handler past the event it is waiting on (one it keeps failing on, a blocking handler's above all): the event is parked, so it can still be replayed, and the handler goes on with the next. Needs the confirm token from a dry run. */
+  "handlers.skip": { input: HandlersSkipInput; result: HandlersSkipResult };
+  /** Read a job with its recent runs, newest first, and the JSON schema of its input (for a job with input). */
   "jobs.get": { input: JobsGetInput; result: JobsGetResult };
   /** Read a job run: its state (queued, running, succeeded, failed), attempts, result or error. */
   "jobs.getRun": { input: JobsGetRunInput; result: JobsGetRunResult };
   /** List the declared jobs: each one's schedule, whether it is destructive, when it runs next and its latest run; and whether this host's scheduler runs jobs. */
   "jobs.list": { input: JobsListInput; result: JobsListResult };
-  /** Queue a run of a job now; the worker runs it (poll jobs.getRun). A destructive job needs allowDestructive: true, which nothing else implies. */
+  /** Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies. */
   "jobs.run": { input: JobsRunInput; result: JobsRunResult };
   /** Run a registered content migration: its changes to every published entry of its type go into a migration changeset, published when asked. A migration that was applied before writes nothing. */
   "migrations.run": { input: MigrationsRunInput; result: MigrationsRunResult };
@@ -5803,6 +5938,11 @@ export const AUTHORING_ROUTES = {
   "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false },
   "graphql.listDocuments": { method: "GET", path: "graphql/documents", params: [], status: 200, dryRun: false, file: false },
   "graphql.registerDocuments": { method: "POST", path: "graphql/documents", params: [], status: 200, dryRun: true, file: false },
+  "handlers.failures": { method: "GET", path: "handlers/failures", params: [], status: 200, dryRun: false, file: false },
+  "handlers.forget": { method: "POST", path: "handlers/{handler}/forget", params: ["handler"], status: 200, dryRun: true, file: false },
+  "handlers.list": { method: "GET", path: "handlers", params: [], status: 200, dryRun: false, file: false },
+  "handlers.replay": { method: "POST", path: "handlers/{handler}/replay", params: ["handler"], status: 200, dryRun: true, file: false },
+  "handlers.skip": { method: "POST", path: "handlers/{handler}/skip", params: ["handler"], status: 200, dryRun: true, file: false },
   "jobs.get": { method: "GET", path: "jobs/{job}", params: ["job"], status: 200, dryRun: false, file: false },
   "jobs.getRun": { method: "GET", path: "jobs/runs/{run}", params: ["run"], status: 200, dryRun: false, file: false },
   "jobs.list": { method: "GET", path: "jobs", params: [], status: 200, dryRun: false, file: false },
