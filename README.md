@@ -56,7 +56,8 @@ site yet, and APIs may change without notice before a first release. The package
 Aronia runs from source today. You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), Node.js 22 or later
 with [pnpm](https://pnpm.io) (`corepack enable`), and Podman or Docker.
 
-Start Postgres and the sample host (a content model of articles, pages, authors and tags in English and Norwegian):
+Start Postgres and the sample host: the website of Halvard Outdoor, a made-up maker of outdoor gear, with a journal of
+articles, pages, authors and tags in English and Norwegian:
 
 ```sh
 podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 postgres:18
@@ -72,8 +73,8 @@ Seed the sample content with the CLI, from `samples/`. From source, the CLI is
 ```sh aronia-test
 aronia login                                                      # (the local developer, in development)
 aronia seed                                                       # (the sample's pages, articles, authors and menu)
-aronia find article                                               # expect Hello world
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading    # expect About
+aronia find article                                               # expect Layering for autumn hikes
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading    # expect About Halvard
 ```
 
 The about page's id is the same everywhere: a seed plan's ids are UUIDv5(namespace, key). A website reads what is
@@ -81,7 +82,7 @@ published through the Query API, with no token:
 
 ```http aronia-test
 GET /api/query/v1/sites/main/resolve?path=/about
-# => 200 "heading":"About"
+# => 200 "heading":"About Halvard"
 ```
 
 Then build the npm packages and run the sample front end (TanStack Start) against the host:
@@ -116,7 +117,7 @@ A content type is a C# record. Attributes carry validation, labels and editor hi
 (from [samples/Example.Model](samples/Example.Model/Article.cs), shortened):
 
 ```csharp
-[Page("article"), Localized, Display("Article", Description = "A news story, listed under the news page by year.")]
+[Page("article"), Localized, Display("Article", Description = "A journal story, listed under the journal by year.")]
 public sealed partial record Article : IPage<Article>
 {
     public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()

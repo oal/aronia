@@ -731,7 +731,7 @@ await step(5, "Approvals: four-eyes with step-up in /admin; direct publishes ref
   const real = tok ? await state.dcli(["cs", "publish", id, "--env", "production", "--confirm", tok]) : pub;
   c.expect(real.code === 0, "Dana published the approved changeset", `publish: ${real.stdout.slice(0, 400)}`);
   const home = await query("sites/main/resolve?path=/");
-  c.expect(home.status === 200 && home.json?.entry?.fields?.heading === "Home", "the Query API serves the seeded front page through the proxy", `resolve /: ${home.status} ${home.text.slice(0, 200)}`);
+  c.expect(home.status === 200 && home.json?.entry?.fields?.heading === "Halvard Outdoor", "the Query API serves the seeded front page through the proxy", `resolve /: ${home.status} ${home.text.slice(0, 200)}`);
   const article = await query("entries?type=article&limit=1");
   const articleId = article.json?.items?.[0]?.id ?? article.json?.entries?.[0]?.id;
   state.articleId = articleId;

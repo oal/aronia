@@ -64,7 +64,7 @@ public sealed class GraphQLRootTests
         Assert.Contains("article", (string?)refused["hint"], StringComparison.Ordinal);
         (await host.Query.GetJson("sites/main/singletons/siteSettings?select=...article{heading}")).Problem(HttpStatusCode.BadRequest, "usage", "badSelect");
         // resolve and an entry by id may return any entry type: their per-type selections name any of them.
-        (await host.Query.GetJson($"entries/{SampleContent.Id("kari")}?site=main&select=...article{{heading}},...author{{name}}")).Expect(HttpStatusCode.OK);
+        (await host.Query.GetJson($"entries/{SampleContent.Id("ingrid")}?site=main&select=...article{{heading}},...author{{name}}")).Expect(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class GraphQLRootTests
         Assert.Equal((string?)items[0]!["fields"]!["heading"], (string?)root["heading"]);
         Assert.Equal((string?)items[0]!["fields"]!["summary"], (string?)root["summary"]);
         Assert.Equal((string?)items[0]!["sys"]!["url"], (string?)root["sys"]!["url"]);
-        Assert.Equal("News", (string?)nodes.Single(n => (string?)n!["entry"]!["__typename"] == "NewsPage")!["entry"]!["heading"]);
+        Assert.Equal("Journal", (string?)nodes.Single(n => (string?)n!["entry"]!["__typename"] == "NewsPage")!["entry"]!["heading"]);
         Assert.Equal((string?)rest["meta"]!["treeVersion"], (string?)tree["treeVersion"]);
         Assert.Equal(rest["next"] is not null, (bool)tree["pageInfo"]!["hasNextPage"]!);
         Assert.Equal(Tags(rest["meta"]!["cacheTags"]), Tags(body["extensions"]!["cacheTags"]));
@@ -130,9 +130,9 @@ public sealed class GraphQLRootTests
             query Find($q: String!) {
               search(q: $q, first: 5) { nodes { __typename id ... on Article { heading kind } } pageInfo { hasNextPage endCursor } }
             }
-            """, new JsonObject { ["q"] = "guide" });
+            """, new JsonObject { ["q"] = "layering" });
         Assert.True(body["errors"] is null, body.ToJsonString());
-        var rest = (await host.Query.GetJson("search?site=main&q=guide&limit=5&select=...article{heading,kind}")).Expect(HttpStatusCode.OK).Json;
+        var rest = (await host.Query.GetJson("search?site=main&q=layering&limit=5&select=...article{heading,kind}")).Expect(HttpStatusCode.OK).Json;
         var nodes = body["data"]!["search"]!["nodes"]!.AsArray();
         Assert.Equal(rest["items"]!.AsArray().Select(i => (string?)i!["id"]), nodes.Select(n => (string?)n!["id"]));
         Assert.NotEmpty(nodes);
@@ -151,9 +151,9 @@ public sealed class GraphQLRootTests
             query Find($q: String!) {
               search(q: $q, first: 5) { hits { node { id ... on Article { heading } } snippet { text matches { start end } } } }
             }
-            """, new JsonObject { ["q"] = "guide" });
+            """, new JsonObject { ["q"] = "layering" });
         Assert.True(body["errors"] is null, body.ToJsonString());
-        var rest = (await host.Query.GetJson("search?site=main&q=guide&limit=5&select=...article{heading}&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        var rest = (await host.Query.GetJson("search?site=main&q=layering&limit=5&select=...article{heading}&snippet=true")).Expect(HttpStatusCode.OK).Json;
         var hits = body["data"]!["search"]!["hits"]!.AsArray();
         Assert.NotEmpty(hits);
         var items = rest["items"]!.AsArray();
@@ -162,7 +162,7 @@ public sealed class GraphQLRootTests
         Assert.All(hits, h => Assert.NotEmpty(h!["snippet"]!["matches"]!.AsArray()));
 
         // Without a snippet selected, nothing is excerpted (and nodes and hits read the same page).
-        var plain = await gql.RunAsync("{ search(q: \"guide\", first: 5) { nodes { id } hits { node { id } } } }");
+        var plain = await gql.RunAsync("{ search(q: \"layering\", first: 5) { nodes { id } hits { node { id } } } }");
         Assert.True(plain["errors"] is null, plain.ToJsonString());
         Assert.Equal(plain["data"]!["search"]!["nodes"]!.AsArray().Select(n => (string?)n!["id"]), plain["data"]!["search"]!["hits"]!.AsArray().Select(h => (string?)h!["node"]!["id"]));
     }
@@ -172,7 +172,7 @@ public sealed class GraphQLRootTests
     {
         await using var host = await SampleContent.StartAsync();
         var gql = new GraphQLHarness(host);
-        var article = SampleContent.Id("hello-world");
+        var article = SampleContent.Id("autumn-layering");
         var body = await gql.RunAsync($$"""
             {
               __typename

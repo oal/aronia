@@ -929,11 +929,11 @@ Against the sample site (a `aronia-test` block: the test suite runs it, [11](11-
 a page, a redirect from a path its page no longer has, a listing with `select` and `sort`, and a path nothing holds:
 
 ```http aronia-test
-GET /api/query/v1/sites/main/resolve?path=/news/2027/hello-world
-# => 200 "heading":"Hello world"
+GET /api/query/v1/sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes
+# => 200 "heading":"Layering for autumn hikes"
 
 GET /api/query/v1/entries?site=main&type=article&select=heading,publishedOn&sort=-publishedOn&limit=2
-# => 200 "publishedOn":"2027-03-02"
+# => 200 "publishedOn":"2026-10-14"
 
 GET /api/query/v1/sites/main/resolve?path=/no-such-page
 # => 404 "reason":"route"
@@ -1328,10 +1328,10 @@ query ArticlePage($path: String!) {
     ... on Redirect { location status }
   }
 }
-# variables: { "path": "/news/2027/hello-world" }
+# variables: { "path": "/journal/2026/layering-for-autumn-hikes" }
 # => $.data.resolve.__typename = "EntryRoute"
-# => $.data.resolve.entry.heading = "Hello world"
-# => $.data.resolve.entry.sys.url = "/news/2027/hello-world"
+# => $.data.resolve.entry.heading = "Layering for autumn hikes"
+# => $.data.resolve.entry.sys.url = "/journal/2026/layering-for-autumn-hikes"
 ```
 
 - **The schema is generated from the manifest at build time** and committed as `aronia.graphql`. It is never

@@ -2307,7 +2307,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   await until(async () => `a click on the breadcrumb (${crumbHref}) didn't follow it in the pane (the pane shows ${JSON.stringify(await framePath())})${await report(a.page, a.site)}`, async () => (await framePath())?.trim() === crumbHref, 40);
   await until(async () => `the form didn't follow the page to ${crumbHref} (the admin is at ${a.page.url()})`, async () => !a.page.url().includes(article), 40);
   ok(`a plain click on a breadcrumb in a region-filled page follows it (${crumbHref}), and the editor opens that page's form`);
-  const listed = a.site.locator("ul.latest a[data-aronia]").first();
+  const listed = a.site.locator("ul.cards a[data-aronia]").first();
   await listed.waitFor({ timeout: 15_000 });
   const listedRef = await listed.getAttribute("data-aronia");
   const listedEntry = listedRef.split(":")[0];
@@ -2549,7 +2549,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const choice = a.page.getByTestId("new-entry-types");
   await choice.waitFor({ timeout: 10_000 });
   const offered = await choice.locator(".radio-label").allTextContents();
-  if (offered.join("|") !== "Landing page|News page") fail(`New child page offered ${offered.join(", ")}, not Landing page and News page`);
+  if (offered.join("|") !== "Landing page|Journal") fail(`New child page offered ${offered.join(", ")}, not Landing page and Journal`);
   await check(a.page, a.errors, "New child page (en, light, desktop)");
   await shoot(a.page, "new-child-en-light-desktop");
   await choice.getByRole("button", { name: "Next" }).click();

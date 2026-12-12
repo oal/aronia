@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:5e444d5a3b8b6b270bffe97d5b82a5a5d8d767f79f05b00cf63c92c45bfaaf9a",
+  "hash": "sha256:82589fd216fe45d164b22f6c868d5b7c524f7f96e1018a386f43d1163c48151d",
   "sites": [
     {
       "id": "main",
@@ -21,7 +21,7 @@
         "tree": false
       },
       "label": "Article",
-      "description": "A news story, listed under the news page by year.",
+      "description": "A journal story, listed under the journal by year.",
       "fields": [
         {
           "key": "slug",
@@ -596,7 +596,7 @@
         "tree": true
       },
       "childTypes": ["landingPage"],
-      "label": "News page",
+      "label": "Journal",
       "description": "Where articles are listed, by year.",
       "fields": [
         {
@@ -762,7 +762,7 @@
           "constraints": {},
           "builtIn": false,
           "targets": ["newsPage"],
-          "label": "News page",
+          "label": "Journal",
           "description": "Articles are listed under this page."
         },
         {
@@ -1002,7 +1002,7 @@
       "article.summary": "Sammendrag",
       "article.summary:description": "En setning eller to til lister og lenkeforh\u00e5ndsvisninger.",
       "article.tags": "Emneord",
-      "article:description": "En nyhetssak, listet under nyhetssiden etter \u00e5r.",
+      "article:description": "En journalartikkel, listet under journalen etter \u00e5r.",
       "author": "Forfatter",
       "author.bio": "Om forfatteren",
       "author.email": "E-post",
@@ -1037,7 +1037,7 @@
       "menuItem.items": "Undermeny",
       "menuItem.label": "Tekst",
       "menuItem.link": "Lenker til",
-      "newsPage": "Nyhetsside",
+      "newsPage": "Journal",
       "newsPage.heading": "Overskrift",
       "newsPage.intro": "Innledning",
       "newsPage.slug": "Adresse",
@@ -1053,7 +1053,7 @@
       "redirect.to": "Til",
       "siteSettings": "Innstillinger for nettstedet",
       "siteSettings.menu": "Meny",
-      "siteSettings.newsPage": "Nyhetsside",
+      "siteSettings.newsPage": "Journal",
       "siteSettings.newsPage:description": "Artiklene listes under denne siden.",
       "tag": "Emneord",
       "tag.label": "Navn"

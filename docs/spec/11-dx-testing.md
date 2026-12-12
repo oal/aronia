@@ -100,7 +100,13 @@ files work with older CLIs.
 | `preview.url` | The front end's preview URL with `{token}` where the preview token goes (`aronia cs preview`, the MCP's `preview_link`). |
 | `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's) and `webPort` (default 5181). |
 
-The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root.
+The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root. It is the website of
+Halvard Outdoor, a made-up maker of outdoor gear, in English and Norwegian: a front page, an about page and a journal
+(the `newsPage`, at `/journal`) whose articles are mounted at `/journal/{yyyy}/{slug}`, seeded by
+`samples/seed/plan.yaml` (its lead images are drawn by `samples/seed/images.py`). Its front end
+(`samples/web`) renders the site settings' menu, a language switcher from the page's alternates and the page's locale
+as `<html lang>`. The tests, the E2E scripts and the `aronia-test` blocks check its content, so a change to the seed
+is a change to them.
 
 ### Engineering baseline
 
