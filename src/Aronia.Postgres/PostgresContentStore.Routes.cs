@@ -57,6 +57,14 @@ internal sealed partial class PostgresContentStore
             "WHERE p.parent_id = $1 ORDER BY p.sort_key",
             r => r.GetGuid(0), ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
+    public async ValueTask<(long Entries, long LastEvent)> GetResetStateAsync(CancellationToken ct)
+    {
+        await using var command = await CommandAsync(ct, "SELECT (SELECT count(*) FROM entries), (SELECT coalesce(max(position), 0) FROM events)");
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await reader.ReadAsync(ct).ConfigureAwait(false);
+        return (reader.GetInt64(0), reader.GetInt64(1));
+    }
+
     public async ValueTask<long> ResetContentAsync(CancellationToken ct)
     {
         await using var count = await CommandAsync(ct, "SELECT count(*) FROM entries");

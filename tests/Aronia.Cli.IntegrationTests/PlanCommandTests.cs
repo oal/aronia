@@ -447,4 +447,28 @@ public sealed class PlanCommandTests
         Assert.Equal(3, refused.Exit);
         Assert.Equal("environmentPolicy", (string?)refused.Problem["reason"]);
     }
+
+    [Fact]
+    public async Task Reset_on_a_test_host_confirms_with_the_dry_runs_token_and_reseeds()
+    {
+        await using var host = await SampleHost.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "test", ["Aronia:Authoring:DevelopmentToken"] = null, ["Aronia:Access:Grants:ops@example.com:Roles:0"] = "admin",
+        });
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        var access = host.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
+        cli.Variables["ARONIA_TOKEN"] = (await host.Executor.ExecuteAsync(new Aronia.Operations.Tokens.CreateToken { Name = "Test admin" },
+            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser("ops@example.com", access, ["*"])), TestContext.Current.CancellationToken)).Secret;
+        (await cli.RunAsync("seed")).Ok();
+        var extra = (string)(await cli.RunAsync("create", "author", "name=Temporary")).Ok().Data!["entry"]!["id"]!;
+
+        var unconfirmed = await cli.RunAsync("reset");
+        Assert.Equal(6, unconfirmed.Exit);
+        Assert.Equal("confirmTokenRequired", (string?)unconfirmed.Problem["reason"]);
+        var reset = (await cli.RunAsync("reset", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        Assert.True((long)reset.Data!["reset"]!["entries"]! > 10);
+        Assert.Equal(2, (await cli.RunAsync("get", extra)).Exit);
+        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Hello world", (string?)page["entry"]!["fields"]!["heading"]);
+    }
 }

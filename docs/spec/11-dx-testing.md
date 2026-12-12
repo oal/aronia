@@ -136,12 +136,17 @@ Then the loop is:
   and reseeds the database, and is refused unless the environment is `development` or `test`. As built (M5-B): `aronia
   seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and publishes
   nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users and
-  tokens; the domain core refuses it outside `development`, and it is confirmed like any destructive operation),
-  then applies the seed again. A `test` environment allows it too, so a deployed demo or QA
-  host can start over from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. There the
-  domain core always asks for the confirm token from a dry run (whoever calls, people included), and the host logs who
-  reset it, since the event log goes with the content. `staging` stays refused: it often holds a copy of production's
-  content. Since M6, Aspire and the template apply the seed on a host's first run.
+  tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
+  operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
+  from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. There the domain core always
+  asks for the confirm token from a dry run (whoever calls, people included; the token binds to the entry count and the
+  event log's last position), deletes nothing before it is confirmed, refuses a database another environment stamped
+  (restored mode: a connection string pointing elsewhere, or a copy not yet adopted), and the host logs who reset it,
+  since the event log goes with the content. A reset isn't a publish: approvals and four-eyes don't apply to it; its
+  permissions (`settings.manage` and `content.delete`) are the gate. `staging` stays refused: it often holds a copy of
+  production's content. Not yet handled on a deployed host: the front end isn't told (no event survives the reset, so
+  pages the seed doesn't recreate stay in its page cache until restarted), and sync cursors and webhook deliveries
+  already queued outlive the reset. Since M6, Aspire and the template apply the seed on a host's first run.
 - Aspire gives one dashboard for logs, traces and metrics across the host and the front end. This replaces hand-written dev orchestration and per-worktree port juggling.
 
 As built (M6-B):

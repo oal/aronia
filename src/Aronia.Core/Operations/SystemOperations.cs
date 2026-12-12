@@ -244,7 +244,8 @@ public sealed record ResetContent : IOperation<ResetResult>;
 /// <summary>What <c>system.reset</c> removed: how many entries there were.</summary>
 public sealed record ResetResult(long Entries, bool DryRun);
 
-internal sealed class ResetContentHandler(HostInfo? host = null, ILogger<ResetContentHandler>? logger = null) : IOperationHandler<ResetContent, ResetResult>
+internal sealed class ResetContentHandler(HostInfo? host = null, Hosting.EnvironmentState? environment = null, ILogger<ResetContentHandler>? logger = null)
+    : IOperationHandler<ResetContent, ResetResult>
 {
     public async ValueTask<ResetResult> Handle(ResetContent op, OperationContext ctx, CancellationToken ct)
     {
@@ -255,16 +256,30 @@ internal sealed class ResetContentHandler(HostInfo? host = null, ILogger<ResetCo
             throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"A reset deletes all content, so only a development or test environment allows it (this one is {host?.Environment ?? "production"}).",
                 "Reset a development or test database instead; elsewhere, change content through changesets.");
         }
-        // A dry run rolls back like any other, so it counts by deleting too.
-        var entries = await ctx.Content.ResetContentAsync(ct).ConfigureAwait(false);
         if (host.Environment != "development")
         {
-            // A deployed test environment is shared, so every client confirms what the dry run counted, people included.
-            ctx.Observe("entries", entries.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            // A deployed test host trusts its configuration only for a database it stamped itself: one stamped by another
+            // environment (a connection string pointing elsewhere, a restore not yet adopted) isn't its to delete.
+            if (environment is { Restored: true, Stored: { } stored })
+            {
+                throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"This database belongs to the {stored.Name} environment ({stored.Kind}), not to {host.Name}, so it isn't reset from here.",
+                    "Check the connection string; for a restored copy meant for this environment, adopt it first (aronia env adopt).");
+            }
+            // A deployed test environment is shared, so every client confirms what the dry run counted, people included,
+            // before anything is deleted (and before the tables are locked).
+            var (count, lastEvent) = await ctx.Content.GetResetStateAsync(ct).ConfigureAwait(false);
+            ctx.Observe("entries", count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            ctx.Observe("lastEvent", lastEvent.ToString(System.Globalization.CultureInfo.InvariantCulture));
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "A reset needs confirming",
-                $"Resetting the {host.Name} environment deletes all {entries} entries and everything derived from them; users, tokens, sites and the schema stay.");
+                $"Resetting the {host.Name} environment deletes all {count} entries and everything derived from them; users, tokens, sites and the schema stay.");
+            if (ctx.DryRun)
+            {
+                return new ResetResult(count, DryRun: true);
+            }
         }
-        // The event log goes with the content, so the log is the record of who started over.
+        // In development a dry run rolls back like any other, so it counts by deleting too.
+        var entries = await ctx.Content.ResetContentAsync(ct).ConfigureAwait(false);
+        // The event log goes with the content, so the host's log is the record of who started over.
         var actor = ctx.Actor.Name ?? ctx.Actor.Id;
         ctx.OnCommitted(() => logger?.LogWarning("Content reset in the {Environment} environment by {Actor}: {Entries} entries deleted.", host.Name, actor, entries));
         return new ResetResult(entries, ctx.DryRun);
