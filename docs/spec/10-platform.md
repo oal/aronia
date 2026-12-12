@@ -353,6 +353,9 @@ public sealed class NotifySlack : IEventHandler
   all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission
   `handlers.manage`; the CLI's `aronia handlers ls|failures|replay|skip|forget`. No curated MCP tool.
 - **Tests** run them like the other loops: `EventHandlers.RunAsync()` on an `AroniaTestHost`, or the `worker` role.
+  As built: `host.RunEventHandlersAsync()` waits until every committed event is below the consumers' horizon
+  (`host.WaitForEventsAsync()`; under a parallel test run another test's open transaction holds it back) and then
+  runs them, so a test can assert right after.
 - **As built (M18-A).** `src/Aronia.Core/Events/EventHandlers.cs`; the worker loop wakes on the event log's
   notifications and polls every `Aronia:EventHandlers:Interval` (5 s; `Enabled`, `BatchSize` 100 and `SlowAfter` 5 s
   are there too). Each event is one transaction: the handler's consumer claimed with a transaction-scoped advisory

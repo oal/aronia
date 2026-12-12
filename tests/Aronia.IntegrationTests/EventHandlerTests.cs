@@ -187,6 +187,7 @@ public sealed class EventHandlerTests
         using (var crash = new CancellationTokenSource())
         {
             probe.CrashAfterQueueing = crash;
+            await host.WaitForEventsAsync(Ct);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handlers.RunAsync(crash.Token));
         }
         Assert.Equal(1, probe.CallsOf("test.queue"));
@@ -194,8 +195,8 @@ public sealed class EventHandlerTests
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures"));
 
         // The next run handles it again (at least once) and queues it once (exactly once), with its input.
-        Assert.Equal(1, await handlers.RunAsync(Ct));
-        Assert.Equal(0, await handlers.RunAsync(Ct));
+        Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
+        Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
         Assert.Equal(2, probe.CallsOf("test.queue"));
         Assert.Equal(1, await RunsOfAsync(host, "test.notify"));
         Assert.Equal("code", await Database.ScalarTextAsync(host, "SELECT trigger FROM aronia.job_runs WHERE job = 'test.notify'"));
@@ -219,13 +220,12 @@ public sealed class EventHandlerTests
     public async Task A_throwing_handler_retries_then_parks_its_event_and_moves_on_while_the_others_keep_going_and_a_replay_handles_it()
     {
         await using var host = await StartAsync(cms => cms.AddEventHandler<QueueOnPublish>().AddEventHandler<FailingHandler>());
-        var handlers = host.Services.GetRequiredService<EventHandlers>();
         var probe = host.Services.GetRequiredService<HandlerProbe>();
         var (author, root) = await Entries.DocsRootAsync(host);
         probe.FailOn[Guid.Parse(root)] = true;
         var second = await Entries.CreateAndPublishAsync(host, Entries.Article("second", "Second", author, parent: root));
 
-        await handlers.RunAsync(Ct);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
         // The failing handler handled the author's publish, then failed on the root and waits (order holds): the second
         // article isn't handled yet. The queueing handler went on with both articles.
         Assert.Equal(1, probe.CallsOf("test.failing"));
@@ -239,10 +239,10 @@ public sealed class EventHandlerTests
         Assert.Equal("retrying", (string?)view["waitingOn"]!["state"]);
 
         // Before its backoff nothing happens; after it, the last attempt fails and the event is parked: the handler moves on.
-        await handlers.RunAsync(Ct);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
         Assert.Equal(1, probe.CallsOf("test.failing"));
         host.Clock.Advance(TimeSpan.FromSeconds(31));
-        await handlers.RunAsync(Ct);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
         Assert.Equal(2, probe.CallsOf("test.failing"));
         failure = Assert.Single((await host.Authoring.GetJson("handlers/failures?state=parked")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!;
         Assert.Equal(root, (string?)await Database.ScalarTextAsync(host, "SELECT entry_id::text FROM aronia.events WHERE id = $1", Guid.Parse((string)failure["event"]!)));
@@ -259,7 +259,7 @@ public sealed class EventHandlerTests
         (await host.Authoring.PostJson("handlers/nope/replay")).Problem(HttpStatusCode.NotFound, "not_found", "handler");
         probe.FailOn.Clear();
         Assert.Equal(1, (int)(await host.Authoring.PostJson("handlers/test.failing/replay")).Expect(HttpStatusCode.OK).Json["replaying"]!);
-        Assert.Equal(1, await handlers.RunAsync("test.failing", Ct));
+        Assert.Equal(1, await host.RunEventHandlersAsync("test.failing", Ct));
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.handler_failures"));
         Assert.Equal(3, probe.CallsOf("test.failing"));
     }
@@ -268,17 +268,16 @@ public sealed class EventHandlerTests
     public async Task A_blocking_handler_waits_on_its_failing_event_until_someone_skips_it_with_a_confirm_token()
     {
         await using var host = await StartAsync(cms => cms.AddEventHandler<BlockingHandler>());
-        var handlers = host.Services.GetRequiredService<EventHandlers>();
         var probe = host.Services.GetRequiredService<HandlerProbe>();
         var (author, root) = await Entries.DocsRootAsync(host);
         probe.FailOn[Guid.Parse(root)] = true;
         await Entries.CreateAndPublishAsync(host, Entries.Article("second", "Second", author, parent: root));
 
-        await handlers.RunAsync(Ct);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
         for (var i = 0; i < 4; i++)
         {
             host.Clock.Advance(TimeSpan.FromHours(1));
-            await handlers.RunAsync(Ct);
+            await host.RunEventHandlersAsync(cancellationToken: Ct);
         }
         // Past its one attempt it still waits (blocking): only the author's publish was handled.
         Assert.Equal(1, probe.CallsOf("test.blocking"));
@@ -289,7 +288,7 @@ public sealed class EventHandlerTests
         (await host.Authoring.PostJson("handlers/test.blocking/skip")).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
         var skipped = (await host.Authoring.PostConfirmed("handlers/test.blocking/skip")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("parked", (string?)skipped["skipped"]!["state"]);
-        Assert.Equal(1, await handlers.RunAsync(Ct));
+        Assert.Equal(1, await host.RunEventHandlersAsync(cancellationToken: Ct));
         Assert.Equal(2, probe.CallsOf("test.blocking"));
         (await host.Authoring.PostConfirmed("handlers/test.blocking/skip")).Problem(HttpStatusCode.Conflict, "conflict", "handlerNotBlocked");
     }
@@ -301,18 +300,17 @@ public sealed class EventHandlerTests
         try
         {
             var (author, root) = await Entries.DocsRootAsync(host);
-            await host.Services.GetRequiredService<EventHandlers>().RunAsync(Ct);
+            await host.RunEventHandlersAsync(cancellationToken: Ct);
             await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
             var probe = host.Services.GetRequiredService<HandlerProbe>();
             Assert.Single(probe.Notified);
 
             await Database.ExecuteAsync(host, "UPDATE aronia.environment SET environment_id = $1, name = 'prod', kind = 'production'", Guid.CreateVersion7());
             host = await host.RestartAsync();
-            var handlers = host.Services.GetRequiredService<EventHandlers>();
             var scheduler = host.Services.GetRequiredService<JobScheduler>();
             probe = host.Services.GetRequiredService<HandlerProbe>();
             await Entries.CreateAndPublishAsync(host, Entries.Article("restored", "Restored", author, parent: root));
-            Assert.Equal(0, await handlers.RunAsync(Ct));
+            Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
             Assert.Empty(probe.Calls);
             Assert.True((bool)(await host.Authoring.GetJson("handlers")).Expect(HttpStatusCode.OK).Json["restored"]!);
             (await host.Authoring.PostJson("jobs/test.notify/run", new JsonObject { ["input"] = new JsonObject { ["entry"] = Guid.NewGuid() } })).Expect(HttpStatusCode.Accepted);
@@ -322,9 +320,9 @@ public sealed class EventHandlerTests
             // Adopting moves every outbound consumer past what came before: the publish in restored mode is never handled.
             (await host.Authoring.PostConfirmed("environment/adopt")).Expect(HttpStatusCode.OK);
             Assert.Null(await Database.ScalarTextAsync(host, "SELECT input::text FROM aronia.job_runs WHERE job = 'test.notify' AND trigger = 'manual'"));
-            Assert.Equal(0, await handlers.RunAsync(Ct));
+            Assert.Equal(0, await host.RunEventHandlersAsync(cancellationToken: Ct));
             await Entries.CreateAndPublishAsync(host, Entries.Article("adopted", "Adopted", author, parent: root));
-            Assert.Equal(2, await handlers.RunAsync(Ct));
+            Assert.Equal(2, await host.RunEventHandlersAsync(cancellationToken: Ct));
             await scheduler.RunPendingAsync(Ct);
             Assert.Single(probe.Notified);
         }
@@ -340,11 +338,10 @@ public sealed class EventHandlerTests
         var grants = new Dictionary<string, string?> { ["Aronia:Access:Grants:echo:User"] = "system:test.echo", ["Aronia:Access:Grants:echo:Roles:0"] = "author" };
         await using (var host = await StartAsync(cms => cms.AddEventHandler<EchoingHandler>(), grants))
         {
-            var handlers = host.Services.GetRequiredService<EventHandlers>();
             var probe = host.Services.GetRequiredService<HandlerProbe>();
             await Entries.CreateAsync(host, Entries.Author("Kari"));
-            await handlers.RunAsync(Ct);
-            await handlers.RunAsync(Ct);
+            await host.RunEventHandlersAsync(cancellationToken: Ct);
+            await host.RunEventHandlersAsync(cancellationToken: Ct);
             Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'entry.created' AND actor->>'id' = 'system:test.echo'"));
             // Every event of Kari's author (created, draft saved, variant); never the echo's own.
             Assert.Equal(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type LIKE 'entry.%' AND actor->>'id' <> 'system:test.echo'"),
@@ -356,9 +353,8 @@ public sealed class EventHandlerTests
         // Without a grant it may only read: the write is refused and the event parked (one attempt).
         await using (var host = await StartAsync(cms => cms.AddEventHandler<EchoingHandler>()))
         {
-            var handlers = host.Services.GetRequiredService<EventHandlers>();
             await Entries.CreateAsync(host, Entries.Author("Kari"));
-            await handlers.RunAsync(Ct);
+            await host.RunEventHandlersAsync(cancellationToken: Ct);
             var failure = Assert.Single((await host.Authoring.GetJson("handlers/failures")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!;
             Assert.Equal("parked", (string?)failure["state"]);
             Assert.Contains("ProblemException", (string?)failure["error"], StringComparison.Ordinal);
@@ -370,9 +366,8 @@ public sealed class EventHandlerTests
     public async Task A_handler_past_its_timeout_fails_with_a_message_that_says_to_queue_a_job()
     {
         await using var host = await StartAsync(cms => cms.AddEventHandler<SlowHandler>());
-        var handlers = host.Services.GetRequiredService<EventHandlers>();
         await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
-        await handlers.RunAsync(Ct);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
         var failure = Assert.Single((await host.Authoring.GetJson("handlers/failures")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray())!;
         Assert.Equal("parked", (string?)failure["state"]);
         Assert.Contains("took longer than its timeout", (string?)failure["error"], StringComparison.Ordinal);
@@ -383,13 +378,13 @@ public sealed class EventHandlerTests
     public async Task A_new_handler_starts_at_the_end_of_the_log_a_backfill_at_its_beginning_and_one_no_longer_declared_can_be_forgotten()
     {
         await using var host = await StartAsync(cms => cms.AddEventHandler<QueueOnPublish>().AddEventHandler<BackfillHandler>());
-        var handlers = host.Services.GetRequiredService<EventHandlers>();
         var probe = host.Services.GetRequiredService<HandlerProbe>();
         await Entries.DocsRootAsync(host);
         // As if both were declared only now: the queueing handler starts after the articles, the backfill before them.
         await Database.ExecuteAsync(host, "DELETE FROM aronia.consumers WHERE name LIKE 'handler:%'");
-        await handlers.EnsureConsumersAsync(Ct);
-        await handlers.RunAsync(Ct);
+        await host.WaitForEventsAsync(Ct);
+        await host.Services.GetRequiredService<EventHandlers>().EnsureConsumersAsync(Ct);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
         Assert.Equal(0, probe.CallsOf("test.queue"));
         Assert.True(probe.CallsOf("test.backfill") >= 2);
 

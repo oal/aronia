@@ -57,7 +57,7 @@ public sealed class HandlerCommandTests
         await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
 
         (await cli.RunAsync("op", "entries.create", "--input", """{ "type": "author", "fields": { "name": "Kari" } }""")).Ok();
-        await host.Services.GetRequiredService<EventHandlers>().RunAsync(Ct);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
         var list = (await cli.RunAsync("handlers", "ls")).Ok();
         var handler = Assert.Single(list.Data!["items"]!.AsArray())!;
         Assert.Equal("cli.failing", (string?)handler["name"]);

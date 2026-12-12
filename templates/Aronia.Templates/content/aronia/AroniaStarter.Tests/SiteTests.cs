@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Aronia.Events;
 using Aronia.Jobs;
 using Aronia.Testing;
 using AroniaStarter.Cms.Reactions;
@@ -41,7 +40,7 @@ public sealed class SiteTests
         await host.PublishAsync(home.Entry.Id);
 
         // Test hosts run the web role only: run the handlers and the jobs as the worker would.
-        await host.Services.GetRequiredService<EventHandlers>().RunAsync(Ct);
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
         await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
 
         var job = JsonNode.Parse(await host.Authoring.GetStringAsync(new Uri("jobs/pages.announce", UriKind.Relative), Ct))!;
