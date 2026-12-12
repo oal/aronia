@@ -1122,7 +1122,7 @@ Stories: two sites, a site without an origin, a host per locale, one site, a pho
 
 ## System
 
-Decided in M18's design (not built yet; M18-C). A section of its own, not part of Settings (the person's own things and
+Decided in M18's design, built in M18-C. A section of its own, not part of Settings (the person's own things and
 the sites as configured), shown when the actor holds any of `webhooks.manage`, `jobs.run` or `handlers.manage`, with a
 tab for each it holds:
 
@@ -1143,6 +1143,50 @@ tab for each it holds:
   and handlers no longer declared (forget). Skipping a blocked event takes the confirm token's dialog.
 
 Later: a form generated from a job's input schema.
+
+*As built (M18-C)*: `/admin/system` (its own chunk) goes to the first tab the actor holds; the sidebar's System entry
+shows with any of the three permissions (`showsSystem` in `app.tsx`, from `access.mine`'s `permissions`), and a tab opened
+by hand without its permission says so. Every check is the core's: the forms send what the person wrote and show what
+the dry run answers.
+
+- **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page (its facts,
+  its filters, its documents and as whom they are read, its warnings, Edit…, Send test, Delete…, Enable again, and the
+  newest 50 deliveries, polled while one is waiting, each with Redeliver). The form (create and edit in one dialog) runs
+  `webhooks.create` or `webhooks.update` as a dry run 400 ms after each change and shows the core's refusals under the
+  field their pointer names (`/where`, `/select`, `/events`, `/url`, …), or as a notice when none does; a `where` that
+  isn't a JSON object, or a header line without `Name: value`, is said before asking. To place them, the core's
+  refusals of a delivery's `types`, `where` and `select` now carry a pointer to the field (they had only a detail). The
+  event picker groups `events.types` by first word (entries with `draft.*`, changesets, schema, people and access, the
+  rest under Other), offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
+  API) as checked boxes. Documents, `where` and `select` show only while every chosen pattern matches entry events
+  alone (`onlyEntryEvents`, the same rule the core checks). Editing sends the lists as they are, header values only
+  when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
+  once, after creating, in a dialog with Copy; closing it opens the new webhook's page.
+- **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
+  run's state), and a job's page with its runs (state, trigger and who, input, result or error), polled every 2 s while
+  one is queued or running. "Run now" opens one dialog for every job: a job with an input schema gets a JSON editor
+  (prefilled `{}` when input is required) checked by `jobs.run`'s dry run as the person types, with the schema below
+  it; a destructive job's dialog is an alert dialog saying it removes what can't be brought back, and sends
+  `allowDestructive: true`. Restored mode and a host without the scheduler (`schedulerOn`, the worker role) are notices
+  from `jobs.list`'s `restored` and `schedulerOn`.
+- **Step-up for a destructive run is the core's rule, not the admin's**: `jobs.run` of a destructive job from a
+  session-bound token (`Actor.SessionId`: the admin's) needs a step-up within `Aronia:Approvals:StepUpWindow`, as
+  approving does, and refuses with `stepUpRequired` and `stepUp` (the step-up page, returning to
+  `/admin/system/jobs`). A token without a session (the CLI's, a service's, an agent's) isn't asked: it has no session
+  to step up, and `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
+  `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
+  it once, if the nonce is this tab's and under 15 minutes old (the approval page's pattern); the address loses the
+  nonce at once.
+- **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
+  catching up, waiting on a failing event, no longer declared), events, lag and oldest pending event, what it does on
+  failure, the event it waits on with its error and next attempt, and its parked events (`handlers.failures` with
+  `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
+  moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
+  declared) runs `handlers.forget`. The list and the parked events are read again every 10 s.
+
+Stories: `src/pages/system/*.stories.tsx` (every page and dialog, on `systemHost` in `testing/fixtures.ts`); tests:
+`test/system.test.tsx`; the browser proof is `m18cFlow` in `scripts/admin-shots.mjs`, run by `scripts/e2e-admin.sh`
+(screenshots in `artifacts/admin-shots/m18-c/`).
 
 ## Permissions in the admin
 
