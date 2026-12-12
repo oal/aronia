@@ -612,8 +612,10 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   endpoints count against the `query` rate-limit policy.
 - **Which site and locale.** The rules are [`resolveOfRequest`](#per-framework)'s. A host that serves several sites renders the
   one in `options.Site`, else a preview token's, else the one whose host name the request came to. An alias gets a permanent
-  redirect to the origin. A host name that isn't the site's is a 404 where the site is indexable and has a host per locale, and
-  a page with `noindex` and `no-store` otherwise; an IP address or `localhost` always gets a page, for health checks. A path that
+  redirect to the origin. On a site whose paths name the locale every other host name shows the page, and its canonical URL names
+  the origin. With a host per locale, or several sites in one host, a host name that is nobody's is a 404 where the site is
+  indexable, and a page with `noindex` and `no-store` where it isn't; an IP address or `localhost` always gets such a page, for
+  health checks. A path that
   isn't found is still in its path's locale, so the 404 page speaks it.
 - **404 and error pages** are components with `@inherits NotFoundTemplate` (`Gone` says something was there once) and
   `@inherits ErrorTemplate` (`TraceId`), in the site's document and layout. `NavigationManager.NotFound()` in a template gives
