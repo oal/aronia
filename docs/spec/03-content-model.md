@@ -753,7 +753,7 @@ their anchor ([Routes](#routes)).
   - A published change of path keeps the old route as a **redirect** (301) for a retention period.
   - Each layer keeps its own draft routes, written with its draft documents. Preview resolves paths through the
     stack's layers first.
-- **Some addresses belong to the host.** A site whose pages the host renders can't publish a page there
+- **Some addresses belong to the CMS.** A site that shares a host name with it can't publish a page there
   ([Reserved addresses](#reserved-addresses-m19)).
 - **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,
   and every `Link` and reference stub is resolved on the server. Front ends never rebuild URLs.
@@ -765,24 +765,24 @@ their anchor ([Routes](#routes)).
 
 ### Reserved addresses (M19)
 
-Planned, not built. A site with a Razor front end shares its URL space with the host
-([07](07-frontend.md#where-it-runs)): a page at `/admin` would publish and never be seen. Such a site says so in its
-declaration, and publishing there is refused:
+Planned, not built. When a site and the CMS share a host name, some addresses belong to the CMS: a page at `/admin` would
+publish and visitors would get the admin. It happens with a Razor front end in the host
+([07](07-frontend.md#where-it-runs)) and with any front end behind a proxy that sends `/admin`, `/api` and the rest to the
+CMS. Publishing there is refused.
 
-```csharp
-[Site("main", "en", FrontEnd = FrontEnd.Razor)]
-public sealed partial class MainSite : ISite;
-```
-
-- **The reserved addresses** are `/admin`, `/api`, `/auth`, `/oauth`, `/mcp`, `/health`, `/.well-known` and `/__aronia`, and
-  everything below them. The path is compared as it is served, so `/nb/admin` is free.
+- **The reserved addresses** are `/admin`, `/api`, `/auth`, `/oauth`, `/mcp`, `/health` and `/.well-known`, and everything
+  below them. The path is compared as it is served, so `/nb/admin` is free. `/__aronia` is the front end's
+  ([07](07-frontend.md#preview)), and reserved on every site.
+- **They follow from configuration**, never from the model: a site has them in the locales whose origin
+  (`Aronia:Sites:{site}`) is the CMS's own (`Aronia:Admin:Origin`, else the identity issuer), and in every locale when the host
+  renders the site itself and either origin isn't set, as in development. With another host name for the CMS, nothing but
+  `/__aronia` is reserved. The same page can therefore be refused in one environment and allowed in another; the refusal
+  says which host name is shared.
 - A publish that would put a page or a manual redirect at one of them is `validation`/`addressReserved`, with the path and the
   entry. It is checked with route uniqueness when a publish is validated, so the admin, the CLI, MCP, plans and
   scheduled changesets all get it.
-- The declaration is in the model assembly, so a site-only host and the host with the admin always agree.
-- Headless sites aren't affected: their front end has a URL space of its own.
-- A page already at such an address when a site adopts Razor stays published, and `aronia doctor` lists it. Its next publish
-  is refused until it has another address.
+- A page already at such an address stays published, and `aronia doctor` lists it. Its next publish is refused until it has
+  another address.
 - Not covered: the app's own endpoints and static files. They go before pages, as in any ASP.NET Core app.
 
 ### Fallback and routes

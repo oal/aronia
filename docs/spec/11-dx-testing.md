@@ -262,7 +262,7 @@ with a host per locale with a locale missing from its `origins` (the finding nam
 `Aronia:Sites:{site}:Locales:{locale}:Origin`); otherwise it lists each site's origin and whether it may be indexed. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
 exit code is 5 when one is an error.
 
-Planned (M19), for a site with a Razor front end: a warning for each published page at a
+Planned (M19): a warning for each published page at a
 [reserved address](03-content-model.md#reserved-addresses-m19), and a note (`info`) when the site and the admin share a host
 name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 

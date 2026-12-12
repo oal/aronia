@@ -255,7 +255,8 @@ A published URL path in a site and locale that resolves to a page, either canoni
 _Avoid_: URL segment, slug (for the full path), path (for the stored record)
 
 **Reserved address**:
-A path that belongs to the host a site is rendered in, such as `/admin`, so no page or redirect of that site can have it.
+A path that belongs to the CMS on a host name it shares with a site, such as `/admin`, so no page or redirect of that site
+can have it.
 _Avoid_: Blocked URL, system route, reserved slug
 
 **Redirect**:

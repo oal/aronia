@@ -492,7 +492,9 @@ HTTP client for .NET.
   The site and `/admin` may share a host name or have one each ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 - **In a host of its own** on the same database: a [site-only host](02-architecture.md#site-only-hosts-m19).
 
-Either way the host's own addresses can't be pages ([03](03-content-model.md#reserved-addresses-m19)).
+On a shared host name the CMS's own addresses can't be pages ([03](03-content-model.md#reserved-addresses-m19)). With a host
+name each, from one process, the CMS's addresses answer on the CMS's host name only, and the site's host name is all the
+site's. Pages take images from `/__aronia` in every case, so they never need the CMS's host name.
 
 ### Not included
 

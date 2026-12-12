@@ -80,9 +80,9 @@ app.Run();
 ### Site-only hosts (M19)
 
 Planned, not built. A site with a Razor front end can run in the host that serves the admin, or in a second host on the
-same database. The second one is the same packages with one setting. It serves the site's pages, the preview routes, static
-files, the Query API and images. It serves no Authoring API, no `/admin`, no sign-in and no MCP: those addresses are 404
-there. It renders previews for the admin of the other host, whose origin it is configured with (`Aronia:Admin:Origin`).
+same database. The second one is the same packages with one setting. It serves the site's pages, the preview routes and static
+files, and the Query API, images and health checks below `/__aronia`, where no page can be. It serves no Authoring API, no
+`/admin`, no sign-in and no MCP, so every other address is the site's. It renders previews for the admin of the other host, whose origin it is configured with (`Aronia:Admin:Origin`).
 Both hosts run the same model assembly. This keeps the admin off the public network, or on another host name
 ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 

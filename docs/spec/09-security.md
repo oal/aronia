@@ -770,9 +770,9 @@ so production can't be mistaken for anything else.
 
 ### A site and the admin on one host name
 
-Planned with the Razor front end (M19, [07](07-frontend.md#the-razor-front-end-m19)), which can serve a public site from the
-host that serves `/admin`. They may share a host name, in production too. It is simpler to run and fine for many smaller
-sites, and it is each developer's choice.
+A site and `/admin` may share a host name, in production too: with the Razor front end in the host (M19, planned,
+[07](07-frontend.md#the-razor-front-end-m19)), or with another front end behind a proxy that splits by path. It is simpler to
+run and fine for many smaller sites, and it is each developer's choice. Separate host names are the recommendation.
 
 The risk to know: the browser then treats the site and the admin as one origin. Script that gets into a public page
 (a third-party tag, an injection bug in a template) runs with the session of an editor who visits it and can call the

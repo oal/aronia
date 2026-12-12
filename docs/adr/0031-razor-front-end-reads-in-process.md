@@ -58,7 +58,8 @@ For where the site reads:
 - A site that shares a host name with the admin shares its origin. Script injected into the site can then act as a
   signed-in editor who visits it. That is each developer's choice ([09](../spec/09-security.md#a-site-and-the-admin-on-one-host-name)):
   a second host name or a site-only host separates them.
-- A site in the host shares its URL space with the host's own addresses, so publishing at one of them is refused
+- A site on the CMS's host name shares its URL space with the CMS's own addresses, so publishing at one of them is refused.
+  Sharing decides it, not the front end, and the host knows it from configuration: nothing about it is in the model
   ([03](../spec/03-content-model.md#reserved-addresses-m19)).
 - Behaviour that the npm packages have (rich text, image URLs, the preview handshake, stega) is written a second time
   in C#. Both run the same fixtures, as the Markdown parser and the stega codec do already.
