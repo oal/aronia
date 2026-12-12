@@ -271,6 +271,15 @@ The published, query-ready form of one entry in one locale (and one site, for si
 websites. A **draft document** is the same form of an entry within one layer, used by preview.
 _Avoid_: Delivery document, projection (for the individual document), cache entry
 
+**Front end**:
+What renders a site's entries as web pages. It reads published content, or a preview's stack, and holds no content rules.
+Whether it runs beside the CMS or apart from it makes no difference to the content.
+_Avoid_: Headed (for a front end running in the CMS's host), head, delivery app, theme
+
+**Template**:
+What renders a page in a front end, one per routable content type. The project that `dotnet new` writes is the starter.
+_Avoid_: View, page component, page controller, starter (for what renders a page)
+
 **Preview**:
 Reading content as it would look with a stack published, using a preview token.
 _Avoid_: Draft mode, edit mode
