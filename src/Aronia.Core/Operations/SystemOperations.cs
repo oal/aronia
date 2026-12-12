@@ -19,6 +19,12 @@ public sealed record HostInfo(string Environment, IReadOnlyList<string> Roles)
     /// is stamped with, so a database stamped by another environment is recognised as restored.
     /// </summary>
     public string Name { get; init; } = Environment;
+
+    /// <summary>The role of a host that serves a site alone, over a database another host manages.</summary>
+    public const string SiteRole = "site";
+
+    /// <summary>Whether this host serves a site alone: it applies and writes nothing at startup, and runs no loops.</summary>
+    public bool SiteOnly => Roles is [SiteRole];
 }
 
 [Operation("system.status", Effect = Effect.Read, Scope = Scopes.ContentRead,
@@ -46,9 +52,28 @@ public sealed record SystemStatus(
     /// <summary>The database's environment identity and this host's configured one (M10-B).</summary>
     public EnvironmentView? Identity { get; init; }
 
+    /// <summary>The site addresses this host's CMS has too, and what is published at one of them.</summary>
+    public AddressStatus? Addresses { get; init; }
+
     /// <summary>The connections this process may open beside the database's limit (null where storage keeps no pools).</summary>
     public Storage.ConnectionBudget? Connections { get; init; }
 }
+
+/// <summary>
+/// Where sites and the CMS share an address here (docs/spec/03-content-model.md#reserved-addresses-m19), and the published
+/// pages at an address that is reserved: they were there first, visitors get the CMS, and publishing them again is refused.
+/// </summary>
+/// <param name="Reserved">The first ones, <see cref="AddressStatus.Limit"/> at most.</param>
+public sealed record AddressStatus(IReadOnlyList<SharedSite> Shared, IReadOnlyList<ReservedPage> Reserved)
+{
+    public const int Limit = 50;
+}
+
+/// <summary>A site that shares its address with the CMS, in these locales. <c>HostName</c> is null where the host serves both and no host names are configured.</summary>
+public sealed record SharedSite(string Site, string? HostName, IReadOnlyList<string> Locales);
+
+/// <summary>A published page at a reserved address (<c>address</c>, such as <c>/admin</c>).</summary>
+public sealed record ReservedPage(Guid Entry, string Site, string Locale, string Path, string Address);
 
 /// <summary>
 /// A database's environment identity (<see cref="Id"/>, <see cref="Name"/>, <see cref="Kind"/>, when it was stamped and
@@ -229,6 +254,7 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
             Identity = environment is { Checked: true, Stored: { } stored }
                 ? EnvironmentViews.Of(stored, environment.ConfiguredName!, environment.ConfiguredKind!, environment.Restored, environment.OutboundAllowed)
                 : null,
+            Addresses = await Entries.ReservedAddresses.StatusAsync(ctx, ct).ConfigureAwait(false),
             Connections = await storage.GetConnectionBudgetAsync(ct).ConfigureAwait(false),
         };
     }

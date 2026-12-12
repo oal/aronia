@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Template;
+using Aronia.AspNetCore;
 
 namespace Aronia.Razor;
 
@@ -9,9 +10,9 @@ namespace Aronia.Razor;
 /// 405 for an endpoint that takes another method (a form's <c>POST</c>, a <c>GET</c> asked with <c>HEAD</c>). It is asked only where
 /// the site has no page, so a page and the endpoint its form posts to may share an address.
 /// </summary>
-internal sealed class OtherMethods(EndpointDataSource endpoints, ParameterPolicyFactory policies)
+internal sealed class OtherMethods(EndpointDataSource endpoints, ParameterPolicyFactory policies, HostNames names)
 {
-    private sealed record Route(TemplateMatcher Matcher, IReadOnlyList<(string Parameter, IRouteConstraint Constraint)> Constraints, IReadOnlyList<string> Methods);
+    private sealed record Route(Endpoint Endpoint, TemplateMatcher Matcher, IReadOnlyList<(string Parameter, IRouteConstraint Constraint)> Constraints, IReadOnlyList<string> Methods);
 
     private (IReadOnlyList<Endpoint> From, List<Route> Routes)? _routes;
 
@@ -24,7 +25,7 @@ internal sealed class OtherMethods(EndpointDataSource endpoints, ParameterPolicy
         foreach (var route in routes)
         {
             var values = new RouteValueDictionary();
-            if (route.Matcher.TryMatch(context.Request.Path, values) &&
+            if (names.Answers(route.Endpoint, context) && route.Matcher.TryMatch(context.Request.Path, values) &&
                 route.Constraints.All(c => c.Constraint.Match(context, null, c.Parameter, values, RouteDirection.IncomingRequest)))
             {
                 methods.UnionWith(route.Methods);
@@ -43,7 +44,7 @@ internal sealed class OtherMethods(EndpointDataSource endpoints, ParameterPolicy
                 // One that takes every method, or both of a page's, was asked before the page.
                 continue;
             }
-            routes.Add(new Route(new TemplateMatcher(new RouteTemplate(endpoint.RoutePattern), new RouteValueDictionary(endpoint.RoutePattern.Defaults)),
+            routes.Add(new Route(endpoint, new TemplateMatcher(new RouteTemplate(endpoint.RoutePattern), new RouteValueDictionary(endpoint.RoutePattern.Defaults)),
                 [.. from policy in endpoint.RoutePattern.ParameterPolicies
                     from reference in policy.Value
                     let constraint = policies.Create(endpoint.RoutePattern.GetParameter(policy.Key), reference) as IRouteConstraint

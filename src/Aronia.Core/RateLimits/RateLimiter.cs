@@ -66,7 +66,7 @@ public sealed class RateLimitOptions
     /// <summary>Networks whose requests aren't limited, in CIDR notation (<c>10.0.0.0/8</c>, <c>2001:db8::/48</c>): a front end's servers, say.</summary>
     public List<string> ExemptNetworks { get; set; } = [];
 
-    /// <summary>The Query API's REST endpoints (and <c>/llms.txt</c>).</summary>
+    /// <summary>The Query API's REST endpoints.</summary>
     public RateLimitPolicyOptions Query { get; set; } = new() { PerActor = 6_000, PerNetwork = 3_000 };
 
     /// <summary>GraphQL (<c>/api/query/v1/graphql</c>).</summary>

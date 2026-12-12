@@ -20,6 +20,9 @@ public interface IAroniaEndpoints
     void Map(IEndpointRouteBuilder endpoints);
 }
 
+/// <summary>The addresses of the site a host renders, as opposed to the CMS's: <c>Aronia.Razor</c> adds them.</summary>
+internal interface ISiteEndpoints : IAroniaEndpoints;
+
 public static class AroniaHostingExtensions
 {
     /// <summary>
@@ -165,6 +168,11 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton<Aronia.Operations.GraphQL.IGraphQLDocumentChecker>(sp => sp.GetRequiredService<Aronia.GraphQL.GraphQLExecutor>());
         services.TryAddSingleton<SiteOrigins>();
         services.TryAddSingleton<Aronia.Content.IUrlSites>(sp => sp.GetRequiredService<SiteOrigins>());
+        services.TryAddSingleton<ICmsOrigin, ConfiguredCmsOrigin>();
+        services.TryAddSingleton<HostNames>();
+        services.TryAddSingleton<Aronia.Operations.Entries.ISharedAddresses>(sp => sp.GetRequiredService<HostNames>());
+        services.TryAddSingleton<IPreviewAdminOrigin, ConfiguredPreviewAdminOrigin>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, HostNamesPolicy>());
         services.TryAddSingleton(sp =>
         {
             // Aronia:RateLimits (docs/spec/06-api.md#rate-limits): on outside development unless configured.
@@ -179,6 +187,7 @@ public static class AroniaHostingExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, DataProtectionWarmup>());
         services.TryAddSingleton<PreviewStreamLimits>();
         services.AddHostedService<AroniaStartupService>();
+        services.AddHostedService<SiteOnlyService>();
         services.AddHostedService<ScheduledPublishingService>();
         services.AddHostedService<RunService>();
         services.AddHostedService<SearchIndexService>();
@@ -190,17 +199,43 @@ public static class AroniaHostingExtensions
     }
 
 
-    /// <summary>Maps every Aronia surface: the Authoring API (<c>/api/authoring/v1</c>) and the Query API (<c>/api/query/v1</c>).</summary>
+    /// <summary>
+    /// Maps every Aronia surface: the Authoring API (<c>/api/authoring/v1</c>), the Query API (<c>/api/query/v1</c>), the health
+    /// checks, what the host added (the admin, sign-in, MCP), and the site it renders with the Query API and health checks under
+    /// <c>/__aronia</c>. A site-only host gets the site's alone.
+    /// </summary>
     public static IEndpointRouteBuilder MapAronia(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapAroniaAuthoring();
-        endpoints.MapAroniaQuery();
-        LlmsText.Map(endpoints);
-        endpoints.MapAroniaHealth();
-        foreach (var surface in endpoints.ServiceProvider.GetServices<IAroniaEndpoints>())
+        ArgumentNullException.ThrowIfNull(endpoints);
+        var services = endpoints.ServiceProvider;
+        var surfaces = services.GetServices<IAroniaEndpoints>().ToList();
+        var siteOnly = services.GetRequiredService<IOptions<AroniaHostOptions>>().Value.SiteOnly;
+        if (services.GetService<RenderedSite>() is not null)
         {
-            surface.Map(endpoints);
+            var site = endpoints.MapGroup("").WithMetadata(new SiteSurface());
+            foreach (var surface in surfaces.OfType<ISiteEndpoints>())
+            {
+                surface.Map(site);
+            }
+            QueryEndpoints.Map(site, RenderedSite.Path);
+            MapHealth(site, RenderedSite.Path);
         }
+        else if (siteOnly)
+        {
+            throw new InvalidOperationException("Aronia:Roles is 'site', but this host renders no site: add one with AddRazorSite<App>(), or run the host with 'web,worker'.");
+        }
+        if (siteOnly)
+        {
+            return endpoints;
+        }
+        var cms = endpoints.MapGroup("").WithMetadata(new CmsSurface());
+        cms.MapAroniaAuthoring();
+        cms.MapAroniaQuery();
+        foreach (var surface in surfaces.Where(s => s is not ISiteEndpoints))
+        {
+            surface.Map(cms);
+        }
+        MapHealth(endpoints.MapGroup("").WithMetadata(new CmsSurface(Health: true)), "");
         return endpoints;
     }
 
@@ -213,9 +248,14 @@ public static class AroniaHostingExtensions
     /// </summary>
     public static IEndpointRouteBuilder MapAroniaHealth(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });
-        endpoints.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
+        MapHealth(endpoints, "");
         return endpoints;
+    }
+
+    private static void MapHealth(IEndpointRouteBuilder endpoints, string prefix)
+    {
+        endpoints.MapHealthChecks(prefix + "/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = _ => false });
+        endpoints.MapHealthChecks(prefix + "/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
     }
 
     /// <summary>Maps the Query API on its own.</summary>
@@ -258,6 +298,44 @@ internal sealed class AroniaStartupService(AroniaInitializer initializer) : IHos
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>
+/// A site-only host's one loop (the <c>site</c> role): waits for the database, then follows the schema the host with the CMS
+/// applies. It only reads.
+/// </summary>
+internal sealed partial class SiteOnlyService(
+    Aronia.Hosting.SiteOnlyStartup startup,
+    IOptions<AroniaHostOptions> options,
+    TimeProvider clock,
+    Aronia.Storage.IStorage storage,
+    Microsoft.Extensions.Logging.ILogger<SiteOnlyService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!options.Value.SiteOnly)
+        {
+            return;
+        }
+        var log = new Aronia.Hosting.LoopLog("The site-only host's schema check", logger, storage, clock);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(startup.Ready ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(2), clock, stoppingToken).ConfigureAwait(false);
+                await startup.FollowAsync(stoppingToken).ConfigureAwait(false);
+                log.Succeeded();
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                log.Failed(ex);
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -540,7 +618,7 @@ internal sealed partial class WebhookService(
 /// outside the host, <see cref="Aronia.Events.AdvisoryConsumer"/>) is reported as degraded, which stays ready.
 /// </summary>
 internal sealed class AroniaReadinessCheck(Aronia.Hosting.AroniaInitializer initializer, Aronia.Storage.IStorage storage, Aronia.Schema.SchemaRegistry registry,
-    TimeProvider clock, IConfiguration configuration, IEnumerable<Aronia.Events.AdvisoryConsumer> advisory) : Microsoft.Extensions.Diagnostics.HealthChecks.IHealthCheck
+    TimeProvider clock, IConfiguration configuration, IEnumerable<Aronia.Events.AdvisoryConsumer> advisory, IOptions<AroniaHostOptions> host) : Microsoft.Extensions.Diagnostics.HealthChecks.IHealthCheck
 {
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure to reach the database makes the host unready.")]
     public async Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult> CheckHealthAsync(Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext context,
@@ -549,6 +627,10 @@ internal sealed class AroniaReadinessCheck(Aronia.Hosting.AroniaInitializer init
         if (!initializer.Completed)
         {
             return Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("Startup hasn't finished (migrations and the schema plan).");
+        }
+        if (host.Value.SiteOnly)
+        {
+            return await SiteOnlyAsync(cancellationToken).ConfigureAwait(false);
         }
         if (!registry.IsApplied)
         {
@@ -572,5 +654,24 @@ internal sealed class AroniaReadinessCheck(Aronia.Hosting.AroniaInitializer init
         {
             return Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("The database doesn't answer.", ex);
         }
+    }
+
+    /// <summary>A site-only host is ready when the database answers: it waits on no worker, and a model that differs is a deploy under way.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure to reach the database makes the host unready.")]
+    private async Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult> SiteOnlyAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
+            await session.Schema.GetLatestRevisionAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("The database doesn't answer.", ex);
+        }
+        return !registry.CanRead ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("The host with the CMS hasn't prepared the database for this version yet.")
+            : registry.IsPending ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Degraded("This host's content model is newer than the one the database has applied.")
+            : registry.IsOlder ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Degraded("The database has applied a newer content model than this host's.")
+            : Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Healthy();
     }
 }

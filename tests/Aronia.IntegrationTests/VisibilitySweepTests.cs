@@ -14,7 +14,7 @@ namespace Aronia.IntegrationTests;
 /// content in every unpublished state (a shared draft over a published page, a draft-only page, two changesets, a page
 /// published and taken down again, an asset never published and a published asset whose file changed in a draft), each
 /// marked with a word of its own, then every read surface of the Query API (REST, batch over GET and POST, GraphQL ad hoc
-/// and trusted, search with snippets, <c>/resolve?url=</c>, the change feed, <c>/llms.txt</c>, asset URLs) read
+/// and trusted, search with snippets, <c>/resolve?url=</c>, the change feed, asset URLs) read
 /// anonymously, with a read token, and with preview tokens of two different stacks: a marker shows only to the stack it
 /// belongs to, and an id of content never published never shows outside a stack that has it.
 /// </summary>
@@ -193,8 +193,6 @@ public sealed class VisibilitySweepTests : IDisposable
         }
         // A token reads no feed (a preview token is notSupported there).
         await Get("feed?site=main&limit=500");
-        await Get("/llms.txt");
-        await Get("/llms-full.txt");
 
         var batch = new JsonObject
         {

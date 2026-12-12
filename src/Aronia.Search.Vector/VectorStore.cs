@@ -115,6 +115,23 @@ public sealed class VectorStore : IAsyncDisposable
         return (ns, rebuilt);
     }
 
+    /// <summary>The extension's schema when the tables are there for the model, made by another host; null otherwise. Makes nothing.</summary>
+    public async Task<string?> FindAsync(string model, int dimensions, CancellationToken ct)
+    {
+        await using (var exists = _dataSource.CreateCommand("SELECT to_regclass('vector_meta') IS NOT NULL AND to_regclass('vector_chunks') IS NOT NULL"))
+        {
+            if (await exists.ExecuteScalarAsync(ct).ConfigureAwait(false) is not true)
+            {
+                return null;
+            }
+        }
+        await using var command = _dataSource.CreateCommand(
+            "SELECT (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector') FROM vector_meta WHERE id = 1 AND model = $1 AND dimensions = $2");
+        command.Parameters.Add(new NpgsqlParameter { Value = model });
+        command.Parameters.Add(new NpgsqlParameter { Value = dimensions });
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+    }
+
     /// <summary>Whether a full build finished for the current model.</summary>
     public async Task<bool> IsBuiltAsync(CancellationToken ct)
     {

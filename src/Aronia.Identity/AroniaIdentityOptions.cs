@@ -183,6 +183,12 @@ public sealed class AroniaOidcOptions
         [.. values.SelectMany(v => RoleMappings.GetValueOrDefault(v) ?? []).Distinct(StringComparer.Ordinal)];
 }
 
+/// <summary>The CMS's origin in a host without the admin: <c>Aronia:Admin:Origin</c> all the same, else the issuer.</summary>
+internal sealed class IdentityCmsOrigin(Microsoft.Extensions.Configuration.IConfiguration configuration, IOptions<AroniaIdentityOptions> options) : ICmsOrigin
+{
+    public string? Configured => configuration["Aronia:Admin:Origin"] is { Length: > 0 } origin ? origin : options.Value.Issuer;
+}
+
 /// <summary>Checks <c>Aronia:Identity</c> at startup (a misconfiguration stops the host, docs/spec/02-architecture.md).</summary>
 internal sealed partial class AroniaIdentityOptionsValidator(IOptions<AroniaHostOptions> host) : IValidateOptions<AroniaIdentityOptions>
 {
@@ -195,7 +201,8 @@ internal sealed partial class AroniaIdentityOptionsValidator(IOptions<AroniaHost
         }
         if (string.IsNullOrWhiteSpace(options.Issuer))
         {
-            if (host.Value.EnvironmentKind != EnvironmentKind.Development)
+            // A site-only host signs nobody in.
+            if (host.Value.EnvironmentKind != EnvironmentKind.Development && !host.Value.SiteOnly)
             {
                 failures.Add("Aronia:Identity:Issuer isn't set, and the environment isn't development. Set it to the host's public base URL (https://cms.example.com): " +
                     "without it the issuer comes from each request's Host header.");

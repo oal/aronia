@@ -316,8 +316,7 @@ These attributes don't change the data shape:
   - JSON Schema 2020-12 per type (for agents and validators);
   - TS types and the query builder (`aronia codegen`);
   - the GraphQL SDL (*M9-B1*: committed as `aronia.graphql` by the build);
-  - the MCP schema resources;
-  - the `llms.txt` model section (until M19 drops it, [08](08-agents.md#skills-and-agent-documentation)).
+  - the MCP schema resources.
 - **Front ends in other repositories** don't need the C# code. `aronia schema pull` fetches the manifest from a
   running environment, or they take it from a package or artifact. Codegen never needs a running server when the
   manifest is at hand. Typegen that needs a live server is fragile.

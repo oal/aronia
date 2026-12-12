@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
@@ -149,6 +150,20 @@ internal static class SiteHost
         }
         var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         return new Reply(response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), response);
+    }
+
+    /// <summary>Uploads a picture and makes it a story's hero.</summary>
+    public static async Task PictureAsync(this AroniaTestHost host, string key)
+    {
+        using var pixels = NetVips.Image.Black(1200, 800, 3);
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(pixels.Cast(NetVips.Enums.BandFormat.Uchar).JpegsaveBuffer());
+        file.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        form.Add(file, "file", "Jam jar.jpg");
+        var uploaded = await host.Authoring.PostAsync(new Uri("uploads", UriKind.Relative), form, TestContext.Current.CancellationToken);
+        var sha = (string)JsonNode.Parse(await uploaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["blob"]!["sha256"]!;
+        await host.SeedAsync($$"""{ "create": "image", "key": "jar", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}", "focalPoint": { "x": 0.25, "y": 0.75 } }, "alt": "A \"jar\"" } }""",
+            $$"""{ "set": { "$key": "{{key}}" }, "locale": "en", "fields": { "hero": { "$key": "jar" } } }""");
     }
 
     public static async Task SqlAsync(this AroniaTestHost host, string sql)

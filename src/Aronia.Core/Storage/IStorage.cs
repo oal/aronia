@@ -8,6 +8,9 @@ public interface IStorage
     /// <summary>Applies the system schema's migrations, under a lock so that many replicas can start at once.</summary>
     ValueTask MigrateAsync(CancellationToken cancellationToken);
 
+    /// <summary>Whether the database has every system migration this build knows, without applying any.</summary>
+    ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken);
+
     /// <summary>Opens a transaction. Everything an operation writes goes through one session.</summary>
     ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken);
 
@@ -502,6 +505,12 @@ public interface IContentStore
 
     /// <summary>The entries below an anchor row whose stored rest is one of <paramref name="rests"/>.</summary>
     ValueTask<IReadOnlyList<(Guid Entry, string Remainder)>> FindAnchoredAtAsync(Guid anchorRouteId, IReadOnlyCollection<string> rests, CancellationToken cancellationToken);
+
+    /// <summary>A few of the entries below an anchor row, or of those whose stored rest starts with one of the segments (in any letter case).</summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Remainder)>> FindAnchoredUnderAsync(Guid anchorRouteId, IReadOnlyCollection<string>? segments, CancellationToken cancellationToken);
+
+    /// <summary>The published pages of a site's locale whose full path has one of the first segments, in path order.</summary>
+    ValueTask<IReadOnlyList<(Guid Entry, string Path)>> FindPagesUnderAsync(string siteId, string locale, IReadOnlyCollection<string> segments, int limit, CancellationToken cancellationToken);
 
     /// <summary>
     /// The stored descendants of a tree page whose path changes from <paramref name="oldPath"/> to

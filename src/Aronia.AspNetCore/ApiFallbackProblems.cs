@@ -42,6 +42,7 @@ internal sealed class ApiFallbackProblems : IStartupFilter
     };
 
     private static bool UnderApi(PathString path) =>
+        path.StartsWithSegments(RenderedSite.Path + QueryEndpoints.BasePath, StringComparison.OrdinalIgnoreCase) ||
         path.StartsWithSegments(AuthoringEndpoints.BasePath, StringComparison.OrdinalIgnoreCase) ||
         path.StartsWithSegments(QueryEndpoints.BasePath, StringComparison.OrdinalIgnoreCase);
 }

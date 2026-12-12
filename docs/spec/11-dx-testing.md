@@ -724,23 +724,21 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
 
 ## Docs as tested artifacts
 
-M19 drops `/llms.txt` ([08](08-agents.md#skills-and-agent-documentation)) and the checks on it named here.
-
 Documentation stays right only when tests enforce it. Aronia's tests check
 that:
 
 - every operation has a summary, examples and a reference entry;
 - every error reason in the enum is documented, with a hint;
 - every CLI command and option is named in the reference next to its command;
-- every command and option that the skill or `llms.txt` mentions exists;
+- every command and option that the skill mentions exists;
 - code blocks marked `aronia-test` in the docs run in CI against a test host;
 - the generated OpenAPI documents, TS types and skill are current (CI regenerates them and fails on a diff).
 
 As built (M5-B, `tests/Aronia.Cli.IntegrationTests/DocsTests.cs` with the catalog tests in `ConsistencyTests`): every
 operation has a summary, examples valid against its schema and documented reasons, and a reference entry in the
-skill's `reference.md` and in `/llms.txt`; every reason has a description and a hint; `docs/reference/cli.md` is
+skill's `reference.md`; every reason has a description and a hint; `docs/reference/cli.md` is
 generated from the command tree and current, and names every command and every option in its command's section; every
-`aronia …` command line and `--option` the skill and `/llms.txt` mention exists; the sample's committed skill is
+`aronia …` command line and `--option` the skill mentions exists; the sample's committed skill is
 current; and the rules in the skill and the MCP instructions are 08's, word for word. `ARONIA_UPDATE_SNAPSHOTS=1`
 regenerates the CLI reference and the sample's skill. `aronia-test` code blocks are v1.
 

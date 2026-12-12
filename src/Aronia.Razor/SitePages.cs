@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Aronia.AspNetCore;
 using Aronia.Content;
+using Aronia.Media;
 using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Reading;
@@ -22,9 +23,11 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, SiteAssets assets, OtherMethods methods, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, OtherMethods methods, IAssetUrls urls, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
 {
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
+
+    private readonly FrontEndAssetUrls _urls = new(urls);
 
     private bool Development => host.Value.EnvironmentKind == EnvironmentKind.Development;
 
@@ -123,6 +126,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             PreviewToken = preview?.Token,
             // Marks are for the admin's pane, which reads them; a preview in a tab of its own has plain text.
             Stega = preview?.AdminOrigin is not null,
+            AssetUrls = _urls,
         }, context.RequestAborted).ConfigureAwait(false);
         var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes);
         request.Open(context, reader, address, preview, target.OffOrigin);
@@ -294,7 +298,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     private string CacheControlOf(HttpResponse response, SiteRequest request, int status, bool tagged)
     {
         var own = response.Headers.CacheControl.ToString();
-        if (request.OffOrigin || status is not (200 or (>= 300 and <= 308) or 404 or 410))
+        if (request.OffOrigin || registry.IsOutdated || status is not (200 or (>= 300 and <= 308) or 404 or 410))
         {
             return status < 500 && KeptFromOthers(own) ? own : "no-store";
         }

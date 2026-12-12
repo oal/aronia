@@ -10,7 +10,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the key history, the property suite); M3 the operation catalog and Authoring API (authorization in the executor, dry
   runs and confirm tokens, idempotency, tokens, runs and chunked plans, OpenAPI); M4 the query engine and Query API
   (REST, `select`/`where`/`sort`, cache tags, preview stacks, `batch`, full-text search, `LatencyBenchmark`); M5 the
-  tools (the typed client, Markdown, the CLI's verbs, plan files, the stdio MCP, `aronia skill`/`doctor`, `/llms.txt`);
+  tools (the typed client, Markdown, the CLI's verbs, plan files, the stdio MCP, `aronia skill`/`doctor`);
   M6 the front end and platform (jobs, webhooks, blobs, NetVips, `@aronia-cms/preview`/`react`/`tanstack-start`,
   `dotnet new aronia`, Aspire, `aronia dev`); M7 the remote MCP server on our own OAuth server (ADR 0023); G draft
   history and restore, `/resolve?url=`, the key ring in Postgres, S3 and Azure blobs, the CLI's browser sign-in.

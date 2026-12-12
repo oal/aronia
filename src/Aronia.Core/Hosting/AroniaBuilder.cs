@@ -196,6 +196,7 @@ public sealed class AroniaBuilder
         Services.TryAddSingleton<Jobs.IJobQueue>(sp => sp.GetRequiredService<Jobs.JobQueue>());
         Services.TryAddSingleton(new Events.EventHandlerOptions());
         Services.TryAddSingleton<Events.EventHandlers>();
+        Services.TryAddSingleton<SiteOnlyStartup>();
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Events.EventHandlerStartup>());
         Services.TryAddSingleton<IWakeSignals, NoWakeSignals>();
         Services.TryAddSingleton(new Webhooks.WebhookOptions());

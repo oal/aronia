@@ -30,6 +30,9 @@ public sealed record ReadRequest
 
     /// <summary>Whether a preview's texts carry stega marks (for the admin's preview pane); nothing outside a preview.</summary>
     public bool Stega { get; init; }
+
+    /// <summary>The asset URLs to give, where a front end serves assets at addresses of its own; null for the host's.</summary>
+    public IAssetUrls? AssetUrls { get; init; }
 }
 
 /// <summary>
@@ -66,24 +69,29 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
             {
                 throw Fail.Unauthenticated(UnauthenticatedReason.InvalidToken, "The token isn't a preview token.", "Create a preview link (preview.createToken, aronia cs preview).");
             }
-            return await CreateAsync(site, AccessOf(row, site.Id), request.Stega, cancellationToken).ConfigureAwait(false);
+            return await CreateAsync(site, AccessOf(row, site.Id), request.Stega, cancellationToken, request.AssetUrls).ConfigureAwait(false);
         }
         var access = request.VisitorGroups is { } groups
             ? new QueryAccess(Reader.WithGroups(groups), ReadSource.Published, Personal: true)
             // A private site's pages are never stored by shared caches, whoever reads them.
             : new QueryAccess(Reader.Anonymous, ReadSource.Published, Personal: options.PrivateSites.Contains(site.Id, StringComparer.Ordinal));
-        return await CreateAsync(site, access, stega: false, cancellationToken).ConfigureAwait(false);
+        return await CreateAsync(site, access, stega: false, cancellationToken, request.AssetUrls).ConfigureAwait(false);
     }
 
     /// <summary>The scope of what <paramref name="access"/> allows on a site. A preview's asset URLs are bound to its token, so assets that aren't published show.</summary>
-    public async ValueTask<ReadScope> CreateAsync(SiteDefinition site, QueryAccess access, bool stega, CancellationToken cancellationToken)
+    public async ValueTask<ReadScope> CreateAsync(SiteDefinition site, QueryAccess access, bool stega, CancellationToken cancellationToken, IAssetUrls? urls = null)
     {
         ArgumentNullException.ThrowIfNull(access);
-        IAssetUrls? bound = null;
-        if (access.PreviewToken is { } grant && assets is not null && server is not null)
+        if (!registry.CanRead)
+        {
+            throw Fail.Unavailable(UnavailableReason.SchemaPending, "This host serves the site alone, and waits for the host that manages the database to start with this version.",
+                "Start the host with the CMS (Aronia:Roles web,worker) on the same database first.");
+        }
+        var bound = urls;
+        if (access.PreviewToken is { } grant && (urls ?? assets) is { } own && server is not null)
         {
             var key = PreviewAssets.DeriveKey(await server.SigningKeyAsync(cancellationToken).ConfigureAwait(false));
-            bound = new PreviewAssetUrls(assets, key, grant);
+            bound = new PreviewAssetUrls(own, key, grant);
         }
         return new ReadScope(access.Source, site, access.Reader) { Personal = access.Personal, AssetUrls = bound, Stega = stega && preview?.Stega != false };
     }

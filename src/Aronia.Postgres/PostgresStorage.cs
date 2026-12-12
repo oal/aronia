@@ -182,6 +182,9 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     public ValueTask MigrateAsync(CancellationToken cancellationToken) =>
         new(Migrator.MigrateAsync(_dataSource, Options.Schema, cancellationToken));
 
+    public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) =>
+        new(Migrator.IsMigratedAsync(_dataSource, Options.Schema, cancellationToken));
+
     public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) =>
         BeginAsync(System.Data.IsolationLevel.ReadCommitted, readOnly: false, cancellationToken);
 

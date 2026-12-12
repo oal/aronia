@@ -811,6 +811,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var site = scope.Site;
         var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
+        if (row is { DocumentJson: not null } && registry.IsOlder && scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is null)
+        {
+            // A cache would keep a 404 past the deploy that brings the type.
+            throw Fail.Unavailable(UnavailableReason.SchemaAhead, $"What is at '{path}' is a '{row.Type}', a type the database's newer model has and this host's doesn't.", "Deploy the newer model to this host.");
+        }
         if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
         {
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Route, $"Nothing is published at '{path}' in '{site.Id}'.").Problem, miss);

@@ -69,16 +69,7 @@ public sealed class AroniaTestHost : IAsyncDisposable
         Address = address;
         _listen = address is not null;
         Authoring = CreateAuthoringClient();
-        if (address is not null)
-        {
-            Query = new HttpClient { BaseAddress = new Uri(address, "/api/query/v1/") };
-        }
-        else
-        {
-            var server = app.GetTestServer();
-            Query = server.CreateClient();
-            Query.BaseAddress = new Uri(server.BaseAddress, "/api/query/v1/");
-        }
+        Query = Client(app, address, HostNames.QueryBasePathOf(app.Services));
     }
 
     /// <summary>
@@ -157,12 +148,7 @@ public sealed class AroniaTestHost : IAsyncDisposable
     /// </summary>
     public async Task<AroniaTestHost> RestartAsync(IReadOnlyDictionary<string, string?> changes)
     {
-        ArgumentNullException.ThrowIfNull(changes);
-        var configuration = new Dictionary<string, string?>(_configuration ?? new Dictionary<string, string?>(), StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, value) in changes)
-        {
-            configuration[key] = value;
-        }
+        var configuration = Over(changes);
         _ownsDatabase = false;
         await StopAsync().ConfigureAwait(false);
         return await BootAsync(_database, _configure, Clock, configuration, _listen).ConfigureAwait(false);
@@ -173,11 +159,28 @@ public sealed class AroniaTestHost : IAsyncDisposable
     /// replica. Its startup runs the system migrations, startup tasks and the schema plan concurrently with whatever
     /// else runs. It doesn't own the database; dispose it before this host.
     /// </summary>
-    public async Task<AroniaTestHost> StartReplicaAsync()
+    public Task<AroniaTestHost> StartReplicaAsync() => StartReplicaAsync(new Dictionary<string, string?>());
+
+    /// <summary>
+    /// As <see cref="StartReplicaAsync()"/>, with <paramref name="changes"/> laid over the configuration (a null value clears
+    /// a key): a site-only host beside this one, say (<c>Aronia:Roles</c> is <c>site</c>).
+    /// </summary>
+    public async Task<AroniaTestHost> StartReplicaAsync(IReadOnlyDictionary<string, string?> changes)
     {
-        var replica = await BootAsync(_database, _configure, Clock, _configuration, _listen).ConfigureAwait(false);
+        var replica = await BootAsync(_database, _configure, Clock, Over(changes), _listen).ConfigureAwait(false);
         replica._ownsDatabase = false;
         return replica;
+    }
+
+    private Dictionary<string, string?> Over(IReadOnlyDictionary<string, string?> changes)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var configuration = new Dictionary<string, string?>(_configuration ?? new Dictionary<string, string?>(), StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in changes)
+        {
+            configuration[key] = value;
+        }
+        return configuration;
     }
 
     private static async Task<AroniaTestHost> BootAsync(TestDatabase database, Action<AroniaBuilder> configure, FakeTimeProvider clock,
@@ -232,20 +235,22 @@ public sealed class AroniaTestHost : IAsyncDisposable
         return new AroniaTestHost(app, database, clock, address) { _remote = remote, _configure = configure, _configuration = configuration };
     }
 
+    /// <summary>
+    /// A client of one of the host's APIs. Where a site the host renders has a host name of its own, the APIs answer on the
+    /// CMS's only, so requests name it.
+    /// </summary>
+    private static HttpClient Client(WebApplication app, Uri? address, string path)
+    {
+        var client = address is null ? app.GetTestServer().CreateClient() : new HttpClient();
+        client.BaseAddress = new Uri(address ?? app.GetTestServer().BaseAddress, path);
+        client.DefaultRequestHeaders.Host = app.Services.GetRequiredService<HostNames>().OwnHost;
+        return client;
+    }
+
     /// <summary>A new Authoring API client, with the given bearer token or none.</summary>
     public HttpClient CreateAuthoringClient(string? token = DevelopmentToken)
     {
-        HttpClient client;
-        if (Address is not null)
-        {
-            client = new HttpClient { BaseAddress = new Uri(Address, "/api/authoring/v1/") };
-        }
-        else
-        {
-            var server = _app.GetTestServer();
-            client = server.CreateClient();
-            client.BaseAddress = new Uri(server.BaseAddress, "/api/authoring/v1/");
-        }
+        var client = Client(_app, Address, "/api/authoring/v1/");
         if (token is not null)
         {
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);

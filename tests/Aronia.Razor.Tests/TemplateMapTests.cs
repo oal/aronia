@@ -1,6 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -38,15 +36,7 @@ public sealed class TemplateMapTests
     public async Task A_picture_asks_only_for_what_the_host_renders()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync();
-        using var pixels = NetVips.Image.Black(1200, 800, 3);
-        using var form = new MultipartFormDataContent();
-        var file = new ByteArrayContent(pixels.Cast(NetVips.Enums.BandFormat.Uchar).JpegsaveBuffer());
-        file.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
-        form.Add(file, "file", "Jam jar.jpg");
-        var uploaded = await host.Authoring.PostAsync(new Uri("uploads", UriKind.Relative), form, TestContext.Current.CancellationToken);
-        var sha = (string)JsonNode.Parse(await uploaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["blob"]!["sha256"]!;
-        await host.SeedAsync($$"""{ "create": "image", "key": "jar", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}", "focalPoint": { "x": 0.25, "y": 0.75 } }, "alt": "A \"jar\"" } }""",
-            """{ "set": { "$key": "jam" }, "locale": "en", "fields": { "hero": { "$key": "jar" } } }""");
+        await host.PictureAsync("jam");
 
         var page = (await host.GetAsync("/en/jam")).Text;
         var img = Regex.Match(page, "<img [^>]+>").Value;

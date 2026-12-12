@@ -847,6 +847,30 @@ internal sealed partial class PostgresContentStore
             "SELECT entry_id, path FROM routes WHERE anchor_route_id = $1 AND kind = 'canonical' AND path = ANY($2) ORDER BY path",
             r => (r.GetGuid(0), r.GetString(1)), ct, Sql.Uuid(anchorRouteId), Sql.TextArray(rests)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Remainder)>> FindAnchoredUnderAsync(Guid anchorRouteId, IReadOnlyCollection<string>? segments, CancellationToken ct) =>
+        await ListAsync(
+            $"SELECT entry_id, path FROM routes WHERE anchor_route_id = $1 AND kind = 'canonical'{(segments is null ? "" : " AND lower(split_part(path, '/', 1)) = ANY($2)")} ORDER BY path LIMIT 1000",
+            r => (r.GetGuid(0), r.GetString(1)), ct, segments is null ? [Sql.Uuid(anchorRouteId)] : [Sql.Uuid(anchorRouteId), Sql.TextArray(segments)]).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(Guid Entry, string Path)>> FindPagesUnderAsync(string siteId, string locale, IReadOnlyCollection<string> segments, int limit, CancellationToken ct) =>
+        await ListAsync(
+            // "0" is the character after "/": a range of routes_path_prefix per segment. Paths below an anchor are the rest of
+            // one: the anchor's path has the segment, or is the root, and then the rest begins with it.
+            """
+            SELECT entry_id, full_path FROM (
+              SELECT r.entry_id, r.path AS full_path FROM unnest($3) s JOIN routes r
+                ON r.site_id = $1 AND r.locale = $2 AND r.kind IN ('canonical', 'fallback') AND r.anchor_route_id IS NULL
+                  AND (r.path = ('/' || s) OR (r.path ~>=~ ('/' || s || '/') AND r.path ~<~ ('/' || s || '0')))
+              UNION ALL
+              SELECT r.entry_id, CASE WHEN a.path = '/' THEN '/' ELSE a.path || '/' END || r.path FROM unnest($3) s
+                JOIN routes a ON a.site_id = $1 AND a.locale = $2 AND a.kind IN ('mount', 'anchor')
+                  AND (a.path IN ('/', '/' || s) OR (a.path ~>=~ ('/' || s || '/') AND a.path ~<~ ('/' || s || '0')))
+                JOIN routes r ON r.anchor_route_id = a.id AND r.kind IN ('canonical', 'fallback')
+                  AND (a.path <> '/' OR r.path = s OR (r.path ~>=~ (s || '/') AND r.path ~<~ (s || '0')))) found
+            ORDER BY full_path LIMIT $4
+            """,
+            r => (r.GetGuid(0), r.GetString(1)), ct, Sql.Text(siteId), Sql.Text(locale), Sql.TextArray(segments), Sql.Int(limit)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<MovedDescendant>> GetMovedDescendantsAsync(Guid entryId, string siteId, string locale, string oldPath, string newPath,
         CancellationToken ct)
     {

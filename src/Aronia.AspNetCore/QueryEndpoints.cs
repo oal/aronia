@@ -24,11 +24,13 @@ internal static class QueryEndpoints
 {
     public const string BasePath = "/api/query/v1";
 
-    public static RouteGroupBuilder Map(IEndpointRouteBuilder endpoints)
+    /// <param name="endpoints">Where to map it.</param>
+    /// <param name="prefix">What its address starts with: nothing, or the front end's own (<see cref="RenderedSite.Path"/>).</param>
+    public static RouteGroupBuilder Map(IEndpointRouteBuilder endpoints, string prefix = "")
     {
         // Origins and aliases are checked against the served sites here, so a misconfigured host fails at startup.
         _ = endpoints.ServiceProvider.GetRequiredService<SiteOrigins>();
-        var group = endpoints.MapGroup(BasePath);
+        var group = endpoints.MapGroup(prefix + BasePath);
         group.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Query);
         foreach (var endpoint in QueryApi.Endpoints)
         {
@@ -298,7 +300,7 @@ internal static class QueryEndpoints
         var scopes = context.RequestServices.GetRequiredService<Aronia.Reading.ReadScopes>();
         var site = scopes.Site(siteId);
         var access = await context.RequestServices.GetRequiredService<IQueryAccess>().AuthorizeAsync(context, site.Id).ConfigureAwait(false);
-        var scope = await scopes.CreateAsync(site, access, StegaRequested(context), context.RequestAborted).ConfigureAwait(false);
+        var scope = await scopes.CreateAsync(site, access, StegaRequested(context), context.RequestAborted, FrontEndAssetUrls.For(context)).ConfigureAwait(false);
         return scope with { RateKeys = RateLimiting.CountedKeys(context) };
     }
 

@@ -26,7 +26,8 @@ public sealed class AroniaAdminOptions
 
     /// <summary>
     /// The front end's preview route, with <c>{token}</c> where a preview token goes (the review page's preview link);
-    /// without it, <c>Aronia:Mcp:PreviewUrl</c>; without either, the page offers no preview link.
+    /// without it, <c>Aronia:Mcp:PreviewUrl</c>, else the preview route of the site this host renders (<c>AddRazorSite</c>);
+    /// without any, the page offers no preview link.
     /// </summary>
     public string? PreviewUrl { get; set; }
 
@@ -60,12 +61,18 @@ public sealed class AroniaAdminOptions
     }
 }
 
-/// <summary>The admin's origin for the preview handshake: <see cref="AroniaAdminOptions.Origin"/>, else the issuer's.</summary>
-internal sealed class AdminPreviewOrigin(IOptions<AroniaAdminOptions> options) : IPreviewAdminOrigin
+/// <summary>The origin people open the admin at: <see cref="AroniaAdminOptions.Origin"/>, else the issuer.</summary>
+internal sealed class AdminCmsOrigin(IOptions<AroniaAdminOptions> options, IOptions<AroniaIdentityOptions> identity) : ICmsOrigin
+{
+    public string? Configured => options.Value.Origin is { Length: > 0 } origin ? origin : identity.Value.Issuer;
+}
+
+/// <summary>The admin's origin for the preview handshake: the configured one, else the request's own (a site-only host's admin is elsewhere).</summary>
+internal sealed class AdminPreviewOrigin(ICmsOrigin cms, IOptions<AroniaHostOptions> host) : IPreviewAdminOrigin
 {
     public string? Of(HttpContext context)
     {
-        var configured = options.Value.Origin is { Length: > 0 } origin ? origin : IdentityUrls.IssuerOf(context);
+        var configured = cms.Configured ?? (host.Value.SiteOnly ? null : IdentityUrls.IssuerOf(context));
         return Uri.TryCreate(configured, UriKind.Absolute, out var uri) ? AroniaAdminOptions.OriginOf(uri) : null;
     }
 }
@@ -88,6 +95,7 @@ public static class AdminBuilderExtensions
             options.Configure(configure);
         }
         builder.Services.TryAddSingleton(_ => AdminBundle.Load());
+        builder.Services.Replace(ServiceDescriptor.Singleton<ICmsOrigin, AdminCmsOrigin>());
         builder.Services.TryAddSingleton<IPreviewAdminOrigin, AdminPreviewOrigin>();
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, AdminPreviewOriginCheck>());
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, AdminEndpoints>());
@@ -179,7 +187,8 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
     private static string? PreviewUrlOf(HttpContext context)
     {
         var admin = context.RequestServices.GetRequiredService<IOptions<AroniaAdminOptions>>().Value;
-        var preview = admin.PreviewUrl ?? context.RequestServices.GetRequiredService<IConfiguration>()["Aronia:Mcp:PreviewUrl"];
+        var preview = admin.PreviewUrl ?? context.RequestServices.GetRequiredService<IConfiguration>()["Aronia:Mcp:PreviewUrl"]
+            ?? context.RequestServices.GetRequiredService<HostNames>().PreviewUrl($"{context.Request.Scheme}://{context.Request.Host}");
         return preview is { Length: > 0 } && preview.Contains("{token}", StringComparison.Ordinal) ? preview : null;
     }
 

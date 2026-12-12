@@ -17,7 +17,7 @@ namespace Aronia.Razor;
 /// no other endpoint of the app has. The last three come after everything else by their order, so an app's own endpoint or
 /// static file at the same address wins, whichever was mapped first.
 /// </summary>
-internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : IAroniaEndpoints
+internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISiteEndpoints
 {
     /// <summary>The most URLs a sitemap may have (sitemaps.org).</summary>
     private const int MaxUrls = 50_000;
@@ -47,8 +47,9 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : IAr
 
     private static Task PageAsync(HttpContext context)
     {
-        if (context.Request.Path.StartsWithSegments("/api/authoring", StringComparison.OrdinalIgnoreCase) || context.Request.Path.StartsWithSegments("/api/query", StringComparison.OrdinalIgnoreCase) ||
-            context.Request.Path.StartsWithSegments("/__aronia", StringComparison.OrdinalIgnoreCase))
+        var path = context.Request.Path;
+        if (path.StartsWithSegments(RenderedSite.Path, StringComparison.OrdinalIgnoreCase) || context.RequestServices.GetRequiredService<HostNames>().HasCms(context) &&
+            (path.StartsWithSegments("/api/authoring", StringComparison.OrdinalIgnoreCase) || path.StartsWithSegments("/api/query", StringComparison.OrdinalIgnoreCase)))
         {
             // An address of the CMS that it doesn't have: the API's own problem (ApiFallbackProblems), not the site's 404 page.
             var allowed = context.RequestServices.GetRequiredService<OtherMethods>().Allowed(context);

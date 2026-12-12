@@ -95,6 +95,7 @@ public static class RazorSiteExtensions
         var options = new RazorSiteOptions(typeof(TApp));
         configure?.Invoke(options);
         services.AddSingleton(options);
+        services.AddSingleton(new RenderedSite(options.Site));
         services.AddRazorComponents();
         // The default encoder writes every letter outside ASCII as a character reference (å as &#xE5;). The pages are UTF-8.
         services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));

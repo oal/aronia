@@ -14,6 +14,9 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Identity" />
+    <InternalsVisibleTo Include="Aronia.Admin" />
+    <InternalsVisibleTo Include="Aronia.Mcp" />
     <InternalsVisibleTo Include="Aronia.Razor" />
+    <InternalsVisibleTo Include="Aronia.Testing" />
   </ItemGroup>
 </Project>

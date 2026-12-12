@@ -2681,6 +2681,7 @@
             ],
             "enum": [
               "adHocDocumentsOff",
+              "addressReserved",
               "approvalRequired",
               "approvalStale",
               "asset",
@@ -3511,6 +3512,12 @@
             "reason": "redirectLoop",
             "description": "The redirect would lead back to itself.",
             "hint": "Point it at a page, not a redirect chain back to it."
+          },
+          {
+            "code": "validation",
+            "reason": "addressReserved",
+            "description": "The address belongs to the CMS, which shares its host name with the site (/admin, /api and the rest), or to the site's front end (/__aronia).",
+            "hint": "Choose another address, or give the CMS a host name of its own."
           },
           {
             "code": "validation",

@@ -307,6 +307,9 @@ public enum ValidationReason
     /// <summary>A manual redirect would redirect to itself, directly or through other redirects.</summary>
     RedirectLoop,
 
+    /// <summary>A page or manual redirect would be at an address of the CMS, which shares its host name with the site, or of the front end.</summary>
+    AddressReserved,
+
     /// <summary>Singletons can't be deleted.</summary>
     Singleton,
 }

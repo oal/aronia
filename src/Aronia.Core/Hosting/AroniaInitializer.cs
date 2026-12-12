@@ -8,16 +8,34 @@ namespace Aronia.Hosting;
 
 /// <summary>
 /// Startup: migrates the system schema, then applies the schema plan through the executor. A plan with a step
-/// that can't be applied stops the host with a message naming the step; startup never guesses.
+/// that can't be applied stops the host with a message naming the step; startup never guesses. A site-only host does none
+/// of it (<see cref="SiteOnlyStartup"/>).
 /// </summary>
 public sealed partial class AroniaInitializer(IStorage storage, OperationExecutor executor, ILogger<AroniaInitializer> logger,
-    IEnumerable<Webhooks.IAroniaStartupTask>? tasks = null)
+    IEnumerable<Webhooks.IAroniaStartupTask>? tasks = null, HostInfo? host = null, SiteOnlyStartup? siteOnly = null)
 {
+    private bool _completed;
+
     /// <summary>Whether startup finished (the readiness check waits for it).</summary>
-    public bool Completed { get; private set; }
+    public bool Completed => _completed && siteOnly?.Ready != false;
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
+        if (host?.SiteOnly == true && siteOnly is not null)
+        {
+            siteOnly.Begin();
+            try
+            {
+                await siteOnly.FollowAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (storage.IsUnavailable(ex))
+            {
+                // Its loop goes on trying: the site comes up when the database does.
+                LogUnreachable(logger, ex.Message);
+            }
+            _completed = true;
+            return;
+        }
         await storage.MigrateAsync(cancellationToken).ConfigureAwait(false);
         if (await storage.GetConnectionBudgetAsync(cancellationToken).ConfigureAwait(false) is { Exceeds: true } budget)
         {
@@ -28,7 +46,7 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
             await task.RunAsync(cancellationToken).ConfigureAwait(false);
         }
         await ApplySchemaAsync(cancellationToken).ConfigureAwait(false);
-        Completed = true;
+        _completed = true;
     }
 
     private async Task ApplySchemaAsync(CancellationToken cancellationToken)
@@ -60,6 +78,9 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
             LogUpToDate(logger, result.Hash);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The database doesn't answer ({Error}); the site comes up when it does")]
+    private static partial void LogUnreachable(ILogger logger, string error);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Applied schema revision {Revision} ({Hash}) with {Steps} step(s)")]
     private static partial void LogApplied(ILogger logger, int revision, string hash, int steps);

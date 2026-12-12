@@ -172,6 +172,27 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_page_at_an_address_this_environments_cms_has_is_set_aside_and_the_rest_comes_over()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var admin = await Routes.PageAsync(source, "admin", root);
+        var about = await Routes.PageAsync(source, "about", root);
+        await WaitForFeedAsync(source, items => Shows(items, admin) && Shows(items, about));
+        // One host name here, as an environment on one machine has.
+        await using var target = await TargetAsync(source, new()
+        {
+            ["Aronia:Sites:main:Origin"] = "https://staging.example.com", ["Aronia:Admin:Origin"] = "https://staging.example.com",
+        });
+        var steps = await PullAsync(target);
+        Assert.Equal("published", (string?)steps[^1]["step"]);
+        Assert.Equal([admin], Conflicts(steps));
+        Assert.Contains(steps.SelectMany(s => s["conflicts"]!.AsArray()), c => ((string?)c!["detail"])!.Contains("/admin", StringComparison.Ordinal));
+        Assert.Equal(about, await Routes.EntryAtAsync(target, "/about"));
+        Assert.Null(await Routes.EntryAtAsync(target, "/admin"));
+    }
+
+    [Fact]
     public async Task Entries_the_target_changed_are_conflicts_until_theirs_and_scrub_replaces_personal_data()
     {
         await using var source = await SourceAsync();

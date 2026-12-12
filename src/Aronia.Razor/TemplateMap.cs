@@ -174,6 +174,8 @@ internal sealed partial class TemplateCheck(TemplateMap map, IServiceProvider se
         return Task.CompletedTask;
     }
 
+    public Task RunSiteOnlyAsync(CancellationToken cancellationToken) => RunAsync(cancellationToken);
+
     [LoggerMessage(LogLevel.Warning, "Nothing renders these types of the model: pages of them can't be shown, and components of them are left out. Add Razor components that inherit {Missing}, or name the types in [assembly: WithoutView(…)].")]
     private partial void Missing(string missing);
 }

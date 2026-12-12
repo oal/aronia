@@ -146,7 +146,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
         var applied = latest is null ? null : ContentSchema.Parse(latest.ManifestJson);
         var plan = SchemaPlanner.Plan(applied, code);
         // Reads go through the key history of the applied revisions, whatever happens next (a pending plan included).
-        var (history, revisions) = await SchemaHistories.LoadAsync(ctx, latest, ct).ConfigureAwait(false);
+        var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
         var appliedHistory = new SchemaHistory(history, revisions);
         code.AttachHistory(appliedHistory);
         if (applied is not null && latest!.Hash != code.Hash && !ctx.DryRun)
@@ -182,14 +182,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
             }
             ctx.OnCommitted(() =>
             {
-                // Values the newer manifest stores under a renamed field's new key read as this (older) field.
-                foreach (var rename in since.Steps.Where(s => s is { Kind: SchemaStepKind.Rename, Field: not null, From: not null }))
-                {
-                    if (code.FindType(rename.Type!)?.FindField(rename.From!) is { } field && field.Kind != FieldKind.Enum)
-                    {
-                        field.NewerKeys = [rename.Field!];
-                    }
-                }
+                ReadNewerKeys(code, since);
                 ctx.Registry.MarkApplied(latest.Hash);
             });
             return new SchemaApplyResult(false, latest.Number, code.Hash, since with { Steps = [] }, ctx.DryRun);
@@ -213,6 +206,18 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
             if (ctx.DryRun)
             {
                 code.AttachHistory(appliedHistory);
+            }
+        }
+    }
+
+    /// <summary>Values a newer manifest stores under a renamed field's new key read as the older model's field.</summary>
+    internal static void ReadNewerKeys(ContentSchema code, SchemaPlan since)
+    {
+        foreach (var rename in since.Steps.Where(s => s is { Kind: SchemaStepKind.Rename, Field: not null, From: not null }))
+        {
+            if (code.FindType(rename.Type!)?.FindField(rename.From!) is { } field && field.Kind != FieldKind.Enum)
+            {
+                field.NewerKeys = [rename.Field!];
             }
         }
     }
@@ -267,7 +272,7 @@ internal sealed class ApplySchemaHandler(ISchemaPolicy policy) : IOperationHandl
 /// <summary>Loads the key history of the applied revisions (docs/spec/04-schema.md#reading-old-versions).</summary>
 internal static class SchemaHistories
 {
-    public static async ValueTask<(SchemaHistoryData Data, Dictionary<string, int> Revisions)> LoadAsync(OperationContext ctx, SchemaRevisionRow? latest, CancellationToken ct)
+    public static async ValueTask<(SchemaHistoryData Data, Dictionary<string, int> Revisions)> LoadAsync(ISchemaStore store, SchemaRevisionRow? latest, CancellationToken ct)
     {
         if (latest is null)
         {
@@ -275,10 +280,10 @@ internal static class SchemaHistories
         }
         if (latest.HistoryJson is { } json)
         {
-            return (SchemaHistory.Parse(json), Numbers(await ctx.Session.Schema.GetRevisionsAsync(withManifests: false, ct).ConfigureAwait(false)));
+            return (SchemaHistory.Parse(json), Numbers(await store.GetRevisionsAsync(withManifests: false, ct).ConfigureAwait(false)));
         }
         // Revisions applied before the history was recorded: fold it from their manifests.
-        var all = await ctx.Session.Schema.GetRevisionsAsync(withManifests: true, ct).ConfigureAwait(false);
+        var all = await store.GetRevisionsAsync(withManifests: true, ct).ConfigureAwait(false);
         var data = new SchemaHistoryData();
         ContentSchema? previous = null;
         foreach (var row in all)

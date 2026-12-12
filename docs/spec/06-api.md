@@ -186,8 +186,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
 
 Outside the catalog: `GET /meta`, `GET /operations`, `GET /operations/{name}`, `GET /openapi.json`, and
-`POST /auth/local` (the local developer identity, below). The host also serves `/llms.txt` and `/llms-full.txt`, until M19
-([08 Agents](08-agents.md#skills-and-agent-documentation)). `GET /operations` describes an operation's MCP tool
+`POST /auth/local` (the local developer identity, below). `GET /operations` describes an operation's MCP tool
 (`mcpTool: { name, title, description, annotations }`, from `[McpTool]`; the annotations are `McpToolRules`'s, the same
 both MCP servers use): the core's curated tools and modules' own (M7). With `AddIdentity()`/`AddMcp()` the host also
 serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, the sign-in and consent pages, and
@@ -594,7 +593,7 @@ policy on its endpoints (`RequireRateLimit`), so a request is counted before the
 authenticated, for MCP too):
 
 - **Policies** (`Aronia:RateLimits:{Query|GraphQL|Authoring|Identity|Mcp|Cimd}`, requests per window; 0 is none):
-  `query` (the Query API's REST endpoints, assets and transforms, `/llms.txt`): 6 000 per actor, 3 000 per network;
+  `query` (the Query API's REST endpoints, assets and transforms): 6 000 per actor, 3 000 per network;
   `graphql`: 3 000 per actor, 1 200 per network; `authoring`: 1 200 per actor, 12 000 per client, 300 per network;
   `identity` (every `/oauth/*` and `/auth/*` endpoint, the sign-in, consent, device and account pages, the metadata
   documents): 300 per network; `mcp`: 600 per actor, 6 000 per client, 120 per network; `cimd` (fetching a Client ID

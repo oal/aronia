@@ -59,6 +59,7 @@ internal static class Routing
             .ConfigureAwait(false);
         foreach (var outcome in ordered.Where(o => o.After.Type.IsPage))
         {
+            await Named(outcome, CheckReservedAsync(ctx, state, outcome, ct)).ConfigureAwait(false);
             await Named(outcome, CheckTakenAsync(state, outcome, ct)).ConfigureAwait(false);
         }
         foreach (var outcome in ordered.Where(o => o.After.Type.IsRedirect))
@@ -294,6 +295,29 @@ internal static class Routing
         return slug.Length == 0 ? null : slug;
     }
 
+    /// <summary>
+    /// Refuses a planned route at an address of the CMS or the front end (docs/spec/03-content-model.md#reserved-addresses-m19).
+    /// A page that was there before the address was reserved stays: taking down another of its locales doesn't meet the
+    /// rule, but publishing it there again does.
+    /// </summary>
+    private static async ValueTask CheckReservedAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, CancellationToken ct)
+    {
+        var entry = outcome.After.Entry.Id;
+        foreach (var route in outcome.Routes)
+        {
+            if (ReservedAddresses.Check(ctx, route, entry, outcome.After.Type.IsTreePage && outcome.After.CurrentParent is null ? "/sys/url" : "/fields/slug") is not { } refusal)
+            {
+                continue;
+            }
+            if (outcome.Published.Any(p => p.After.IsInvariant || p.After.Locale == route.Locale || route.Kind == RouteRow.Fallback) ||
+                (route.Kind == RouteRow.Fallback ? outcome.Plan.Move is not null
+                    : (await state.StoredCanonicalRouteAsync(route.SiteId, route.Locale, entry, ct).ConfigureAwait(false))?.Path != route.Path))
+            {
+                throw refusal;
+            }
+        }
+    }
+
     /// <summary>Refuses a planned canonical route whose full path another entry will hold.</summary>
     private static async ValueTask CheckTakenAsync(FutureState state, EntryOutcome outcome, CancellationToken ct)
     {
@@ -350,6 +374,10 @@ internal static class Routing
                         continue;
                     }
                     var moved = new RouteRow(planned.SiteId, planned.Locale, descendant.NewPath, descendant.EntryId, RouteRow.Canonical, ctx.Now);
+                    if (ReservedAddresses.Check(ctx, moved, descendant.EntryId, "/sys/url", $"Moving '{entry.Id}' moves its descendant '{descendant.EntryId}' to") is { } reserved)
+                    {
+                        throw new ProblemException(reserved.Problem) { Entry = entry.Id };
+                    }
                     Guid? holder = null;
                     if (descendant.Holder is { } stays && !state.Entries.ContainsKey(stays) && state.PlannedRoutes(stays) is null &&
                         (await state.CanonicalRouteAsync(moved.SiteId, moved.Locale, stays, ct).ConfigureAwait(false))?.Path == moved.Path)
@@ -504,9 +532,26 @@ internal static class Routing
             $"'{claim.Path}' in '{claim.Site}' ({claim.Locale}) is already the prefix of the pages below entry '{holder}', so entry '{claim.Anchor}' can't use it too: their pages would share URLs.",
             "Give one of them another slug.", claim.Pointer);
 
-    /// <summary>Refuses an anchor move that would put a route below it on a full path a tree page keeps.</summary>
+    /// <summary>
+    /// Refuses an anchor move that would put a route below it on a full path a tree page keeps, or at an address of the CMS:
+    /// every one when the anchor itself moves to such an address, and when it moves to the root the ones whose own first
+    /// segment is.
+    /// </summary>
     private static async ValueTask CheckAnchorMoveAsync(OperationContext ctx, FutureState state, RouteRow anchor, string newPath, CancellationToken ct)
     {
+        if (anchor.Id is { } movedAnchor && (newPath == "/" || ReservedAddresses.Check(ctx, anchor with { Path = newPath }, Guid.Empty, "") is not null))
+        {
+            var anchoredBelow = await ctx.Content.FindAnchoredUnderAsync(movedAnchor, newPath == "/" ? ReservedAddresses.Segments(ctx, anchor.SiteId, anchor.Locale) : null, ct)
+                .ConfigureAwait(false);
+            foreach (var (anchored, rest) in anchoredBelow.Where(b => !state.Entries.ContainsKey(b.Entry)))
+            {
+                var route = new RouteRow(anchor.SiteId, anchor.Locale, RouteRow.Join(newPath, rest), anchored, RouteRow.Canonical, ctx.Now);
+                if (ReservedAddresses.Check(ctx, route, anchored, "/sys/url", $"Moving '{anchor.Path}' to '{newPath}' moves entry '{anchored}' to") is { } reserved)
+                {
+                    throw reserved;
+                }
+            }
+        }
         foreach (var (tree, anchored, path) in await ctx.Content.FindAnchorCollisionsAsync(anchor.SiteId, anchor.Locale, anchor.AnchorKey!, anchor.AnchorEntryId, newPath, ct).ConfigureAwait(false))
         {
             if (state.Entries.ContainsKey(anchored) || state.Entries.ContainsKey(tree) ||
@@ -594,6 +639,10 @@ internal static class Routing
             Status = status,
             SourceEntryId = entry.Id,
         };
+        if (ReservedAddresses.Check(ctx, row, entry.Id, "/fields/from", $"The redirect '{entry.Id}' would be from") is { } reserved)
+        {
+            throw reserved;
+        }
 
         string? target;
         if (values["to"] is JsonObject link && (string?)link["kind"] == "internal" && RefId(link["ref"]) is { } targetId)

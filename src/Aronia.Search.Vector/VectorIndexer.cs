@@ -327,6 +327,24 @@ public sealed partial class VectorStartup(VectorStore store, VectorState state, 
         }
     }
 
+    /// <summary>A site-only host searches the index the host with the CMS keeps, if it is there.</summary>
+    public async Task RunSiteOnlyAsync(CancellationToken cancellationToken)
+    {
+        options.Validate();
+        if (await store.FindAsync(options.Model!, options.Dimensions!.Value, cancellationToken).ConfigureAwait(false) is { } extension)
+        {
+            state.ExtensionSchema = extension;
+            state.Ready = true;
+        }
+        else
+        {
+            LogMissing(logger, options.Model!);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "There is no vector index for {Model}: the host with the CMS makes it. Semantic search is off here until this host restarts")]
+    private static partial void LogMissing(ILogger logger, string model);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Made the vector index for {Model} ({Dimensions} dimensions); the indexer builds it from the published documents")]
     private static partial void LogMade(ILogger logger, string model, int dimensions);
 }
