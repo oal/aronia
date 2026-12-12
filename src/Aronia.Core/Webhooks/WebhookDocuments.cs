@@ -136,61 +136,134 @@ public static class WebhookDocuments
     internal static Guid? EntryOf(EventRecord e) =>
         e.EntryId ?? (e.Payload["entry"] is JsonValue v && v.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) ? id : null);
 
-    /// <summary>The fields of each type a reader may not see: those whose <c>[RequiresPermission]</c> it doesn't hold.</summary>
-    internal static Dictionary<string, HashSet<string>> GatedFields(ContentSchema schema, Actor reader)
+    /// <summary>
+    /// What of each type a reader may not see: the fields whose <c>[RequiresPermission]</c> it doesn't hold, and the
+    /// <c>sys</c> values derived from them (the title from a gated title field; the URL and alternates from a gated slug
+    /// or a gated field the route names).
+    /// </summary>
+    internal static DocumentGate GatedFields(ContentSchema schema, Actor reader)
     {
-        var gated = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(reader);
+        var gate = new DocumentGate(new(StringComparer.Ordinal), new(StringComparer.Ordinal), new(StringComparer.Ordinal));
         foreach (var type in schema.Types)
         {
-            foreach (var field in type.Fields)
+            var hidden = type.Fields.Where(f => f.Manifest.RequiresPermission is { } permission && !reader.HasPermission(permission)).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+            if (hidden.Count == 0)
             {
-                if (field.Manifest.RequiresPermission is { } permission && !reader.HasPermission(permission))
-                {
-                    (gated.TryGetValue(type.Key, out var keys) ? keys : gated[type.Key] = new HashSet<string>(StringComparer.Ordinal)).Add(field.Key);
-                }
+                continue;
+            }
+            gate.Fields[type.Key] = hidden;
+            if (type.TitleField is { } title && hidden.Contains(title))
+            {
+                gate.Titles.Add(type.Key);
+            }
+            var routeFields = (type.Manifest.Route?.Tokens ?? []).Select(t => t.Split(':')).Where(p => p.Length > 1 && p[0] is "field" or "ref").Select(p => p[1]);
+            if (type.Fields.Any(f => f.Kind == FieldKind.Slug && hidden.Contains(f.Key)) || routeFields.Any(hidden.Contains))
+            {
+                gate.Urls.Add(type.Key);
             }
         }
-        return gated;
+        return gate;
     }
 
-    /// <summary>The gated field a <c>where</c> names, if any (a delivery can't be filtered on what its reader can't see).</summary>
-    internal static string? GatedIn(Predicate? where, Actor reader) => where switch
+    /// <summary>
+    /// The gated field a <c>where</c> names, if any (a delivery can't be filtered on what its reader can't see): a field
+    /// is gated when it is on any of the webhook's <paramref name="types"/>, not only the first.
+    /// </summary>
+    internal static string? GatedIn(Predicate? where, Actor reader, IReadOnlyList<ContentTypeSchema> types) => where switch
     {
         null => null,
-        AllOf all => all.Items.Select(i => GatedIn(i, reader)).FirstOrDefault(f => f is not null),
-        AnyOf any => any.Items.Select(i => GatedIn(i, reader)).FirstOrDefault(f => f is not null),
-        NotPredicate not => GatedIn(not.Item, reader),
-        Comparison { Field.Content.Manifest.RequiresPermission: { } permission } c when !reader.HasPermission(permission) => c.Field.Name,
+        AllOf all => all.Items.Select(i => GatedIn(i, reader, types)).FirstOrDefault(f => f is not null),
+        AnyOf any => any.Items.Select(i => GatedIn(i, reader, types)).FirstOrDefault(f => f is not null),
+        NotPredicate not => GatedIn(not.Item, reader, types),
+        Comparison { Field.Content: not null } c when types.Select(t => t.FindField(c.Field.Name)).Append(c.Field.Content)
+            .Any(f => f?.Manifest.RequiresPermission is { } permission && !reader.HasPermission(permission)) => c.Field.Name,
         _ => null,
     };
 
-    /// <summary>Removes the gated fields from a document and every document in it (expanded references).</summary>
-    internal static void Strip(JsonNode? node, Dictionary<string, HashSet<string>> gated)
+    /// <summary>
+    /// Removes what the reader may not see from a document and every document in it (expanded references and reference
+    /// stubs): gated fields, and the <c>sys</c> values derived from them (nulled).
+    /// </summary>
+    internal static void Strip(JsonNode? node, DocumentGate gate)
     {
+        ArgumentNullException.ThrowIfNull(gate);
         switch (node)
         {
             case JsonObject o:
-                if (o["type"] is JsonValue t && t.TryGetValue<string>(out var type) && gated.TryGetValue(type, out var keys) && o["fields"] is JsonObject fields)
+                if (o["type"] is JsonValue t && t.TryGetValue<string>(out var type) && gate.Fields.TryGetValue(type, out var keys))
                 {
-                    foreach (var key in keys)
+                    if (o["fields"] is JsonObject fields)
                     {
-                        fields.Remove(key);
+                        foreach (var key in keys)
+                        {
+                            fields.Remove(key);
+                        }
+                    }
+                    if (o["sys"] is JsonObject sys)
+                    {
+                        if (gate.Titles.Contains(type) && sys.ContainsKey("title"))
+                        {
+                            sys["title"] = null;
+                        }
+                        if (gate.Urls.Contains(type))
+                        {
+                            if (sys.ContainsKey("url"))
+                            {
+                                sys["url"] = null;
+                            }
+                            if (sys.ContainsKey("alternates"))
+                            {
+                                sys["alternates"] = new JsonObject();
+                            }
+                        }
                     }
                 }
                 foreach (var (_, child) in o)
                 {
-                    Strip(child, gated);
+                    Strip(child, gate);
                 }
                 break;
             case JsonArray a:
                 foreach (var child in a)
                 {
-                    Strip(child, gated);
+                    Strip(child, gate);
                 }
                 break;
         }
     }
+
+    /// <summary>
+    /// The key of whose rights read a delivery's document: kind, id and token, so a person signed in through another token
+    /// is another reader. Null for no reader (a webhook without documents, or one from configuration).
+    /// </summary>
+    internal static string? ReaderKey(Actor? reader) => reader is null ? null : $"{reader.Kind}:{reader.Id}:{reader.TokenId?.ToString("N") ?? ""}";
+
+    /// <summary>
+    /// A stored delivery's payload as <paramref name="viewer"/> may see it: without the fields (and derived <c>sys</c>
+    /// values) it may not see, and without the document when it can't read content.
+    /// </summary>
+    internal static JsonObject ForViewer(JsonObject payload, ContentSchema schema, Actor viewer)
+    {
+        var copy = (JsonObject)payload.DeepClone();
+        if (copy["data"] is not JsonObject data || data["document"] is not JsonObject)
+        {
+            return copy;
+        }
+        if (!viewer.HasPermission(Permissions.ContentRead))
+        {
+            data["document"] = null;
+            data["documentReason"] = Withheld;
+            return copy;
+        }
+        Strip(data["document"]!["body"], GatedFields(schema, viewer));
+        return copy;
+    }
 }
+
+/// <summary>What a reader may not see, per type: gated fields, and types whose title or URL comes from one.</summary>
+internal sealed record DocumentGate(Dictionary<string, HashSet<string>> Fields, HashSet<string> Titles, HashSet<string> Urls);
 
 /// <summary>
 /// Turns a batch of events into the deliveries of the webhooks that carry documents
@@ -202,7 +275,9 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
 {
     private sealed record Item(WebhookRow Webhook, LoggedEvent Event, Guid Entry, DocumentSource Source, Guid? Layer, SiteDefinition Site, string Locale);
 
-    private sealed record ReaderState(Actor? Actor, string? Warning, Predicate? Where, Selection Selection, IReadOnlyList<string> Types, Dictionary<string, HashSet<string>> Gated);
+    private static readonly DocumentGate Ungated = new([], [], []);
+
+    private sealed record ReaderState(Actor? Actor, string? Warning, Predicate? Where, Selection Selection, IReadOnlyList<string> Types, DocumentGate Gated);
 
     public async ValueTask<(List<DeliveryRow> Deliveries, Dictionary<Guid, string?> Warnings)> DeliverAsync(IReadOnlyList<WebhookRow> webhooks, IReadOnlyList<LoggedEvent> events,
         DateTimeOffset now, CancellationToken ct)
@@ -227,18 +302,43 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             await session.CommitAsync(ct).ConfigureAwait(false);
         }
 
+        // What the batch's events say of each entry's type and site (its draft saves name neither; its creation does).
+        var described = new Dictionary<Guid, (string? Type, string? Site)>();
+        foreach (var logged in candidates)
+        {
+            var p = logged.Event.Payload;
+            if (p["type"] is JsonValue tv && tv.GetValueKind() == JsonValueKind.String)
+            {
+                described[WebhookDocuments.EntryOf(logged.Event)!.Value] = (tv.GetValue<string>(), p["site"] is JsonValue sv && sv.GetValueKind() == JsonValueKind.String ? sv.GetValue<string>() : null);
+            }
+        }
         var items = new List<Item>();
         var empty = new List<(WebhookRow Webhook, LoggedEvent Event, string Locale, string Reason)>();
         foreach (var logged in candidates)
         {
             var e = logged.Event;
             var entry = WebhookDocuments.EntryOf(e)!.Value;
-            if (!heads.TryGetValue(entry, out var head))
-            {
-                continue;
-            }
             var source = EventCatalog.SourceOf(e.Type);
             var named = WebhookDocuments.LocalesOf(e);
+            if (!heads.TryGetValue(entry, out var head))
+            {
+                // The entry's row is gone (a created entry removed, or its changeset abandoned, before the dispatcher read
+                // the event): no document to read, so its events go out with ids only, filtered by what the event says.
+                var (type, siteId) = described.TryGetValue(entry, out var known) ? known : (null, null);
+                foreach (var webhook in webhooks.Where(w => w.CreatedAt <= e.At && WebhookPayloads.Matches(w, e)))
+                {
+                    if ((webhook.Types.Count > 0 && (type is null || !webhook.Types.Contains(type))) || (webhook.Sites.Count > 0 && siteId is not null && !webhook.Sites.Contains(siteId)))
+                    {
+                        continue;
+                    }
+                    var goneSites = schema.Sites.Where(s => (siteId is null || s.Id == siteId) && (webhook.Sites.Count == 0 || webhook.Sites.Contains(s.Id)));
+                    foreach (var locale in (named ?? [.. goneSites.SelectMany(s => s.Locales)]).Where(l => webhook.Locales.Count == 0 || webhook.Locales.Contains(l)).Distinct(StringComparer.Ordinal))
+                    {
+                        empty.Add((webhook, logged, locale, source == DocumentSource.None ? "" : WebhookDocuments.Gone));
+                    }
+                }
+                continue;
+            }
             foreach (var webhook in webhooks.Where(w => w.CreatedAt <= e.At && WebhookPayloads.Matches(w, e)))
             {
                 if ((webhook.Types.Count > 0 && !webhook.Types.Contains(head.Type)) || (webhook.Sites.Count > 0 && head.SiteId is not null && !webhook.Sites.Contains(head.SiteId)))
@@ -305,7 +405,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             if (item.Source == DocumentSource.None || !exists)
             {
                 // No document to check the where against (none left, or none for this event): the event goes out with ids only.
-                deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, null, item.Source == DocumentSource.None ? null : WebhookDocuments.Gone, now));
+                deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, null, item.Source == DocumentSource.None ? null : WebhookDocuments.Gone, now, null));
                 continue;
             }
             var (shaped, version) = match!.Value;
@@ -319,12 +419,13 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 ["locale"] = item.Locale,
                 ["body"] = body,
             };
-            deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, document, null, now));
+            deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, document, null, now, WebhookDocuments.ReaderKey(readers[item.Webhook.Id].Actor)));
         }
         foreach (var (webhook, logged, locale, reason) in empty)
         {
-            deliveries.Add(Delivery(webhook, logged, locale, null, reason.Length == 0 ? null : reason, now));
+            deliveries.Add(Delivery(webhook, logged, locale, null, reason.Length == 0 ? null : reason, now, null));
         }
+
         foreach (var webhook in webhooks)
         {
             if (items.Any(i => i.Webhook.Id == webhook.Id) || empty.Any(x => x.Webhook.Id == webhook.Id))
@@ -335,7 +436,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         return (deliveries, warnings);
     }
 
-    private static DeliveryRow Delivery(WebhookRow webhook, LoggedEvent logged, string locale, JsonObject? document, string? reason, DateTimeOffset now)
+    private static DeliveryRow Delivery(WebhookRow webhook, LoggedEvent logged, string locale, JsonObject? document, string? reason, DateTimeOffset now, string? reader)
     {
         var payload = WebhookPayloads.ForEvent(logged);
         var data = (JsonObject)payload["data"]!;
@@ -345,7 +446,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         {
             data["documentReason"] = reason;
         }
-        return WebhookDispatcher.NewDelivery(webhook, $"msg_{logged.Event.Id:N}_{locale}", logged.Event.Id, logged.Event.Type, payload, now);
+        return WebhookDispatcher.NewDelivery(webhook, $"msg_{logged.Event.Id:N}_{locale}", logged.Event.Id, logged.Event.Type, payload, now) with { Reader = reader };
     }
 
     /// <summary>
@@ -366,7 +467,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         }
         catch (ProblemException problem)
         {
-            return new ReaderState(null, $"The webhook's where or select no longer fits the model: {problem.Message}", null, Selection.All, [], []);
+            return new ReaderState(null, $"The webhook's where or select no longer fits the model: {problem.Message}", null, Selection.All, [], Ungated);
         }
         Actor reader;
         if (webhook.Reader is null)
@@ -383,15 +484,15 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             catch (ProblemException problem)
             {
                 return new ReaderState(null, $"{webhook.Reader.Name ?? webhook.Reader.Id}, whose rights read the documents, can't act any more ({problem.Message}). Save the webhook again to read as yourself.",
-                    null, selection, [], []);
+                    null, selection, [], Ungated);
             }
         }
         if (!reader.HasPermission(Permissions.ContentRead))
         {
-            return new ReaderState(null, $"{reader.Name ?? reader.Id}, whose rights read the documents, no longer has the permission {Permissions.ContentRead}.", null, selection, [], []);
+            return new ReaderState(null, $"{reader.Name ?? reader.Id}, whose rights read the documents, no longer has the permission {Permissions.ContentRead}.", null, selection, [], Ungated);
         }
         var gated = WebhookDocuments.GatedFields(schema, reader);
-        if (WebhookDocuments.GatedIn(where, reader) is { } field)
+        if (WebhookDocuments.GatedIn(where, reader, types) is { } field)
         {
             return new ReaderState(null, $"The webhook's where names {field}, which {reader.Name ?? reader.Id}, whose rights read the documents, may no longer see.", null, selection, [], gated);
         }

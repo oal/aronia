@@ -226,6 +226,9 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
                 var (more, found) = await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken).ConfigureAwait(false);
                 deliveries.AddRange(more);
                 warnings = found;
+                // Inserted in the order of the events, whichever kind of webhook a delivery is for.
+                var order = batch.Events.Select((e, i) => (e.Event.Id, i)).ToDictionary(x => x.Id, x => x.i);
+                deliveries = [.. deliveries.OrderBy(d => d.EventId is { } id && order.TryGetValue(id, out var i) ? i : int.MaxValue)];
             }
             if (deliveries.Count > 0 || warnings.Count > 0)
             {

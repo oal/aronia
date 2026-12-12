@@ -131,7 +131,11 @@ public sealed record DeliveryRow(
     string? LastResponse,
     string? LastError,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? DeliveredAt);
+    DateTimeOffset? DeliveredAt)
+{
+    /// <summary>The key of whose rights read the document the delivery carries (<c>WebhookDocuments.ReaderKey</c>); null for none.</summary>
+    public string? Reader { get; init; }
+}
 
 public static class DeliveryStates
 {
@@ -285,6 +289,12 @@ public interface IPlatformStore
 
     /// <summary>Sends a delivery again: pending now, its attempts kept (redelivery is a new attempt of the same message).</summary>
     ValueTask<bool> RequeueDeliveryAsync(Guid id, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>
+    /// Withholds the documents of deliveries read with another reader's rights (<c>document</c> null, <c>documentReason</c>
+    /// <c>documentWithheld</c>): a webhook's undelivered ones (<paramref name="delivery"/> null) or one delivery. Returns how many changed.
+    /// </summary>
+    ValueTask<int> WithholdDeliveryDocumentsAsync(Guid webhookId, Guid? delivery, string? reader, CancellationToken ct);
 
     /// <summary>
     /// Counts a webhook's consecutive failures (or resets them on success); disables it when they reach

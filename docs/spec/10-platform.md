@@ -253,6 +253,25 @@ As built (M18-B):
   document, then those that match), through `QueryEngine.DeliveryDocumentsAsync` (`DocumentQuery.EntryIds`, the
   listing's SQL with `entry_id = ANY`); a draft is read as a preview stack of its one layer reads it. Nothing is read
   per event, and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
+- **Verification fixes (M18-C).** A document is read with its reader's rights, so nothing else hands it on with
+  them: each delivery records its reader (`webhook_deliveries.reader`: kind, id and token); `webhooks.deliveries` with
+  `payloads` shows a stored document only as the caller may read it (gated fields stripped, no document without
+  `content.read`, then `documentWithheld`); a settings save that changes the reader withholds the documents of that
+  webhook's undelivered deliveries (`document: null`, `documentWithheld`), and `webhooks.redeliver` does the same to a
+  delivery read by someone other than the current reader, since either may now go to a URL the new reader chose.
+  Retention keeps a revoked OAuth token's row while a webhook's reader names it (`PruneOAuthTokensSql`), so the recheck
+  keeps refusing it. Events of an entry whose row is gone by dispatch (a created entry removed, its changeset abandoned)
+  go out with ids only and `documentGone`; the webhook's `types` and `sites` filters use what the batch's events say of
+  the entry (its creation names its type and site; a draft save names neither, so with a type filter and no creation in
+  the same batch such an event is not delivered). A `where` field is gated when it is gated on any of the webhook's
+  types. The `sys` values derived from a gated field are nulled in the body and every document or stub in it
+  (`sys.title` from a gated title field; `sys.url` and `sys.alternates` from a gated slug or a field the route names).
+  `webhooks.update` refuses `where` or `select` (non-empty) on a webhook without `include` (`badInput`, pointer
+  `/where` or `/select`) instead of dropping them. Deliveries of a batch are inserted in event order (ids within a
+  millisecond are still random, so the sender's order within one is not guaranteed). Known limits, kept: reads are not
+  shared across webhooks with the same source, layer, site and locale (each webhook's `where` and `select` shape its
+  own read); `entry.restored` of an entry never published reads the published source (there is none, so
+  `documentGone`); `entry.moved` of an unplaced page names no route, so it fans out to every locale of its site.
 
 ## Jobs
 

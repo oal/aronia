@@ -137,7 +137,7 @@ public sealed class WebhookDocumentTests
         // The shared draft's saves carry the shared draft.
         var saved = items.Where(x => (string?)x["type"] == "entry.draftSaved" && EntryOf(x) == article && (string?)Data(x)["locale"] == "nb").ToList();
         Assert.NotEmpty(saved);
-        Assert.All(saved, x => Assert.True(Data(x)["document"] is null || (string?)Data(x)["document"]!["layer"] == "shared"));
+        Assert.All(saved, x => Assert.Equal("shared", (string?)Data(x)["document"]?["layer"]));
 
         var narrowed = await DeliveriesAsync(host, nb, d => d.Any(x => EntryOf(x) == article));
         Assert.Equal(["nb"], narrowed.Where(x => EntryOf(x) == article).Select(x => (string?)Data(x)["locale"]).ToList());
