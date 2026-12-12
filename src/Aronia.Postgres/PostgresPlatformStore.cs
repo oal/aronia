@@ -278,7 +278,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
 
     private const string WebhookColumns =
         "id, name, kind, source, url, events, sites, types, locales, headers::text, secret, enabled, failures, disabled_reason, created_at, created_by::text, updated_at, " +
-        "include, \"where\"::text, \"select\", reader::text, document_warning, document_warning_at";
+        "include, \"where\"::text, \"select\", reader::text, document_warning, document_warning_at, failing_since";
 
     private static WebhookRow MapWebhook(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetFieldValue<string[]>(5), r.GetFieldValue<string[]>(6),
@@ -291,6 +291,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         Reader = r.IsDBNull(20) ? null : r.GetFullActor(20),
         DocumentWarning = r.GetText(21),
         DocumentWarningAt = r.GetTimeOrNull(22),
+        FailingSince = r.GetTimeOrNull(23),
     };
 
     public async ValueTask InsertWebhookAsync(WebhookRow w, CancellationToken ct) =>

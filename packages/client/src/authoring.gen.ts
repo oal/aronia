@@ -4372,6 +4372,7 @@ export interface JobsListResult {
     inputRequired: boolean;
   })[];
   schedulerOn: boolean;
+  restored: boolean;
 }
 
 export interface JobsRunInput {
@@ -5560,6 +5561,7 @@ export interface WebhooksCreateResult {
     } | null;
     documentWarning?: string | null;
     documentWarningAt?: string | null;
+    failingSince?: string | null;
   };
   secret: string;
 }
@@ -5629,6 +5631,7 @@ export interface WebhooksGetResult {
   } | null;
   documentWarning?: string | null;
   documentWarningAt?: string | null;
+  failingSince?: string | null;
 }
 
 export type WebhooksListInput = { [key: string]: never };
@@ -5661,6 +5664,7 @@ export interface WebhooksListResult {
     } | null;
     documentWarning?: string | null;
     documentWarningAt?: string | null;
+    failingSince?: string | null;
   })[];
 }
 
@@ -5748,6 +5752,7 @@ export interface WebhooksUpdateResult {
   } | null;
   documentWarning?: string | null;
   documentWarningAt?: string | null;
+  failingSince?: string | null;
 }
 
 export type Run = {
@@ -5892,7 +5897,7 @@ export interface AuthoringOperations {
   "jobs.getRun": { input: JobsGetRunInput; result: JobsGetRunResult };
   /** List the declared jobs: each one's schedule, whether it is destructive, when it runs next and its latest run; and whether this host's scheduler runs jobs. */
   "jobs.list": { input: JobsListInput; result: JobsListResult };
-  /** Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies. */
+  /** Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies, and from a person's session on the host's pages (the admin) a recent step-up as approving does. */
   "jobs.run": { input: JobsRunInput; result: JobsRunResult };
   /** Run a registered content migration: its changes to every published entry of its type go into a migration changeset, published when asked. A migration that was applied before writes nothing. */
   "migrations.run": { input: MigrationsRunInput; result: MigrationsRunResult };

@@ -113,6 +113,9 @@ public sealed record WebhookRow(
     public string? DocumentWarning { get; init; }
 
     public DateTimeOffset? DocumentWarningAt { get; init; }
+
+    /// <summary>When its current run of failed attempts began (null while its last attempt succeeded); read only, the store keeps it.</summary>
+    public DateTimeOffset? FailingSince { get; init; }
 }
 
 /// <summary>One delivery of one message to one webhook (<c>webhook_deliveries</c>).</summary>

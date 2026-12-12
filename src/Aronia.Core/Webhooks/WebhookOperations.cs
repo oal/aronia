@@ -190,6 +190,9 @@ public sealed record WebhookView(
 
     public DateTimeOffset? DocumentWarningAt { get; init; }
 
+    /// <summary>When its current run of failed attempts began; null while its last attempt succeeded.</summary>
+    public DateTimeOffset? FailingSince { get; init; }
+
     public static WebhookView From(WebhookRow w) => new(w.Id, w.Name, w.Kind, w.Source, w.Url, w.Events, w.Sites, w.Types, w.Locales, [.. w.Headers.Select(h => h.Key)],
         w.Enabled, w.Failures, w.DisabledReason, w.CreatedAt, w.UpdatedAt)
     {
@@ -199,6 +202,7 @@ public sealed record WebhookView(
         Reader = w.Include is null ? null : w.Reader?.ToRef(),
         DocumentWarning = w.Include is null ? null : w.DocumentWarning,
         DocumentWarningAt = w.Include is null ? null : w.DocumentWarningAt,
+        FailingSince = w.FailingSince,
     };
 }
 

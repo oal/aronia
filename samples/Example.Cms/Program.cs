@@ -61,6 +61,11 @@ builder.AddAronia(cms =>
     {
         cms.AddVectorSearch();
     }
+    // A demonstration event handler and job with input for the admin's System section (Reactions.cs), off by default.
+    if (builder.Configuration.GetValue<bool>("Example:Reactions:Enabled"))
+    {
+        cms.AddEventHandler<Example.Cms.DemoPublishHandler>().AddJob<Example.Cms.DemoReportJob, Example.Cms.DemoReportInput>();
+    }
 });
 
 // In production, behind a proxy, name it (docs/spec/09-security.md#identity): Aronia:ForwardedHeaders:KnownProxies

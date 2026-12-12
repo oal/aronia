@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:0e0d0038e3198e50040f573431ffb7814ded8c714199ab84dd11e81d0160fa1d"
+    "x-aronia-catalog-hash": "sha256:c233f2b09d6df40fc57e4a2fbb215dfaae46fbf06917ddf0b5810343565224ed"
   },
   "servers": [
     {
@@ -6657,7 +6657,7 @@
     "/jobs/{job}/run": {
       "post": {
         "operationId": "jobs.run",
-        "summary": "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies.",
+        "summary": "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies, and from a person's session on the host's pages (the admin) a recent step-up as approving does.",
         "tags": [
           "jobs"
         ],
@@ -6748,6 +6748,7 @@
         "x-aronia-reasons": [
           "not_found/job",
           "refused/destructiveNotAllowed",
+          "refused/stepUpRequired",
           "usage/badInput"
         ]
       }
@@ -33636,11 +33637,15 @@
           },
           "schedulerOn": {
             "type": "boolean"
+          },
+          "restored": {
+            "type": "boolean"
           }
         },
         "required": [
           "items",
-          "schedulerOn"
+          "schedulerOn",
+          "restored"
         ]
       },
       "JobsRunInput": {
@@ -39391,6 +39396,13 @@
                   "null"
                 ],
                 "format": "date-time"
+              },
+              "failingSince": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
               }
             },
             "required": [
@@ -39723,6 +39735,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -39881,6 +39900,13 @@
                   ]
                 },
                 "documentWarningAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "failingSince": {
                   "type": [
                     "string",
                     "null"
@@ -40345,6 +40371,13 @@
             ]
           },
           "documentWarningAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failingSince": {
             "type": [
               "string",
               "null"

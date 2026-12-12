@@ -31,10 +31,10 @@ public sealed record GetJob : IOperation<JobDetail>
 }
 
 [Operation("jobs.run", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Permissions.JobsRun],
-    Summary = "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies.")]
+    Summary = "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies, and from a person's session on the host's pages (the admin) a recent step-up as approving does.")]
 [HttpEndpoint("POST", "jobs/{job}/run", SuccessStatus = 202)]
 [OperationExample("Run the retention job now", """{ "job": "retention.prune" }""")]
-[OperationReasons(NotFoundReason.Job, RefusedReason.DestructiveNotAllowed, UsageReason.BadInput)]
+[OperationReasons(NotFoundReason.Job, RefusedReason.DestructiveNotAllowed, RefusedReason.StepUpRequired, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RunJob : IOperation<JobRunView>
 {
@@ -58,8 +58,11 @@ public sealed record GetJobRun : IOperation<JobRunView>
     public required Guid Run { get; init; }
 }
 
-/// <summary>The declared jobs, and whether this host's scheduler runs them (<see cref="SchedulerOn"/>: the worker role with <c>Aronia:Jobs:Enabled</c>).</summary>
-public sealed record JobList(IReadOnlyList<JobView> Items, bool SchedulerOn);
+/// <summary>
+/// The declared jobs, whether this host's scheduler runs them (<see cref="SchedulerOn"/>: the worker role with
+/// <c>Aronia:Jobs:Enabled</c>), and whether a restored database holds them back until it is adopted (<see cref="Restored"/>).
+/// </summary>
+public sealed record JobList(IReadOnlyList<JobView> Items, bool SchedulerOn, bool Restored);
 
 /// <summary>
 /// A declared job: its schedule (null: by hand only), timeout in seconds, the next scheduled run and the latest run, and
@@ -110,14 +113,15 @@ internal static class JobViews
         ?? throw Fail.NotFound(NotFoundReason.Job, $"There is no job '{name}'.", $"The jobs are: {string.Join(", ", scheduler.Jobs.Select(j => j.Definition.Name).Order(StringComparer.Ordinal))}.");
 }
 
-internal sealed class ListJobsHandler(JobScheduler scheduler, HostInfo? host = null) : IOperationHandler<ListJobs, JobList>
+internal sealed class ListJobsHandler(JobScheduler scheduler, HostInfo? host = null, Hosting.EnvironmentState? environment = null) : IOperationHandler<ListJobs, JobList>
 {
     public async ValueTask<JobList> Handle(ListJobs op, OperationContext ctx, CancellationToken ct)
     {
         var schedules = await ctx.Platform.GetJobSchedulesAsync(ct).ConfigureAwait(false);
         var latest = await ctx.Platform.GetLatestJobRunsAsync(ct).ConfigureAwait(false);
+        var restored = environment is not null && !await environment.AllowsOutboundAsync(ct).ConfigureAwait(false);
         return new JobList([.. scheduler.Jobs.OrderBy(j => j.Definition.Name, StringComparer.Ordinal).Select(j => JobViews.View(j, schedules, latest.GetValueOrDefault(j.Definition.Name)))],
-            scheduler.Options.Enabled && (host?.Roles ?? ["worker"]).Contains("worker", StringComparer.Ordinal));
+            scheduler.Options.Enabled && (host?.Roles ?? ["worker"]).Contains("worker", StringComparer.Ordinal), restored);
     }
 }
 
@@ -142,6 +146,10 @@ internal sealed class RunJobHandler(JobScheduler scheduler) : IOperationHandler<
             throw Fail.Refused(RefusedReason.DestructiveNotAllowed, $"'{job.Definition.Name}' removes data, so running it by hand needs allowDestructive: true.",
                 "Pass allowDestructive: true (aronia jobs run --allow-destructive) if you mean it.");
         }
+        if (job.Definition.Destructive)
+        {
+            await RequireStepUpAsync(ctx, job.Definition.Name, ct).ConfigureAwait(false);
+        }
         // The input is checked here, in the core, whatever surface sent it (the CLI's --input, the admin's editor).
         if (job.CheckInput(op.Input) is { Count: > 0 } errors)
         {
@@ -152,6 +160,35 @@ internal sealed class RunJobHandler(JobScheduler scheduler) : IOperationHandler<
         ctx.OnCommitted(() => scheduler.Wake());
         return JobRunView.From(run);
     }
+
+    /// <summary>
+    /// A destructive run from a person's session on the host's pages (a session-bound token: the admin) needs a recent
+    /// step-up, as approving does (docs/spec/13-admin.md#system). A token without a session (the CLI's, a service's)
+    /// isn't asked: it has no session to step up, and <c>allowDestructive</c> is its confirmation.
+    /// </summary>
+    private static async ValueTask RequireStepUpAsync(OperationContext ctx, string job, CancellationToken ct)
+    {
+        if (ctx.Actor.SessionId is not { } sessionId)
+        {
+            return;
+        }
+        var session = await ctx.Session.Identity.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
+        if (session is null || session.UserId != ctx.Actor.Id || session.RevokedAt is not null || session.ExpiresAt <= ctx.Now)
+        {
+            throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The session this token belongs to has ended.", "Sign in again on the host's pages.");
+        }
+        var window = ctx.Approvals.Options.StepUpWindow;
+        if (session.SteppedUpAt is not { } at || at + window < ctx.Now || session.StepUpMethod is null)
+        {
+            var stepUp = Operations.Changesets.ChangesetReviews.StepUpPath(JobsPath);
+            throw Fail.Refused(RefusedReason.StepUpRequired,
+                $"Running '{job}' removes data, so from a session it needs a step-up within the last {window.TotalMinutes:0} minutes: confirm it's you with your passkey (or your identity provider's multi-factor sign-in).",
+                $"Confirm it's you ({stepUp}), then run it again.", null, new JsonObject { ["stepUp"] = stepUp });
+        }
+    }
+
+    /// <summary>The admin's jobs page, where a step-up comes back to.</summary>
+    public const string JobsPath = "/admin/system/jobs";
 }
 
 internal sealed class GetJobRunHandler : IOperationHandler<GetJobRun, JobRunView>
