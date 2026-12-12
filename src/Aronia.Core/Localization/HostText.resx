@@ -583,6 +583,15 @@ Register a new passkey here:
 
 The link works once, until {3}. If you didn't ask for it, ignore this email: nothing changes.</value>
   </data>
+  <data name="Email.RecoveryByAdmin.Body" xml:space="preserve">
+    <value>{0} made a recovery link for you, to sign in to {1} as {2} again.
+
+Register a new passkey here:
+
+{3}
+
+The link works once, until {4}. If you didn't expect it, ignore this email and tell {0}: nothing changes until the link is used.</value>
+  </data>
   <data name="Email.SignInChanged.Subject" xml:space="preserve">
     <value>Your sign-in to {0} changed</value>
   </data>

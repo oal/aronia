@@ -110,8 +110,45 @@ public static class UiLanguages
 
 public sealed record UserList(IReadOnlyList<UserView> Items, string? Next);
 
-/// <summary>An invitation: the user, where the email went and how long its link works (null when the email has no link: an OIDC-only installation).</summary>
-public sealed record UserInvited(UserView User, string SentTo, DateTimeOffset? ExpiresAt);
+/// <summary>
+/// An invitation: the user, where the email went (null when the link was handed to the caller instead) and how long its
+/// link works (null when the email has no link: an OIDC-only installation).
+/// </summary>
+public sealed record UserInvited(UserView User, string? SentTo, DateTimeOffset? ExpiresAt) : IShownOnceResult
+{
+    /// <summary>
+    /// The invitation link, when it was handed to the caller (<c>delivery: link</c>): single use, shown once (a retry
+    /// with the same idempotency key answers without it). Null when it went by email.
+    /// </summary>
+    public string? Link { get; init; }
+
+    public object WithoutSecret() => this with { Link = null };
+}
+
+/// <summary>A recovery link: the user, where the email went (null when the link was handed to the caller) and how long it works.</summary>
+public sealed record UserRecoveryLink(UserView User, string? SentTo, DateTimeOffset ExpiresAt) : IShownOnceResult
+{
+    /// <summary>The recovery link, when it was handed to the caller (<c>delivery: link</c>): single use, shown once. Null when it went by email.</summary>
+    public string? Link { get; init; }
+
+    public object WithoutSecret() => this with { Link = null };
+}
+
+/// <summary>How an invitation or recovery link reaches the person (docs/spec/09-security.md#identity).</summary>
+public static class LinkDelivery
+{
+    /// <summary>By email, through the host's sender (the default).</summary>
+    public const string Email = "email";
+
+    /// <summary>
+    /// Handed to the caller, who passes it on themselves (a host without an email sender, or a first administrator): for a
+    /// person or the host's own command only, confirmed first, and valid for <see cref="UserOptions.HandedLinkLifetime"/>.
+    /// </summary>
+    public const string Link = "link";
+
+    internal static ProblemError? Check(string? delivery) =>
+        delivery is null or Email or Link ? null : new ProblemError("/delivery", "badInput", "delivery must be email or link");
+}
 
 /// <summary>What disabling a user revoked.</summary>
 public sealed record UserDisabled(UserView User, int Tokens, int Connections, int Sessions);
@@ -200,10 +237,12 @@ public sealed record GetUser : IOperation<UserView>
 }
 
 [Operation("users.invite", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.UsersManage],
-    Summary = "Invite someone by email: the user is created (invited) with the roles given (which needs roles.manage), and gets an email with a single-use link to register a passkey (or a password, where the installation allows them) that works for 7 days. Inviting an invited user again sends a new link. Where built-in users are off, the email tells them to sign in through the identity provider.")]
+    Summary = "Invite someone by email: the user is created (invited) with the roles given (which needs roles.manage), and gets an email with a single-use link to register a passkey (or a password, where the installation allows them) that works for 7 days. Inviting an invited user again sends a new link. Where built-in users are off, the email tells them to sign in through the identity provider. With delivery=link no email goes out: the link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender. That is for a person only (not an agent or a service), needs confirming with the dry run's token, and needs every permission the invited user will hold.")]
 [HttpEndpoint("POST", "users", SuccessStatus = 201)]
 [OperationExample("Invite an editor", """{ "email": "ola@example.com", "name": "Ola Nordmann", "roles": ["editor"] }""")]
-[OperationReasons(ConflictReason.UserExists, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails, RefusedReason.MissingPermission)]
+[OperationExample("Get the link to pass on yourself", """{ "email": "ola@example.com", "roles": ["editor"], "delivery": "link" }""")]
+[OperationReasons(ConflictReason.UserExists, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails, RefusedReason.MissingPermission,
+    RefusedReason.PersonRequired, UsageReason.NotSupported)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation, IRequiresPermissions
 {
@@ -217,11 +256,22 @@ public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation
     /// <summary>The invitation's language, which becomes the person's (<c>en</c> or <c>nb</c>); null leaves it unset.</summary>
     public string? Language { get; init; }
 
+    /// <summary>
+    /// How the link reaches them: <c>email</c> (the default) or <c>link</c> (returned to you, shown once and valid for 24
+    /// hours, for you to pass on; a person only, confirmed with the dry run's token).
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.AllowedValues(LinkDelivery.Email, LinkDelivery.Link, null)]
+    public string? Delivery { get; init; }
+
     /// <summary>Roles given at all (an empty list clears the assigned ones) need <c>roles.manage</c>.</summary>
     public IEnumerable<string> RequiredPermissions => Roles is not null ? [Access.Permissions.RolesManage] : [];
 
     public IEnumerable<ProblemError> Validate()
     {
+        if (LinkDelivery.Check(Delivery) is { } delivery)
+        {
+            yield return delivery;
+        }
         if (UserEmails.Normalize(Email) is null)
         {
             yield return new ProblemError("/email", "badInput", "email must be an email address (at most 254 characters)");
@@ -302,6 +352,32 @@ public sealed record EnableUser : IOperation<UserView>
 public sealed record RevokeInvitation : IOperation<UserView>
 {
     public required string User { get; init; }
+}
+
+[Operation("users.recover", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.UsersManage],
+    Summary = "Make a recovery link for a user who can't sign in (a lost passkey): opening it registers a new passkey, and the person may remove their other passkeys and sign out everywhere else. It goes to their email (valid for an hour), or with delivery=link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender; that is for a person only and needs confirming with the dry run's token. An address granted roles in configuration without a user yet gets one (the first administrator's way in). You need every permission the user has; a disabled user, or one an identity provider signs in (unless recovery is allowed for them), gets none.")]
+[HttpEndpoint("POST", "users/{user}/recover")]
+[OperationExample("Email a recovery link", """{ "user": "ola@example.com" }""")]
+[OperationExample("Get the link to pass on yourself", """{ "user": "ola@example.com", "delivery": "link" }""")]
+[OperationReasons(NotFoundReason.User, ConflictReason.UserExists, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails, RefusedReason.MissingPermission,
+    RefusedReason.PersonRequired, UsageReason.NotSupported)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RecoverUser : IOperation<UserRecoveryLink>, IValidatableOperation
+{
+    /// <summary>The user's id (their email), or an address granted roles in configuration.</summary>
+    public required string User { get; init; }
+
+    /// <summary>How the link reaches them: <c>email</c> (the default) or <c>link</c> (returned to you, shown once and valid for 24 hours).</summary>
+    [System.ComponentModel.DataAnnotations.AllowedValues(LinkDelivery.Email, LinkDelivery.Link, null)]
+    public string? Delivery { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        if (LinkDelivery.Check(Delivery) is { } delivery)
+        {
+            yield return delivery;
+        }
+    }
 }
 
 [Operation("users.delete", Effect = Effect.Destructive, Scope = Scopes.Admin, Permissions = [Access.Permissions.UsersManage], Destructive = true,
@@ -506,12 +582,27 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
     public async ValueTask<UserInvited> Handle(InviteUser op, OperationContext ctx, CancellationToken ct)
     {
         var email = UserEmails.Normalize(op.Email)!;
-        accounts.EnsureEmail();
+        var handed = op.Delivery == LinkDelivery.Link;
+        if (handed)
+        {
+            accounts.EnsureHandedLink(ctx, "An invitation link");
+        }
+        else
+        {
+            accounts.EnsureEmail();
+        }
         var roles = (op.Roles ?? []).Distinct(StringComparer.Ordinal).ToList();
         UserViews.CheckGrantable(ctx, access, roles);
         ctx.Observe("user:" + email, "invite");
         var store = ctx.Session.Identity;
         var user = await store.LockUserAsync(email, ct).ConfigureAwait(false);
+        if (handed && user is null)
+        {
+            // A link handed back signs in as whoever the address is: configuration may already grant it roles (the first
+            // administrator's address), which an email would have kept with its owner. Only someone who holds all of them
+            // takes such a link.
+            await UserViews.CheckManageableAsync(ctx, access, new UserRow(email, email, null, ctx.Now, null), "take an invitation link for them", ct).ConfigureAwait(false);
+        }
         if (user is not null)
         {
             var methods = await store.GetSignInMethodsAsync(email, ct).ConfigureAwait(false);
@@ -526,6 +617,11 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
             }
             // Inviting again renames them, replaces who invited them and their pending link: acting on their access.
             await UserViews.CheckManageableAsync(ctx, access, user, "invite them again", ct).ConfigureAwait(false);
+        }
+        if (handed && ctx.Actor.Kind != ActorKind.System)
+        {
+            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Handing back an invitation link needs confirming",
+                $"This makes a sign-in link for {email}, shown once and valid for {Hours(accounts.Options.HandedLinkLifetime)}: whoever opens it first registers a passkey as {email}. No email goes out; pass it on yourself, over a channel you trust.");
         }
         await accounts.ThrottleInvitationAsync(store, email, ctx.Now, ct).ConfigureAwait(false);
         var name = op.Name?.Trim() is { Length: > 0 } n ? n : null;
@@ -553,9 +649,82 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
                 await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false)).ConfigureAwait(false);
             UserViews.EmitRolesChanged(ctx, email, UserAccounts.AssignedSource, before, roles);
         }
-        var expires = await accounts.SendInvitationAsync(ctx, user, ct).ConfigureAwait(false);
-        ctx.Emit(EventTypes.UserInvited, null, new UserInvitedPayload(email, email, roles, expires), AroniaJson.Context.UserInvitedPayload);
-        return new UserInvited(await UserViews.LoadAsync(store, access, users, user, ct).ConfigureAwait(false), email, expires);
+        var (expires, link) = await accounts.SendInvitationAsync(ctx, user, handed, ct).ConfigureAwait(false);
+        ctx.Emit(EventTypes.UserInvited, null, new UserInvitedPayload(email, email, roles, expires) { Delivery = handed ? LinkDelivery.Link : null },
+            AroniaJson.Context.UserInvitedPayload);
+        return new UserInvited(await UserViews.LoadAsync(store, access, users, user, ct).ConfigureAwait(false), handed ? null : email, expires) { Link = link };
+    }
+
+    internal static string Hours(TimeSpan lifetime) => lifetime.TotalHours == 1 ? "1 hour" : lifetime.TotalHours % 1 == 0 ? $"{lifetime.TotalHours:0} hours" : $"{lifetime.TotalMinutes:0} minutes";
+}
+
+/// <summary>
+/// <c>users.recover</c> (docs/spec/09-security.md#identity): a recovery link an administrator makes for a user who
+/// can't sign in, by email or handed back. It acts on the user's access, so the actor needs every permission they hold.
+/// </summary>
+internal sealed class RecoverUserHandler(AccessOptions access, UserOptions users, UserAccounts accounts) : IOperationHandler<RecoverUser, UserRecoveryLink>
+{
+    public async ValueTask<UserRecoveryLink> Handle(RecoverUser op, OperationContext ctx, CancellationToken ct)
+    {
+        var handed = op.Delivery == LinkDelivery.Link;
+        if (handed)
+        {
+            accounts.EnsureHandedLink(ctx, "A recovery link");
+        }
+        else
+        {
+            accounts.EnsureEmail();
+            if (!users.BuiltInUsers)
+            {
+                throw Fail.Usage(UsageReason.NotSupported, "Built-in users are off (Aronia:Identity:BuiltInUsers): people recover their sign-in at the identity provider.", "Ask them to recover it there.");
+            }
+        }
+        var store = ctx.Session.Identity;
+        var id = UserEmails.Normalize(op.User) ?? op.User;
+        ctx.Observe("user:" + id, "recover");
+        var user = await store.LockUserAsync(id, ct).ConfigureAwait(false);
+        if (user is null)
+        {
+            // An address granted roles in configuration has no user until it first signs in: this is how it gets one (the
+            // recovery job does the same for the address's own request).
+            if (UserEmails.Normalize(op.User) is null || access.RolesOf(id).Count == 0)
+            {
+                throw Fail.NotFound(NotFoundReason.User, $"There is no user '{op.User}'.", "List them with users.list; invite someone new with users.invite.");
+            }
+            user = new UserRow(id, id, null, ctx.Now, null) { InvitedAt = ctx.Now };
+            await UserViews.CheckManageableAsync(ctx, access, user, "make a recovery link for them", ct).ConfigureAwait(false);
+            await store.InsertUserAsync(user, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            if (user.DisabledAt is not null)
+            {
+                throw Fail.Conflict(ConflictReason.UserExists, $"'{user.Id}' is a disabled user.", "Enable them with users.enable first.");
+            }
+            await UserViews.CheckManageableAsync(ctx, access, user, "make a recovery link for them", ct).ConfigureAwait(false);
+        }
+        if (user.Email is null)
+        {
+            throw Fail.Usage(UsageReason.NotSupported, $"'{user.Id}' has no email address: an identity provider signs them in.", "They recover their sign-in at the identity provider.");
+        }
+        if (!await accounts.MayRecoverAsync(ctx, user.Id, ct).ConfigureAwait(false))
+        {
+            throw Fail.Usage(UsageReason.NotSupported, $"An identity provider signs '{user.Id}' in, so they recover their sign-in there.",
+                "Aronia:Identity:Recovery:AllowLinkedUsers lets them recover a passkey here too.");
+        }
+        if (handed && ctx.Actor.Kind != ActorKind.System)
+        {
+            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Handing back a recovery link needs confirming",
+                $"This makes a recovery link for {user.Id}, shown once and valid for {InviteUserHandler.Hours(users.HandedLinkLifetime)}: whoever opens it first registers a passkey as {user.Id}, and may remove their other passkeys. No email goes out; pass it on yourself, over a channel you trust.");
+        }
+        if (await store.HitThrottleAsync("recover-admin:" + user.Id, ctx.Now, TimeSpan.FromHours(1), ct).ConfigureAwait(false) > users.InvitationsPerAddress)
+        {
+            throw Fail.RateLimited(RateLimitedReason.TooManyEmails, $"Recovery links were made for '{user.Id}' {users.InvitationsPerAddress} times in the last hour.", "Wait an hour.");
+        }
+        var (expires, link) = await accounts.SendRecoveryAsync(ctx, user, handed, ct).ConfigureAwait(false);
+        ctx.Emit(EventTypes.UserRecoveryLinkMade, null, new UserRecoveryLinkPayload(user.Id, handed ? LinkDelivery.Link : LinkDelivery.Email, expires),
+            AroniaJson.Context.UserRecoveryLinkPayload);
+        return new UserRecoveryLink(await UserViews.LoadAsync(store, access, users, user, ct).ConfigureAwait(false), handed ? null : user.Email, expires) { Link = link };
     }
 }
 
@@ -766,7 +935,14 @@ internal sealed class ListRolesHandler(AccessOptions access) : IOperationHandler
 }
 
 /// <summary><c>user.invited</c>: who, to which address, with which assigned roles, and until when the link works (null: no link).</summary>
-public sealed record UserInvitedPayload(string User, string Email, IReadOnlyList<string> Roles, DateTimeOffset? ExpiresAt);
+public sealed record UserInvitedPayload(string User, string Email, IReadOnlyList<string> Roles, DateTimeOffset? ExpiresAt)
+{
+    /// <summary><c>link</c> when the link was handed to the inviter instead of emailed; null for an email.</summary>
+    public string? Delivery { get; init; }
+}
+
+/// <summary><c>user.recoveryLinkMade</c>: an administrator (or the host's command) made a recovery link, how it went (<c>email</c> or <c>link</c>) and until when it works.</summary>
+public sealed record UserRecoveryLinkPayload(string User, string Delivery, DateTimeOffset ExpiresAt);
 
 /// <summary><c>user.enabled</c>, <c>user.deleted</c> (the pseudonymous id).</summary>
 public sealed record UserPayload(string User);

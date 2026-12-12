@@ -13,7 +13,15 @@ using AroniaStarter.Model;
 // development set the host's public URL (Aronia:Identity:Issuer; the host doesn't start without it). AddAdmin() serves
 // the review and approval UI at /admin: the approval links the CLI and MCP give open there.
 
-var builder = WebApplication.CreateBuilder(args);
+// Without an email sender, the first administrator (an address granted roles in Aronia:Access:Grants) or anyone locked
+// out gets a passkey through a recovery link this command prints on the server (valid for 24 hours; outside
+// development the link starts with Aronia:Identity:Issuer). Whoever can run it there holds everything already:
+//
+//   dotnet AroniaStarter.Cms.dll recovery-link you@example.com      (or: dotnet run --project AroniaStarter.Cms -- recovery-link …)
+//
+// Once signed in, invite others with aronia users invite (--link prints the link when there is no email sender).
+var recoveryLink = args is ["recovery-link", _];
+var builder = WebApplication.CreateBuilder(recoveryLink ? [] : args);
 
 builder.AddAronia(cms => cms
     .UsePostgres(builder.Configuration.GetConnectionString("aronia")
@@ -43,5 +51,12 @@ builder.AddAronia(cms => cms
 // Unix socket has no client address: every request there counts as one network unless a known proxy names the client.
 
 var app = builder.Build();
+if (recoveryLink)
+{
+    var (link, expires) = await app.Services.IssueRecoveryLinkAsync(args[1]);
+    Console.WriteLine($"Open this link to register a passkey for {args[1]} (it works once, until {expires:u}):");
+    Console.WriteLine(link);
+    return;
+}
 app.MapAronia();
 app.Run();

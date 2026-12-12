@@ -1,13 +1,15 @@
 // People (docs/spec/13-admin.md#people): the users (state, roles and where each comes from, how they sign in, their
 // last sign-in or pending invitation), searched and paged; inviting someone with roles and the invitation's language;
 // setting the roles configuration defines (those granted in configuration or by an identity provider read-only);
-// resending or revoking a pending invitation; disabling, enabling and deleting, each after a dry run where the core
-// offers one. Every rule (roles within your own permissions, the target-permissions rule, your own role management) is
+// resending or revoking a pending invitation; a link handed to you instead of an email (an invitation or a recovery
+// link, shown once, after the dry run's confirm token); disabling, enabling and deleting, each after a dry run where
+// the core offers one. Every rule (roles within your own permissions, the target-permissions rule, your own role management) is
 // the core's: a refusal shows as it comes.
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover } from "react-aria-components";
-import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import { Button as AriaButton, Dialog, Heading, Label, Menu, MenuItem, MenuTrigger, Modal, ModalOverlay, Popover, Radio, RadioGroup, Text } from "react-aria-components";
+import { isAroniaError } from "@aronia-cms/client";
+import type { AuthoringCallOptions, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, showsPeople, useAccess, useApp, useSessionInfo, type Access } from "../app.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
@@ -67,7 +69,10 @@ export function userName(user: Pick<User, "id" | "name" | "email">): string {
   return user.name ?? user.email ?? user.id;
 }
 
-export type Action = { kind: "roles" | "disable" | "enable" | "delete" | "resend" | "revoke"; user: User };
+export type Action = { kind: "roles" | "disable" | "enable" | "delete" | "resend" | "revoke" | "recover"; user: User };
+
+/** How an invitation or a recovery link reaches the person: by email, or handed to you to pass on. */
+export type Delivery = "email" | "link";
 
 export function PeoplePage() {
   const i18n = useI18n();
@@ -172,7 +177,8 @@ export function PeoplePage() {
       )}
       <InviteDialog isOpen={inviting} onClose={() => setInviting(false)} roles={roles.data?.items ?? []} access={access.data} onDone={done} />
       <RolesDialog action={action?.kind === "roles" ? action.user : null} roles={roles.data?.items ?? []} onClose={() => setAction(null)} onDone={done} />
-      <AccessDialog action={action !== null && action.kind !== "roles" ? action : null} onClose={() => setAction(null)} onDone={done} />
+      <AccessDialog action={action !== null && !["roles", "resend", "recover"].includes(action.kind) ? action : null} onClose={() => setAction(null)} onDone={done} />
+      <LinkDialog action={action !== null && (action.kind === "resend" || action.kind === "recover") ? { kind: action.kind, user: action.user } : null} onClose={() => setAction(null)} onDone={done} />
     </div>
   );
 }
@@ -267,6 +273,7 @@ function UserMenu({ user, name, access, onAction }: { user: User; name: string; 
   const items: { id: Action["kind"]; label: string; danger?: boolean }[] = [];
   if (mayRun(access, "users.setRoles") && user.state !== "disabled") items.push({ id: "roles", label: t("people.action.roles") });
   if (user.state === "invited" && mayRun(access, "users.invite")) items.push({ id: "resend", label: t("people.action.resend") });
+  if (user.state === "active" && mayRun(access, "users.recover")) items.push({ id: "recover", label: t("people.action.recover") });
   if (user.state === "invited" && user.invitationExpiresAt && mayRun(access, "users.revokeInvitation")) items.push({ id: "revoke", label: t("people.action.revoke") });
   if (user.state !== "disabled" && mayRun(access, "users.disable")) items.push({ id: "disable", label: t("people.action.disable"), danger: true });
   if (user.state === "disabled" && mayRun(access, "users.enable")) items.push({ id: "enable", label: t("people.action.enable") });
@@ -362,6 +369,76 @@ function DialogFrame({ isOpen, onClose, busy, testId, title, children, actions, 
   );
 }
 
+/** Whether a failure is the host having no email sender (the link is the way then). */
+export function emailUnavailable(error: unknown): boolean {
+  return isAroniaError(error) && error.reason === "emailUnavailable";
+}
+
+/**
+ * A link handed back (delivery=link): the dry run first for its confirm token, then the call with it and the request's
+ * idempotency key. The dry run makes no link; the real call's link is shown once.
+ */
+async function handedLink<T>(run: (options: AuthoringCallOptions) => Promise<T>, idempotencyKey: string): Promise<T> {
+  const confirm: { token: string | null } = { token: null };
+  await run({ dryRun: true, onConfirmToken: (token) => (confirm.token = token) });
+  return run({ ...(confirm.token !== null ? { confirmToken: confirm.token } : {}), idempotencyKey });
+}
+
+/** A link shown in a dialog: for whom, the URL, and until when. */
+export interface ShownLink {
+  kind: "invitation" | "recovery";
+  name: string;
+  link: string;
+  expiresAt: string | null;
+}
+
+/**
+ * A sign-in link handed to you (an invitation or a recovery link), shown once: the URL in a read-only field with Copy
+ * (the field selected to copy by hand when the clipboard isn't there), that it works once and until when, and that
+ * whoever opens it signs in as the person.
+ */
+export function HandedLink({ shown }: { shown: ShownLink }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const [copied, setCopied] = useState<"no" | "yes" | "manual">("no");
+  useEffect(() => setCopied("no"), [shown.link]);
+  const select = () => field.current?.select();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(shown.link);
+      setCopied("yes");
+    } catch {
+      // Without the clipboard (permissions, an older browser): the link, selected, to copy by hand.
+      select();
+      setCopied("manual");
+    }
+  };
+  return (
+    <div className="handed-link" data-testid="handed-link" data-kind={shown.kind}>
+      <div className="field">
+        <label className="field-label" htmlFor={id}>
+          {t(shown.kind === "invitation" ? "people.link.invitationLabel" : "people.link.recoveryLabel", { name: shown.name })}
+        </label>
+        <div className="handed-link-row">
+          <input ref={field} id={id} className="input handed-link-url" type="text" readOnly value={shown.link} onFocus={select} data-testid="handed-link-url" />
+          <Button icon={copied === "yes" ? "check" : "copy"} onPress={() => void copy()} aria-label={t("people.link.copyLabel")} data-testid="handed-link-copy">
+            {copied === "yes" ? t("people.link.copied") : t("people.link.copy")}
+          </Button>
+        </div>
+        <span role="status" className="handed-link-status" data-testid="handed-link-status">
+          {copied === "yes" ? t("people.link.copied") : copied === "manual" ? t("people.link.copyManual") : ""}
+        </span>
+      </div>
+      <p>{shown.expiresAt ? t("people.link.once", { when: i18n.dateTime(shown.expiresAt) }) : t("people.link.onceNoTime")}</p>
+      <Notice tone="warning" testId="handed-link-trust">
+        <p>{t("people.link.trust", { name: shown.name })}</p>
+      </Notice>
+    </div>
+  );
+}
+
 export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpen: boolean; onClose: () => void; roles: readonly Role[]; access: Access | undefined; onDone: (message: string) => void }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -371,8 +448,10 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
   const [language, setLanguage] = useState<string>(i18n.lang);
+  const [delivery, setDelivery] = useState<Delivery>("email");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState<ShownLink | null>(null);
   const key = useRef(newKey());
   useEffect(() => {
     if (!isOpen) return;
@@ -380,36 +459,49 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
     setName("");
     setChosen([]);
     setLanguage(i18n.lang);
+    setDelivery("email");
     setError(null);
+    setShown(null);
     key.current = newKey();
   }, [isOpen]);
   // Granting roles with an invitation needs roles.manage (the core checks each role against the inviter's permissions).
   const mayGrant = access === undefined || access.permissions.includes("roles.manage");
   const languages: Option<string>[] = config.languages.map((l) => ({ id: l, label: i18n.languageName(l) }));
+  // Closing after a link was shown says what was done, as an email's sending does.
+  const close = () => {
+    onClose();
+    if (shown !== null) onDone(t("people.inviteLinkDone", { name: shown.name }));
+  };
   const invite = () => {
-    if (email.trim().length === 0) return;
+    if (email.trim().length === 0 || shown !== null) return;
     setBusy(true);
     setError(null);
-    api
-      .call(
-        "users.invite",
-        { email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}), ...(mayGrant && chosen.length > 0 ? { roles: chosen } : {}), language },
-        { idempotencyKey: key.current },
-      )
+    const input = { email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}), ...(mayGrant && chosen.length > 0 ? { roles: chosen } : {}), language };
+    const call =
+      delivery === "link"
+        ? handedLink((options) => api.call("users.invite", { ...input, delivery: "link" }, options), key.current)
+        : api.call("users.invite", input, { idempotencyKey: key.current });
+    call
       .then(async (result) => {
         await client.invalidateQueries({ queryKey: ["users"] });
+        if (delivery === "link" && result.link) {
+          setShown({ kind: "invitation", name: name.trim() || email.trim(), link: result.link, expiresAt: result.expiresAt });
+          return;
+        }
         onClose();
-        onDone(t("people.invited", { email: result.sentTo, language: i18n.languageName(language, true) }));
+        onDone(t("people.invited", { email: result.sentTo ?? email.trim(), language: i18n.languageName(language, true) }));
       })
       .catch((err: unknown) => {
         // Changed input is a new request: the next try gets a new key.
         key.current = newKey();
+        // No email sender here: the link is the way, chosen for them (the notice says why).
+        if (delivery === "email" && emailUnavailable(err)) setDelivery("link");
         setError(err);
       })
       .finally(() => setBusy(false));
   };
   return (
-    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(o) => (o ? undefined : onClose())} isDismissable={!busy}>
+    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(o) => (o ? undefined : close())} isDismissable={!busy}>
       <Modal className="modal modal-wide">
         <Dialog className="dialog" data-testid="invite-dialog">
           <form
@@ -421,27 +513,166 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
             <Heading slot="title" className="dialog-title">
               {t("people.inviteTitle")}
             </Heading>
-            <div className="dialog-body">
-              <p>{t("people.inviteText")}</p>
-              <TextInputField label={t("people.email")} value={email} onChange={setEmail} maxLength={254} />
-              <TextInputField label={t("people.name")} value={name} onChange={setName} maxLength={100} />
-              <SelectField label={t("people.language")} value={language} options={languages} onChange={setLanguage} />
-              <p className="field-description">{t("people.languageText")}</p>
-              {mayGrant ? <RoleChoices roles={roles} chosen={chosen} onChange={setChosen} fixed={[]} /> : <p className="muted">{t("people.inviteNoRoles")}</p>}
-              {error ? <ProblemNotice error={error} /> : null}
-            </div>
-            <div className="dialog-actions">
-              <Button onPress={onClose} isDisabled={busy}>
-                {t("common.cancel")}
-              </Button>
-              <Button variant="primary" type="submit" isDisabled={busy || email.trim().length === 0} data-testid="invite-confirm">
-                {busy ? t("people.sending") : t("people.sendInvitation")}
-              </Button>
-            </div>
+            {shown !== null ? (
+              <>
+                <div className="dialog-body">
+                  <HandedLink shown={shown} />
+                </div>
+                <div className="dialog-actions">
+                  <Button variant="primary" onPress={close} data-testid="invite-done">
+                    {t("people.link.done")}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="dialog-body">
+                  <p>{t("people.inviteText")}</p>
+                  <TextInputField label={t("people.email")} value={email} onChange={setEmail} maxLength={254} />
+                  <TextInputField label={t("people.name")} value={name} onChange={setName} maxLength={100} />
+                  <DeliveryChoice label={t("people.delivery")} value={delivery} onChange={setDelivery} isDisabled={busy} emailText={t("people.delivery.emailText")} linkText={t("people.delivery.linkText")} />
+                  <SelectField label={delivery === "email" ? t("people.language") : t("people.languageLink")} value={language} options={languages} onChange={setLanguage} />
+                  <p className="field-description">{t("people.languageText")}</p>
+                  {mayGrant ? <RoleChoices roles={roles} chosen={chosen} onChange={setChosen} fixed={[]} /> : <p className="muted">{t("people.inviteNoRoles")}</p>}
+                  {error ? <ProblemNotice error={error} /> : null}
+                </div>
+                <div className="dialog-actions">
+                  <Button onPress={close} isDisabled={busy}>
+                    {t("common.cancel")}
+                  </Button>
+                  <Button variant="primary" type="submit" isDisabled={busy || email.trim().length === 0} data-testid="invite-confirm">
+                    {delivery === "link" ? (busy ? t("people.link.making") : t("people.link.make")) : busy ? t("people.sending") : t("people.sendInvitation")}
+                  </Button>
+                </div>
+              </>
+            )}
           </form>
         </Dialog>
       </Modal>
     </ModalOverlay>
+  );
+}
+
+/** By email or as a link to share: two radio cards, each saying what it means. */
+function DeliveryChoice({ label, value, onChange, isDisabled, emailText, linkText }: { label: string; value: Delivery; onChange: (value: Delivery) => void; isDisabled?: boolean; emailText: string; linkText: string }) {
+  const { t } = useI18n();
+  return (
+    <RadioGroup className="radio-group delivery-choice" value={value} onChange={(v) => onChange(v === "link" ? "link" : "email")} isDisabled={isDisabled ?? false} data-testid="delivery-choice">
+      <Label className="field-label">{label}</Label>
+      <Radio value="email" className="radio-card radio-compact">
+        <span className="radio-dot" aria-hidden="true" />
+        <span className="radio-text">
+          <span className="radio-label">{t("people.delivery.email")}</span>
+          <Text slot="description" className="radio-description">
+            {emailText}
+          </Text>
+        </span>
+      </Radio>
+      <Radio value="link" className="radio-card radio-compact">
+        <span className="radio-dot" aria-hidden="true" />
+        <span className="radio-text">
+          <span className="radio-label">{t("people.delivery.link")}</span>
+          <Text slot="description" className="radio-description">
+            {linkText}
+          </Text>
+        </span>
+      </Radio>
+    </RadioGroup>
+  );
+}
+
+/**
+ * Sending an invitation again (to someone invited) or a recovery link (to someone who can't sign in): what it does, then
+ * by email or as a link to share. The link comes after the dry run's confirm token and is shown here, once; closing
+ * then says what was done.
+ */
+export function LinkDialog({ action, onClose, onDone }: { action: { kind: "resend" | "recover"; user: User } | null; onClose: () => void; onDone: (message: string) => void }) {
+  const { t } = useI18n();
+  const { api } = useApp();
+  const client = useQueryClient();
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState<Delivery | null>(null);
+  const [shown, setShown] = useState<ShownLink | null>(null);
+  const key = useRef(newKey());
+  useEffect(() => {
+    if (action === null) return;
+    setError(null);
+    setShown(null);
+    key.current = newKey();
+  }, [action?.kind, action?.user.id]);
+  if (action === null) return <DialogFrame isOpen={false} onClose={onClose} busy={false} testId="link-dialog" title="" actions={null}>{null}</DialogFrame>;
+  const { kind, user } = action;
+  const name = userName(user);
+  const email = user.email ?? user.id;
+  const close = () => {
+    onClose();
+    if (shown !== null) onDone(t(kind === "resend" ? "people.inviteLinkDone" : "people.recoverLinkDone", { name }));
+  };
+  const run = (delivery: Delivery) => {
+    setBusy(delivery);
+    setError(null);
+    const call: Promise<{ sentTo: string | null; expiresAt: string | null; link?: string | null | undefined }> =
+      kind === "resend"
+        ? delivery === "link"
+          ? handedLink((options) => api.call("users.invite", { email, delivery: "link" }, options), key.current)
+          : api.call("users.invite", { email }, { idempotencyKey: key.current })
+        : delivery === "link"
+          ? handedLink((options) => api.call("users.recover", { user: user.id, delivery: "link" }, options), key.current)
+          : api.call("users.recover", { user: user.id }, { idempotencyKey: key.current });
+    call
+      .then(async (result) => {
+        await client.invalidateQueries({ queryKey: ["users"] });
+        if (delivery === "link" && result.link) {
+          setShown({ kind: kind === "resend" ? "invitation" : "recovery", name, link: result.link, expiresAt: result.expiresAt });
+          return;
+        }
+        onClose();
+        onDone(t(kind === "resend" ? "people.resent" : "people.recovered", { email: result.sentTo ?? email }));
+      })
+      .catch((err: unknown) => {
+        // Another try is a new request.
+        key.current = newKey();
+        setError(err);
+      })
+      .finally(() => setBusy(null));
+  };
+  return (
+    <DialogFrame
+      isOpen
+      onClose={close}
+      busy={busy !== null}
+      testId={`${kind}-dialog`}
+      title={t(kind === "resend" ? "people.resendTitle" : "people.recoverTitle", { name })}
+      actions={
+        shown !== null ? (
+          <Button variant="primary" onPress={close} data-testid={`${kind}-done`}>
+            {t("people.link.done")}
+          </Button>
+        ) : (
+          <>
+            <Button onPress={close} isDisabled={busy !== null}>
+              {t("common.cancel")}
+            </Button>
+            <Button onPress={() => run("link")} isDisabled={busy !== null} data-testid={`${kind}-link`}>
+              {busy === "link" ? t("people.link.making") : t("people.delivery.link")}
+            </Button>
+            <Button variant="primary" onPress={() => run("email")} isDisabled={busy !== null} data-testid={`${kind}-confirm`}>
+              {busy === "email" ? t("people.sending") : t(kind === "resend" ? "people.action.resendConfirm" : "people.recoverEmail")}
+            </Button>
+          </>
+        )
+      }
+    >
+      {shown !== null ? (
+        <HandedLink shown={shown} />
+      ) : (
+        <>
+          {kind === "resend" ? <p>{t("people.resendText", { email })}</p> : <p>{t("people.recoverText", { name, email })}</p>}
+          <p className="muted">{t("people.linkText")}</p>
+          {error ? <ProblemNotice error={error} /> : null}
+        </>
+      )}
+    </DialogFrame>
   );
 }
 
@@ -519,7 +750,7 @@ export function revokesText(revokes: { tokens: number; connections: number; sess
 }
 
 /**
- * Resend, revoke, disable, enable and delete: each says what it does; disabling and deleting run their dry run first
+ * Revoke, disable, enable and delete: each says what it does; disabling and deleting run their dry run first
  * (what disabling would revoke; a deletion's confirm token), and the real call carries the dry run's token.
  */
 export function AccessDialog({ action, onClose, onDone }: { action: Action | null; onClose: () => void; onDone: (message: string) => void }) {
@@ -530,7 +761,6 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
   const [dry, setDry] = useState<{ token: string | null; revokes: { tokens: number; connections: number; sessions: number } | null } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const key = useRef(newKey());
   const kind = action?.kind ?? null;
   const user = action?.user ?? null;
   useEffect(() => {
@@ -538,7 +768,6 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
     let live = true;
     setDry(null);
     setError(null);
-    key.current = newKey();
     let token: string | null = null;
     const onConfirmToken = (tk: string) => (token = tk);
     const run =
@@ -571,9 +800,7 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
           ? api.call("users.enable", { user: user.id }).then(() => t("people.enabled", { name }))
           : kind === "delete"
             ? api.call("users.delete", { user: user.id }, options).then(() => t("people.deleted", { name }))
-            : kind === "resend"
-              ? api.call("users.invite", { email: user.email ?? user.id }, { idempotencyKey: key.current }).then((r) => t("people.resent", { email: r.sentTo }))
-              : api.call("users.revokeInvitation", { user: user.id }).then(() => t("people.revoked", { name }));
+            : api.call("users.revokeInvitation", { user: user.id }).then(() => t("people.revoked", { name }));
     call
       .then(async (message) => {
         await client.invalidateQueries({ queryKey: ["users"] });
@@ -585,13 +812,14 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
   };
   const danger = kind === "disable" || kind === "delete" || kind === "revoke";
   const needsDry = kind === "disable" || kind === "delete";
-  const titles: { [k in Action["kind"]]: "people.rolesTitle" | "people.disableTitle" | "people.enableTitle" | "people.deleteTitle" | "people.resendTitle" | "people.revokeTitle" } = {
+  const titles: { [k in Action["kind"]]: "people.rolesTitle" | "people.disableTitle" | "people.enableTitle" | "people.deleteTitle" | "people.resendTitle" | "people.revokeTitle" | "people.recoverTitle" } = {
     roles: "people.rolesTitle",
     disable: "people.disableTitle",
     enable: "people.enableTitle",
     delete: "people.deleteTitle",
     resend: "people.resendTitle",
     revoke: "people.revokeTitle",
+    recover: "people.recoverTitle",
   };
   const confirmLabels: { [k in Action["kind"]]: PlainKey } = {
     roles: "people.saveRoles",
@@ -600,6 +828,7 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
     delete: "people.action.deleteConfirm",
     resend: "people.action.resendConfirm",
     revoke: "people.action.revokeConfirm",
+    recover: "people.recoverEmail",
   };
   return (
     <DialogFrame
@@ -629,8 +858,6 @@ export function AccessDialog({ action, onClose, onDone }: { action: Action | nul
         <p>{t("people.enableText", { name })}</p>
       ) : kind === "delete" ? (
         <p>{t("people.deleteText", { name })}</p>
-      ) : kind === "resend" ? (
-        <p>{t("people.resendText", { email: user.email ?? user.id })}</p>
       ) : (
         <p>{t("people.revokeText", { name })}</p>
       )}

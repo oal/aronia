@@ -174,6 +174,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   lastSignInMethod: "reason.lastSignInMethod",
   ownUser: "reason.ownUser",
   lastRoleManager: "reason.lastRoleManager",
+  emailUnavailable: "reason.emailUnavailable",
 };
 
 /**
@@ -183,6 +184,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
 const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: PlainKey } } = {
   ownUser: { message: "reason.ownUser.text", hint: "reason.ownUser.hint" },
   lastRoleManager: { message: "reason.lastRoleManager.text", hint: "reason.lastRoleManager.hint" },
+  emailUnavailable: { message: "reason.emailUnavailable.text", hint: "reason.emailUnavailable.hint" },
 };
 
 /**

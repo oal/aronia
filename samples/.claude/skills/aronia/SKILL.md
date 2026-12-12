@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:49b4e9140ff5f61e2e36b909bc501371
+aronia-skill-hash: sha256:1321992e28bf7454d0d59cc197279c03
 ---
 # Aronia
 
@@ -115,6 +115,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia users enable`: Enable a disabled user (users.enable).
 - `aronia users invite`: Invite someone by email (users.invite): they get a single-use link to register a passkey, valid for 7 days.
 - `aronia users ls`: List the users: state (invited, active, disabled), roles and how they sign in (users.list; needs users.manage).
+- `aronia users recover`: Make a recovery link for someone who can't sign in (users.recover; you need every permission they hold): opening it registers a new passkey.
 - `aronia users set-roles`: Set the roles assigned to a user (users.setRoles; needs roles.manage).
 - `aronia users show`: A user: state, roles and where each comes from, sign-in methods and times (users.get).
 - `aronia webhooks deliveries`: A webhook's recent deliveries: state, attempts, the last response (webhooks.deliveries).

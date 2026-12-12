@@ -582,6 +582,15 @@ Registrer en ny passnøkkel her:
 
 Lenken virker én gang, til {3}. Hvis du ikke ba om den, kan du se bort fra denne e-posten: ingenting endres.</value>
   </data>
+  <data name="Email.RecoveryByAdmin.Body" xml:space="preserve">
+    <value>{0} har laget en gjenopprettingslenke til deg, så du kan logge inn på {1} som {2} igjen.
+
+Registrer en ny passnøkkel her:
+
+{3}
+
+Lenken virker én gang, til {4}. Hvis du ikke ventet den, kan du se bort fra denne e-posten og si fra til {0}: ingenting endres før lenken brukes.</value>
+  </data>
   <data name="Email.SignInChanged.Subject" xml:space="preserve">
     <value>Innloggingen din på {0} er endret</value>
   </data>

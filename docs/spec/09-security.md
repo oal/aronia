@@ -94,6 +94,36 @@ below). The principles below hold in both.
     5 invitations to an address an hour (`rateLimited`/`tooManyEmails`). An OIDC-only installation
     (`Aronia:Identity:BuiltInUsers: false`) emails no link: the invitee signs in through the provider, and their
     verified email finds the invited user (with `Provisioning: false` too).
+  - **Links handed back** (`delivery: link` on `users.invite` and `users.recover`): the link is the credential and
+    email only carries it, so a host without an email sender (or an administrator who would rather pass it on in
+    person) gets the link in the operation's result instead: the same single-use link, valid for
+    `Aronia:Identity:HandedLinkLifetime` (24 hours: it passes through a clipboard or a terminal, not a mailbox), no email.
+    Because whoever holds it signs in as the address, the rules are stricter than for an email: only a person takes one
+    (an agent's or a service's token is refused, `refused`/`personRequired`, so the link never lands in a transcript or
+    a CI log; the agent flag is self-reported, so this guards against accidents, while the permission rule below is the
+    boundary); it is confirmed with the dry run's token first (`needs_confirmation`, and a dry run carries no link);
+    and the actor must hold every permission the address will have, configuration grants included, also for an address
+    without a user yet (an email would have kept the first administrator's address with its owner; a link handed to
+    someone with `users.manage` alone must not make them an administrator). The result is never stored with the link:
+    a result implementing `IShownOnceResult` is kept without its secret wherever the executor keeps results for a retry
+    (idempotency keys, a confirm token's claim), so a replay answers without it. Events record the delivery
+    (`user.invited`'s `delivery`, `user.recoveryLinkMade`), never the link. The CLI's `aronia users invite --link` and
+    `aronia users recover --link` print it, `--open` opens it in the browser (to set up your own passkey); the admin's
+    People page shows it with a copy button.
+  - **An administrator's recovery link** (`users.recover`, `users.manage`): for a person who can't sign in, by email
+    (1 hour, the recovery email worded as coming from the administrator) or handed back (above). It acts on the user's
+    access, so the actor needs every permission the user holds (as for disabling them); a disabled user, a user without
+    an email address, or one linked to an identity provider (unless `Recovery:AllowLinkedUsers`) gets none, and an
+    address granted roles in configuration without a user yet gets one created, as recovery by email does. The link is a
+    recovery link, so the page offers to remove the other passkeys and the notice email goes out where a sender exists.
+    At most 5 an hour per user. A link the local developer made (an invitation or, since this, a recovery link) works on
+    a development host only.
+  - **The host's `recovery-link` command** (`AroniaBootstrap.IssueRecoveryLinkAsync`, exposed by the sample and the
+    template as `recovery-link <email>`): runs startup, then `users.recover` with `delivery: link` as Aronia itself and
+    prints the link. Whoever can run host code on the server holds everything already, so it needs no confirmation:
+    it is how the first administrator of a host without an email sender gets a passkey (their address granted in
+    `Aronia:Access:Grants`), and how someone locked out gets back in. Outside development the link starts with
+    `Aronia:Identity:Issuer`.
   - **Recovery** (`/auth/recover`): anyone can ask; the answer is the same whether the address is a user. The request
     only records it (`recovery_requests`, with the issuer the link will point at) and queues a run of the
     `users.recovery` job, the same work for every address; the job (the worker's scheduler, M8-A2) looks the address up,
@@ -167,8 +197,8 @@ below). The principles below hold in both.
     never enough (M9-A), not even for a person with no passkey yet: a passkey is a step-up from then on, so one
     registered on the strength of a password, or of a provider sign-in that didn't meet the provider's multi-factor rule,
     would turn a phished password or a hijacked provider session into a lasting second factor. A person's first passkey
-    comes from an invitation or recovery link (they prove the mailbox; recovery is refused for provider-linked users
-    unless allowed), or, for a provider-linked person, from a session the provider's multi-factor rule stepped up
+    comes from an invitation or recovery link (they prove the mailbox, or an administrator holding every permission they
+    get vouches for them by handing the link over; recovery is refused for provider-linked users unless allowed), or, for a provider-linked person, from a session the provider's multi-factor rule stepped up
     (`StepUpAmr`/`StepUpAcr`); a password-only person without a passkey gets one through recovery. Removing the last way to sign in (no other passkey,
     password or identity provider) is refused (`refused`/`lastSignInMethod`, explaining that only a recovery link or a
     new invitation gets the person back in) unless `allowLastSignInMethod` says so. `user.passkeyAdded` and
@@ -193,7 +223,8 @@ below). The principles below hold in both.
     otherwise), so a page that rebinds its own name to 127.0.0.1 can't reach the local developer's sign-in.
   - Email goes through `IEmailSender` (core): the development sender (log, memory, `.eml` files in
     `Aronia:Email:Directory`) in development, SMTP (`Aronia:Email:Smtp`, MailKit) when a host is set; without a sender,
-    invitations and recovery are unavailable (`unavailable`/`emailUnavailable`).
+    invitations and recovery by email are unavailable (`unavailable`/`emailUnavailable`); links handed back
+    (above) and the host's `recovery-link` command still work.
 - **An OAuth 2.1 authorization server** of our own, over the token store ([ADR 0023](../adr/0023-v0-authorization-server-over-the-token-store.md): built minimal in M7, kept and extended for v1):
 
   | Client | Grant |
@@ -734,7 +765,8 @@ so production can't be mistaken for anything else.
   `operation.refused`. As built (M7): connections write `authorization.created` and `authorization.revoked`, and an
   OAuth client's writes carry it as the actor's client; recording the IP is v1. As built (M8-A): `user.invited`,
   `user.joined` (an invitation accepted), `user.provisioned` (just in time), `user.rolesChanged` (assigned or from a
-  provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (M11-A2 adds `user.preferencesChanged`, M15-B `user.invitationRevoked`); a sign-in itself writes no event. M8-B1 adds
+  provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (M11-A2 adds `user.preferencesChanged`, M15-B `user.invitationRevoked`, and
+  handed links `user.invited`'s `delivery` and `user.recoveryLinkMade`); a sign-in itself writes no event. M8-B1 adds
   `client.registered`, `client.secretRotated` and `client.deleted` (never a secret).
 - *As built (M11-C)*: one entry's events are readable with `entries.events` (`GET /entries/{id}/events`, newest
   first, paged), which the admin's history uses. Anyone who may read content (`content:read`, and the entry) sees its
@@ -794,6 +826,7 @@ so production can't be mistaken for anything else.
 | A service client's secret leaked (M8-B1) | Secrets are hashed and shown once; they go only to the token endpoint; access tokens last an hour; `clients.rotateSecret` and `clients.delete` revoke the tokens issued with it; the client's roles grant only what its registrar has; and it mints nothing that would outlive that (M8-B2): `tokens.create` and `clients.create`/`rotateSecret`/`delete` are refused to a service client acting with its own token (`refused`/`serviceClient`), whatever its roles |
 | A user's runs or scheduled changesets act after the user is deleted or disabled, or as a later user with the same id (M8-B2) | Deletion and disabling take the user's access lock exclusively and cancel their runs; every run chunk, due changeset and counted approval re-checks its stored actor (`StoredActors`): the same user row, enabled, token not revoked, rights read again; run chunks and a run's publish are authorized again with them (M8-C) |
 | A phished password, or a provider session without its second factor, registers a passkey that then steps up (M9-A) | Adding a passkey from the account page needs a step-up (a passkey, or the provider's multi-factor sign-in within the window), never a fresh sign-in alone; a first passkey otherwise comes only from an invitation or recovery link |
+| An invitation or recovery link handed back (`delivery: link`) instead of emailed: someone with `users.manage` alone takes one for an address configuration makes an administrator, or the link lands in an agent's transcript or a stored result | The actor needs every permission the address will hold, configuration grants included; agents' and services' tokens are refused; a person confirms with the dry run's token; results are stored for retries without the link (`IShownOnceResult`), and events record only the delivery; the link lasts 24 hours |
 | Signing out voids what a person approved in the session, or a revoked (possibly stolen) token's approval keeps counting (M9-A) | Sign-out expires the session's tokens; only a revoke voids approvals given with a token; the review view counts approvals with the publish gate's own function |
 | An agent (or a stolen token) approves its own changeset, or a script fakes a person's approval (M8-B2) | Approving needs a token bound to a first-party session with a recent step-up (a passkey with user verification, or the provider's multi-factor sign-in), checked in the domain core; the approval binds to the content hash and any edit drops it; four-eyes optional; the approver is checked again when the approval is used |
 | A token request or consent racing a user's deletion deadlocks or answers 500 (M8-B2) | One lock order (ADR 0022): the user's row before the connection and its grants; a deadlock is retried once, then `temporarily_unavailable` |

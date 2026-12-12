@@ -80,6 +80,7 @@ public static class EventTypes
     public static readonly EventType UserDeleted = new("user.deleted", EventRetention.Audit);
     public static readonly EventType UserInvitationRevoked = new("user.invitationRevoked", EventRetention.Audit);
     public static readonly EventType UserRecovered = new("user.recovered", EventRetention.Audit);
+    public static readonly EventType UserRecoveryLinkMade = new("user.recoveryLinkMade", EventRetention.Audit);
     public static readonly EventType ClientRegistered = new("client.registered", EventRetention.Audit);
     public static readonly EventType ClientSecretRotated = new("client.secretRotated", EventRetention.Audit);
     public static readonly EventType ClientDeleted = new("client.deleted", EventRetention.Audit);
@@ -96,7 +97,7 @@ public static class EventTypes
         ChangesetPublished, ChangesetFailed, ChangesetAbandoned, ChangesetReviewRequested, ChangesetApproved, ChangesetRejected, ChangesetApprovalDropped,
         SchemaApplied, SchemaPlanApproved, OperationRefused, TokenCreated, TokenRevoked,
         AuthorizationCreated, AuthorizationRevoked, UserInvited, UserJoined, UserProvisioned, UserRolesChanged, UserPreferencesChanged, UserDisabled, UserEnabled, UserDeleted,
-        UserInvitationRevoked, UserRecovered, UserPasskeyAdded, UserPasskeyRemoved, ClientRegistered, ClientSecretRotated, ClientDeleted, GraphQLDocumentsRegistered,
+        UserInvitationRevoked, UserRecovered, UserRecoveryLinkMade, UserPasskeyAdded, UserPasskeyRemoved, ClientRegistered, ClientSecretRotated, ClientDeleted, GraphQLDocumentsRegistered,
         EnvironmentAdopted, SyncApplied, EntryDraftDiscarded, DraftLeaseTakenOver,
     ];
 }

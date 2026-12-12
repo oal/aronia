@@ -368,7 +368,12 @@ internal static class AccessCommands
         var email = new Argument<string>("email") { Description = "Who to invite." };
         var name = new Option<string?>("--name") { Description = "Their name.", HelpName = "name" };
         var inviteRoles = new Option<string[]>("--role") { Description = "A role to grant them (repeat it; needs roles.manage): aronia roles lists them.", HelpName = "role", AllowMultipleArgumentsPerToken = true };
-        var invite = new Command("invite", "Invite someone by email (users.invite): they get a single-use link to register a passkey, valid for 7 days. Inviting an invited user again sends a new link.") { email, name, inviteRoles };
+        var (inviteLink, inviteOpen) = LinkOptions();
+        var invite = new Command("invite", "Invite someone by email (users.invite): they get a single-use link to register a passkey, valid for 7 days. Inviting an invited user again sends a new link. " +
+            "Without an email sender, --link prints the link instead (valid for 24 hours) for you to pass on, and --open opens it in your browser (to set up your own passkey); both are for a person, and are confirmed first.")
+        {
+            email, name, inviteRoles, inviteLink, inviteOpen,
+        };
         var inviteWrite = Common.WriteOptions.Add(invite);
         Verb.Connected(invite, context, output, async (parse, connection, ct) =>
         {
@@ -378,11 +383,70 @@ internal static class AccessCommands
             {
                 input["roles"] = new JsonArray([.. roles.Select(r => (JsonNode)r)]);
             }
+            var handed = parse.GetValue(inviteLink) || parse.GetValue(inviteOpen);
+            if (handed)
+            {
+                input["delivery"] = "link";
+            }
             var result = await Exec.RunAsync(connection, "users.invite", input, inviteWrite.From(parse), ct).ConfigureAwait(false);
+            if (handed)
+            {
+                return HandedLink(result, parse.GetValue(inviteOpen), $"An invitation for {result.Data?["user"]?["id"]}");
+            }
             return Exec.Print(output(), result.Data, text: result.Data?["expiresAt"] is JsonNode until
                 ? $"Invited {result.Data?["sentTo"]}: the link works until {until}."
                 : $"Invited {result.Data?["sentTo"]}{(result.DryRun ? " (dry run)" : "")}.");
         });
+
+        var recoverUser = new Argument<string>("user") { Description = "The user (their email), or an address granted roles in configuration that has no user yet." };
+        var (recoverLink, recoverOpen) = LinkOptions();
+        var recover = new Command("recover", "Make a recovery link for someone who can't sign in (users.recover; you need every permission they hold): opening it registers a new passkey. " +
+            "It goes to their email (valid for an hour); --link prints it instead (valid for 24 hours) for you to pass on, and --open opens it in your browser. " +
+            "For the first administrator on a host without email, run the host's recovery-link command on the server instead.")
+        {
+            recoverUser, recoverLink, recoverOpen,
+        };
+        var recoverWrite = Common.WriteOptions.Add(recover);
+        Verb.Connected(recover, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject { ["user"] = parse.GetValue(recoverUser) };
+            var handed = parse.GetValue(recoverLink) || parse.GetValue(recoverOpen);
+            if (handed)
+            {
+                input["delivery"] = "link";
+            }
+            var result = await Exec.RunAsync(connection, "users.recover", input, recoverWrite.From(parse), ct).ConfigureAwait(false);
+            if (handed)
+            {
+                return HandedLink(result, parse.GetValue(recoverOpen), $"A recovery link for {result.Data?["user"]?["id"]}");
+            }
+            return Exec.Print(output(), result.Data, text: $"Sent a recovery link to {result.Data?["sentTo"]}{(result.DryRun ? " (dry run)" : $": it works until {result.Data?["expiresAt"]}")}.");
+        });
+
+        static (Option<bool> Link, Option<bool> Open) LinkOptions() =>
+        (
+            new Option<bool>("--link") { Description = "Print the link instead of emailing it (shown once, valid for 24 hours): pass it on yourself, over a channel you trust." },
+            new Option<bool>("--open") { Description = "Open the link in your browser instead of emailing it: for setting up your own passkey." }
+        );
+
+        // A link handed back: printed (in JSON too: it is the result), or opened in the browser and left out of the output.
+        int HandedLink(CallResult result, bool open, string what)
+        {
+            if (result.DryRun || result.Data?["link"] is not JsonNode linkNode)
+            {
+                return Exec.Print(output(), result.Data, text: result.DryRun ? $"{what} would be made (dry run): no link yet." : $"{what} was made, but the answer carries no link (a repeated call shows it only once).");
+            }
+            var link = (string)linkNode!;
+            var until = result.Data?["expiresAt"];
+            if (open && context.OpenBrowser(link))
+            {
+                var data = result.Data!.DeepClone().AsObject();
+                data["link"] = null;
+                data["opened"] = true;
+                return Exec.Print(output(), data, text: $"{what} opened in your browser: register your passkey there (the link works once, until {until}).");
+            }
+            return Exec.Print(output(), result.Data, text: $"{what} (works once, until {until}; anyone who opens it signs in as them, so pass it on over a channel you trust):\n{link}");
+        }
 
         var rolesUser = new Argument<string>("user") { Description = "The user." };
         var roleNames = new Argument<string[]>("role") { Description = "The roles to assign (none clears the assigned ones).", Arity = ArgumentArity.ZeroOrMore };
@@ -408,9 +472,9 @@ internal static class AccessCommands
             return command;
         }
 
-        return new Command("users", "Users: list them, show one, invite by email, set roles, disable, enable or delete (needs users.manage; aronia login --admin for a browser sign-in).")
+        return new Command("users", "Users: list them, show one, invite, make a recovery link, set roles, disable, enable or delete (needs users.manage; aronia login --admin for a browser sign-in).")
         {
-            list, show, invite, setRoles,
+            list, show, invite, recover, setRoles,
             Change("disable", "users.disable", "Disable a user (users.disable): they sign in nowhere, and their tokens, connections and sessions are revoked at once."),
             Change("enable", "users.enable", "Enable a disabled user (users.enable)."),
             Change("delete", "users.delete", "Delete a user (users.delete): their sign-in methods, grants, tokens and connections go, and their events keep a pseudonymous id. It can't be undone, so it is confirmed first."),

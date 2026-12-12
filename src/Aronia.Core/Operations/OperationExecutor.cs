@@ -373,7 +373,9 @@ public sealed partial class OperationExecutor(
                 return new OperationOutcome(result, options.DryRun);
             }
 
-            var resultJson = JsonSerializer.Serialize(result, catalog.ResultInfo(operation));
+            // What is kept to answer a retry (a confirm token's concurrent claim, an idempotency key's replay): a result
+            // carrying a secret meant to be shown once is kept without it.
+            var resultJson = JsonSerializer.Serialize(result is IShownOnceResult once ? once.WithoutSecret() : result, catalog.ResultInfo(operation));
             if (call.Confirm is { } confirm)
             {
                 if (confirm.StateHash != context.StateHash)
