@@ -61,7 +61,7 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   - cache purge integrations;
   - the search indexer;
   - published-document rebuilds after schema changes;
-  - module subscribers.
+  - event handlers, the site's own code ([Event handlers](#event-handlers), M18-A).
 - **Ordering and gaps.** Consumers read up to the oldest in-flight transaction's horizon, using
   `pg_snapshot_xmin`-style visibility tracking, so a late-committing transaction is never skipped. A long
   transaction holds every consumer back, which is one reason large plans apply in chunks
@@ -108,7 +108,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
 - A delivery worker sends them with exponential backoff and a dead-letter state. SSRF guards are checked at connect
   time ([09 Security](09-security.md#content-and-upload-safety)). A failing endpoint is disabled automatically after
   a threshold.
-- Payloads are thin by default (ids, cache tags, links). `include: document` adds the published document.
+- Payloads are thin by default (ids, cache tags, links). `include: document` adds the document the event is about,
+  and `where`/`select` filter and shape it ([Documents in deliveries](#documents-in-deliveries-m18-b)).
 - A publish's cache tags include the referrers of any entry whose title or URL changed
   ([06 API](06-api.md#caching)), so one rename can produce many tags. Purge integrations send them in batches that fit
   the CDN's API limits.
@@ -169,6 +170,43 @@ As built (M6-A):
   ([07](07-frontend.md#seo-and-i18n-helpers)). Health checks may ask the pod's IP address or `localhost`: those hosts
   get the default locale's page (`noindex`, `Cache-Control: no-store`), so a probe on `/` passes.
 
+### Documents in deliveries (M18-B)
+
+Decided in M18's design (not built yet):
+
+- **The document follows the state the event is about.** Each event type declares a document source:
+  - *published*: `entry.published`, `entry.moved`, and `entry.restored` of a published entry: the published document;
+  - *draft*: `entry.created`, `entry.draftSaved`, `entry.variantCreated`, `entry.draftRebased`,
+    `changeset.entryAdded`, `changeset.changeAdded`: the draft as a preview reads it in the event's layer (the shared
+    draft, or the changeset the event names), through `DraftProjection` as a preview stack does;
+  - *none*: `entry.unpublished`, `entry.deleted`, `entry.draftDiscarded`, `changeset.entryRemoved` and every
+    non-entry event: `document: null`, ids only.
+
+  The document is read **when the delivery is dispatched**, not as of the event (payloads carry no documents), so it
+  may be newer than the event. Every delivery says what it carries:
+  `"document": { "source": "published" | "draft", "layer": "shared" | "<changeset id>", "version": n, "locale", "body" }`;
+  an entry unpublished or deleted in the meantime gets `document: null`. A receiver that needs the exact state reads
+  the API with the version.
+- **One delivery per (event, locale).** Documents are read for each locale the event names, narrowed by the webhook's
+  locale filter; the message id is `msg_{eventId}_{locale}`. Changeset publishes are covered by their entry events,
+  which carry `changesetId`.
+- **`where` and `select`** are the Query API's own syntax ([06](06-api.md)), with no second filter language: `where`
+  is checked against the document (on a *none* event, against the last published document when there is one), and
+  `select` shapes the body, as `include: document` with a selection. They are allowed only on a webhook whose events
+  are all entry events, and are validated against the model when the webhook is saved (`webhooks.create`/`update`
+  refuse an unknown field there, never at dispatch).
+- **Whose rights.** An API-created webhook keeps its creator as a stored actor (`StoredActors.RecheckAsync`, as runs and
+  scheduled publishes do), and its documents are read with that actor's site, type and field permissions; a draft
+  document also needs the creator to read drafts in that layer. When the creator lost those rights (or was deleted)
+  the delivery goes out with `document: null` and the reason `documentWithheld`, and the webhook shows a warning.
+  Webhooks from configuration are code and read as the system. So `webhooks.manage` is never a way around field
+  permissions.
+- **Draft events are not coalesced.** `entry.draftSaved` fires on every autosave; a webhook on it is noisy by design.
+  The docs point to quieter events (`entry.checkpointSaved`, `changeset.reviewRequested`, `entry.published`).
+  Coalescing per (entry, layer) over a window is later.
+- **`events.types`** (a read operation) lists every event type with its document source, retention class and a label
+  (en and nb), for the admin's webhook form and the CLI.
+
 ## Jobs
 
 A small Postgres-backed scheduler, with no external dependency.
@@ -221,6 +259,88 @@ A small Postgres-backed scheduler, with no external dependency.
   first, so an idle worker never takes the publish lock; then, under the publish lock, it claims the first due
   changeset with `FOR UPDATE SKIP LOCKED`, publishes it as the actor who scheduled it (whose rights are checked again),
   or records it as `failed`.
+
+### Jobs with input (M18-A)
+
+Decided in M18's design (not built yet). A job is no longer only maintenance: it is any work declared in code that the
+worker's scheduler runs, on a schedule or queued.
+
+- **Typed input.** A job that takes input implements `IJob<TInput>`; the input is a record in a JSON serializer context
+  (source-generated, so the core stays AOT-safe), stored on the run (`job_runs.input jsonb`), and its JSON schema is in
+  `jobs.get`. Scheduled runs pass none, so a job with a schedule takes optional input or none.
+- **Queued from code** through `IJobQueue`:
+
+  ```csharp
+  await jobs.QueueAsync<RenderPdf, RenderPdfInput>(new(entryId),
+      new() { Key = $"pdf:{entryId}", ConcurrencyKey = $"pdf:{entryId}", NotBefore = later }, ct);
+  ```
+
+  Inside an event handler or an operation it joins that transaction, so a rollback queues nothing; elsewhere it uses
+  its own. `Key` deduplicates: while a run of the job with that key is queued, queueing again returns that run (this
+  generalises the `request` trigger, which becomes `code`). `NotBefore` delays it.
+- **Concurrency per run.** `ConcurrencyKey` can be given per run, falling back to the definition's key and then the
+  job's name; `Aronia:Jobs:MaxConcurrent` (default 4) caps the running runs per worker.
+- **Input from the CLI and the admin** is JSON (`aronia jobs run render-pdf --input '{…}'` or `--input @file.json`; the
+  admin's JSON editor validates against the schema), checked by `jobs.run` in the core, which refuses with the schema's
+  errors. A job whose input is required has no plain "run now".
+- **Input is data with a retention.** It is pruned with its run (`retention.prune`), emptied by
+  `aronia sync pull --scrub`, and shown only to holders of `jobs.run`.
+- **Changing content.** A site's jobs change content only through operations: `JobContext.ExecuteAsync` runs one as
+  `system:{job name}`, an actor holding only what `Aronia:Access:Grants` gives it (reading content by default), with
+  every rule applying as for any caller. Built-in jobs keep their direct storage access.
+
+## Event handlers
+
+Decided in M18's design (not built yet; [ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)). An **event
+handler** is the site's own code reacting to events after they commit. It never runs before a write and can't veto or
+change one: rules stay in the core.
+
+```csharp
+public sealed class NotifySlack : IEventHandler
+{
+    public static EventHandlerDefinition Definition =>
+        new("slack.articles", ["entry.published"]) { Types = ["article"] };
+
+    public async Task HandleAsync(EventHandlerContext context, LoggedEvent e, CancellationToken ct)
+    {
+        var published = e.Payload<EntryPublishedPayload>();
+        await context.Jobs.QueueAsync<PostToSlack, PostToSlackInput>(new(e.Event.EntryId!.Value), ct: ct);
+    }
+}
+// cms.AddEventHandler<NotifySlack>();
+```
+
+- **Its own consumer.** Each handler is a consumer named `handler:{name}` with its own cursor, so a slow or broken
+  handler holds back only itself. The framework claims batches; the handler is called once per event its definition
+  matches (event types with `entry.*`/`*` prefixes, and optional sites, types and locales, as webhooks filter); events
+  it doesn't match only move the cursor. Delivery is at least once; the event's id is the idempotency key. Each event
+  is handled in its own DI scope; `e.Payload<T>()` reads the payload as its public record.
+- **A handler decides, a job does.** The handler gets the batch's storage session: what it writes there (above all
+  queueing a job, [Jobs with input](#jobs-with-input-m18-a)) commits in the same transaction as its cursor moving
+  past the event, so a job is queued exactly once. So handlers must be quick: slow or outbound work (HTTP calls,
+  emails) goes into a job, which has retries, timeouts and a run record. A handler that calls out itself still works,
+  at least once. The rule is enforced, not only written: a handler running longer than 5 s logs a warning that names
+  it, its timeout (default 30 s) fails it with a message that says to queue a job, `IEventHandler`'s documentation,
+  `AgentRules` and the generated skill state it, the website's docs have a guide page on it, and the starter ships an
+  example handler that queues a job.
+- **Failures park.** A failing event is retried with backoff (30 s, doubling, `MaxAttempts` default 5) while the cursor
+  waits, so order holds; after the last attempt the event is **parked** for that handler (a `handler_failures` row
+  with the error and attempts) and the cursor moves on. `OnFailure = Block` keeps today's consumers' behaviour (retry
+  forever) for a handler that needs strict order. The core's own consumers (search, vector, webhook dispatch) keep
+  blocking: skipping an event there would corrupt derived data.
+- **Where it starts.** A new handler starts at the end of the log, not at its beginning; `StartAt = Beginning` asks for
+  a backfill. A renamed handler is a new one. A handler no longer declared keeps its cursor row, shown as "no longer
+  declared" by `handlers.list` and doctor until `handlers.forget` removes it and its parked events.
+- **Restored databases.** A handler claims nothing while the database is restored (it is outbound unless its definition
+  says `RunsWhenRestored = true`); adoption moves every outbound consumer's cursor to the end of the log (the reset
+  that today names `webhooks` only).
+- **Changing content.** Only through operations: `EventHandlerContext.ExecuteAsync` runs one as `system:{handler name}`,
+  holding only what `Aronia:Access:Grants` gives it (reading content by default). A handler skips events its own actor
+  caused unless its definition sets `IncludeOwnEvents`, so a handler that edits on publish can't feed itself.
+- **Operations.** `handlers.list` (definitions, cursor, lag), `handlers.failures`, `handlers.replay` (one parked event or
+  all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission
+  `handlers.manage`; the CLI's `aronia handlers ls|failures|replay|skip|forget`. No curated MCP tool.
+- **Tests** run them like the other loops: `EventHandlers.RunAsync()` on an `AroniaTestHost`, or the `worker` role.
 
 ## Search
 

@@ -314,8 +314,9 @@ A URL Aronia posts signed messages to: each matching event (`events`), or the ca
 _Avoid_: Callback, hook, notification
 
 **Job**:
-Maintenance work declared in code with a schedule, a timeout and whether it is destructive, run by the worker's
-scheduler and recorded as job runs. Scheduled publishing and plan runs are not jobs.
+Work declared in code (built-in maintenance, or the site's own) with a timeout, whether it is destructive and optionally
+a schedule and a typed input, run by the worker's scheduler when due or when queued (by code, the CLI or the admin) and
+recorded as job runs. Scheduled publishing and plan runs are not jobs.
 _Avoid_: Task, cron, background service (for a job)
 
 ## Actors and access
@@ -423,6 +424,17 @@ _Avoid_: Command (except for the CLI's commands), endpoint, tool (except for MCP
 **Event**:
 An immutable record in the event log of something that happened, with its actor.
 _Avoid_: Audit entry, activity, notification
+
+**Event handler**:
+The site's own code that reacts to events after they commit, declared with the event types it handles and keeping its
+own place (a consumer's cursor) in the event log. It never runs before a write and can't change one; slow work goes
+into a job it queues. The core's search indexer and webhook dispatch are consumers, not event handlers.
+_Avoid_: Hook, subscriber, listener, notification
+
+**Parked event**:
+An event an event handler failed on after its last attempt, set aside for that handler (with the error) so it can move
+on; replayed or left by a person.
+_Avoid_: Dead letter (deliveries are dead; events are parked)
 
 **Retention class**:
 How long the event log keeps an event type: `draft` events for 90 days, `audit` events forever.

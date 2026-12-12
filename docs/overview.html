@@ -292,7 +292,7 @@ svg text { font-family: var(--font-body); }
     <div class="decision"><span class="k">One definition</span><span class="v">Operation catalog</span><span class="why">HTTP, OpenAPI, CLI, MCP and SDK are all generated from it</span></div>
     <div class="decision"><span class="k">Rich text</span><span class="v">ProseMirror-shaped JSON</span><span class="why">Under a schema Aronia owns and validates. Components inside. No raw HTML.</span></div>
     <div class="decision"><span class="k">Routing</span><span class="v">Typed route patterns</span><span class="why">Tree pages, and other routes stored relative to an anchor, materialised on the server</span></div>
-    <div class="decision"><span class="k">Events</span><span class="v">Transactional event log</span><span class="why">Webhooks, cache purge, search, audit and sync all read from it</span></div>
+    <div class="decision"><span class="k">Events</span><span class="v">Transactional event log</span><span class="why">Webhooks, cache purge, search, audit, sync and the site&rsquo;s own event handlers all read from it</span></div>
     <div class="decision"><span class="k">Identity</span><span class="v">Passkeys + OIDC + OAuth 2.1</span><span class="why">Its own authorization server over the token store (not OpenIddict, ADR 0023) for the CLI and MCP</span></div>
     <div class="decision"><span class="k">Tenancy</span><span class="v">Multi-site, one tenant</span><span class="why">Many sites share users, types and media</span></div>
     <div class="decision"><span class="k">Publishing concurrency</span><span class="v">One global publish lock</span><span class="why">Serialises every change to published state, so rules that span entries hold</span></div>
@@ -356,7 +356,7 @@ svg text { font-family: var(--font-body); }
       <rect class="box" x="480" y="452" width="370" height="64" rx="8"/>
       <text class="t" x="494" y="474">Workers</text>
       <text class="s" x="494" y="491">event dispatch · webhooks · scheduled publishing</text>
-      <text class="s" x="494" y="506">jobs · search indexing · cache purge</text>
+      <text class="s" x="494" y="506">jobs · event handlers · search · cache purge</text>
 
       <!-- postgres -->
       <rect class="frame-solid" x="900" y="30" width="180" height="400" rx="12"/>
