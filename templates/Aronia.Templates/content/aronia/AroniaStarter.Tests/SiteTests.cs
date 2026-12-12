@@ -1,6 +1,12 @@
 using System.Text.Json.Nodes;
 using Aronia.Jobs;
+//#if (razor)
+using Aronia.Razor;
+//#endif
 using Aronia.Testing;
+//#if (razor)
+using AroniaStarter.Cms;
+//#endif
 using AroniaStarter.Cms.Reactions;
 using AroniaStarter.Model;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,6 +36,21 @@ public sealed class SiteTests
         Assert.Equal("Hello", (string?)resolved["entry"]!["fields"]!["heading"]);
     }
 
+//#if (razor)
+    [Fact]
+    public async Task A_published_page_is_rendered_by_its_template()
+    {
+        await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>().AddRazorSite<App>());
+        var home = await host.CreateAsync(new Page { Heading = "Home", Summary = "The first page." }, slug: "home", site: MainSite.Definition);
+        await host.PublishAsync(home.Entry.Id);
+
+        using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+        var page = await visitor.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+        Assert.Contains("<h1>Home</h1>", page, StringComparison.Ordinal);
+        Assert.Contains("<p class=\"summary\">The first page.</p>", page, StringComparison.Ordinal);
+    }
+
+//#endif
     [Fact]
     public async Task Publishing_a_page_queues_the_announcement_job_with_its_paths()
     {

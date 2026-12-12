@@ -76,7 +76,7 @@ public sealed class SiteAnalyzer : DiagnosticAnalyzer
     private static void CheckRendered(CompilationAnalysisContext context, INamedTypeSymbol template, INamedTypeSymbol view, ModelTypes model)
     {
         var own = Types(context.Compilation.Assembly.GlobalNamespace).Where(t => !t.IsAbstract).ToList();
-        if (!own.Any(t => RenderedBy(t, template) is not null))
+        if (!own.Any(t => RenderedBy(t, template) is not null || IsSitePage(t)))
         {
             // A library of component views, or a project with no site in it.
             return;
@@ -97,6 +97,19 @@ public sealed class SiteAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(NotRendered, type.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None, what, type.Name, consequence, name));
             }
         }
+    }
+
+    /// <summary>Whether a class is a site's 404 or error page, which a site has before it has a template.</summary>
+    private static bool IsSitePage(INamedTypeSymbol type)
+    {
+        for (var at = type.BaseType; at is not null; at = at.BaseType)
+        {
+            if (at.ToDisplayString() is "Aronia.Razor.NotFoundTemplate" or "Aronia.Razor.ErrorTemplate")
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>The <c>T</c> of the <c>PageTemplate&lt;T&gt;</c> or <c>ComponentView&lt;T&gt;</c> a class inherits.</summary>

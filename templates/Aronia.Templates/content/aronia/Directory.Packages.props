@@ -8,6 +8,9 @@
     <PackageVersion Include="Aronia" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Abstractions" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Media.NetVips" Version="$(AroniaVersion)" />
+    <!--#if (razor) -->
+    <PackageVersion Include="Aronia.Razor" Version="$(AroniaVersion)" />
+    <!--#endif -->
     <PackageVersion Include="Aronia.Testing" Version="$(AroniaVersion)" />
     <PackageVersion Include="Aronia.Aspire.Hosting" Version="$(AroniaVersion)" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />

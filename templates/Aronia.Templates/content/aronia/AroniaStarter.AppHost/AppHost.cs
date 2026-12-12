@@ -1,5 +1,9 @@
 // The local dev loop (docs/spec/11-dx-testing.md#the-local-dev-loop): `aspire run` (or `dotnet run` here) starts
+//#if (razor)
+// Postgres with a persistent volume, the host, which renders the site, and the seed.
+//#else
 // Postgres with a persistent volume, the host, the seed and aronia codegen --watch, and the front end, wired together.
+//#endif
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -29,6 +33,10 @@ builder.AddJavaScriptApp("web", "../web")
     .WithNpm(install: true)
     .WithHttpEndpoint(port: aronia.WebPort, env: "PORT")
     .WithAronia(aronia, site: "main");
+//#elseif (razor)
+// The host renders the site itself, on aronia.json's local environment's port, as under aronia dev. No TS types are needed.
+builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms", new AroniaResourceOptions { Codegen = false });
+// The remote MCP server (/mcp, in .mcp.json) signs the local developer in from its sign-in page; WithOidc(...) names your identity provider.
 //#else
 // No front end (--frontend none): nothing to generate TS types for.
 builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms", new AroniaResourceOptions { Codegen = false });

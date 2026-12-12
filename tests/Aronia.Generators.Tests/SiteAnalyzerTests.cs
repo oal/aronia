@@ -14,6 +14,8 @@ public sealed class SiteAnalyzerTests
         {
             public abstract class PageTemplate<T> where T : class;
             public abstract class ComponentView<T> where T : Aronia.IComponent;
+            public abstract class NotFoundTemplate;
+            public abstract class ErrorTemplate;
             [System.AttributeUsage(System.AttributeTargets.Assembly, AllowMultiple = true)]
             public sealed class WithoutViewAttribute(params System.Type[] types) : System.Attribute { public System.Type[] Types { get; } = types; }
         }
@@ -86,6 +88,9 @@ public sealed class SiteAnalyzerTests
         // Renderers for interfaces count, as do types the project says it renders no view for.
         Assert.Empty(await RunAsync(modelApart, Template("", "Article"), "public sealed class Any : Aronia.Razor.PageTemplate<Aronia.IPage>;", "public sealed class Part : Aronia.Razor.ComponentView<Shop.IPart>;"));
         Assert.Empty(await RunAsync(modelApart, "[assembly: Aronia.Razor.WithoutView(typeof(Shop.Banner), typeof(Shop.Landing), typeof(Shop.Quote))]", Template("")));
+        // A site without a single page template is still a site: its 404 or error page says so.
+        Assert.Equal(4, (await RunAsync(modelApart, "public sealed class Missing : Aronia.Razor.NotFoundTemplate;")).Count);
+        Assert.Equal(4, (await RunAsync(modelApart, "public sealed class Failed : Aronia.Razor.ErrorTemplate;")).Count);
         // A library of component views, or a project that renders nothing, isn't asked for the rest.
         Assert.Empty(await RunAsync(modelApart, Template("", "Quote", "ComponentView")));
         Assert.Empty(await RunAsync(modelApart, "public sealed class Nothing;"));

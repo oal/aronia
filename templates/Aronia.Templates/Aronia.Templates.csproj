@@ -7,8 +7,8 @@
   <PropertyGroup>
     <PackageType>Template</PackageType>
     <PackageId>Aronia.Templates</PackageId>
-    <Description>dotnet new aronia: an Aronia host, content model, integration tests, Aspire AppHost, seed plan and a TanStack Start or Astro front end with preview and revalidation.</Description>
-    <PackageTags>aronia;cms;template;aspire;tanstack;astro</PackageTags>
+    <Description>dotnet new aronia: an Aronia host, content model, integration tests, Aspire AppHost, seed plan and a TanStack Start, Astro or Razor front end with preview.</Description>
+    <PackageTags>aronia;cms;template;aspire;tanstack;astro;razor</PackageTags>
     <!-- What dotnet new writes becomes the user's own code: MIT-0 (LICENSE here), not Aronia' MPL-2.0. -->
     <PackageLicenseExpression>MIT-0</PackageLicenseExpression>
     <IsPackable>true</IsPackable>
