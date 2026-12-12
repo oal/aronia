@@ -1,0 +1,473 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Media.NetVips;
+using Aronia.Problems;
+using Aronia.Query;
+using Aronia.Reading;
+using Aronia.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Aronia.IntegrationTests.Reading;
+
+/// <summary>
+/// Reads in process as the model's C# types (M19-A, docs/spec/07-frontend.md#reading), compared with the Query API's
+/// answer to the same selection: the same data, the same cache tags, published and in a preview.
+/// </summary>
+public sealed class TypedReadTests : IDisposable
+{
+    private readonly string _blobs = Directory.CreateTempSubdirectory("aronia-blobs-").FullName;
+
+    public void Dispose() => Directory.Delete(_blobs, recursive: true);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly Guid Ns = Guid.Parse("7c1f5b1e-2d3a-4e0b-9a55-6f0e4d3c2b1a");
+
+    private static Guid Id(string key) => Aronia.Plans.DeterministicId.Create(Ns, key);
+
+    /// <summary>What the templates and component views of a site with this model would declare.</summary>
+    [Include(nameof(Essay.Author), nameof(Person.Company))]
+    [Include(nameof(Essay.Related), nameof(Gallery.Curator))]
+    [Include(nameof(Essay.Credits), nameof(Credits.Publisher))]
+    private sealed class EssayTemplate;
+
+    [Include(nameof(Byline.Person))]
+    private sealed class BylineView;
+
+    private static readonly ReadIncludes Includes = ReadIncludes.From([(typeof(Essay), typeof(EssayTemplate)), (typeof(Byline), typeof(BylineView))]);
+
+    private const string EssaySelect = "*,author{*,company{*}},related{*,...gallery{*,curator{*}}},credits{*,publisher{*}}," + PartsSelect;
+
+    /// <summary>The bylines' people, as deep as components nest.</summary>
+    private const string PartsSelect = "parts{*,...byline{*,person{*}},...box{*,items{*,...byline{*,person{*}},...box{*,items{*,...byline{*,person{*}},...box{*,items{*,...byline{*,person{*}}}}}}}}}";
+
+    private const string ResolveSelect = "*,...essay{" + EssaySelect + "}";
+
+    private async Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null)
+    {
+        var host = await AroniaTestHost.StartAsync<ReadingModel>(cms => cms.AddSite<ReadingSite>().UseFileSystemBlobs(_blobs).UseNetVips(), configuration: configuration);
+        var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(640, 480), "Ridge.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+        var plan = JsonNode.Parse($$"""
+            {
+              "version": 1, "namespace": "{{Ns}}", "changeset": { "title": "Seed" }, "publish": true,
+              "steps": [
+                { "create": "person", "key": "nora", "locale": "en", "fields": { "name": "Nora", "bio": "Edits." } },
+                { "create": "company", "key": "press", "fields": { "name": "Ridge Press", "founder": { "$key": "nora" } } },
+                { "create": "person", "key": "kari", "locale": "en", "fields": { "name": "Kari", "bio": "Writes.", "company": { "$key": "press" },
+                    "parts": [ { "type": "byline", "key": "inner", "fields": { "text": "Inside", "person": { "$key": "nora" } } } ] } },
+                { "create": "topic", "key": "hiking", "fields": { "label": "Hiking" } },
+                { "create": "topic", "key": "camping", "fields": { "label": "Camping" } },
+                { "create": "image", "key": "photo", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}", "focalPoint": { "x": 0.25, "y": 0.75 } }, "alt": "A ridge" } },
+                { "create": "byline", "key": "shared", "fields": { "text": "Shared", "person": { "$key": "nora" } } },
+                { "create": "gallery", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Home", "curator": { "$key": "nora" } } },
+                { "create": "essay", "key": "ridge", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": {
+                    "slug": "ridge", "heading": "The ridge", "summary": "A long day.", "kind": "guide", "publishedOn": "2027-03-02",
+                    "author": { "$key": "kari" }, "editor": { "$key": "nora" }, "topics": [ { "$key": "hiking" }, { "$key": "camping" } ],
+                    "related": { "$key": "home" }, "hero": { "$key": "photo" }, "credits": { "publisher": { "$key": "press" } },
+                    "more": { "kind": "internal", "ref": { "$key": "home" }, "query": "a=1", "anchor": "top" },
+                    "parts": [
+                      { "type": "byline", "key": "own", "fields": { "text": "Own", "person": { "$key": "kari" } } },
+                      { "type": "byline", "key": "lent", "ref": { "$key": "shared" } },
+                      { "type": "box", "key": "box", "fields": { "items": [ { "type": "byline", "key": "deep", "fields": { "text": "Deep", "person": { "$key": "nora" } } } ] } } ] } },
+                { "create": "essay", "key": "valley", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": {
+                    "slug": "valley", "heading": "The valley", "kind": "guide", "publishedOn": "2027-02-01", "author": { "$key": "nora" }, "topics": [ { "$key": "hiking" } ] } },
+                { "create": "essay", "key": "lake", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": {
+                    "slug": "lake", "heading": "The lake", "publishedOn": "2027-03-05", "author": { "$key": "nora" } } },
+                { "create": "readingSettings", "key": "settings", "site": "main", "fields": { "start": { "$key": "ridge" }, "contact": { "$key": "kari" } } }
+              ]
+            }
+            """)!;
+        (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK);
+        return host;
+    }
+
+    private static Task<SiteReader> OpenAsync(AroniaTestHost host, ReadRequest? request = null, ReadIncludes? includes = null) =>
+        host.Services.GetRequiredService<SiteReaders>().OpenAsync(request, includes, Ct).AsTask();
+
+    private static string Escape(string select) => Uri.EscapeDataString(select);
+
+    private static void AssertSame(JsonNode? rest, JsonNode? typed) => Assert.True(JsonNode.DeepEquals(rest, typed), $"REST:\n{rest}\n\nIn process:\n{typed}");
+
+    private static void AssertSameTags(Reply rest, SiteReader site) => Assert.Equal(JsonAssert.Strings(rest.Json["meta"]!["cacheTags"]).OfType<string>(), site.CacheTags);
+
+    [Fact]
+    public async Task A_page_by_path_is_its_type_with_everything_rest_returns_for_the_same_selection()
+    {
+        await using var host = await StartAsync();
+        var rest = (await host.Query.GetJson($"sites/main/resolve?path=/en/ridge&select={Escape(ResolveSelect)}")).Expect(HttpStatusCode.OK);
+        var site = await OpenAsync(host, includes: Includes);
+
+        var resolved = Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/ridge", Ct));
+        AssertSame(rest.Json["entry"], resolved.Page.Document);
+        AssertSameTags(rest, site);
+        Assert.False(site.Personal);
+        Assert.Equal(("/en/ridge", "en", "en"), (resolved.Path, resolved.Locale, site.Locale));
+        var crumb = Assert.Single(resolved.Breadcrumbs);
+        Assert.Equal((Id("home"), "gallery", "Home", "/en"), (crumb.Id, crumb.Type, crumb.Title, crumb.Url));
+        Assert.Equal((Id("ridge"), "essay", "en", "The ridge", "/en/ridge"), (resolved.Page.Id, resolved.Page.Type, resolved.Page.Locale, resolved.Page.Title, resolved.Page.Url));
+        Assert.NotNull(resolved.Page.PublishedAt);
+
+        var essay = Assert.IsType<Essay>(resolved.Page.Entry);
+        Assert.Equal(("The ridge", "A long day.", EssayKind.Guide, new DateOnly(2027, 3, 2)), (essay.Heading, essay.Summary, essay.Kind, essay.PublishedOn));
+        // The author and, a level deeper, the author's company.
+        Assert.Equal((Id("kari"), "Kari", (string?)null), (essay.Author.Id, essay.Author.Title, essay.Author.Url));
+        Assert.Equal("Writes.", essay.Author.Entry!.Bio);
+        Assert.Equal("Ridge Press", essay.Author.Entry.Company!.Entry!.Name);
+        // A reference to any page, with a reference only one page type has.
+        Assert.Equal(("Home", "/en", "en"), (essay.Related!.Title, essay.Related.Url, essay.Related.UrlLocale));
+        Assert.Equal("Edits.", Assert.IsType<Gallery>(essay.Related.Entry).Curator!.Entry!.Bio);
+        // In a plain object.
+        Assert.Equal("Ridge Press", essay.Credits.Publisher!.Entry!.Name);
+        Assert.Equal(["Hiking", "Camping"], essay.Topics.Select(t => t.Title));
+        // The image and the link, as the stub has them.
+        var stub = rest.Json["entry"]!["fields"]!["hero"]!;
+        Assert.Equal(new AssetFile { Url = (string)stub["url"]!, MediaType = "image/jpeg", Width = 640, Height = 480, Alt = "A ridge", FocalPoint = new FocalPoint(0.25, 0.75) }, essay.Hero!.File);
+        Assert.Equal(HttpStatusCode.OK, (await host.Query.GetAsync(new Uri(essay.Hero.File!.Url!, UriKind.RelativeOrAbsolute), Ct)).StatusCode);
+        Assert.Equal(("/en?a=1#top", "Home", "en"), (essay.More!.Url, essay.More.Title, essay.More.UrlLocale));
+
+        // Component views' includes: in the entry's own components, a shared one, and one inside another.
+        var own = Assert.IsType<Byline>(essay.Parts[0].Value);
+        Assert.Equal("Writes.", own.Person!.Entry!.Bio);
+        Assert.True(essay.Parts[1].IsShared);
+        Assert.Equal((Id("shared"), typeof(Byline)), (essay.Parts[1].SharedEntryId, essay.Parts[1].SharedType));
+        var shared = Assert.IsType<Byline>(essay.Parts[1].Value);
+        Assert.Equal(("Shared", "Edits."), (shared.Text, shared.Person!.Entry!.Bio));
+        var box = Assert.IsType<Box>(essay.Parts[2].Value);
+        Assert.Equal("Edits.", Assert.IsType<Byline>(box.Items[0].Value).Person!.Entry!.Bio);
+    }
+
+    [Fact]
+    public async Task Reading_an_entry_that_wasnt_included_names_the_include_to_add()
+    {
+        await using var host = await StartAsync();
+        static NotIncludedException Missing(Func<object?> read) => Assert.Throws<NotIncludedException>(read);
+
+        // Without any include: the title and URL are there, the entries aren't.
+        var plain = await OpenAsync(host);
+        var essay = (Essay)Assert.IsType<ResolvedPage>(await plain.ResolveAsync("/en/ridge", Ct)).Page.Entry;
+        Assert.Equal("Kari", essay.Author.Title);
+        var author = Missing(() => essay.Author.Entry);
+        Assert.Equal(["Author"], author.Path);
+        Assert.Contains("""Essay.Author wasn't included""", author.Message, StringComparison.Ordinal);
+        Assert.Contains("""[Include("Author")] to the template of Essay""", author.Message, StringComparison.Ordinal);
+        Assert.Contains("""[Include("Credits", "Publisher")]""", Missing(() => essay.Credits.Publisher!.Entry).Message, StringComparison.Ordinal);
+        Assert.Contains("""[Include("Topics")]""", Missing(() => essay.Topics[1].Entry).Message, StringComparison.Ordinal);
+        // A component's include belongs on its view, shared or not and however deep it sits.
+        foreach (var byline in new[] { essay.Parts[0].Value, essay.Parts[1].Value, ((Box)essay.Parts[2].Value!).Items[0].Value })
+        {
+            Assert.Contains("""[Include("Person")] to the component view of Byline""", Missing(() => ((Byline)byline!).Person!.Entry).Message, StringComparison.Ordinal);
+        }
+
+        // Inside an included entry the include is a longer path; a component view's doesn't reach in there.
+        var site = await OpenAsync(host, includes: Includes);
+        var whole = (Essay)Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/ridge", Ct)).Page.Entry;
+        Assert.Equal(["Author", "Company", "Founder"], Missing(() => whole.Author.Entry!.Company!.Entry!.Founder!.Entry).Path);
+        Assert.Contains("""[Include("Author", "Parts", "Person")]""", Missing(() => ((Byline)whole.Author.Entry!.Parts[0].Value!).Person!.Entry).Message, StringComparison.Ordinal);
+        // A query says so in its own words.
+        var listed = (await site.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).ToListAsync(Ct))[0].Entry;
+        Assert.Contains("""add .Include("Author") to the query""", Missing(() => listed.Author.Entry).Message, StringComparison.Ordinal);
+    }
+
+    private static async Task HideAsync(AroniaTestHost host, string key, string visibility) =>
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = $2 WHERE entry_id = $1::uuid", Id(key).ToString(), visibility);
+
+    [Fact]
+    public async Task A_target_that_isnt_live_or_is_hidden_is_null_as_in_rest_and_a_required_one_is_a_reference_to_nothing()
+    {
+        await using var host = await StartAsync();
+        // The gallery's curator and the settings' start are optional: unpublishing the essay takes the latter's target down.
+        (await host.Authoring.PostJson($"entries/{Id("ridge")}/unpublish")).Expect(HttpStatusCode.OK);
+        var site = await OpenAsync(host, includes: Includes);
+        var rest = (await host.Query.GetJson($"sites/main/singletons/readingSettings?select={Escape("*,start{*},contact{*}")}")).Expect(HttpStatusCode.OK);
+        var settings = await site.SingletonAsync<ReadingSettings>(include: ["Start", "Contact"], cancellationToken: Ct);
+        Assert.Null(rest.Json["fields"]!["start"]);
+        Assert.Null(settings!.Entry.Start);
+        Assert.Equal("Kari", settings.Entry.Contact!.Entry!.Name);
+        AssertSame(Without(rest.Json, "meta"), settings.Document);
+        AssertSameTags(rest, site);
+
+        // Nora is for members only: an anonymous reader gets null where she is, and a member gets her.
+        await HideAsync(host, "nora", "members");
+        var anonymous = await OpenAsync(host, includes: Includes);
+        var valley = (await anonymous.EntryAsync<Essay>(Id("valley"), ["Author.Company"], Ct))!;
+        var read = (await host.Query.GetJson($"entries/{Id("valley")}?site=main&select={Escape("*,author{*,company{*}}," + PartsSelect)}")).Expect(HttpStatusCode.OK);
+        Assert.Null(read.Json["fields"]!["author"]);
+        AssertSame(Without(read.Json, "meta"), valley.Document);
+        AssertSameTags(read, anonymous);
+        // The C# type says the author is never null: a reference to nothing, whose entry was asked for and isn't here.
+        Assert.Equal((Guid.Empty, null, null), (valley.Entry.Author.Id, valley.Entry.Author.Title, valley.Entry.Author.Url));
+        Assert.Null(valley.Entry.Author.Entry);
+        Assert.Null(valley.Entry.Editor);
+        // Not asked for is still a mistake, hidden or not.
+        Assert.Throws<NotIncludedException>(() => anonymous.EntryAsync<Essay>(Id("valley"), cancellationToken: Ct).GetAwaiter().GetResult()!.Entry.Author.Entry);
+        Assert.False(anonymous.Personal);
+
+        var member = await OpenAsync(host, new ReadRequest { VisitorGroups = ["members"] }, Includes);
+        Assert.Equal("Edits.", (await member.EntryAsync<Essay>(Id("valley"), ["Author"], Ct))!.Entry.Author.Entry!.Bio);
+        Assert.True(member.Personal);
+        // Signed in, in no group: not a member.
+        var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        Assert.Null((await signedIn.EntryAsync<Essay>(Id("valley"), ["Author"], Ct))!.Entry.Author.Entry);
+        Assert.Null(await signedIn.EntryAsync<Person>(Id("nora"), cancellationToken: Ct));
+        Assert.True(signedIn.Personal);
+    }
+
+    private static JsonObject Without(JsonObject body, string key)
+    {
+        var copy = (JsonObject)body.DeepClone();
+        copy.Remove(key);
+        return copy;
+    }
+
+    [Fact]
+    public async Task A_preview_reads_the_stack_through_the_same_reads()
+    {
+        await using var host = await StartAsync();
+        var cs = await Cs.CreateAsync(host);
+        // The shared draft renames the author; the changeset drafts the essay, moves it to a new address and adds a page.
+        (await Cs.PatchAsync(host, Id("kari").ToString(), null, new JsonObject { ["name"] = "Kari Nordmann" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, Id("ridge").ToString(), cs, new JsonObject { ["heading"] = "The long ridge", ["slug"] = "long-ridge" }, "en")).Expect(HttpStatusCode.OK);
+        var draft = new JsonObject
+        {
+            ["type"] = "essay", ["site"] = "main", ["parent"] = Id("home").ToString(), ["locale"] = "en", ["changeset"] = cs,
+            // A draft may be incomplete: no author yet, and no heading.
+            ["fields"] = new JsonObject { ["slug"] = "fjord", ["kind"] = "guide", ["publishedOn"] = "2027-04-01" },
+        };
+        var fjord = Guid.Parse((string)(await host.Authoring.PostJson("entries", draft)).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true, cs);
+        var with = PreviewTests.With(token);
+
+        var rest = (await host.Query.GetJson($"sites/main/resolve?path=/en/long-ridge&select={Escape(ResolveSelect)}", with)).Expect(HttpStatusCode.OK);
+        var site = await OpenAsync(host, new ReadRequest { PreviewToken = token }, Includes);
+        Assert.True(site.Scope.Preview && site.Personal);
+        var page = Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/long-ridge", Ct));
+        AssertSame(rest.Json["entry"], page.Page.Document);
+        AssertSameTags(rest, site);
+        var essay = Assert.IsType<Essay>(page.Page.Entry);
+        Assert.Equal(("The long ridge", "Kari Nordmann", "Kari Nordmann"), (essay.Heading, essay.Author.Title, essay.Author.Entry!.Name));
+        // The image's URL is bound to the preview token, as over HTTP.
+        Assert.Contains("&preview=", essay.Hero!.File!.Url, StringComparison.Ordinal);
+        // The page's old address goes to the new one, as it will when the changeset publishes.
+        Assert.Equal(new ResolvedRedirect("/en/long-ridge", 301, "en"), await site.ResolveAsync("/en/ridge", Ct));
+
+        // A list is of the stack's entries.
+        var list = await OpenAsync(host, new ReadRequest { PreviewToken = token }, Includes);
+        var listed = (await host.Query.GetJson(
+            $"entries?site=main&type=essay&where[kind]=guide&sort=-publishedOn&limit=2&select={Escape("*,author{*}," + PartsSelect)}", with)).Expect(HttpStatusCode.OK);
+        var guides = await list.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).OrderByDescending(e => e.PublishedOn).Include(nameof(Essay.Author)).Take(2).ToListAsync(Ct);
+        AssertSame(listed.Json["items"], new JsonArray([.. guides.Select(g => g.Document.DeepClone())]));
+        AssertSameTags(listed, list);
+        Assert.Equal([fjord, Id("ridge")], guides.Select(g => g.Id));
+        // What the draft doesn't have yet is empty where the type says it can't be missing.
+        Assert.Equal(("", (string?)null, (Person?)null), (guides[0].Entry.Heading, guides[0].Entry.Author.Title, guides[0].Entry.Author.Entry));
+
+        // Published reads see none of it, and a preview token is checked like the Query API checks it.
+        Assert.Equal("The ridge", (await (await OpenAsync(host)).EntryAsync<Essay>(Id("ridge"), cancellationToken: Ct))!.Entry.Heading);
+        var refused = await Assert.ThrowsAsync<ProblemException>(() => OpenAsync(host, new ReadRequest { PreviewToken = token[..^4] + "0000" }));
+        Assert.Equal(ProblemCode.Unauthenticated, refused.Problem.Code);
+        var readToken = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Server", ["site"] = "main" })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        Assert.Equal(ProblemCode.Unauthenticated, (await Assert.ThrowsAsync<ProblemException>(() => OpenAsync(host, new ReadRequest { PreviewToken = readToken }))).Problem.Code);
+    }
+
+    [Fact]
+    public async Task A_previews_marks_are_in_the_texts_and_nowhere_outside_a_preview()
+    {
+        await using var host = await StartAsync();
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
+        var site = await OpenAsync(host, new ReadRequest { PreviewToken = token, Stega = true }, Includes);
+        var essay = (Essay)Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/ridge", Ct)).Page.Entry;
+        Assert.NotEqual("The ridge", essay.Heading);
+        Assert.Equal("The ridge", Stega.Clean(essay.Heading));
+        Assert.Equal("Kari", Stega.Clean(essay.Author.Entry!.Name));
+        Assert.Equal(EssayKind.Guide, essay.Kind);
+        var published = await OpenAsync(host, new ReadRequest { Stega = true });
+        Assert.Equal("The ridge", (await published.EntryAsync<Essay>(Id("ridge"), cancellationToken: Ct))!.Entry.Heading);
+    }
+
+    [Fact]
+    public async Task A_list_filters_sorts_and_limits_as_the_query_api_does()
+    {
+        await using var host = await StartAsync();
+
+        async Task<List<string?>> Titles(Func<SiteQuery<Essay>, SiteQuery<Essay>> build, string query)
+        {
+            var site = await OpenAsync(host);
+            var rest = (await host.Query.GetJson("entries?site=main&type=essay&" + query)).Expect(HttpStatusCode.OK);
+            var typed = await build(site.Query<Essay>()).ToListAsync(Ct);
+            AssertSame(rest.Json["items"], new JsonArray([.. typed.Select(t => t.Document.DeepClone())]));
+            AssertSameTags(rest, site);
+            return [.. typed.Select(t => t.Title)];
+        }
+
+        Assert.Equal(["The ridge", "The valley"], await Titles(q => q.Where(e => e.Kind, EssayKind.Guide).OrderByDescending(e => e.PublishedOn).Take(3), "where[kind]=guide&sort=-publishedOn&limit=3"));
+        Assert.Equal(["The ridge", "The lake"], await Titles(q => q.Where(e => e.PublishedOn, Is.AtLeast, new DateOnly(2027, 3, 1)).OrderBy(e => e.PublishedOn),
+            "where[publishedOn][gte]=2027-03-01&sort=publishedOn"));
+        // Every filter has to hold, two on one field too.
+        Assert.Equal(["The ridge"], await Titles(q => q.Where(e => e.PublishedOn, Is.GreaterThan, new DateOnly(2027, 2, 1)).Where(e => e.PublishedOn, Is.LessThan, new DateOnly(2027, 3, 5)),
+            "where[publishedOn][gt]=2027-02-01&where[publishedOn][lt]=2027-03-05"));
+        Assert.Equal(["The lake", "The valley"], await Titles(q => q.Where(e => e.Author, new Ref<Person>(Id("nora"))).OrderBy("title"), $"where[author]={Id("nora")}&sort=title"));
+        Assert.Equal(["The ridge"], await Titles(q => q.WhereContains(e => e.Topics, Id("hiking"), Id("camping")), $"where[topics][contains]={Id("hiking")},{Id("camping")}"));
+        Assert.Equal(["The lake"], await Titles(q => q.WhereIn(e => e.Kind, EssayKind.Story).OrderBy(e => e.Kind).OrderBy("title"), "where[kind][in]=story&sort=kind,title"));
+        Assert.Equal(["The lake", "The valley"], await Titles(q => q.Where(e => e.Editor, null).OrderBy("title"), "where[editor][exists]=false&sort=title"));
+        Assert.Equal(["The ridge"], await Titles(q => q.Where(e => e.Editor, Is.NotEqualTo, null), "where[editor][exists]=true"));
+        Assert.Equal(["The ridge"], await Titles(q => q.WhereExists(e => e.Editor), "where[editor][exists]=true"));
+        Assert.Equal(["The lake", "The ridge", "The valley"], await Titles(q => q.Where("parent", Id("home")).OrderBy("title"), $"where[parent]={Id("home")}&sort=title"));
+
+        // Over an interface: every page type, each item its own C# type.
+        var pages = await (await OpenAsync(host)).Query<IPage>().OrderBy("title").ToListAsync(Ct);
+        Assert.Equal([typeof(Gallery), typeof(Essay), typeof(Essay), typeof(Essay)], pages.Select(p => p.Entry.GetType()));
+
+        // The engine's own refusals, not new ones.
+        async Task<string?> Refused(Func<SiteQuery<Essay>, SiteQuery<Essay>> build) =>
+            (await Assert.ThrowsAsync<ProblemException>(async () => await build((await OpenAsync(host)).Query<Essay>()).ToListAsync(Ct))).Problem.Reason;
+        Assert.Equal("notFilterable", await Refused(q => q.Where(e => e.Summary, "A long day.")));
+        Assert.Equal("notFilterable", await Refused(q => q.Where(e => e.Kind, Is.StartingWith, EssayKind.Guide)));
+        Assert.Equal("notSortable", await Refused(q => q.OrderBy(e => e.Summary)));
+        Assert.Equal("badInput", await Refused(q => q.Take(501)));
+    }
+
+    [Fact]
+    public async Task A_locale_falls_back_and_the_resolved_paths_locale_is_the_one_read_in()
+    {
+        await using var host = await StartAsync();
+        (await host.Authoring.PostJson($"entries/{Id("home")}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
+        (await Cs.PatchAsync(host, Id("home").ToString(), null, new JsonObject { ["heading"] = "Hjem" }, "nb")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{Id("home")}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        var site = await OpenAsync(host, includes: Includes);
+        var home = Assert.IsType<ResolvedPage>(await site.ResolveAsync("/nb", Ct));
+        Assert.Equal(("Hjem", "nb", "nb"), (home.Page.Title, home.Locale, site.Locale));
+        Assert.Equal("/en", home.Page.Alternates["en"]);
+        // Later reads are Norwegian: the essays have no Norwegian, so they come in English, and the home page doesn't.
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main&locale=nb&select={Escape(EssaySelect)}")).Expect(HttpStatusCode.OK);
+        var ridge = (await site.EntryAsync<Essay>(Id("ridge"), ["Author.Company", "Related.Curator", "Credits.Publisher"], Ct))!;
+        AssertSame(Without(rest.Json, "meta"), ridge.Document);
+        Assert.Equal(("en", "nb"), (ridge.Locale, ridge.RequestedLocale));
+        Assert.Equal([("The lake", "en"), ("The ridge", "en"), ("The valley", "en")], (await site.Query<Essay>().OrderBy("title").ToListAsync(Ct)).Select(e => (e.Title, e.Locale)));
+        Assert.Equal("Hjem", (await site.EntryAsync<Gallery>(Id("home"), cancellationToken: Ct))!.Title);
+        // A locale the request names wins over the path's.
+        var english = await OpenAsync(host, new ReadRequest { Locale = "en" });
+        Assert.Equal("Home", (await english.EntryAsync<Gallery>(Id("home"), cancellationToken: Ct))!.Title);
+    }
+
+    [Fact]
+    public async Task What_isnt_there_is_nothing_and_its_tags_are_kept()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var nothing = Assert.IsType<ResolvedNothing>(await site.ResolveAsync("/en/none", Ct));
+        Assert.False(nothing.Gone);
+        Assert.Null(await site.EntryAsync<Essay>(Guid.CreateVersion7(), cancellationToken: Ct));
+        // Another type's entry isn't an essay, with an include only essays have too.
+        Assert.Null(await site.EntryAsync<Essay>(Id("kari"), ["Related"], Ct));
+        Assert.Equal("Kari", (await site.EntryAsync<IEntry>(Id("kari"), cancellationToken: Ct))!.Title);
+        Assert.Contains("r:main:en", site.CacheTags);
+        // A standalone component is an entry too.
+        var shared = (await site.EntryAsync<Byline>(Id("shared"), ["Person"], Ct))!;
+        Assert.Equal("Edits.", shared.Entry.Person!.Entry!.Bio);
+        Assert.Equal("Shared", (await (await OpenAsync(host, includes: Includes)).EntryAsync<IPart>(Id("shared"), cancellationToken: Ct))!.Title);
+
+        (await host.Authoring.PostJson($"entries/{Id("settings")}/unpublish")).Expect(HttpStatusCode.OK);
+        var later = await OpenAsync(host);
+        Assert.Null(await later.SingletonAsync<ReadingSettings>(cancellationToken: Ct));
+        Assert.Contains("s:main", later.CacheTags);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => later.SingletonAsync<Essay>(cancellationToken: Ct));
+        Assert.Equal(ProblemCode.NotFound, (await Assert.ThrowsAsync<ProblemException>(() => OpenAsync(host, new ReadRequest { Site = "other" }))).Problem.Code);
+    }
+
+    [Fact]
+    public async Task An_include_that_names_no_reference_is_refused_with_the_reason()
+    {
+        await using var host = await StartAsync();
+        var readers = host.Services.GetRequiredService<SiteReaders>();
+        readers.Check(Includes);
+        string Refused(Type model, params string[] path) =>
+            Assert.Throws<ArgumentException>(() => readers.Check(new ReadIncludes([new DeclaredInclude(model, path)]))).Message;
+
+        Assert.Equal("""The include ("Writer") of Essay can't be read: Essay has no property 'Writer'.""", Refused(typeof(Essay), "Writer"));
+        Assert.Contains("Person has no property 'Employer'", Refused(typeof(Essay), "Author", "Employer"), StringComparison.Ordinal);
+        Assert.Contains("carries its file", Refused(typeof(Essay), "Hero"), StringComparison.Ordinal);
+        Assert.Contains("carries its URL and title", Refused(typeof(Essay), "More"), StringComparison.Ordinal);
+        Assert.Contains("plain object", Refused(typeof(Essay), "Credits"), StringComparison.Ordinal);
+        Assert.Contains("holds components", Refused(typeof(Essay), "Parts"), StringComparison.Ordinal);
+        Assert.Contains("isn't a reference", Refused(typeof(Essay), "Heading"), StringComparison.Ordinal);
+        Assert.Contains("names no reference", Refused(typeof(Essay)), StringComparison.Ordinal);
+        // A page has a slug, but no property for it.
+        Assert.Contains("no property 'Slug'", Refused(typeof(Essay), "Slug"), StringComparison.Ordinal);
+        Assert.Contains("more than 3 references deep", Refused(typeof(Essay), "Author", "Company", "Founder", "Company"), StringComparison.Ordinal);
+        Assert.Contains("isn't a content type", Refused(typeof(string), "Length"), StringComparison.Ordinal);
+        // A read checks what it is given the same way.
+        var site = readers.Open(new ReadScope(ReadSource.Published, ReadingSite.Definition, Reader.Anonymous));
+        await Assert.ThrowsAsync<ArgumentException>(() => site.EntryAsync<Essay>(Id("ridge"), ["Writer"], Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => site.Query<Essay>().Include("Writer").ToListAsync(Ct));
+    }
+
+    [Fact]
+    public async Task What_was_read_writes_back_without_what_the_read_resolved()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host, includes: Includes);
+        var essay = (Essay)Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/ridge", Ct)).Page.Entry;
+        var info = ReadingModel.Model.Find<Essay>()!;
+        var fields = info.ToFields(essay);
+        var text = fields.ToJsonString();
+        foreach (var resolved in new[] { "Ridge Press", "Writes.", "Edits.", "Shared", "\"url\"", "\"sys\"" })
+        {
+            Assert.DoesNotContain(resolved, text, StringComparison.Ordinal);
+        }
+        // Sent back, it changes nothing.
+        fields["slug"] = "ridge";
+        var reply = (await host.Authoring.PatchJson($"entries/{Id("ridge")}", new JsonObject { ["locale"] = "en", ["set"] = fields })).Expect(HttpStatusCode.OK);
+        Assert.True((bool)reply.Json["unchanged"]!, reply.Json.ToJsonString());
+    }
+
+    [Fact]
+    public async Task While_a_schema_plan_is_pending_reads_are_the_codes_types_over_the_applied_schema()
+    {
+        var host = await StartAsync();
+        try
+        {
+            // The database applied an older manifest: three fields had other names, and one the code no longer has waits
+            // to be pruned, which a start never does by itself.
+            var manifest = JsonNode.Parse(ReadingModel.ManifestJson)!.AsObject();
+            JsonArray Fields(string type) => manifest["types"]!.AsArray().Single(t => (string?)t!["key"] == type)!["fields"]!.AsArray();
+            async Task Rename(string type, string from, string to)
+            {
+                var field = (JsonObject)Fields(type).Single(f => (string?)f!["key"] == from)!;
+                field["key"] = to;
+                field.Remove("renamedFrom");
+                foreach (var (table, column) in new[] { ("versions", "data"), ("drafts", "data"), ("published_documents", "doc") })
+                {
+                    await Database.ExecuteAsync(host, $"""UPDATE aronia.{table} SET {column} = replace({column}::text, '"' || $1 || '":', '"' || $2 || '":')::jsonb""", from, to);
+                }
+            }
+            await Rename("essay", "author", "writer");
+            await Rename("essay", "publishedOn", "date");
+            // "person" is a property's key only here: the type's name is a value.
+            await Rename("byline", "person", "who");
+            Fields("company").Add(JsonNode.Parse("""{ "key": "motto", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }"""));
+            manifest["hash"] = "sha256:older";
+            await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = data || '{\"motto\":\"Up\"}' WHERE entry_id = $1::uuid", Id("press").ToString());
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", manifest.ToJsonString());
+            host = await host.RestartAsync();
+            Assert.True(host.Services.GetRequiredService<Aronia.Schema.SchemaRegistry>().IsPending);
+            Assert.Equal("Kari", (string?)(await host.Query.GetJson($"entries/{Id("ridge")}?site=main")).Expect(HttpStatusCode.OK).Json["fields"]!["writer"]!["sys"]!["title"]);
+
+            var site = await OpenAsync(host, includes: Includes);
+            var essay = Assert.IsType<Essay>(Assert.IsType<ResolvedPage>(await site.ResolveAsync("/en/ridge", Ct)).Page.Entry);
+            Assert.Equal(("Writes.", "Ridge Press", EssayKind.Guide), (essay.Author.Entry!.Bio, essay.Author.Entry.Company!.Entry!.Name, essay.Kind));
+            Assert.Equal(new DateOnly(2027, 3, 2), essay.PublishedOn);
+            Assert.Equal("Writes.", ((Byline)essay.Parts[0].Value!).Person!.Entry!.Bio);
+            Assert.Throws<NotIncludedException>(() => essay.Editor!.Entry);
+            var guides = await site.Query<Essay>().Where(e => e.PublishedOn, Is.AtMost, new DateOnly(2027, 3, 2)).OrderByDescending(e => e.PublishedOn).ToListAsync(Ct);
+            Assert.Equal(["The ridge", "The valley"], guides.Select(g => g.Title));
+            Assert.Throws<NotIncludedException>(() => guides[0].Entry.Author.Entry);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+}

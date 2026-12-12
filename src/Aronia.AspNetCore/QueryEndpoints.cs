@@ -292,42 +292,22 @@ internal static class QueryEndpoints
     /// </summary>
     internal static async Task<ReadScope> ResolveScopeAsync(HttpContext context, string? siteId)
     {
-        var services = context.RequestServices;
-        var registry = services.GetRequiredService<SchemaRegistry>();
-        if (siteId is null)
-        {
-            if (registry.ServedSites.Count != 1)
-            {
-                throw Fail.Usage(UsageReason.BadInput, "Name the site (?site=…): this host serves more than one.",
-                    $"Sites: {string.Join(", ", registry.ServedSites.Select(s => s.Id))}.", [new ProblemError("/site", "badInput", "missing")]);
-            }
-            siteId = registry.ServedSites[0].Id;
-        }
-        var site = registry.FindServedSite(siteId)
-            ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{siteId}'.", $"The sites are: {string.Join(", ", registry.ServedSites.Select(s => s.Id))}.");
-        var access = await services.GetRequiredService<IQueryAccess>().AuthorizeAsync(context, site.Id).ConfigureAwait(false);
-        Aronia.Media.IAssetUrls? assets = null;
-        if (access.PreviewToken is { } grant && services.GetService<Aronia.Media.IAssetUrls>() is { } inner && services.GetService<Aronia.Media.AssetServer>() is { } server)
-        {
-            // A preview's asset URLs are bound to its token, so assets that aren't published show (docs/spec/07-frontend.md#images-in-a-preview).
-            var key = Aronia.Media.PreviewAssets.DeriveKey(await server.SigningKeyAsync(context.RequestAborted).ConfigureAwait(false));
-            assets = new Aronia.Media.PreviewAssetUrls(inner, key, grant);
-        }
-        return new ReadScope(access.Source, site, access.Reader)
-        {
-            Personal = access.Personal, RateKeys = RateLimiting.CountedKeys(context), AssetUrls = assets, Stega = StegaRequested(context),
-        };
+        var scopes = context.RequestServices.GetRequiredService<Aronia.Reading.ReadScopes>();
+        var site = scopes.Site(siteId);
+        var access = await context.RequestServices.GetRequiredService<IQueryAccess>().AuthorizeAsync(context, site.Id).ConfigureAwait(false);
+        var scope = await scopes.CreateAsync(site, access, StegaRequested(context), context.RequestAborted).ConfigureAwait(false);
+        return scope with { RateKeys = RateLimiting.CountedKeys(context) };
     }
 
     /// <summary>The request header that asks for stega marks (docs/spec/06-api.md#stega-marks), and the response's answer.</summary>
     public const string StegaHeader = "Aronia-Stega";
 
     /// <summary>
-    /// Whether the request asks for stega marks and the host serves them (<c>Aronia:Preview:Stega</c>); the scope keeps
-    /// them to a preview stack (<see cref="ReadScope.Stega"/>), so the header means nothing on a published read.
+    /// Whether the request asks for stega marks; the scope gives them where the host serves them (<c>Aronia:Preview:Stega</c>)
+    /// and only to a preview stack (<see cref="ReadScope.Stega"/>), so the header means nothing on a published read.
     /// </summary>
     private static bool StegaRequested(HttpContext context) =>
-        context.Request.Headers[StegaHeader].ToString().Trim() == "1" && context.RequestServices.GetService<PreviewOptions>()?.Stega != false;
+        context.Request.Headers[StegaHeader].ToString().Trim() == "1";
 
     /// <summary>A response with stega marks says so (<c>Aronia-Stega: on</c>) and varies by the header that asked for them.</summary>
     internal static void MarkStega(HttpContext context)

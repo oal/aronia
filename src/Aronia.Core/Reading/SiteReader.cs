@@ -1,0 +1,199 @@
+using System.Text.Json.Nodes;
+using Aronia.Query;
+using Aronia.Schema;
+
+namespace Aronia.Reading;
+
+/// <summary>
+/// Opens a site for reading in process, as the model's C# types: the query engine the Query API uses, without HTTP. Resolve
+/// it from the services and open a <see cref="SiteReader"/> per request.
+/// </summary>
+public sealed class SiteReaders(QueryEngine engine, SchemaRegistry registry, ReadScopes scopes, TimeProvider clock)
+{
+    private readonly ReadModel _model = new(registry);
+
+    /// <summary>A reader for a request: its site, locale and visitor, or its preview.</summary>
+    /// <param name="request">What to read and for whom; null for the host's only site as anyone sees it.</param>
+    /// <param name="includes">What the front end's templates and component views declare.</param>
+    public async ValueTask<SiteReader> OpenAsync(ReadRequest? request = null, ReadIncludes? includes = null, CancellationToken cancellationToken = default)
+    {
+        request ??= new ReadRequest();
+        return Open(await scopes.CreateAsync(request, cancellationToken).ConfigureAwait(false), request.Locale, includes);
+    }
+
+    /// <summary>A reader in a scope made already.</summary>
+    public SiteReader Open(ReadScope scope, string? locale = null, ReadIncludes? includes = null) =>
+        new(engine, _model, registry, clock, scope, locale, includes ?? ReadIncludes.None);
+
+    /// <summary>Checks declared includes against the model: throws for one that names no reference. For startup; reads check what they use too.</summary>
+    public void Check(ReadIncludes includes)
+    {
+        ArgumentNullException.ThrowIfNull(includes);
+        _model.Check(includes);
+    }
+}
+
+/// <summary>
+/// One request's reads of a site, as instances of the model's C# types. Every read goes through the query engine in the
+/// request's <see cref="Scope"/>, so it sees what the Query API would return to the same visitor or preview, and the cache
+/// tags of everything read collect in <see cref="CacheTags"/>.
+/// </summary>
+public sealed class SiteReader
+{
+    private readonly QueryEngine _engine;
+    private readonly TimeProvider _clock;
+    private readonly ReadIncludes _includes;
+    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+    private readonly List<string> _tags = [];
+    private readonly Lock _lock = new();
+    private bool _restricted;
+
+    internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes)
+    {
+        _engine = engine;
+        _clock = clock;
+        _includes = includes;
+        Model = model;
+        Registry = registry;
+        Scope = scope;
+        Locale = locale;
+    }
+
+    internal ReadModel Model { get; }
+
+    internal SchemaRegistry Registry { get; }
+
+    /// <summary>What the request reads: its site, source and reader.</summary>
+    public ReadScope Scope { get; }
+
+    /// <summary>The locale reads are in: the one asked for, or the resolved path's once there is one; null reads the site's default.</summary>
+    public string? Locale { get; private set; }
+
+    /// <summary>
+    /// The cache tags of everything read so far, also of what wasn't found (it may be published later). A response made
+    /// from the reads carries them, within <see cref="QueryOptions.Budget(IEnumerable{string}, string)"/>.
+    /// </summary>
+    public IReadOnlyList<string> CacheTags
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _tags];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether a response made from the reads is for this visitor only, never for shared caches: a preview, a visitor with
+    /// groups, a private site, or content that isn't public.
+    /// </summary>
+    public bool Personal
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _restricted || Scope.Personal || Scope.Preview;
+            }
+        }
+    }
+
+    /// <summary>
+    /// What is at a path: a page with the includes its template declares, a redirect, or nothing. Later reads are in the
+    /// path's locale, unless the request named one.
+    /// </summary>
+    public async Task<ResolvedPath> ResolveAsync(string path, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var types = Model.EntryTypes(typeof(IPage), Scope.Site);
+        var selection = Model.Select(typeof(IPage), types, _includes, template: true, own: []);
+        var result = Track(await _engine.ResolveAsync(Scope, path, Locale, selection, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false));
+        if (result.Problem is { } problem)
+        {
+            return new ResolvedNothing(problem);
+        }
+        var body = result.Body!;
+        if ((string?)body["kind"] == "redirect")
+        {
+            return new ResolvedRedirect((string)body["location"]!, (int)body["status"]!, (string?)body["locale"]);
+        }
+        var route = body["route"]!;
+        var locale = (string)route["locale"]!;
+        Locale ??= locale;
+        var crumbs = body["breadcrumbs"]!.AsArray().OfType<JsonObject>()
+            .Select(c => new Breadcrumb(Guid.Parse((string)c["id"]!), (string)c["type"]!, (string?)c["sys"]?["title"], (string?)c["sys"]?["url"], (string?)c["sys"]?["locale"]));
+        return new ResolvedPage(Read<IPage>((JsonObject)body["entry"]!, selection, query: false), (string)route["path"]!, locale, [.. crumbs])
+        {
+            Canonical = (string?)route["canonical"],
+            CanonicalLocale = (string?)route["canonicalLocale"],
+        };
+    }
+
+    /// <summary>
+    /// An entry by id, or null when the reader can't see one of type <typeparamref name="T"/> (a content type, or an
+    /// interface several have) in the locale or its fallbacks.
+    /// </summary>
+    /// <param name="id">The entry's id.</param>
+    /// <param name="include">References to read whole, each a path of property names joined with dots: <c>["Author.Company", "Tags"]</c>.</param>
+    public async Task<EntryRead<T>?> EntryAsync<T>(Guid id, IReadOnlyCollection<string>? include = null, CancellationToken cancellationToken = default) where T : class
+    {
+        var types = Model.EntryTypes(typeof(T), Scope.Site);
+        var selection = Model.Select(typeof(T), types, _includes, template: false, Paths(include));
+        var result = Track(await _engine.EntryAsync(Scope, id, Locale, selection, cancellationToken).ConfigureAwait(false));
+        // Another type's entry isn't a T: not found, as the id of nothing.
+        return result.Body is { } body && types.Any(t => Model.ReadKey(t) == (string?)body["type"]) ? Read<T>(body, selection, query: false) : null;
+    }
+
+    /// <summary>The site's singleton of a type, or null when none is live in the locale or its fallbacks.</summary>
+    /// <param name="key">A keyed singleton's key (a menu's <c>main</c>).</param>
+    /// <param name="include">References to read whole, as for <see cref="EntryAsync{T}"/>.</param>
+    public async Task<EntryRead<T>?> SingletonAsync<T>(string? key = null, IReadOnlyCollection<string>? include = null, CancellationToken cancellationToken = default) where T : class
+    {
+        var types = Model.EntryTypes(typeof(T), Scope.Site);
+        if (types is not [{ IsSingleton: true } type])
+        {
+            throw new InvalidOperationException($"{typeof(T).Name} isn't a singleton type of the model.");
+        }
+        if (Model.ReadKey(type) is not { } typeKey)
+        {
+            return null;
+        }
+        var selection = Model.Select(typeof(T), types, _includes, template: false, Paths(include));
+        var result = Track(await _engine.SingletonAsync(Scope, typeKey, key, Locale, selection, cancellationToken).ConfigureAwait(false));
+        return result.Body is { } body ? Read<T>(body, selection, query: false) : null;
+    }
+
+    /// <summary>A list of the site's entries of a type (or of every type with an interface), with the Query API's filters, sorts and limits.</summary>
+    public SiteQuery<T> Query<T>() where T : class => new(this, Model.EntryTypes(typeof(T), Scope.Site));
+
+    internal async Task<IReadOnlyList<EntryRead<T>>> ListAsync<T>(EntriesRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,
+        CancellationToken cancellationToken) where T : class
+    {
+        var selection = Model.Select(typeof(T), types, _includes, template: false, include);
+        var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
+        return [.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))];
+    }
+
+    private EntryRead<T> Read<T>(JsonObject document, Selection selection, bool query) where T : class =>
+        new(document, (T)Model.ReadEntry(document, selection, query));
+
+    private static IReadOnlyList<IReadOnlyList<string>> Paths(IReadOnlyCollection<string>? include) =>
+        include is null ? [] : [.. include.Select(p => p.Split('.'))];
+
+    private QueryResult Track(QueryResult result)
+    {
+        lock (_lock)
+        {
+            foreach (var tag in result.CacheTags)
+            {
+                if (_seen.Add(tag))
+                {
+                    _tags.Add(tag);
+                }
+            }
+            _restricted |= result.Restricted;
+        }
+        return result;
+    }
+}

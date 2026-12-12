@@ -1,0 +1,180 @@
+using System.Linq.Expressions;
+using System.Text.Json.Nodes;
+using Aronia.Plans;
+using Aronia.Query;
+using Aronia.Schema;
+
+namespace Aronia.Reading;
+
+/// <summary>How a query compares a field with a value: the Query API's operators that take one.</summary>
+public enum Is
+{
+    /// <summary><c>eq</c>.</summary>
+    EqualTo,
+
+    /// <summary><c>ne</c>: another value, or none.</summary>
+    NotEqualTo,
+
+    /// <summary><c>gt</c>.</summary>
+    GreaterThan,
+
+    /// <summary><c>gte</c>.</summary>
+    AtLeast,
+
+    /// <summary><c>lt</c>.</summary>
+    LessThan,
+
+    /// <summary><c>lte</c>.</summary>
+    AtMost,
+
+    /// <summary><c>startsWith</c>, for text.</summary>
+    StartingWith,
+}
+
+/// <summary>
+/// A list of a site's entries. It says no more than the query engine can do: filters on <c>[Filterable]</c> fields, sorts
+/// on <c>[Sortable]</c> ones, each field with its kind's operators, and the engine's limits; anything else is refused with
+/// the engine's own <c>usage</c> problem when the list is read. Every filter has to hold. Fields the system keeps
+/// (<c>parent</c>, <c>ancestor</c>, <c>publishedAt</c>, <c>updatedAt</c>, …) are named by their key. Make one per read;
+/// it isn't safe to share.
+/// </summary>
+public sealed class SiteQuery<T> where T : class
+{
+    private readonly SiteReader _reader;
+    private readonly IReadOnlyList<ContentTypeSchema> _types;
+    private readonly List<(string Key, bool System, string Operator, JsonNode? Operand)> _where = [];
+    private readonly List<(string Key, bool System, bool Descending)> _sort = [];
+    private readonly List<IReadOnlyList<string>> _include = [];
+    private int? _limit;
+
+    internal SiteQuery(SiteReader reader, IReadOnlyList<ContentTypeSchema> types)
+    {
+        _reader = reader;
+        _types = types;
+    }
+
+    /// <summary>Entries whose field is the value; null finds those without one.</summary>
+    public SiteQuery<T> Where<TValue>(Expression<Func<T, TValue>> field, TValue value) => Where(field, Is.EqualTo, value);
+
+    /// <summary>Entries whose field compares with the value: <c>.Where(a =&gt; a.PublishedOn, Is.AtLeast, from)</c>.</summary>
+    public SiteQuery<T> Where<TValue>(Expression<Func<T, TValue>> field, Is comparison, TValue value) => Add(PlanValues.KeyOf(field), false, comparison, value);
+
+    /// <summary>Entries whose system field is the value: <c>.Where("parent", id)</c>.</summary>
+    public SiteQuery<T> Where(string systemField, object value) => Where(systemField, Is.EqualTo, value);
+
+    /// <summary>Entries whose system field compares with the value: <c>.Where("publishedAt", Is.AtLeast, from)</c>.</summary>
+    public SiteQuery<T> Where(string systemField, Is comparison, object value)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(systemField);
+        ArgumentNullException.ThrowIfNull(value);
+        return Add(systemField, true, comparison, value);
+    }
+
+    /// <summary>Entries whose field is one of the values (at most 100).</summary>
+    public SiteQuery<T> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values) => Add(PlanValues.KeyOf(field), "in", values);
+
+    /// <summary>Entries whose list holds every one of the values: <c>.WhereContains(a =&gt; a.Tags, tag)</c>.</summary>
+    public SiteQuery<T> WhereContains<TItem>(Expression<Func<T, IEnumerable<TItem>>> field, params IEnumerable<TItem> values) => Add(PlanValues.KeyOf(field), "contains", values);
+
+    /// <summary>Entries whose field has a value, or with <paramref name="exists"/> false, none.</summary>
+    public SiteQuery<T> WhereExists<TValue>(Expression<Func<T, TValue>> field, bool exists = true)
+    {
+        _where.Add((PlanValues.KeyOf(field), false, "exists", JsonValue.Create(exists)));
+        return this;
+    }
+
+    /// <summary>Sorts by a field; a further call sorts entries with the same value (at most four). Without one, the newest published come first.</summary>
+    public SiteQuery<T> OrderBy<TValue>(Expression<Func<T, TValue>> field) => Sort(PlanValues.KeyOf(field), false, false);
+
+    /// <summary>Sorts by a field, highest or latest first, as <see cref="OrderBy{TValue}"/>.</summary>
+    public SiteQuery<T> OrderByDescending<TValue>(Expression<Func<T, TValue>> field) => Sort(PlanValues.KeyOf(field), false, true);
+
+    /// <summary>Sorts by a system field (<c>publishedAt</c>, <c>updatedAt</c>, <c>createdAt</c>, <c>firstPublishedAt</c>, <c>title</c>).</summary>
+    public SiteQuery<T> OrderBy(string systemField) => Sort(systemField, true, false);
+
+    /// <summary>Sorts by a system field, highest or latest first.</summary>
+    public SiteQuery<T> OrderByDescending(string systemField) => Sort(systemField, true, true);
+
+    /// <summary>
+    /// Reads a reference of every entry whole: <c>.Include("Author", "Company")</c> reads the author and the author's
+    /// company, as <see cref="IncludeAttribute"/> does on a template.
+    /// </summary>
+    public SiteQuery<T> Include(params string[] path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        _include.Add([.. path]);
+        return this;
+    }
+
+    /// <summary>How many entries to read: 1 to the Query API's largest page (500). Without it, its default page (50).</summary>
+    public SiteQuery<T> Take(int count)
+    {
+        _limit = count;
+        return this;
+    }
+
+    /// <summary>Reads the entries.</summary>
+    public async Task<IReadOnlyList<EntryRead<T>>> ToListAsync(CancellationToken cancellationToken = default)
+    {
+        // A type a pending schema plan hasn't made yet has no entries to read.
+        var types = _types.Select(t => (Type: t, Key: _reader.Model.ReadKey(t))).Where(t => t.Key is not null).ToList();
+        if (types.Count == 0)
+        {
+            return [];
+        }
+        string Key(string key, bool system) => system ? key : _types.Select(t => t.FindField(key) is { } f ? _reader.Model.ReadKey(t, f) : null).FirstOrDefault(k => k is not null) ?? key;
+        var where = _where.Select(w => new JsonObject { [Key(w.Key, w.System)] = new JsonObject { [w.Operator] = w.Operand?.DeepClone() } }).ToList();
+        var request = new EntriesRequest
+        {
+            Type = string.Join(",", types.Select(t => t.Key)),
+            Where = where.Count switch { 0 => null, 1 => where[0], _ => new JsonObject { ["and"] = new JsonArray([.. where]) } },
+            Sort = _sort.Count == 0 ? null : string.Join(",", _sort.Select(s => (s.Descending ? "-" : "") + Key(s.Key, s.System))),
+            Limit = _limit,
+        };
+        return await _reader.ListAsync<T>(request, _types, _include, cancellationToken).ConfigureAwait(false);
+    }
+
+    private SiteQuery<T> Add(string key, bool system, Is comparison, object? value)
+    {
+        if (value is null && comparison is Is.EqualTo or Is.NotEqualTo)
+        {
+            _where.Add((key, system, "exists", JsonValue.Create(comparison == Is.NotEqualTo)));
+            return this;
+        }
+        ArgumentNullException.ThrowIfNull(value);
+        _where.Add((key, system, comparison switch
+        {
+            Is.EqualTo => "eq",
+            Is.NotEqualTo => "ne",
+            Is.GreaterThan => "gt",
+            Is.AtLeast => "gte",
+            Is.LessThan => "lt",
+            Is.AtMost => "lte",
+            Is.StartingWith => "startsWith",
+            _ => throw new ArgumentOutOfRangeException(nameof(comparison), comparison, null),
+        }, ToJson(value)));
+        return this;
+    }
+
+    private SiteQuery<T> Add<TValue>(string key, string op, IEnumerable<TValue> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        _where.Add((key, false, op, new JsonArray([.. values.Select(v => ToJson(v))])));
+        return this;
+    }
+
+    private JsonNode? ToJson(object? value) => value switch
+    {
+        // A system field compares by id.
+        Guid id => JsonValue.Create(id.ToString()),
+        IEntryReference reference => JsonValue.Create(reference.Id.ToString()),
+        _ => PlanValues.ToJson(value, _reader.Registry.Model),
+    };
+
+    private SiteQuery<T> Sort(string key, bool system, bool descending)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        _sort.Add((key, system, descending));
+        return this;
+    }
+}

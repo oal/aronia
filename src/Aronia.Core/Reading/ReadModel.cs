@@ -1,0 +1,367 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Query;
+using Aronia.Schema;
+using Aronia.Serialization;
+
+namespace Aronia.Reading;
+
+/// <summary>
+/// Between the model's C# types and the engine: includes as <see cref="Selection"/>s, and shaped documents as instances
+/// made by the generated readers. The code's schema names fields by property; the engine reads with
+/// <see cref="SchemaRegistry.ReadSchema"/>, which differs while a schema plan is pending, so keys are translated on the
+/// way in and documents upgraded on the way out.
+/// </summary>
+internal sealed class ReadModel(SchemaRegistry registry)
+{
+    private static readonly IReadOnlyDictionary<string, FieldSelection> NoFields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
+    private static readonly IReadOnlyDictionary<string, Selection> NoFragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+
+    private readonly Dictionary<string, IContentTypeInfo> _byKey = registry.Model.Types.ToDictionary(t => t.Key, StringComparer.Ordinal);
+
+    private ContentSchema Code => registry.Schema;
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Types and fields
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The C# name of a field: the manifest's key is the property's name with a lower-case first letter.</summary>
+    internal static string PropertyName(string key) => char.ToUpperInvariant(key[0]) + key[1..];
+
+    internal static string FieldKey(string property) => property.Length == 0 ? property : char.ToLowerInvariant(property[0]) + property[1..];
+
+    /// <summary>The entry types <paramref name="clr"/> stands for: itself, or every one that implements or derives from it.</summary>
+    public IReadOnlyList<ContentTypeSchema> EntryTypes(Type clr, SiteDefinition site)
+    {
+        var types = _byKey.Values.Where(t => clr.IsAssignableFrom(t.ClrType)).Select(t => Code.FindType(t.Key)).OfType<ContentTypeSchema>().Where(t => t.CanBeEntry).ToList();
+        if (types.Count == 0)
+        {
+            throw new InvalidOperationException($"{clr.Name} isn't an entry type of the model, nor an interface one has.");
+        }
+        var here = types.Where(t => t.AllowedSites is null || t.AllowedSites.Contains(site.Id)).ToList();
+        return here.Count > 0 ? here : throw new InvalidOperationException($"{clr.Name} isn't allowed in the site '{site.Id}'.");
+    }
+
+    /// <summary>The key the engine reads a type by, or null when the applied schema doesn't have it yet.</summary>
+    public string? ReadKey(ContentTypeSchema type) => ReadType(type)?.Key;
+
+    /// <summary>The key the engine reads a type's field by, or null when the applied schema doesn't have it yet.</summary>
+    public string? ReadKey(ContentTypeSchema type, FieldSchema field) => ReadType(type) is { } read ? ReadField(read, field)?.Key : null;
+
+    private ContentTypeSchema? ReadType(ContentTypeSchema type) =>
+        registry.IsPending ? registry.ReadSchema.FindType(type.Key) ?? type.RenamedFrom.Select(registry.ReadSchema.FindType).FirstOrDefault(t => t is not null) : type;
+
+    private static FieldSchema? ReadField(IFieldSet read, FieldSchema field) =>
+        read.FindField(field.Key) ?? field.EarlierKeys.Select(read.FindField).FirstOrDefault(f => f is not null);
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Includes as selections
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private sealed record Compiled(ContentSchema Schema, ConcurrentDictionary<(Type Clr, bool Template), Selection> Entries);
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ReadIncludes, Compiled> _compiled = new();
+
+    /// <summary>
+    /// What a read of entries of type <paramref name="clr"/> selects: every field, with the declared includes of its
+    /// components, and of the entry itself when <paramref name="template"/> (a template renders it).
+    /// </summary>
+    public Selection Select(Type clr, IReadOnlyList<ContentTypeSchema> types, ReadIncludes includes, bool template, IReadOnlyList<IReadOnlyList<string>> own)
+    {
+        if (own.Count > 0)
+        {
+            return Build(types, includes, template, own);
+        }
+        // What templates and component views declare is the same for every request: worked out once per schema.
+        var read = registry.ReadSchema;
+        if (!_compiled.TryGetValue(includes, out var compiled) || compiled.Schema != read)
+        {
+            compiled = new Compiled(read, new());
+            _compiled.AddOrUpdate(includes, compiled);
+        }
+        return compiled.Entries.GetOrAdd((clr, template), _ => Build(types, includes, template, own));
+    }
+
+    private Selection Build(IReadOnlyList<ContentTypeSchema> types, ReadIncludes includes, bool template, IReadOnlyList<IReadOnlyList<string>> own)
+    {
+        foreach (var path in own)
+        {
+            // A path one of the types has is fine; one no type has is a mistake, named for the first.
+            if (types.All(t => !Starts(t, path)))
+            {
+                throw Bad(types[0].Manifest.Name, path, $"{types[0].Manifest.Name} has no property '{(path.Count > 0 ? path[0] : "")}'");
+            }
+        }
+        var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+        foreach (var type in types)
+        {
+            if (ReadType(type) is not { } read)
+            {
+                continue;
+            }
+            var selection = InsideComponents(type, read, includes, 0);
+            foreach (var path in (template ? includes.For(_byKey[type.Key].ClrType) : []).Concat(own.Where(p => Starts(type, p))))
+            {
+                selection = Merge(selection, Follow(type, read, path, 0, 0, type.Manifest.Name));
+            }
+            if (selection is not null)
+            {
+                fragments[read.Key] = selection;
+            }
+        }
+        // Per type, as `...article{…}`: an entry by id may turn out to be of another type than the one asked for.
+        return fragments.Count == 0 ? Selection.All : new Selection(true, false, NoFields, fragments);
+    }
+
+    private static bool Starts(IFieldSet set, IReadOnlyList<string> path) => path.Count > 0 && set.FindField(FieldKey(path[0])) is { BuiltIn: false };
+
+    private static Selection? Merge(Selection? a, Selection? b) => a is null ? b : b is null ? a : Selection.Merge(a, b);
+
+    /// <summary>One field with a selection inside it, and every other field as it is.</summary>
+    private static Selection With(string key, Selection inner) =>
+        new(true, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal) { [key] = new(inner, inner, []) }, NoFragments);
+
+    /// <summary>The includes component views declare, for every component the type can hold (null when there are none).</summary>
+    private Selection? InsideComponents(IFieldSet code, IFieldSet read, ReadIncludes includes, int nesting)
+    {
+        if (includes.Declared.Count == 0)
+        {
+            return null;
+        }
+        Selection? result = null;
+        foreach (var field in code.Fields)
+        {
+            if (ReadField(read, field) is not { } readField)
+            {
+                continue;
+            }
+            switch (field.Kind)
+            {
+                case FieldKind.Object or FieldKind.Objects when field.Object is { } inner && readField.Object is { } readInner:
+                    if (InsideComponents(inner, readInner, includes, nesting) is { } inside)
+                    {
+                        result = Merge(result, With(readField.Key, inside));
+                    }
+                    break;
+                case FieldKind.Component or FieldKind.Components when nesting < ValueNormalizer.MaxComponentDepth:
+                {
+                    var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+                    foreach (var (component, readComponent) in Allowed(field, readField))
+                    {
+                        var selection = InsideComponents(component, readComponent, includes, nesting + 1);
+                        foreach (var path in includes.For(_byKey[component.Key].ClrType))
+                        {
+                            selection = Merge(selection, Follow(component, readComponent, path, 0, 0, component.Manifest.Name));
+                        }
+                        if (selection is not null)
+                        {
+                            fragments[readComponent.Key] = selection;
+                        }
+                    }
+                    if (fragments.Count > 0)
+                    {
+                        result = Merge(result, With(readField.Key, new Selection(true, false, NoFields, fragments)));
+                    }
+                    break;
+                }
+            }
+        }
+        return result;
+    }
+
+    private IEnumerable<(ContentTypeSchema Code, ContentTypeSchema Read)> Allowed(FieldSchema field, FieldSchema read) =>
+        from key in field.Components
+        let component = Code.FindType(key)
+        where component is not null
+        let readComponent = ReadType(component)
+        where readComponent is not null && read.Components.Contains(readComponent.Key)
+        select (component, readComponent);
+
+    /// <summary>The selection of one include path from <paramref name="at"/> on; null where the applied schema doesn't have the field yet.</summary>
+    private Selection? Follow(IFieldSet code, IFieldSet read, IReadOnlyList<string> path, int at, int references, string owner)
+    {
+        if (at >= path.Count)
+        {
+            throw Bad(owner, path, "it names no reference");
+        }
+        var name = path[at];
+        var last = at == path.Count - 1;
+        if (code.FindField(FieldKey(name)) is not { BuiltIn: false } field)
+        {
+            throw Bad(owner, path, $"{NameOf(code)} has no property '{name}'");
+        }
+        var readField = ReadField(read, field);
+        switch (field.Kind)
+        {
+            case FieldKind.Ref or FieldKind.Refs:
+            {
+                if (references == SelectParser.MaxDepth)
+                {
+                    throw Bad(owner, path, $"it goes more than {SelectParser.MaxDepth} references deep; read the entry with a query of its own");
+                }
+                if (last)
+                {
+                    return readField is null ? null : With(readField.Key, Selection.All);
+                }
+                var targets = field.Targets.Select(Code.FindType).OfType<ContentTypeSchema>().ToList();
+                var having = targets.Where(t => t.FindField(FieldKey(path[at + 1])) is { BuiltIn: false }).ToList();
+                if (having.Count == 0)
+                {
+                    throw Bad(owner, path, $"{string.Join(" and ", targets.Select(t => t.Manifest.Name))} {(targets.Count == 1 ? "has" : "have")} no property '{path[at + 1]}'");
+                }
+                var fragments = Each(having, t => Follow(t, ReadType(t) ?? t, path, at + 1, references + 1, owner));
+                return readField is null ? null
+                    : With(readField.Key, targets.Count == 1 ? fragments.Values.FirstOrDefault() ?? Selection.All : new Selection(true, false, NoFields, fragments));
+            }
+            case FieldKind.Object or FieldKind.Objects when field.Object is { } inner:
+                if (last)
+                {
+                    throw Bad(owner, path, $"{name} is a plain object, which is always read whole; name a reference in it");
+                }
+                return Follow(inner, readField?.Object ?? (IFieldSet)inner, path, at + 1, references, owner) is { } inside && readField is not null ? With(readField.Key, inside) : null;
+            case FieldKind.Component or FieldKind.Components:
+            {
+                if (last)
+                {
+                    throw Bad(owner, path, $"{name} holds components, which are always read whole; name a reference in them, or put the include on the component's view");
+                }
+                var having = field.Components.Select(Code.FindType).OfType<ContentTypeSchema>().Where(t => t.FindField(FieldKey(path[at + 1])) is { BuiltIn: false }).ToList();
+                if (having.Count == 0)
+                {
+                    throw Bad(owner, path, $"no component {name} allows has a property '{path[at + 1]}'");
+                }
+                var fragments = Each(having, t => Follow(t, ReadType(t) ?? t, path, at + 1, references, owner));
+                return readField is null || fragments.Count == 0 ? null : With(readField.Key, new Selection(true, false, NoFields, fragments));
+            }
+            case FieldKind.Asset:
+                throw Bad(owner, path, $"{name} is an asset, which carries its file without an include");
+            case FieldKind.Link:
+                throw Bad(owner, path, $"{name} is a link, which carries its URL and title without an include");
+            default:
+                throw Bad(owner, path, $"{name} isn't a reference");
+        }
+    }
+
+    private Dictionary<string, Selection> Each(IEnumerable<ContentTypeSchema> types, Func<ContentTypeSchema, Selection?> follow)
+    {
+        var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
+        foreach (var type in types)
+        {
+            if (follow(type) is { } selection && ReadType(type) is { } read)
+            {
+                fragments[read.Key] = selection;
+            }
+        }
+        return fragments;
+    }
+
+    private static string NameOf(IFieldSet set) => set switch
+    {
+        ContentTypeSchema type => type.Manifest.Name,
+        ObjectSchema obj => obj.Name,
+        _ => "it",
+    };
+
+    private static ArgumentException Bad(string owner, IReadOnlyList<string> path, string why) =>
+        new($"The include {Quoted(path)} of {owner} can't be read: {why}.");
+
+    internal static string Quoted(IReadOnlyList<string> path) => "(" + string.Join(", ", path.Select(p => $"\"{p}\"")) + ")";
+
+    /// <summary>Checks every declared include against the model: what a mistake in one throws when it is read, at startup.</summary>
+    public void Check(ReadIncludes includes)
+    {
+        foreach (var declared in includes.Declared)
+        {
+            var types = _byKey.Values.Where(t => declared.Model.IsAssignableFrom(t.ClrType)).Select(t => Code.FindType(t.Key)).OfType<ContentTypeSchema>().ToList();
+            if (types.Count == 0)
+            {
+                throw Bad(declared.Model.Name, declared.Path, $"{declared.Model.Name} isn't a content type of the model");
+            }
+            foreach (var type in types)
+            {
+                Follow(type, ReadType(type) ?? type, declared.Path, 0, 0, type.Manifest.Name);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Documents as instances
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>An entry as the engine shaped it, as an instance of its C# type, with what the read resolved on its references.</summary>
+    public object ReadEntry(JsonObject document, Selection selection, bool query)
+    {
+        var key = (string)document["type"]!;
+        if (Code.FindTypeOrAlias(key) is not { } type)
+        {
+            throw new InvalidOperationException($"The entry '{(string?)document["id"]}' is a '{key}', which this host's model doesn't have.");
+        }
+        return Read(type, document["fields"] as JsonObject ?? [], new Level(this, type, selection.ForEntryType(key), type.Manifest.Name, [], query ? Declaration.Query : Declaration.Template));
+    }
+
+    private object Read(ContentTypeSchema type, JsonObject fields, ReadLevel level)
+    {
+        // While a schema plan is pending the engine serves the applied schema's shape; the generated readers read the code's.
+        var current = registry.IsPending ? type.Upgrade(fields) : fields;
+        return FieldJson.Read(level, current, _byKey[type.Key].FromFields);
+    }
+
+    /// <summary>Where an include that is missing would be declared.</summary>
+    private enum Declaration
+    {
+        Template,
+        Query,
+        ComponentView,
+    }
+
+    /// <summary>A level of a typed read: the fields it has, what the read selected of them, and how an include would name them.</summary>
+    private sealed class Level(ReadModel model, IFieldSet? set, Selection? selection, string owner, IReadOnlyList<string> path, Declaration declared) : ReadLevel
+    {
+        /// <summary>Whether this level is in an included entry: an include there is a longer path, never a component view's.</summary>
+        private bool Included { get; init; }
+
+        private FieldSelection? Of(string key) =>
+            selection is null ? null
+            : selection.Fields.GetValueOrDefault(key)
+                ?? set?.FindField(key)?.EarlierKeys.Select(selection.Fields.GetValueOrDefault).FirstOrDefault(f => f is not null);
+
+        public override bool Includes(string field) => Of(field)?.Expand is not null;
+
+        public override ReadLevel Inside(string field, string? component)
+        {
+            var inner = Of(field)?.Nested;
+            IReadOnlyList<string> at = [.. path, PropertyName(field)];
+            if (component is null)
+            {
+                return new Level(model, set?.FindField(field)?.Object, inner, owner, at, declared) { Included = Included };
+            }
+            var type = model.Code.FindTypeOrAlias(component);
+            var own = inner is null ? null
+                : inner.Fragments.ContainsKey(component) ? inner.ForComponent(component)
+                : type?.RenamedFrom.FirstOrDefault(inner.Fragments.ContainsKey) is { } earlier ? inner.ForComponent(earlier)
+                : inner.ForComponent(component);
+            return Included
+                ? new Level(model, type, own, owner, at, declared) { Included = true }
+                : new Level(model, type, own, type?.Manifest.Name ?? component, [], Declaration.ComponentView);
+        }
+
+        public override object? ReadEntry(string field, string type, JsonObject fields) =>
+            model.Code.FindTypeOrAlias(type) is { } target
+                ? model.Read(target, fields, new Level(model, target, Of(field)?.Expand?.ForEntryType(type), owner, [.. path, PropertyName(field)], declared) { Included = true })
+                : null;
+
+        public override NotIncludedException NotIncluded(string field)
+        {
+            IReadOnlyList<string> include = [.. path, PropertyName(field)];
+            var add = declared switch
+            {
+                Declaration.Query => $"add .Include{Quoted(include)} to the query",
+                Declaration.ComponentView => $"add [Include{Quoted(include)}] to the component view of {owner}",
+                _ => $"add [Include{Quoted(include)}] to the template of {owner}, or name it in the read",
+            };
+            return new NotIncludedException(
+                $"{owner}.{string.Join(".", include)} wasn't included in this read, so its Entry isn't here: {add}. Its Title and Url are there without it.", include);
+        }
+    }
+}

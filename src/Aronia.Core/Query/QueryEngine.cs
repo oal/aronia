@@ -73,6 +73,13 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
     }
 }
 
+/// <summary>What a request may read: who reads, from which source, and whether the response is personal (never in shared caches).</summary>
+public sealed record QueryAccess(Reader Reader, ReadSource Source, bool Personal)
+{
+    /// <summary>The preview token the request reads through (its stack's asset URLs are bound to it), else null.</summary>
+    public Media.PreviewTokenGrant? PreviewToken { get; init; }
+}
+
 /// <summary>Referenced documents loaded during one request (keyed by source, site, locale chain and id), so a batch's sub-queries load each once.</summary>
 public sealed class QueryCache
 {
@@ -298,7 +305,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             // Content the reader can't see is not found, like content that doesn't exist.
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Entry, $"No entry '{id}' is published in '{site.Id}' ({requested}).").Problem, [$"e:{id}"]);
         }
-        var selection = CheckSelection(select, Schema, [type], EntryTypes);
+        // By id, any entry can come back, a standalone component's too.
+        var selection = CheckSelection(select, Schema, [type], [.. Schema.Types.Where(t => t.CanBeEntry)]);
         var shaper = new DocumentShaper(this, scope, ct);
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         var shaped = await shaper.ShapeAsync([new ShapeRequest(hit, selection, requested)]).ConfigureAwait(false);
@@ -1237,7 +1245,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <summary>
     /// Checks a selection against the queried types: a field must exist in at least one of them. Per-type selections
     /// (<c>...article{heading}</c> at an entry's level; GraphQL's <c>... on Article</c>) must name a type the query can
-    /// return (<paramref name="possible"/>: the queried types, or any entry type for <c>resolve</c> and an entry by id,
+    /// return (<paramref name="possible"/>: the queried types, or any type <c>resolve</c> or an entry by id may return,
     /// which learn their type when read): another is <c>badSelect</c>. Over one type, its fragment is merged in; over
     /// several (a listing of several types, the tree, search), each type gets its own checked selection (the shared fields
     /// it has and its fragment), which the shaper picks by each entry's type (<see cref="Selection.ForEntryType"/>).
@@ -1314,7 +1322,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         return selection;
     }
 
-    /// <summary>Every entry type: what <c>resolve</c> and an entry by id may return.</summary>
+    /// <summary>Every entry type but the standalone components: what <c>resolve</c> may return.</summary>
     private List<ContentTypeSchema> EntryTypes => [.. Schema.Types.Where(t => t.CanBeEntry && !t.IsComponent)];
 
     /// <summary>The image presets the manifest declares.</summary>

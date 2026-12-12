@@ -146,6 +146,8 @@ public static class AroniaHostingExtensions
             return preview;
         });
         services.TryAddSingleton<Aronia.Query.QueryEngine>();
+        services.TryAddSingleton<Aronia.Reading.ReadScopes>();
+        services.TryAddSingleton<Aronia.Reading.SiteReaders>();
         services.TryAddSingleton(sp =>
         {
             // Aronia:GraphQL: the limits, and per site whether ad-hoc documents run with a read token. Introspection and
