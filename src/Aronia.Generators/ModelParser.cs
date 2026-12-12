@@ -776,12 +776,19 @@ internal static class ModelParser
                 var listEditor = new EditorModel(listDisplay?.Name, listDisplay?.Description, listDisplay?.Group, listDisplay?.Order,
                     HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), false);
                 CheckStega(property, "objects", null, location, diagnostics);
+                // Expand/contract applies to a list of objects as to any field: [RenamedFrom] and [Retired].
+                var listRenamedFrom = property.GetAttributes()
+                    .Where(a => a.AttributeClass?.ToDisplayString() == "Aronia.RenamedFromAttribute" && a.ConstructorArguments.Length == 1 && a.ConstructorArguments[0].Value is string)
+                    .Select(a => (string)a.ConstructorArguments[0].Value!)
+                    .ToEquatableArray();
                 return new FieldModel(
                     listKey, property.Name, "objects", null, "objects", Required: false, Nullable: false, ClrNullable: false,
                     FieldDefault.EmptyList, null, null, null, null, BuiltIn: false,
                     Localized: listLocalized,
                     ObjectName: itemObject.FullName,
                     MaxItems: listMax,
+                    RenamedFrom: listRenamedFrom,
+                    Retired: HasAttribute(property, "Aronia.RetiredAttribute"),
                     Location: LocationInfo.From(location),
                     ItemType: item.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
                     Editor: listEditor.IsEmpty ? null : listEditor);
