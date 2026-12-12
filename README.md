@@ -116,7 +116,7 @@ A content type is a C# record. Attributes carry validation, labels and editor hi
 (from [samples/Example.Model](samples/Example.Model/Article.cs), shortened):
 
 ```csharp
-[Page("article"), Localized, Display("Article", Description = "A news story, listed under the news page by year.")]
+[Page("article"), Localized, Display("Article", Description = "A journal story, listed under the journal by year.")]
 public sealed partial record Article : IPage<Article>
 {
     public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()

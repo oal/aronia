@@ -2502,7 +2502,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const choice = a.page.getByTestId("new-entry-types");
   await choice.waitFor({ timeout: 10_000 });
   const offered = await choice.locator(".radio-label").allTextContents();
-  if (offered.join("|") !== "Landing page|News page") fail(`New child page offered ${offered.join(", ")}, not Landing page and News page`);
+  if (offered.join("|") !== "Landing page|Journal") fail(`New child page offered ${offered.join(", ")}, not Landing page and Journal`);
   await check(a.page, a.errors, "New child page (en, light, desktop)");
   await shoot(a.page, "new-child-en-light-desktop");
   await choice.getByRole("button", { name: "Next" }).click();
