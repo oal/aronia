@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
-aronia-skill-hash: sha256:df1b070c21adff4bd15bf44b4051fa7d
+aronia-skill-hash: sha256:0a3697a9e70041fd51b12e3a3f3b855d
 ---
 # Aronia
 
@@ -124,9 +124,12 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia users recover`: Make a recovery link for someone who can't sign in (users.recover; you need every permission they hold): opening it registers a new passkey.
 - `aronia users set-roles`: Set the roles assigned to a user (users.setRoles; needs roles.manage).
 - `aronia users show`: A user: state, roles and where each comes from, sign-in methods and times (users.get).
+- `aronia webhooks create`: Register a webhook (webhooks.create): its URL, the events it gets and its filters, optionally with documents.
 - `aronia webhooks deliveries`: A webhook's recent deliveries: state, attempts, the last response (webhooks.deliveries).
+- `aronia webhooks events`: The event types a webhook can get: each one's label, retention and the document its deliveries carry with --include document (events.types).
 - `aronia webhooks ls`: List the webhooks: kind, URL, events, whether enabled (webhooks.list).
 - `aronia webhooks test`: Send a signed webhook.test message to a webhook now and show the receiver's response (webhooks.test).
+- `aronia webhooks update`: Change a webhook (webhooks.update): only the options given change.
 - `aronia whoami`: Who you are signed in as in an environment: the actor, its scopes and permissions, the environment's kind, and the server's version (GET /meta).
 
 ## This project
