@@ -137,31 +137,8 @@ public static class WebhookPayloads
     /// <summary>Whether an <c>events</c> webhook gets an event: its type is subscribed (exactly, by <c>prefix.*</c> or <c>*</c>) and the filters match.</summary>
     public static bool Matches(WebhookRow webhook, EventRecord e)
     {
-        if (!webhook.Events.Any(pattern => pattern == "*" || pattern == e.Type || (pattern.EndsWith(".*", StringComparison.Ordinal) && e.Type.StartsWith(pattern[..^1], StringComparison.Ordinal))))
-        {
-            return false;
-        }
-        var site = e.Payload["site"] is JsonValue s && s.GetValueKind() == JsonValueKind.String ? s.GetValue<string>() : null;
-        if (webhook.Sites.Count > 0 && site is not null && !webhook.Sites.Contains(site))
-        {
-            return false;
-        }
-        var types = new List<string>();
-        if (e.Payload["type"] is JsonValue t && t.GetValueKind() == JsonValueKind.String)
-        {
-            types.Add(t.GetValue<string>());
-        }
-        types.AddRange((e.Payload["entries"] as JsonArray ?? []).OfType<JsonObject>().Select(x => (string?)x["type"]).OfType<string>());
-        if (webhook.Types.Count > 0 && types.Count > 0 && !types.Any(webhook.Types.Contains))
-        {
-            return false;
-        }
-        var locales = (e.Payload["locales"] as JsonArray ?? []).Select(l => (string?)l).OfType<string>().ToList();
-        if (e.Payload["locale"] is JsonValue l && l.GetValueKind() == JsonValueKind.String)
-        {
-            locales.Add(l.GetValue<string>());
-        }
-        return webhook.Locales.Count == 0 || locales.Count == 0 || locales.Any(webhook.Locales.Contains);
+        ArgumentNullException.ThrowIfNull(webhook);
+        return EventFilters.Matches(webhook.Events, webhook.Sites, webhook.Types, webhook.Locales, e);
     }
 }
 

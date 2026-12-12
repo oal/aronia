@@ -812,6 +812,81 @@ public interface IEventStore
 {
     /// <summary>Appends events in the session's transaction, so they commit (or roll back) with the change.</summary>
     ValueTask AppendAsync(IReadOnlyList<EventRecord> events, CancellationToken cancellationToken);
+
+    // Event handlers (docs/spec/10-platform.md#event-handlers, ADR 0030): a handler's consumer is claimed, read and moved in
+    // the transaction that holds the handler's writes, so they commit together.
+
+    /// <summary>
+    /// Takes the consumer's claim for the rest of the transaction (a transaction-scoped advisory lock: no transaction id,
+    /// so it doesn't hold back the horizon). False when another transaction holds it.
+    /// </summary>
+    ValueTask<bool> TryClaimConsumerAsync(string consumer, CancellationToken cancellationToken);
+
+    /// <summary>Takes the consumer's claim, waiting for a transaction that holds it (an operation moving a handler's cursor).</summary>
+    ValueTask ClaimConsumerAsync(string consumer, CancellationToken cancellationToken);
+
+    /// <summary>A consumer's cursor, or null when it has none.</summary>
+    ValueTask<EventCursor?> GetConsumerCursorAsync(string consumer, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Adds a consumer when it has no row: at the start of the log, or (<paramref name="atEnd"/>) after the last event every
+    /// reader can see now (a transaction still in flight is read later). Returns its cursor.
+    /// </summary>
+    ValueTask<EventCursor> EnsureConsumerAsync(string consumer, bool atEnd, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Moves a consumer's cursor forward to <paramref name="cursor"/> (never back).</summary>
+    ValueTask MoveConsumerAsync(string consumer, EventCursor cursor, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Removes a consumer's row (its cursor).</summary>
+    ValueTask<bool> DeleteConsumerAsync(string consumer, CancellationToken cancellationToken);
+
+    /// <summary>Up to <paramref name="limit"/> events after <paramref name="after"/>, as consumers read them (finished transactions below the horizon).</summary>
+    ValueTask<IReadOnlyList<LoggedEvent>> ReadEventsAsync(EventCursor after, int limit, CancellationToken cancellationToken);
+
+    /// <summary>An event by id (null once retention removed it).</summary>
+    ValueTask<LoggedEvent?> GetEventAsync(Guid id, CancellationToken cancellationToken);
+
+    ValueTask<HandlerFailureRow?> GetHandlerFailureAsync(string handler, Guid eventId, CancellationToken cancellationToken);
+
+    /// <summary>Inserts or replaces a handler's failure on an event.</summary>
+    ValueTask SaveHandlerFailureAsync(HandlerFailureRow failure, CancellationToken cancellationToken);
+
+    ValueTask<bool> DeleteHandlerFailureAsync(string handler, Guid eventId, CancellationToken cancellationToken);
+
+    /// <summary>A handler's failures (every handler's when null), optionally in one state, oldest event first.</summary>
+    ValueTask<IReadOnlyList<HandlerFailureRow>> ListHandlerFailuresAsync(string? handler, string? state, int limit, CancellationToken cancellationToken);
+
+    /// <summary>Each handler's failures by state.</summary>
+    ValueTask<IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>>> CountHandlerFailuresAsync(CancellationToken cancellationToken);
+
+    /// <summary>Marks a handler's parked events (one, or all when <paramref name="eventId"/> is null) for replay. Returns how many.</summary>
+    ValueTask<int> MarkHandlerReplayAsync(string handler, Guid? eventId, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Removes every failure of a handler. Returns how many.</summary>
+    ValueTask<int> DeleteHandlerFailuresAsync(string handler, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// An event an event handler failed on (<c>handler_failures</c>): <see cref="HandlerFailureStates"/> says whether the
+/// handler retries it (its cursor waits), parked it (its cursor moved on) or replays it.
+/// </summary>
+public sealed record HandlerFailureRow(
+    string Handler,
+    Guid EventId,
+    EventCursor Cursor,
+    string EventType,
+    string State,
+    int Attempts,
+    string Error,
+    DateTimeOffset FirstFailedAt,
+    DateTimeOffset LastFailedAt,
+    DateTimeOffset? NextAttemptAt);
+
+public static class HandlerFailureStates
+{
+    public const string Retrying = "retrying";
+    public const string Parked = "parked";
+    public const string Replay = "replay";
 }
 
 public interface IQueryStore

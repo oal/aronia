@@ -78,6 +78,13 @@ public static class AroniaHostingExtensions
         });
         services.TryAddSingleton(_ =>
         {
+            // Aronia:EventHandlers (M18-A): the site's own handlers' loop.
+            var handlers = new Aronia.Events.EventHandlerOptions();
+            builder.Configuration.GetSection("Aronia:EventHandlers").Bind(handlers);
+            return handlers;
+        });
+        services.TryAddSingleton(_ =>
+        {
             var retention = new Aronia.Jobs.RetentionOptions();
             builder.Configuration.GetSection("Aronia:Retention").Bind(retention);
             return retention;
@@ -174,6 +181,7 @@ public static class AroniaHostingExtensions
         services.AddHostedService<RunService>();
         services.AddHostedService<SearchIndexService>();
         services.AddHostedService<JobService>();
+        services.AddHostedService<EventHandlerService>();
         services.AddHostedService<WebhookService>();
         services.AddHealthChecks().AddCheck<AroniaReadinessCheck>("aronia", tags: ["ready"]);
         return builder;
@@ -432,6 +440,48 @@ internal sealed partial class JobService(
                 log.Failed(ex);
             }
             if (!await WorkerLoop.WaitAsync(scheduler.Options.Interval, clock, signals, Aronia.Storage.WakeChannels.Jobs, woken, stoppingToken).ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+    }
+}
+
+/// <summary>
+/// The event handlers' loop (the <c>worker</c> role, with <c>Aronia:EventHandlers:Enabled</c>; M18-A): runs the site's own
+/// handlers over new events, woken by each commit's notification.
+/// </summary>
+internal sealed partial class EventHandlerService(
+    Aronia.Events.EventHandlers handlers,
+    IOptions<AroniaHostOptions> options,
+    TimeProvider clock,
+    Aronia.Storage.IWakeSignals signals,
+    Aronia.Storage.IStorage storage,
+    Microsoft.Extensions.Logging.ILogger<EventHandlerService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var log = new Aronia.Hosting.LoopLog("The event handlers' loop", logger, storage, clock);
+        if (!options.Value.RunsWorker || !handlers.Options.Enabled || handlers.Handlers.Count == 0)
+        {
+            return;
+        }
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await handlers.RunAsync(stoppingToken).ConfigureAwait(false);
+                log.Succeeded();
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                log.Failed(ex);
+            }
+            if (!await WorkerLoop.WaitAsync(handlers.Options.Interval, clock, signals, Aronia.Storage.WakeChannels.Events, null, stoppingToken).ConfigureAwait(false))
             {
                 return;
             }

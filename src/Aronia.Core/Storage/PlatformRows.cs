@@ -49,7 +49,22 @@ public sealed record JobRunRow(
     DateTimeOffset? FinishedAt,
     JsonNode? Result,
     string? Error,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt)
+{
+    /// <summary>The run's input (a job with typed input; null for none), shown only to holders of <c>jobs.run</c>.</summary>
+    public JsonNode? Input { get; init; }
+
+    /// <summary>The key that deduplicates runs queued from code: one run of the job per key waits to start.</summary>
+    public string? Key { get; init; }
+}
+
+/// <summary>How a run was queued: by its schedule, by hand (<c>jobs.run</c>), or from code (<c>IJobQueue</c>, or work a request left).</summary>
+public static class JobRunTriggers
+{
+    public const string Schedule = "schedule";
+    public const string Manual = "manual";
+    public const string Code = "code";
+}
 
 public static class JobRunStates
 {
@@ -194,6 +209,12 @@ public interface IPlatformStore
     ValueTask<bool> InsertJobRunUnlessQueuedAsync(JobRunRow run, CancellationToken ct);
 
     /// <summary>
+    /// Inserts a run with a <see cref="JobRunRow.Key"/>, unless a run of its job with that key waits to start (queued, never
+    /// attempted): then that run is returned and nothing is inserted.
+    /// </summary>
+    ValueTask<(JobRunRow Run, bool Existing)> InsertKeyedJobRunAsync(JobRunRow run, CancellationToken ct);
+
+    /// <summary>
     /// Claims the next runnable run (queued and due, or running with an expired lease) whose concurrency key has no other
     /// run under a live lease, with <c>FOR UPDATE SKIP LOCKED</c>: it becomes running, its attempts go up by one, and it holds a lease.
     /// </summary>
@@ -296,7 +317,7 @@ public interface IPlatformStore
     /// disabled (their URLs are the other environment's), deliveries not sent are dropped, the webhook consumer moves to
     /// the end of the log, queued or running job runs fail. Returns how many webhooks, deliveries and runs it touched.
     /// </summary>
-    ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, DateTimeOffset now, CancellationToken ct);
+    ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, IReadOnlyList<string> outboundConsumers, DateTimeOffset now, CancellationToken ct);
 
     // Environment sync (M10-B)
 

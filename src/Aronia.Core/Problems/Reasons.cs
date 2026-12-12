@@ -193,6 +193,12 @@ public enum NotFoundReason
 
     /// <summary>No sync source of the name is configured (<c>Aronia:Sync:Sources</c>; M10-B).</summary>
     SyncSource,
+
+    /// <summary>No event handler of the name is declared here or has a cursor (M18-A).</summary>
+    Handler,
+
+    /// <summary>The event handler has no parked or failing event with the id (M18-A).</summary>
+    HandlerFailure,
 }
 
 public enum ConflictReason
@@ -235,6 +241,12 @@ public enum ConflictReason
 
     /// <summary>No sort key fits between two siblings' stored keys (written outside Aronia: equal, or adjacent like "b" and "b0").</summary>
     NoRoomBetween,
+
+    /// <summary>The event handler is declared by this host, so its cursor stays (M18-A: only one no longer declared is forgotten).</summary>
+    HandlerDeclared,
+
+    /// <summary>The event handler isn't blocked on an event (nothing failing at its cursor), so there is nothing to skip (M18-A).</summary>
+    HandlerNotBlocked,
 }
 
 public enum NeedsConfirmationReason

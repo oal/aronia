@@ -126,6 +126,8 @@ public static class ReasonCatalog
         Info(NotFoundReason.Job, "The host declares no job with the name.", "List the jobs with jobs.list (aronia jobs ls)."),
         Info(NotFoundReason.JobRun, "There is no job run with the id (finished runs are kept 30 days).", "List a job's runs with jobs.get."),
         Info(NotFoundReason.Webhook, "There is no webhook with the id.", "List the webhooks with webhooks.list."),
+        Info(NotFoundReason.Handler, "No event handler of the name is declared here, and none has a cursor.", "List the event handlers with handlers.list (aronia handlers ls)."),
+        Info(NotFoundReason.HandlerFailure, "The event handler has no parked event (or failing one) with the id.", "List its parked events with handlers.failures (aronia handlers failures)."),
         Info(NotFoundReason.Delivery, "There is no webhook delivery with the id (deliveries are kept 30 days).", "List a webhook's deliveries with webhooks.deliveries."),
         Info(NotFoundReason.Blob, "No uploaded file has the SHA-256.", "Upload the file first (POST /uploads, aronia upload)."),
         Info(NotFoundReason.Asset, "The asset isn't published, has no file, or its file changed since the URL was made.", "Read the asset again for its current URL; publish it to serve it."),
@@ -155,6 +157,8 @@ public static class ReasonCatalog
             "Deploy the same content model to both environments (apply the schema plan on the older one), then sync again."),
         Info(ConflictReason.SyncSourceChanged, "The sync source is another environment or database than the one the stored cursor was read from (it was restored or replaced).",
             "Pull again with reset: true (aronia sync pull --reset) to read its change feed from the start; the three-way check still protects this environment's changes."),
+        Info(ConflictReason.HandlerDeclared, "The event handler is declared by this host, so its cursor and parked events stay.", "Remove the handler from the host's code and deploy first; forget it after that."),
+        Info(ConflictReason.HandlerNotBlocked, "The event handler isn't waiting on a failing event, so there is nothing to skip.", "See handlers.list for where it is; parked events are replayed with handlers.replay."),
         Info(ConflictReason.UserExists, "The address is a user who has signed in already, or a disabled user.", "Change their roles with users.setRoles, or enable them with users.enable; a user who lost their passkey recovers it by email."),
 
         Info(ValidationReason.FieldInvalid, "A field value breaks the field's rules.", "errors[] names the field and the rule."),

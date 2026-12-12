@@ -67,7 +67,7 @@ public sealed class ApprovalPolicy(ApprovalOptions options, IReadOnlyList<string
     {
         ArgumentNullException.ThrowIfNull(subject);
         var actor = subject.Publisher;
-        if (actor.Kind == ActorKind.System)
+        if (actor.IsAronia)
         {
             return null;
         }
@@ -75,7 +75,8 @@ public sealed class ApprovalPolicy(ApprovalOptions options, IReadOnlyList<string
         {
             return "this environment needs a person's approval for every publish";
         }
-        var kind = actor.Agent ? ClientKinds.Agent : actor.Kind == ActorKind.Service ? ClientKinds.Service : ClientKinds.Person;
+        // The site's own code (system:{name}) publishes as a service would.
+        var kind = actor.Agent ? ClientKinds.Agent : actor.Kind is ActorKind.Service or ActorKind.System ? ClientKinds.Service : ClientKinds.Person;
         if (_clients.Contains(kind))
         {
             return kind == ClientKinds.Agent ? "agent clients may publish here only with a person's approval of the changeset"

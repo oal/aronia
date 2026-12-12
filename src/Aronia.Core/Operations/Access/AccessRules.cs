@@ -15,6 +15,9 @@ public static class Permissions
     public const string SettingsManage = "settings.manage";
     public const string WebhooksManage = "webhooks.manage";
     public const string JobsRun = "jobs.run";
+
+    /// <summary>Sees and manages event handlers: their cursors, parked events, replays and skips (<c>handlers.*</c>).</summary>
+    public const string HandlersManage = "handlers.manage";
     public const string TokensManage = "tokens.manage";
     public const string AuditRead = "audit.read";
 
@@ -33,7 +36,7 @@ public static class Permissions
     public static IReadOnlyList<string> BuiltIn { get; } =
     [
         ContentRead, ContentWrite, ContentPublish, ContentDelete, ChangesetsApprove, AssetsUpload, SchemaApply,
-        UsersManage, RolesManage, SettingsManage, WebhooksManage, JobsRun, TokensManage, AuditRead, GraphQLRegister, SyncReadPersonalData,
+        UsersManage, RolesManage, SettingsManage, WebhooksManage, JobsRun, HandlersManage, TokensManage, AuditRead, GraphQLRegister, SyncReadPersonalData,
     ];
 
     /// <summary>

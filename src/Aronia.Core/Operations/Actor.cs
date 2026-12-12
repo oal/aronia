@@ -44,6 +44,30 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
             Permissions = Access.AccessRules.Effective(access.GrantedTo(userId), scopes),
         };
 
+    /// <summary>
+    /// The site's own code acting through operations (docs/spec/10-platform.md#event-handlers): an event handler or a job,
+    /// as <c>system:{name}</c>. It holds what <c>Aronia:Access:Grants</c> gives that id (a grant whose user is
+    /// <c>system:{name}</c>), and reading content always; every rule applies to it as to any caller, and it is not
+    /// <see cref="IsAronia"/> (no approval, lease or confirmation is waived for it).
+    /// </summary>
+    public static Actor ForCode(string name, Access.AccessOptions access)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(access);
+        var id = CodePrefix + name;
+        var granted = access.GrantedTo(id).Append(Access.Permissions.ContentRead).Distinct(StringComparer.Ordinal).ToList();
+        return new(ActorKind.System, id, name, null, ["*"]) { Permissions = Access.AccessRules.Effective(granted, ["*"]) };
+    }
+
+    /// <summary>The id prefix of the site's own code acting (<see cref="ForCode"/>).</summary>
+    public const string CodePrefix = "system:";
+
+    /// <summary>
+    /// Whether this is Aronia itself (<see cref="System"/>: startup work, the scheduled publisher), which is trusted as
+    /// stored; the site's own code (<c>system:{name}</c>) is a system actor too but isn't.
+    /// </summary>
+    public bool IsAronia => Kind == ActorKind.System && Id == "system";
+
     /// <summary>The user id of the local developer identity.</summary>
     public const string LocalDeveloperId = "local-developer";
 
@@ -109,6 +133,7 @@ public sealed class ActorNames
     /// <summary>The name of the actor with this id, if Aronia knows one.</summary>
     public string? NameOf(ActorKind kind, string id) => kind switch
     {
+        ActorKind.System when id.StartsWith(Actor.CodePrefix, StringComparison.Ordinal) => id[Actor.CodePrefix.Length..],
         ActorKind.System => "Aronia",
         _ when id == Actor.LocalDeveloperId => "Local developer",
         _ when _names.TryGetValue(id, out var name) => name,

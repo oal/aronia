@@ -150,6 +150,9 @@ public sealed class OperationCatalog
         return schema;
     }
 
+    /// <summary>A type's JSON schema as operations' inputs get theirs (a job's input, say).</summary>
+    internal static JsonElement SchemaOf(JsonTypeInfo info) => Schema(info);
+
     private static JsonElement Schema(JsonTypeInfo info)
     {
         var node = info.GetJsonSchemaAsNode(new JsonSchemaExporterOptions

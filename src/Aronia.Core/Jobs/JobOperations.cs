@@ -16,7 +16,7 @@ namespace Aronia.Jobs;
 public sealed record ListJobs : IOperation<JobList>;
 
 [Operation("jobs.get", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Permissions.JobsRun],
-    Summary = "Read a job with its recent runs, newest first.")]
+    Summary = "Read a job with its recent runs, newest first, and the JSON schema of its input (for a job with input).")]
 [HttpEndpoint("GET", "jobs/{job}")]
 [OperationExample("A job and its runs", """{ "job": "retention.prune" }""")]
 [OperationReasons(NotFoundReason.Job)]
@@ -31,10 +31,10 @@ public sealed record GetJob : IOperation<JobDetail>
 }
 
 [Operation("jobs.run", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Permissions.JobsRun],
-    Summary = "Queue a run of a job now; the worker runs it (poll jobs.getRun). A destructive job needs allowDestructive: true, which nothing else implies.")]
+    Summary = "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies.")]
 [HttpEndpoint("POST", "jobs/{job}/run", SuccessStatus = 202)]
 [OperationExample("Run the retention job now", """{ "job": "retention.prune" }""")]
-[OperationReasons(NotFoundReason.Job, RefusedReason.DestructiveNotAllowed)]
+[OperationReasons(NotFoundReason.Job, RefusedReason.DestructiveNotAllowed, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RunJob : IOperation<JobRunView>
 {
@@ -42,6 +42,9 @@ public sealed record RunJob : IOperation<JobRunView>
 
     /// <summary>Required for a destructive job (one that removes data, such as blobs.collect).</summary>
     public bool AllowDestructive { get; init; }
+
+    /// <summary>The run's input, for a job with input: JSON matching the schema jobs.get shows. A job whose input is required can't run without it.</summary>
+    public JsonNode? Input { get; init; }
 }
 
 [Operation("jobs.getRun", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Permissions.JobsRun],
@@ -58,12 +61,20 @@ public sealed record GetJobRun : IOperation<JobRunView>
 /// <summary>The declared jobs, and whether this host's scheduler runs them (<see cref="SchedulerOn"/>: the worker role with <c>Aronia:Jobs:Enabled</c>).</summary>
 public sealed record JobList(IReadOnlyList<JobView> Items, bool SchedulerOn);
 
-/// <summary>A declared job: its schedule (null: by hand only), timeout in seconds, the next scheduled run and the latest run.</summary>
-public sealed record JobView(string Name, string? Schedule, string Description, bool Destructive, int TimeoutSeconds, DateTimeOffset? NextRunAt, JobRunView? LastRun);
+/// <summary>
+/// A declared job: its schedule (null: by hand only), timeout in seconds, the next scheduled run and the latest run, and
+/// for a job with input its JSON schema and whether a run needs it.
+/// </summary>
+public sealed record JobView(string Name, string? Schedule, string Description, bool Destructive, int TimeoutSeconds, DateTimeOffset? NextRunAt, JobRunView? LastRun,
+    JsonNode? InputSchema, bool InputRequired);
 
 public sealed record JobDetail(JobView Job, IReadOnlyList<JobRunView> Runs);
 
-/// <summary>A job run: how it was triggered (<c>schedule</c>, <c>manual</c>, or <c>request</c>: queued by a request for work it left, such as a recovery email), its state, attempts, timestamps, and its result or error.</summary>
+/// <summary>
+/// A job run: how it was triggered (<c>schedule</c>, <c>manual</c>, or <c>code</c>: queued from code, such as an event
+/// handler or a request leaving work, like a recovery email), its state, attempts, timestamps, its input, key and
+/// concurrency key, not-before time, and its result or error.
+/// </summary>
 public sealed record JobRunView(
     Guid Id,
     string Job,
@@ -75,16 +86,25 @@ public sealed record JobRunView(
     DateTimeOffset? StartedAt,
     DateTimeOffset? FinishedAt,
     JsonNode? Result,
-    string? Error)
+    string? Error,
+    JsonNode? Input,
+    string? Key,
+    string ConcurrencyKey,
+    DateTimeOffset NotBefore)
 {
-    public static JobRunView From(JobRunRow r) => new(r.Id, r.Job, r.Trigger, r.State, r.Attempts, r.Actor, r.CreatedAt, r.StartedAt, r.FinishedAt, r.Result, r.Error);
+    public static JobRunView From(JobRunRow r)
+    {
+        ArgumentNullException.ThrowIfNull(r);
+        return new(r.Id, r.Job, r.Trigger, r.State, r.Attempts, r.Actor, r.CreatedAt, r.StartedAt, r.FinishedAt, r.Result, r.Error, r.Input, r.Key, r.ConcurrencyKey, r.NotBefore);
+    }
 }
 
 internal static class JobViews
 {
     public static JobView View(JobRegistration job, IReadOnlyDictionary<string, DateTimeOffset?> schedules, JobRunRow? last) => new(
         job.Definition.Name, job.Definition.Schedule, job.Definition.Description, job.Definition.Destructive, (int)job.Definition.Timeout.TotalSeconds,
-        schedules.GetValueOrDefault(job.Definition.Name), last is null ? null : JobRunView.From(last));
+        schedules.GetValueOrDefault(job.Definition.Name), last is null ? null : JobRunView.From(last),
+        job.InputSchema is { } schema ? JsonNode.Parse(schema.GetRawText()) : null, job.InputRequired);
 
     public static JobRegistration Find(JobScheduler scheduler, string name) => scheduler.Find(name)
         ?? throw Fail.NotFound(NotFoundReason.Job, $"There is no job '{name}'.", $"The jobs are: {string.Join(", ", scheduler.Jobs.Select(j => j.Definition.Name).Order(StringComparer.Ordinal))}.");
@@ -122,7 +142,13 @@ internal sealed class RunJobHandler(JobScheduler scheduler) : IOperationHandler<
             throw Fail.Refused(RefusedReason.DestructiveNotAllowed, $"'{job.Definition.Name}' removes data, so running it by hand needs allowDestructive: true.",
                 "Pass allowDestructive: true (aronia jobs run --allow-destructive) if you mean it.");
         }
-        var run = await scheduler.QueueAsync(ctx.Session, job, ctx.Actor.ToRef(), ct).ConfigureAwait(false);
+        // The input is checked here, in the core, whatever surface sent it (the CLI's --input, the admin's editor).
+        if (job.CheckInput(op.Input) is { Count: > 0 } errors)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The input for the job '{job.Definition.Name}' is invalid: {errors[0].Pointer} {errors[0].Message}",
+                job.InputType is null ? "Leave out input: this job takes none." : $"See the job's input schema with jobs.get (aronia jobs show {job.Definition.Name}).", errors);
+        }
+        var run = await scheduler.QueueAsync(ctx.Session, job, ctx.Actor.ToRef(), op.Input, ct).ConfigureAwait(false);
         ctx.OnCommitted(() => scheduler.Wake());
         return JobRunView.From(run);
     }
