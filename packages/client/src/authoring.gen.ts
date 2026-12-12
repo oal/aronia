@@ -1696,6 +1696,7 @@ export interface ComponentsExtractResult {
             kind: "user" | "service" | "system";
             id: string;
             client: string | null;
+            origin?: string | null;
           };
           name: string | null;
           since: string;
@@ -1715,6 +1716,7 @@ export interface ComponentsExtractResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         } | null;
       } | null;
     };
@@ -1819,6 +1821,7 @@ export interface ComponentsInlineResult {
             kind: "user" | "service" | "system";
             id: string;
             client: string | null;
+            origin?: string | null;
           };
           name: string | null;
           since: string;
@@ -1838,6 +1841,7 @@ export interface ComponentsInlineResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         } | null;
       } | null;
     };
@@ -1969,6 +1973,7 @@ export interface DraftsCheckpointResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -2012,6 +2017,7 @@ export interface DraftsDiscardResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -2068,6 +2074,7 @@ export interface DraftsLeaseResult {
       kind: "user" | "service" | "system";
       id: string;
       client: string | null;
+      origin?: string | null;
     };
     name: string | null;
     since: string;
@@ -2165,6 +2172,7 @@ export interface DraftsResolveConflictsResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -2184,6 +2192,7 @@ export interface DraftsResolveConflictsResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -2285,6 +2294,7 @@ export interface EntriesAddLocaleResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -2304,6 +2314,7 @@ export interface EntriesAddLocaleResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -2412,6 +2423,7 @@ export interface EntriesCreateResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -2431,6 +2443,7 @@ export interface EntriesCreateResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -2529,6 +2542,7 @@ export interface EntriesDeleteResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -2548,6 +2562,7 @@ export interface EntriesDeleteResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -2674,6 +2689,7 @@ export interface EntriesDuplicateResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -2693,6 +2709,7 @@ export interface EntriesDuplicateResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -2831,6 +2848,7 @@ export interface EntriesFindResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       };
       name: string | null;
       since: string;
@@ -2886,6 +2904,7 @@ export interface EntriesGetResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       };
       name: string | null;
       since: string;
@@ -2967,6 +2986,7 @@ export interface EntriesMoveResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -2986,6 +3006,7 @@ export interface EntriesMoveResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -3084,6 +3105,7 @@ export interface EntriesPublishResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -3103,6 +3125,7 @@ export interface EntriesPublishResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -3204,6 +3227,7 @@ export interface EntriesReplacePartResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -3223,6 +3247,7 @@ export interface EntriesReplacePartResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -3321,6 +3346,7 @@ export interface EntriesRestoreResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -3340,6 +3366,7 @@ export interface EntriesRestoreResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -3441,6 +3468,7 @@ export interface EntriesRestoreVersionResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -3460,6 +3488,7 @@ export interface EntriesRestoreVersionResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -3570,6 +3599,7 @@ export interface EntriesSearchResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -3637,6 +3667,7 @@ export interface EntriesSingletonResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       };
       name: string | null;
       since: string;
@@ -3681,6 +3712,7 @@ export interface EntriesUnpublishResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -3700,6 +3732,7 @@ export interface EntriesUnpublishResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -3818,6 +3851,7 @@ export interface EntriesUpdateResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -3837,6 +3871,7 @@ export interface EntriesUpdateResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
     } | null;
   };
@@ -4003,6 +4038,7 @@ export interface EntriesWhereUsedResult {
           kind: "user" | "service" | "system";
           id: string;
           client: string | null;
+          origin?: string | null;
         };
         name: string | null;
         since: string;
@@ -4056,6 +4092,21 @@ export interface EnvironmentAdoptResult {
   } | null;
 }
 
+export type EventsTypesInput = { [key: string]: never };
+
+export interface EventsTypesResult {
+  items: ({
+    name: string;
+    retention: "draft" | "audit";
+    document: "none" | "published" | "draft";
+    entry: boolean;
+    label: {
+      en: string;
+      nb: string;
+    };
+  })[];
+}
+
 export interface GraphqlListDocumentsInput {
   text?: boolean | null;
   limit?: number | null;
@@ -4071,6 +4122,7 @@ export interface GraphqlListDocumentsResult {
       kind: "user" | "service" | "system";
       id: string;
       client: string | null;
+      origin?: string | null;
     };
     valid: boolean;
     problem: string | null;
@@ -4218,6 +4270,7 @@ export interface JobsGetResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
       createdAt: string;
       startedAt: string | null;
@@ -4242,6 +4295,7 @@ export interface JobsGetResult {
       kind: "user" | "service" | "system";
       id: string;
       client: string | null;
+      origin?: string | null;
     } | null;
     createdAt: string;
     startedAt: string | null;
@@ -4269,6 +4323,7 @@ export interface JobsGetRunResult {
     kind: "user" | "service" | "system";
     id: string;
     client: string | null;
+    origin?: string | null;
   } | null;
   createdAt: string;
   startedAt: string | null;
@@ -4301,6 +4356,7 @@ export interface JobsListResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       } | null;
       createdAt: string;
       startedAt: string | null;
@@ -4334,6 +4390,7 @@ export interface JobsRunResult {
     kind: "user" | "service" | "system";
     id: string;
     client: string | null;
+    origin?: string | null;
   } | null;
   createdAt: string;
   startedAt: string | null;
@@ -4815,6 +4872,7 @@ export interface SitesTreeResult {
         kind: "user" | "service" | "system";
         id: string;
         client: string | null;
+        origin?: string | null;
       };
       name: string | null;
       since: string;
@@ -5469,6 +5527,9 @@ export interface WebhooksCreateInput {
   locales?: string[] | null;
   headers?: { [key: string]: string } | null;
   secret?: string | null;
+  include?: string | null;
+  where?: { [key: string]: JsonValue } | null;
+  select?: string | null;
 }
 
 export interface WebhooksCreateResult {
@@ -5488,6 +5549,17 @@ export interface WebhooksCreateResult {
     disabledReason: string | null;
     createdAt: string;
     updatedAt: string;
+    include?: string | null;
+    where?: { [key: string]: JsonValue } | null;
+    select?: string | null;
+    reader?: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      origin?: string | null;
+    } | null;
+    documentWarning?: string | null;
+    documentWarningAt?: string | null;
   };
   secret: string;
 }
@@ -5546,6 +5618,17 @@ export interface WebhooksGetResult {
   disabledReason: string | null;
   createdAt: string;
   updatedAt: string;
+  include?: string | null;
+  where?: { [key: string]: JsonValue } | null;
+  select?: string | null;
+  reader?: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    origin?: string | null;
+  } | null;
+  documentWarning?: string | null;
+  documentWarningAt?: string | null;
 }
 
 export type WebhooksListInput = { [key: string]: never };
@@ -5567,6 +5650,17 @@ export interface WebhooksListResult {
     disabledReason: string | null;
     createdAt: string;
     updatedAt: string;
+    include?: string | null;
+    where?: { [key: string]: JsonValue } | null;
+    select?: string | null;
+    reader?: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      origin?: string | null;
+    } | null;
+    documentWarning?: string | null;
+    documentWarningAt?: string | null;
   })[];
 }
 
@@ -5622,6 +5716,9 @@ export interface WebhooksUpdateInput {
   headers?: { [key: string]: string } | null;
   secret?: string | null;
   enabled?: boolean | null;
+  include?: string | null;
+  where?: { [key: string]: JsonValue } | null;
+  select?: string | null;
 }
 
 export interface WebhooksUpdateResult {
@@ -5640,6 +5737,17 @@ export interface WebhooksUpdateResult {
   disabledReason: string | null;
   createdAt: string;
   updatedAt: string;
+  include?: string | null;
+  where?: { [key: string]: JsonValue } | null;
+  select?: string | null;
+  reader?: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    origin?: string | null;
+  } | null;
+  documentWarning?: string | null;
+  documentWarningAt?: string | null;
 }
 
 export type Run = {
@@ -5762,6 +5870,8 @@ export interface AuthoringOperations {
   "entries.whereUsed": { input: EntriesWhereUsedInput; result: EntriesWhereUsedResult };
   /** Make a database restored from another environment this environment's: stamp it with this host's name and kind and a new id, and turn outbound work on (jobs, webhooks, email, embeddings). Outside production, webhooks made through the API are disabled (they pointed at the other environment), deliveries not sent are dropped, queued job runs fail, recovery requests are cleared, and the credentials that came with the copy are revoked (every token, connection and session but the caller's own, and service client secrets; keepCredentials keeps them), which needs the confirm token from a dry run that shows the counts; a production host only re-stamps the database (its webhooks, jobs and credentials are its own). A database that is this environment's already is left as it is. */
   "environment.adopt": { input: EnvironmentAdoptInput; result: EnvironmentAdoptResult };
+  /** List every event type: its retention class, the document a webhook delivery of it carries with include: document (published, draft or none), whether it is about an entry (where and select are allowed only on webhooks whose events all are), and its label in English and Norwegian. */
+  "events.types": { input: EventsTypesInput; result: EventsTypesResult };
   /** List the trusted GraphQL documents, newest first, each checked against the current schema: valid is false (with the problem) for one a schema change broke, which the Query API refuses until a front end registers a fixed one. */
   "graphql.listDocuments": { input: GraphqlListDocumentsInput; result: GraphqlListDocumentsResult };
   /** Register trusted GraphQL documents, which the Query API runs in production by id (GET /api/query/v1/graphql?id=<sha256>): a front end's deploy pipeline sends the documents aronia codegen extracted (aronia graphql register). Each is checked against the current schema (parsed, within the limits, valid) and stored by the SHA-256 of its text, so registering one again changes nothing. One that doesn't check refuses the whole call. */
@@ -5936,6 +6046,7 @@ export const AUTHORING_ROUTES = {
   "entries.versions": { method: "GET", path: "entries/{entry}/versions", params: ["entry"], status: 200, dryRun: false, file: false },
   "entries.whereUsed": { method: "GET", path: "entries/{entry}/references", params: ["entry"], status: 200, dryRun: false, file: false },
   "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false },
+  "events.types": { method: "GET", path: "events/types", params: [], status: 200, dryRun: false, file: false },
   "graphql.listDocuments": { method: "GET", path: "graphql/documents", params: [], status: 200, dryRun: false, file: false },
   "graphql.registerDocuments": { method: "POST", path: "graphql/documents", params: [], status: 200, dryRun: true, file: false },
   "handlers.failures": { method: "GET", path: "handlers/failures", params: [], status: 200, dryRun: false, file: false },

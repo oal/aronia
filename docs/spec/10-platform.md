@@ -120,11 +120,13 @@ As built (M6-A):
 - **Two kinds.** An `events` webhook gets each event whose type it subscribes to (`entry.published`, a prefix such
   as `entry.*`, or `*`), filtered by site, type and locale when it names any; its body is
   `{ "type": "<event type>", "timestamp", "data": { "id", "type", "at", "entryId", "changesetId", "actor", "payload",
-  "cacheTags" } }` (the event as the log has it; `include: document` is not built). A `revalidate` webhook gets the
+  "cacheTags" } }` (the event as the log has it; since M18-B `include: document` adds `locale`, `document` and
+  `documentReason`, [below](#documents-in-deliveries-m18-b)). A `revalidate` webhook gets the
   cache tags of every publish (below), for framework adapters and CDN purges.
 - **Where they come from.** `webhooks.create` (and `list`, `get`, `update`, `delete`, `test`, `deliveries`,
   `redeliver`; permission `webhooks.manage`) or configuration: `Aronia:Webhooks:Endpoints:{name}` with `Url`,
-  `Secret`, `Kind` and `Events`, kept in step with the `webhooks` table at startup and read-only through the API
+  `Secret`, `Kind` and `Events` (since M18-B also `Sites`, `Types`, `Locales`, `Include`, `Where` as JSON text and
+  `Select`), kept in step with the `webhooks` table at startup and read-only through the API
   (`refused`/`configuredInCode`; enabling a disabled one again is allowed). A secret is `whsec_` and base64 of at least
   24 bytes; one is generated when none is given and returned once. Secrets are stored as given in v0 (encrypted at
   rest with v1's data protection).
@@ -172,7 +174,7 @@ As built (M6-A):
 
 ### Documents in deliveries (M18-B)
 
-Decided in M18's design (not built yet):
+Decided in M18's design, built in M18-B (as-built notes and deviations after the list):
 
 - **The document follows the state the event is about.** Each event type declares a document source:
   - *published*: `entry.published`, `entry.moved`, and `entry.restored` of a published entry: the published document;
@@ -206,6 +208,51 @@ Decided in M18's design (not built yet):
   Coalescing per (entry, layer) over a window is later.
 - **`events.types`** (a read operation) lists every event type with its document source, retention class and a label
   (en and nb), for the admin's webhook form and the CLI.
+
+As built (M18-B):
+
+- **Where it lives.** `EventCatalog` (core, `Events/EventCatalog.cs`) holds every event type's document source,
+  whether it is an entry event, and its labels; a new event type needs a row there (`EventCatalog.All` throws, and
+  `WebhookDocumentTests` checks it). `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
+  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them, and
+  `aronia webhooks events` prints them.
+- **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
+  drops `where` and `select`), `where` (the JSON form; `{}` removes it on `update`) and `select` (an empty string removes
+  it). `WebhookDocuments.Check` refuses with the Query API's own typed reasons: `where`/`select` without `include`, an
+  `include` on a revalidate webhook or on a pattern matching any event that isn't an entry event (`*`, `changeset.*`,
+  `user.*`) are `badInput`; an unknown type `unknownType`; `where` and `select` are parsed by the query engine against
+  the webhook's `types` as a listing's `type` (`notFilterable`, `tooComplex`, `notSupported`, `badSelect`). Without
+  `types`, `where` takes system fields only, as a listing without a type does. Configuration webhooks are checked the
+  same way at startup, and a mistake stops the host. The CLI's `aronia webhooks create` and `update` take `--include`,
+  `--where`, `--select` beside the URL, events and filters.
+- **Whose rights, as built.** The reader is whoever last saved the webhook's settings through the API (the creator, or
+  the last to update anything but `enabled`): changing a URL never sends documents with someone else's rights. It is
+  stored whole (`webhooks.reader`) and checked with `StoredActors.RecheckAsync` once per webhook per batch. Field
+  permissions in the codebase are edit permissions (`[RequiresPermission<T>]`); there are no read-side site or type
+  grants yet. So the closest rule: a field whose permission the reader lacks is left out of the body (at any depth of
+  the body's documents, expanded references included); a `where` naming such a field, a reader without `content.read`,
+  or a reader who can't act any more (a revoked token, a deleted or disabled user) withholds the document
+  (`documentWithheld`; the event still goes out, ids only) and sets the webhook's `documentWarning` (with
+  `documentWarningAt`) until documents are read again. Reading drafts needs `content.read` as reading published
+  documents does. A webhook from configuration reads as the system.
+- **Locales.** The locales an event names are its `locale`, its parts' and routes' locales, and, when a publish wrote
+  the invariant part, every locale the entry is live in. An event that names none (an invariant part alone, a
+  delete) is delivered for every locale of the entry's sites, narrowed by the webhook's `locales`. The site is the
+  entry's; a shared entry is read in the first site (of the webhook's `sites`, if any) that has the locale. The
+  webhook's `sites` and `types` filters are checked against the entry itself, not only the payload (a draft save
+  names neither).
+- **The delivery.** `data` gains `locale`, `document` (`source`, `layer`: null for published, `shared` or the
+  changeset id for drafts, `version`: the document's `sys.version`, the published version's id (null for a draft
+  never published), `locale`, `body`) and, when the source has no document, `documentReason`: `documentGone` (nothing
+  in that source and locale when it was dispatched) or `documentWithheld`. A *none* event carries `document: null`
+  without a reason. With no document to check the `where` against, the event goes out (ids only); with one, an event
+  whose document doesn't match isn't delivered. Message ids are `msg_{eventId:N}_{locale}` for webhooks with
+  `include`; others keep `msg_{eventId:N}`.
+- **Reading at dispatch, in bulk.** `WebhookDocumentReader` reads, per batch of events, the entries' heads in one
+  query and then the documents in one query per webhook, source, layer, site and locale (two with a `where`: every
+  document, then those that match), through `QueryEngine.DeliveryDocumentsAsync` (`DocumentQuery.EntryIds`, the
+  listing's SQL with `entry_id = ANY`); a draft is read as a preview stack of its one layer reads it. Nothing is read
+  per event, and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
 
 ## Jobs
 

@@ -36,7 +36,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   content (ADR 0027): keep starter code that users are meant to copy in the template.
 - **After v2 (M18, [12](docs/spec/12-roadmap.md#reacting-to-events-m18)):** M18-A event handlers on the event log
   (a handler decides, a job does) and jobs with typed input queued from code, with `handlers.*` and the CLI's
-  `handlers` verbs and the starter's example handler (`AroniaStarter.Cms/Reactions`).
+  `handlers` verbs and the starter's example handler (`AroniaStarter.Cms/Reactions`); M18-B documents in webhook
+  deliveries (`include: document`, `where`, `select`, `events.types`).
 
 ## Build and test
 
@@ -375,7 +376,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   with `cms.AddJob<T>()`. Maintenance that removes data is a destructive job; nothing runs it by hand without
   `allowDestructive`. A job with input (M18-A) is `IJob<TInput>` with a static `InputType` from a source-generated
   JSON context, added with `cms.AddJob<T, TInput>()`; code queues it through `IJobQueue` (`EventHandlerContext.Jobs`
-  inside a handler, which joins its transaction). A site's jobs change content only through `context.ExecuteAsync`
+  inside a handler, which joins its transaction; `ctx.Jobs` inside an operation, which joins the operation's and queues
+  nothing on a dry run). A handler and a job can't share a name (both act as `system:{name}`), and a job queued by a
+  handler carries the handler as its origin, so the handler's loop guard sees through it. A site's jobs change content only through `context.ExecuteAsync`
   (as `system:{name}`, `Actor.ForCode`); built-in jobs keep their direct storage access.
 - Event handlers (M18-A, `src/Aronia.Core/Events/EventHandlers.cs`, ADR 0030): a consumer per handler
   (`handler:{name}`), one transaction per event with the cursor's move, failures in `handler_failures` (written in a
@@ -385,6 +388,15 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   handler starts where its test does. A new outbound consumer joins `EventHandlers.OutboundConsumers` (adoption
   moves them to the end of the log), and the core's own consumers keep blocking. Only `Actor.IsAronia` (Aronia
   itself) is trusted as stored; `system:{name}` actors go through every rule (approvals, leases, confirmations).
+- Documents in webhook deliveries (M18-B, `src/Aronia.Core/Webhooks/WebhookDocuments.cs`): every event type has a
+  row in `EventCatalog` (its document source, whether it is an entry event, en/nb labels); add one with a new type.
+  The dispatcher reads documents at dispatch in bulk (`WebhookDocumentReader`: entry heads once per batch, then one
+  `QueryEngine.DeliveryDocumentsAsync` per webhook, source, layer, site and locale); keep reads out of the per-event
+  loop. A webhook's reader is a stored actor rechecked per batch (`StoredActors.RecheckAsync`); fields whose
+  `[RequiresPermission]` it lacks are stripped from bodies, and anything that withholds the document still delivers
+  the event with ids only. Tests: `WebhookDocumentTests` (deliveries read through `webhooks/{id}/deliveries?payloads=true`
+  after running `WebhookDispatcher.RunAsync`; advance the fake clock after setup, since a webhook gets events at its
+  own creation instant).
 - If `dotnet test Aronia.slnx` hangs at the end on such a setup, MSBuild nodes it left behind (orphaned, parent
   `conmon`) hold the output pipe: run the test projects one by one, and kill only those nodes by PID.
 - Event log tests poll: the consumer horizon is cluster-wide, so other tests' transactions on the shared Postgres

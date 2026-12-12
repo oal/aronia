@@ -352,6 +352,19 @@ public sealed class CliCommandTests
         (await cli.RunAsync("op", "webhooks.create", "--input", """{ "name": "front-end", "url": "https://www.example.com/__aronia/revalidate", "kind": "revalidate" }""")).Ok();
         var hooks = (await cli.RunAsync("webhooks", "ls")).Ok();
         Assert.Equal("revalidate", (string?)hooks.Data!["items"]![0]!["kind"]);
+
+        // Documents in deliveries: the options are the operation's input, checked against the model.
+        var created = (await cli.RunAsync("webhooks", "create", "article-feed", "--url", "https://search.example.com/hooks/articles", "--event", "entry.published",
+            "--type", "article", "--include", "document", "--where", """{ "publishedOn": { "gte": "2026-01-01" } }""", "--select", "heading,summary")).Ok();
+        Assert.Equal("document", (string?)created.Data!["webhook"]!["include"]);
+        Assert.StartsWith("whsec_", (string?)created.Data["secret"], StringComparison.Ordinal);
+        var id = (string)created.Data["webhook"]!["id"]!;
+        Assert.Equal(1, (await cli.RunAsync("webhooks", "update", id, "--select", "nope")).Exit);
+        Assert.Equal(1, (await cli.RunAsync("webhooks", "update", id, "--where", "[1]")).Exit);
+        var updated = (await cli.RunAsync("webhooks", "update", id, "--include", "none")).Ok();
+        Assert.Null(updated.Data!["include"]);
+        var events = (await cli.RunAsync("webhooks", "events")).Ok();
+        Assert.Equal("draft", (string?)events.Data!["items"]!.AsArray().Single(t => (string?)t!["name"] == "entry.draftSaved")!["document"]);
     }
 
     [Fact]
