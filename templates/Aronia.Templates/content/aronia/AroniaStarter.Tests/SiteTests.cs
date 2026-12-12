@@ -1,6 +1,9 @@
 using System.Text.Json.Nodes;
+using Aronia.Jobs;
 using Aronia.Testing;
+using AroniaStarter.Cms.Reactions;
 using AroniaStarter.Model;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace AroniaStarter.Tests;
 
@@ -25,5 +28,25 @@ public sealed class SiteTests
         var resolved = JsonNode.Parse(await host.Query.GetStringAsync(new Uri("sites/main/resolve?path=/hello", UriKind.Relative), Ct))!;
         Assert.Equal("entry", (string?)resolved["kind"]);
         Assert.Equal("Hello", (string?)resolved["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task Publishing_a_page_queues_the_announcement_job_with_its_paths()
+    {
+        await using var host = await AroniaTestHost.StartAsync<StarterModel>(cms => cms.AddSite<MainSite>()
+            .AddEventHandler<OnPagePublished>()
+            .AddJob<AnnouncePage, AnnouncePageInput>());
+        var home = await host.CreateAsync(new Page { Heading = "Home" }, slug: "home", site: MainSite.Definition);
+        await host.PublishAsync(home.Entry.Id);
+
+        // Test hosts run the web role only: run the handlers and the jobs as the worker would.
+        await host.RunEventHandlersAsync(cancellationToken: Ct);
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+
+        var job = JsonNode.Parse(await host.Authoring.GetStringAsync(new Uri("jobs/pages.announce", UriKind.Relative), Ct))!;
+        var run = Assert.Single(job["runs"]!.AsArray())!;
+        Assert.Equal("succeeded", (string?)run["state"]);
+        Assert.Equal(home.Entry.Id.ToString(), (string?)run["input"]!["entry"]);
+        Assert.Equal("/", (string?)run["input"]!["paths"]![0]);
     }
 }

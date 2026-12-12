@@ -2724,6 +2724,10 @@
               "fieldConflict",
               "fieldInvalid",
               "gone",
+              "handler",
+              "handlerDeclared",
+              "handlerFailure",
+              "handlerNotBlocked",
               "host",
               "idempotencyKeyReused",
               "imageTooLarge",
@@ -3079,8 +3083,8 @@
           {
             "code": "refused",
             "reason": "stepUpRequired",
-            "description": "Approving needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
-            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then approve again."
+            "description": "Approving, changing passkeys, a destructive job run or minting a token or a client secret from a session needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
+            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then try again."
           },
           {
             "code": "refused",
@@ -3225,6 +3229,18 @@
             "reason": "webhook",
             "description": "There is no webhook with the id.",
             "hint": "List the webhooks with webhooks.list."
+          },
+          {
+            "code": "not_found",
+            "reason": "handler",
+            "description": "No event handler of the name is declared here, and none has a cursor.",
+            "hint": "List the event handlers with handlers.list (aronia handlers ls)."
+          },
+          {
+            "code": "not_found",
+            "reason": "handlerFailure",
+            "description": "The event handler has no parked event (or failing one) with the id.",
+            "hint": "List its parked events with handlers.failures (aronia handlers failures)."
           },
           {
             "code": "not_found",
@@ -3381,6 +3397,18 @@
             "reason": "syncSourceChanged",
             "description": "The sync source is another environment or database than the one the stored cursor was read from (it was restored or replaced).",
             "hint": "Pull again with reset: true (aronia sync pull --reset) to read its change feed from the start; the three-way check still protects this environment's changes."
+          },
+          {
+            "code": "conflict",
+            "reason": "handlerDeclared",
+            "description": "The event handler is declared by this host, so its cursor and parked events stay.",
+            "hint": "Remove the handler from the host's code and deploy first; forget it after that."
+          },
+          {
+            "code": "conflict",
+            "reason": "handlerNotBlocked",
+            "description": "The event handler isn't waiting on a failing event, so there is nothing to skip.",
+            "hint": "See handlers.list for where it is; parked events are replayed with handlers.replay."
           },
           {
             "code": "conflict",

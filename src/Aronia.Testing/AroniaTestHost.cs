@@ -294,6 +294,47 @@ public sealed class AroniaTestHost : IAsyncDisposable
     /// <inheritdoc cref="ApplyAsync(Plans.PlanDocument, bool)"/>
     public Task<Plans.PlanApplyResult> ApplyAsync(Plans.PlanBuilder plan, bool dryRun = false) => ApplyAsync(plan.Build(), dryRun);
 
+    /// <summary>
+    /// Waits until every event committed so far is readable by the event log's consumers. Consumers read below the oldest
+    /// transaction still open on the server (docs/spec/10-platform.md#event-log), and that horizon is cluster-wide: under
+    /// a parallel test run another test's open transaction holds this database's new events back for a moment (they are
+    /// delayed, never skipped). Call it before running a consumer once and asserting what it did.
+    /// </summary>
+    public async Task WaitForEventsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(60);
+        while (true)
+        {
+            await using var command = new Npgsql.NpgsqlCommand(
+                "SELECT EXISTS (SELECT 1 FROM aronia.events WHERE tx_id >= pg_snapshot_xmin(pg_current_snapshot()))", connection);
+            if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is false)
+            {
+                return;
+            }
+            if (DateTimeOffset.UtcNow > deadline)
+            {
+                throw new TimeoutException("Aronia: events stayed above the consumers' horizon for 60 s: a transaction on the test server stays open.");
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Runs the site's event handlers (all, or the one named) over every event committed so far, as the worker would
+    /// (<see cref="WaitForEventsAsync"/> first), and returns how many events they handled. What they queued runs with
+    /// <c>JobScheduler.RunPendingAsync</c>.
+    /// </summary>
+    public async Task<int> RunEventHandlersAsync(string? handler = null, CancellationToken cancellationToken = default)
+    {
+        await WaitForEventsAsync(cancellationToken).ConfigureAwait(false);
+        var handlers = Services.GetRequiredService<Events.EventHandlers>();
+        return handler is null
+            ? await handlers.RunAsync(cancellationToken).ConfigureAwait(false)
+            : await handlers.RunAsync(handler, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task StopAsync()
     {
         if (_stopped)

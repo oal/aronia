@@ -96,7 +96,8 @@ public sealed record AdoptEnvironment : IOperation<EnvironmentView>
     public bool? KeepCredentials { get; init; }
 }
 
-internal sealed class AdoptEnvironmentHandler(Hosting.EnvironmentState? environment = null, Tokens.TokenAuthenticator? authenticator = null)
+internal sealed class AdoptEnvironmentHandler(Hosting.EnvironmentState? environment = null, Tokens.TokenAuthenticator? authenticator = null,
+    Events.EventHandlers? handlers = null)
     : IOperationHandler<AdoptEnvironment, EnvironmentView>
 {
     public async ValueTask<EnvironmentView> Handle(AdoptEnvironment op, OperationContext ctx, CancellationToken ct)
@@ -121,7 +122,8 @@ internal sealed class AdoptEnvironmentHandler(Hosting.EnvironmentState? environm
         {
             // A copy elsewhere: what came with it pointed at the other environment, so it is turned off, once a dry run has
             // shown what that is (09's policy).
-            var (webhooks, deliveries, runs, recoveries) = await ctx.Platform.QuietRestoredOutboundAsync($"restored from {stored.Name} ({stored.Kind}); adopted by {ctx.Actor.Id}", ctx.Now, ct)
+            var (webhooks, deliveries, runs, recoveries) = await ctx.Platform.QuietRestoredOutboundAsync($"restored from {stored.Name} ({stored.Kind}); adopted by {ctx.Actor.Id}",
+                [Webhooks.WebhookDispatcher.Consumer, .. handlers?.OutboundConsumers ?? []], ctx.Now, ct)
                 .ConfigureAwait(false);
             // The source's credentials (its people's tokens, sessions and unused links, its services' secrets) shouldn't open the copy.
             // The caller's own token stays, with its connection and session: revoking it would leave a copy whose every

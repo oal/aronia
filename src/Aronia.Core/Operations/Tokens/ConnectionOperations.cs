@@ -214,7 +214,7 @@ public sealed record ListClients : IOperation<ClientList>
     Summary = "Register a service client for CI or a service: it gets Authoring API access tokens with the client credentials grant (client_secret_basic or client_secret_post), acting as a service with the client's roles, narrowed by its scopes. The secret is returned once. The roles may grant only permissions you have, and the scopes only those your token carries.")]
 [HttpEndpoint("POST", "clients", SuccessStatus = 201)]
 [OperationExample("A deploy pipeline that publishes", """{ "name": "Deploy pipeline", "roles": ["editor"], "scopes": ["content:read", "content:write", "content:publish"] }""")]
-[OperationReasons(RefusedReason.MissingPermission, RefusedReason.MissingScope, RefusedReason.ServiceClient)]
+[OperationReasons(RefusedReason.MissingPermission, RefusedReason.MissingScope, RefusedReason.ServiceClient, RefusedReason.StepUpRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateClient : IOperation<CreatedClient>, IValidatableOperation
 {
@@ -246,7 +246,7 @@ public sealed record CreateClient : IOperation<CreatedClient>, IValidatableOpera
     Summary = "Give a service client a new secret (returned once): the old one stops working at once, and so do the access tokens issued with it. Its roles must grant only permissions you have.")]
 [HttpEndpoint("POST", "clients/{client}/rotate-secret")]
 [OperationExample("Rotate a leaked secret", """{ "client": "svc_Qm9vdHN0cmFwQ2xpZW50" }""")]
-[OperationReasons(NotFoundReason.Client, RefusedReason.MissingPermission, RefusedReason.ServiceClient)]
+[OperationReasons(NotFoundReason.Client, RefusedReason.MissingPermission, RefusedReason.ServiceClient, RefusedReason.StepUpRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RotateClientSecret : IOperation<CreatedClient>
 {
@@ -323,6 +323,7 @@ internal sealed class CreateClientHandler(AccessOptions access) : IOperationHand
             throw Fail.Refused(RefusedReason.MissingScope, $"A service client can't have the scope '{wider}', which the token creating it doesn't carry.",
                 "Ask for fewer scopes, or create it with a token that has them.");
         }
+        await Users.StepUps.RequireToMintAsync(ctx, "Registering a service client", ct).ConfigureAwait(false);
         var secret = OAuthClients.NewSecret();
         var metadata = new JsonObject();
         if (await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false))
@@ -352,6 +353,7 @@ internal sealed class RotateClientSecretHandler(AccessOptions access, TokenAuthe
         }
         ClientRules.CheckRoles(ctx, access, row.Roles, $"The client '{row.Name}'s roles");
         ctx.Observe("client:" + row.Id, row.SecretDisplay ?? "");
+        await Users.StepUps.RequireToMintAsync(ctx, "Giving a service client a new secret", ct).ConfigureAwait(false);
         var secret = OAuthClients.NewSecret();
         row = row with { SecretHash = OAuthClients.Hash(secret), SecretDisplay = TokenSecrets.Display(secret), SecretRotatedAt = ctx.Now };
         await ctx.Session.Identity.SetClientSecretAsync(row.Id, row.SecretHash, row.SecretDisplay, ctx.Now, ct).ConfigureAwait(false);

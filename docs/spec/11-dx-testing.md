@@ -303,6 +303,9 @@ exit code is 5 when one is an error.
     applies it, or a plan document, through `plans.apply`);
   - typed builders (`await cms.Create(new Article { Heading = "Hi", … })`);
   - `await cms.Publish(changeset)`;
+  - `await host.RunEventHandlersAsync()` (M18-A): runs the site's event handlers over every committed event, after
+    waiting for them to pass the consumers' horizon (`host.WaitForEventsAsync()`), then `JobScheduler.RunPendingAsync`
+    runs what they queued ([10](10-platform.md#event-handlers));
   - snapshot assertions on published documents.
 - **Guidance:**
   - integration tests for anything touching storage;

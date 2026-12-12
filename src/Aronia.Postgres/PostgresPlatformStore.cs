@@ -174,25 +174,53 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             ct, Sql.Text(name), Sql.Time(now), Sql.Time(next)).ConfigureAwait(false) == 1;
 
     private const string RunColumns =
-        "id, job, concurrency_key, trigger, state, actor::text, attempts, not_before, lease_until, started_at, heartbeat_at, finished_at, result::text, error, created_at";
+        "id, job, concurrency_key, trigger, state, actor::text, attempts, not_before, lease_until, started_at, heartbeat_at, finished_at, result::text, error, created_at, input::text, key";
 
     private static JobRunRow MapRun(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetActor(5), r.GetInt32(6), r.GetTime(7),
-        r.GetTimeOrNull(8), r.GetTimeOrNull(9), r.GetTimeOrNull(10), r.GetTimeOrNull(11), r.IsDBNull(12) ? null : JsonNode.Parse(r.GetString(12)), r.GetText(13), r.GetTime(14));
+        r.GetTimeOrNull(8), r.GetTimeOrNull(9), r.GetTimeOrNull(10), r.GetTimeOrNull(11), r.IsDBNull(12) ? null : JsonNode.Parse(r.GetString(12)), r.GetText(13), r.GetTime(14))
+    {
+        Input = r.IsDBNull(15) ? null : JsonNode.Parse(r.GetString(15)),
+        Key = r.GetText(16),
+    };
+
+    private static NpgsqlParameter[] RunParameters(JobRunRow run) =>
+    [
+        Sql.Uuid(run.Id), Sql.Text(run.Job), Sql.Text(run.ConcurrencyKey), Sql.Text(run.Trigger), Sql.Text(run.State),
+        run.Actor is null ? Sql.NullableJsonb(null) : Sql.Actor(run.Actor), Sql.Int(run.Attempts), Sql.Time(run.NotBefore), Sql.Time(run.CreatedAt),
+        Sql.NullableJsonb(run.Input), Sql.Text(run.Key),
+    ];
+
+    private const string InsertRun = "INSERT INTO job_runs (id, job, concurrency_key, trigger, state, actor, attempts, not_before, created_at, input, key)";
 
     public async ValueTask InsertJobRunAsync(JobRunRow run, CancellationToken ct) =>
-        await ExecuteAsync(
-            "INSERT INTO job_runs (id, job, concurrency_key, trigger, state, actor, attempts, not_before, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-            ct, Sql.Uuid(run.Id), Sql.Text(run.Job), Sql.Text(run.ConcurrencyKey), Sql.Text(run.Trigger), Sql.Text(run.State),
-            run.Actor is null ? Sql.NullableJsonb(null) : Sql.Actor(run.Actor), Sql.Int(run.Attempts), Sql.Time(run.NotBefore), Sql.Time(run.CreatedAt)).ConfigureAwait(false);
+        await ExecuteAsync($"{InsertRun} VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)", ct, RunParameters(run)).ConfigureAwait(false);
+
+    public async ValueTask<(JobRunRow Run, bool Existing)> InsertKeyedJobRunAsync(JobRunRow run, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(run.Key);
+        // Two transactions queueing the same key at once: the unique index makes the second wait for the first, then
+        // conflict; a queued run the first one inserted is then returned.
+        var inserted = await ExecuteAsync($"""
+            {InsertRun} VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            ON CONFLICT (job, key) WHERE state = 'queued' AND attempts = 0 AND key IS NOT NULL DO NOTHING
+            """, ct, RunParameters(run)).ConfigureAwait(false);
+        if (inserted == 1)
+        {
+            return (run, false);
+        }
+        var existing = await SingleAsync($"SELECT {RunColumns} FROM job_runs WHERE job = $1 AND key = $2 AND state = 'queued' AND attempts = 0",
+            MapRun, ct, Sql.Text(run.Job), Sql.Text(run.Key)).ConfigureAwait(false);
+        // The waiting run started between the conflict and the read: queue this one after all.
+        return existing is null ? await InsertKeyedJobRunAsync(run, ct).ConfigureAwait(false) : (existing, true);
+    }
 
     public async ValueTask<bool> InsertJobRunUnlessQueuedAsync(JobRunRow run, CancellationToken ct) =>
-        await ExecuteAsync("""
-            INSERT INTO job_runs (id, job, concurrency_key, trigger, state, actor, attempts, not_before, created_at)
-            SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+        await ExecuteAsync($"""
+            {InsertRun}
+            SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
             WHERE NOT EXISTS (SELECT 1 FROM job_runs WHERE job = $2 AND state = 'queued')
-            """, ct, Sql.Uuid(run.Id), Sql.Text(run.Job), Sql.Text(run.ConcurrencyKey), Sql.Text(run.Trigger), Sql.Text(run.State),
-            run.Actor is null ? Sql.NullableJsonb(null) : Sql.Actor(run.Actor), Sql.Int(run.Attempts), Sql.Time(run.NotBefore), Sql.Time(run.CreatedAt)).ConfigureAwait(false) == 1;
+            """, ct, RunParameters(run)).ConfigureAwait(false) == 1;
 
     private sealed record ClaimCandidate(Guid Id, string Key);
 
@@ -249,32 +277,58 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     // Webhooks
 
     private const string WebhookColumns =
-        "id, name, kind, source, url, events, sites, types, locales, headers::text, secret, enabled, failures, disabled_reason, created_at, created_by::text, updated_at";
+        "id, name, kind, source, url, events, sites, types, locales, headers::text, secret, enabled, failures, disabled_reason, created_at, created_by::text, updated_at, " +
+        "include, \"where\"::text, \"select\", reader::text, document_warning, document_warning_at, failing_since";
 
     private static WebhookRow MapWebhook(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetFieldValue<string[]>(5), r.GetFieldValue<string[]>(6),
         r.GetFieldValue<string[]>(7), r.GetFieldValue<string[]>(8), r.GetObject(9), r.GetString(10), r.GetBoolean(11), r.GetInt32(12), r.GetText(13),
-        r.GetTime(14), r.IsDBNull(15) ? null : r.GetActor(15), r.GetTime(16));
+        r.GetTime(14), r.IsDBNull(15) ? null : r.GetActor(15), r.GetTime(16))
+    {
+        Include = r.GetText(17),
+        Where = r.IsDBNull(18) ? null : r.GetObject(18),
+        Select = r.GetText(19),
+        Reader = r.IsDBNull(20) ? null : r.GetFullActor(20),
+        DocumentWarning = r.GetText(21),
+        DocumentWarningAt = r.GetTimeOrNull(22),
+        FailingSince = r.GetTimeOrNull(23),
+    };
 
     public async ValueTask InsertWebhookAsync(WebhookRow w, CancellationToken ct) =>
         await ExecuteAsync(
             """
-            INSERT INTO webhooks (id, name, kind, source, url, events, sites, types, locales, headers, secret, enabled, failures, disabled_reason, created_at, created_by, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            INSERT INTO webhooks (id, name, kind, source, url, events, sites, types, locales, headers, secret, enabled, failures, disabled_reason, created_at, created_by, updated_at,
+                include, "where", "select", reader)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
             """,
             ct, Sql.Uuid(w.Id), Sql.Text(w.Name), Sql.Text(w.Kind), Sql.Text(w.Source), Sql.Text(w.Url), Sql.TextArray(w.Events), Sql.TextArray(w.Sites),
             Sql.TextArray(w.Types), Sql.TextArray(w.Locales), Sql.Jsonb(w.Headers), Sql.Text(w.Secret), Sql.Bool(w.Enabled), Sql.Int(w.Failures),
-            Sql.Text(w.DisabledReason), Sql.Time(w.CreatedAt), w.CreatedBy is null ? Sql.NullableJsonb(null) : Sql.Actor(w.CreatedBy), Sql.Time(w.UpdatedAt)).ConfigureAwait(false);
+            Sql.Text(w.DisabledReason), Sql.Time(w.CreatedAt), w.CreatedBy is null ? Sql.NullableJsonb(null) : Sql.Actor(w.CreatedBy), Sql.Time(w.UpdatedAt),
+            Sql.Text(w.Include), Sql.NullableJsonb(w.Where), Sql.Text(w.Select), Sql.NullableFullActor(w.Reader)).ConfigureAwait(false);
 
     public async ValueTask UpdateWebhookAsync(WebhookRow w, CancellationToken ct) =>
         await ExecuteAsync(
             """
             UPDATE webhooks SET name = $2, kind = $3, url = $4, events = $5, sites = $6, types = $7, locales = $8, headers = $9, secret = $10, enabled = $11,
-                failures = $12, failing_since = CASE WHEN $12 = 0 THEN NULL ELSE failing_since END, disabled_reason = $13, updated_at = $14
+                failures = $12, failing_since = CASE WHEN $12 = 0 THEN NULL ELSE failing_since END, disabled_reason = $13, updated_at = $14,
+                include = $15, "where" = $16, "select" = $17, reader = $18, document_warning = $19, document_warning_at = $20
             WHERE id = $1
             """,
             ct, Sql.Uuid(w.Id), Sql.Text(w.Name), Sql.Text(w.Kind), Sql.Text(w.Url), Sql.TextArray(w.Events), Sql.TextArray(w.Sites), Sql.TextArray(w.Types),
-            Sql.TextArray(w.Locales), Sql.Jsonb(w.Headers), Sql.Text(w.Secret), Sql.Bool(w.Enabled), Sql.Int(w.Failures), Sql.Text(w.DisabledReason), Sql.Time(w.UpdatedAt)).ConfigureAwait(false);
+            Sql.TextArray(w.Locales), Sql.Jsonb(w.Headers), Sql.Text(w.Secret), Sql.Bool(w.Enabled), Sql.Int(w.Failures), Sql.Text(w.DisabledReason), Sql.Time(w.UpdatedAt),
+            Sql.Text(w.Include), Sql.NullableJsonb(w.Where), Sql.Text(w.Select), Sql.NullableFullActor(w.Reader), Sql.Text(w.DocumentWarning), Sql.Time(w.DocumentWarningAt)).ConfigureAwait(false);
+
+    public async ValueTask SetWebhookDocumentWarningsAsync(IReadOnlyDictionary<Guid, string?> warnings, DateTimeOffset at, CancellationToken ct)
+    {
+        foreach (var (id, warning) in warnings)
+        {
+            // Only a change is written: a webhook whose documents keep being read (or withheld) costs nothing per batch.
+            await ExecuteAsync("""
+                UPDATE webhooks SET document_warning = $2, document_warning_at = CASE WHEN $2::text IS NULL THEN NULL ELSE $3 END
+                WHERE id = $1 AND document_warning IS DISTINCT FROM $2
+                """, ct, Sql.Uuid(id), Sql.Text(warning), Sql.Time(at)).ConfigureAwait(false);
+        }
+    }
 
     public async ValueTask<bool> DeleteWebhookAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM webhooks WHERE id = $1", ct, Sql.Uuid(id)).ConfigureAwait(false) == 1;
@@ -289,20 +343,23 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         await ListAsync($"SELECT {WebhookColumns} FROM webhooks ORDER BY name", MapWebhook, ct).ConfigureAwait(false);
 
     private const string DeliveryColumns =
-        "id, webhook_id, message_id, event_id, type, payload::text, state, attempts, next_attempt_at, lease_until, last_status, last_response, last_error, created_at, delivered_at";
+        "id, webhook_id, message_id, event_id, type, payload::text, state, attempts, next_attempt_at, lease_until, last_status, last_response, last_error, created_at, delivered_at, reader";
 
     private static DeliveryRow MapDelivery(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetUuid(3), r.GetString(4), r.GetObject(5), r.GetString(6), r.GetInt32(7), r.GetTime(8),
-        r.GetTimeOrNull(9), r.IsDBNull(10) ? null : r.GetInt32(10), r.GetText(11), r.GetText(12), r.GetTime(13), r.GetTimeOrNull(14));
+        r.GetTimeOrNull(9), r.IsDBNull(10) ? null : r.GetInt32(10), r.GetText(11), r.GetText(12), r.GetTime(13), r.GetTimeOrNull(14))
+    {
+        Reader = r.GetText(15),
+    };
 
     public async ValueTask InsertDeliveriesAsync(IReadOnlyList<DeliveryRow> deliveries, CancellationToken ct)
     {
         foreach (var d in deliveries)
         {
             await ExecuteAsync(
-                "INSERT INTO webhook_deliveries (id, webhook_id, message_id, event_id, type, payload, state, attempts, next_attempt_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (webhook_id, message_id) DO NOTHING",
+                "INSERT INTO webhook_deliveries (id, webhook_id, message_id, event_id, type, payload, state, attempts, next_attempt_at, created_at, reader) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (webhook_id, message_id) DO NOTHING",
                 ct, Sql.Uuid(d.Id), Sql.Uuid(d.WebhookId), Sql.Text(d.MessageId), Sql.Uuid(d.EventId), Sql.Text(d.Type), Sql.Jsonb(d.Payload), Sql.Text(d.State),
-                Sql.Int(d.Attempts), Sql.Time(d.NextAttemptAt), Sql.Time(d.CreatedAt)).ConfigureAwait(false);
+                Sql.Int(d.Attempts), Sql.Time(d.NextAttemptAt), Sql.Time(d.CreatedAt), Sql.Text(d.Reader)).ConfigureAwait(false);
         }
     }
 
@@ -336,6 +393,15 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     public async ValueTask<bool> RequeueDeliveryAsync(Guid id, DateTimeOffset now, CancellationToken ct) =>
         await ExecuteAsync("UPDATE webhook_deliveries SET state = 'pending', next_attempt_at = $2, lease_until = NULL WHERE id = $1 AND state <> 'sending'",
             ct, Sql.Uuid(id), Sql.Time(now)).ConfigureAwait(false) == 1;
+
+    public async ValueTask<int> WithholdDeliveryDocumentsAsync(Guid webhookId, Guid? delivery, string? reader, CancellationToken ct) =>
+        (int)await ExecuteAsync("""
+            UPDATE webhook_deliveries
+            SET payload = jsonb_set(jsonb_set(payload, '{data,document}', 'null'::jsonb), '{data,documentReason}', '"documentWithheld"'::jsonb), reader = NULL
+            WHERE webhook_id = $1 AND (reader IS NULL OR reader IS DISTINCT FROM $3)
+              AND CASE WHEN $2::uuid IS NULL THEN state IN ('pending', 'sending') ELSE id = $2 END
+              AND jsonb_typeof(payload -> 'data' -> 'document') = 'object'
+            """, ct, Sql.Uuid(webhookId), Sql.Uuid(delivery), Sql.Text(reader)).ConfigureAwait(false);
 
     public async ValueTask<bool> RecordWebhookOutcomeAsync(Guid id, bool success, int threshold, TimeSpan period, string reason, DateTimeOffset at, CancellationToken ct)
     {
@@ -405,19 +471,25 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
             """, ct, Sql.Uuid(environment.EnvironmentId), Sql.Text(environment.Name), Sql.Text(environment.Kind), Sql.Time(environment.AdoptedAt),
             environment.AdoptedBy is { } by ? Sql.Actor(by) : Sql.NullableJsonb(null), Sql.NullableJsonb(environment.AdoptedFrom)).ConfigureAwait(false);
 
-    public async ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, DateTimeOffset now, CancellationToken ct)
+    public async ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, IReadOnlyList<string> outboundConsumers,
+        DateTimeOffset now, CancellationToken ct)
     {
         var webhooks = await ExecuteAsync("UPDATE webhooks SET enabled = false, disabled_reason = $1, updated_at = $2 WHERE source = 'api' AND enabled",
             ct, Sql.Text(reason), Sql.Time(now)).ConfigureAwait(false);
         var deliveries = await DropUnsentDeliveriesAsync(reason, ct).ConfigureAwait(false);
         await ExecuteAsync("""
             INSERT INTO consumers (name, tx_id, position, updated_at)
-            SELECT 'webhooks', coalesce(l.tx_id, '0'), coalesce(l.position, 0), $1
-            FROM (SELECT 1) one LEFT JOIN LATERAL (SELECT tx_id, position FROM events ORDER BY tx_id DESC, position DESC LIMIT 1) l ON true
+            SELECT c.name, coalesce(l.tx_id, '0'), coalesce(l.position, 0), $1
+            FROM unnest($2::text[]) c(name) LEFT JOIN LATERAL (SELECT tx_id, position FROM events ORDER BY tx_id DESC, position DESC LIMIT 1) l ON true
             ON CONFLICT (name) DO UPDATE SET tx_id = excluded.tx_id, position = excluded.position, updated_at = excluded.updated_at
-            """, ct, Sql.Time(now)).ConfigureAwait(false);
+            """, ct, Sql.Time(now), Sql.TextArray(outboundConsumers)).ConfigureAwait(false);
+        // Outbound handlers' failures were the source environment's: their cursors moved to the end, and a parked event
+        // replayed here would act on another environment's events.
+        await ExecuteAsync("DELETE FROM handler_failures WHERE 'handler:' || handler = ANY ($1::text[])", ct, Sql.TextArray(outboundConsumers)).ConfigureAwait(false);
         var runs = await ExecuteAsync("UPDATE job_runs SET state = 'failed', error = $1, finished_at = $2, lease_until = NULL WHERE state IN ('queued', 'running')",
             ct, Sql.Text(reason), Sql.Time(now)).ConfigureAwait(false);
+        // Runs' input came with the copy and may hold another environment's data: it goes with the runs it was for.
+        await ExecuteAsync("UPDATE job_runs SET input = NULL WHERE input IS NOT NULL", ct).ConfigureAwait(false);
         var recoveries = await ExecuteAsync("DELETE FROM recovery_requests", ct).ConfigureAwait(false);
         return (webhooks, deliveries, runs, recoveries);
     }

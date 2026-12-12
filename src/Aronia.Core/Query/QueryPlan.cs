@@ -157,6 +157,9 @@ public sealed record DocumentQuery(
 
     /// <summary>Only site-scoped documents of the site (pages, singletons): the listing can use the index on (site, locale, …) as is.</summary>
     public bool SiteScopedOnly { get; init; }
+
+    /// <summary>Only these entries' documents (a webhook dispatch's batch, <see cref="QueryEngine.DeliveryDocumentsAsync"/>); null for every entry.</summary>
+    public IReadOnlyCollection<Guid>? EntryIds { get; init; }
 }
 
 public sealed record KeysetPosition(IReadOnlyList<string?> Values, Guid EntryId);

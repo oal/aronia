@@ -401,7 +401,7 @@ below). The principles below hold in both.
 | `assets.upload` | Uploading blobs |
 | `schema.apply` | Applying schema plans and running content migrations |
 | `users.manage`, `roles.manage` | Identity administration |
-| `settings.manage`, `webhooks.manage`, `jobs.run`, `tokens.manage` | Platform administration |
+| `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage` | Platform administration (`handlers.manage`, M18-A: event handlers' cursors, parked events, replays and skips) |
 | `audit.read` | Reading the event log beyond your own actions |
 | `graphql.register` | Registering trusted GraphQL documents (M9-B2): what a front end's deploy pipeline needs, under the `admin` scope; no built-in role but `admin` has it |
 | `sync.readPersonalData` | Reading `[PersonalData]` values unscrubbed from a sync source's change feed where `Aronia:Sync:RequireScrub` is off (M10-B2); covered by the `content:read` scope. An explicit permission: `*` doesn't stand for it and no built-in role has it (name it in a role); the local developer, an identity of development only, holds it |
@@ -550,6 +550,11 @@ so production can't be mistaken for anything else.
     (MCP hosts, the CLI), service tokens and clients and agent tokens can't approve, whatever their scopes. The session
     is read again when approving: live, the token's user, and stepped up within `Aronia:Approvals:StepUpWindow` (10
     minutes), else `refused`/`stepUpRequired` with `stepUp`, the step-up page (`/auth/step-up?return=…`).
+  - The same rule (`StepUps` in the core) guards what a session-bound token does that matters as much: changing
+    passkeys, a destructive `jobs.run` (M18-C), and, since M18-C's verification, minting a credential that acts without
+    a session (`tokens.create`, `clients.create`, `clients.rotateSecret`), so a session can't make a token to run a
+    destructive job unasked; its `stepUp` returns to `/admin/settings/connections`. Tokens without a session (the CLI's
+    sign-in minting its agent token, a service's) aren't asked.
   - **Step-up** is recorded on the session (`stepped_up_at`, `step_up_method`): signing in with a passkey (user
     verification is always required) is one; so is signing in through an identity provider whose ID token meets the
     provider's rule (`Aronia:Identity:Providers:{name}:StepUpAmr`, default `mfa` in `amr`, or `StepUpAcr`, or

@@ -624,7 +624,7 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
             // Inviting again renames them, replaces who invited them and their pending link: acting on their access.
             await UserViews.CheckManageableAsync(ctx, access, user, "invite them again", ct).ConfigureAwait(false);
         }
-        if (handed && ctx.Actor.Kind != ActorKind.System)
+        if (handed && !ctx.Actor.IsAronia)
         {
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Handing back an invitation link needs confirming",
                 $"This makes a sign-in link for {email}, shown once and valid for {Hours(accounts.Options.HandedLinkLifetime)}: whoever opens it first registers a passkey as {email}. No email goes out; pass it on yourself, over a channel you trust.");
@@ -725,7 +725,7 @@ internal sealed class RecoverUserHandler(AccessOptions access, UserOptions users
             throw Fail.Usage(UsageReason.NotSupported, $"An identity provider signs '{user.Id}' in, so they recover their sign-in there.",
                 "Aronia:Identity:Recovery:AllowLinkedUsers lets them recover a passkey here too.");
         }
-        if (handed && ctx.Actor.Kind != ActorKind.System)
+        if (handed && !ctx.Actor.IsAronia)
         {
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Handing back a recovery link needs confirming",
                 $"This makes a recovery link for {user.Id}, shown once and valid for {InviteUserHandler.Hours(users.HandedLinkLifetime)}: whoever opens it first registers a passkey as {user.Id}, and their other passkeys, password, tokens and sessions are removed then. No email goes out; pass it on yourself, over a channel you trust.");

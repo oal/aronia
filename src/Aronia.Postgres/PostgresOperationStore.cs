@@ -137,7 +137,7 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
 
     /// <summary>
     /// OAuth access tokens a day after they expire, except a revoked one that stored work still names (a queued or running
-    /// run, a scheduled changeset, a schema approval, an approval not voided): its row is what says the work can't act any
+    /// run, a scheduled changeset, a schema approval, an approval not voided, a webhook's reader): its row is what says the work can't act any
     /// more (<c>StoredActors</c>), so it stays until nothing names it. A missing token row only ever means one that expired.
     /// </summary>
     internal const string PruneOAuthTokensSql = """
@@ -146,6 +146,7 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
             NOT EXISTS (SELECT 1 FROM runs r WHERE r.state IN ('queued', 'running') AND r.actor ->> 'tokenId' = t.id::text)
             AND NOT EXISTS (SELECT 1 FROM changesets c WHERE c.state = 'scheduled' AND c.scheduled_by ->> 'tokenId' = t.id::text)
             AND NOT EXISTS (SELECT 1 FROM schema_approvals s WHERE s.approver ->> 'tokenId' = t.id::text)
+            AND NOT EXISTS (SELECT 1 FROM webhooks w WHERE w.include IS NOT NULL AND w.reader ->> 'tokenId' = t.id::text)
             AND NOT EXISTS (SELECT 1 FROM changeset_reviews v JOIN changesets c ON c.id = v.changeset_id
                             WHERE v.kind = 'approved' AND v.voided_at IS NULL AND v.actor ->> 'tokenId' = t.id::text AND c.state NOT IN ('published', 'abandoned'))))
         """;

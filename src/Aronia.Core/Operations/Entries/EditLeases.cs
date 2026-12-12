@@ -248,7 +248,7 @@ internal static class EditLeases
     /// </summary>
     public static async ValueTask CheckWriteAsync(OperationContext ctx, Guid entryId, string partLocale, Guid? layer, CancellationToken ct)
     {
-        if (ctx.CreatedEntries.Contains(entryId) || ctx.Actor.Kind == ActorKind.System || ctx.LeasesExempt)
+        if (ctx.CreatedEntries.Contains(entryId) || ctx.Actor.IsAronia || ctx.LeasesExempt)
         {
             return;
         }

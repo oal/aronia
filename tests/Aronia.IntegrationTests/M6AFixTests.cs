@@ -91,8 +91,8 @@ public sealed class M6AFixTests : IDisposable
         var job = scheduler.Find("test.beating")!;
         await using (var session = await storage.BeginAsync(Ct))
         {
-            await scheduler.QueueAsync(session, job, Aronia.Operations.Actor.System.ToRef(), Ct);
-            await scheduler.QueueAsync(session, job, Aronia.Operations.Actor.System.ToRef(), Ct);
+            await scheduler.QueueAsync(session, job, Aronia.Operations.Actor.System.ToRef(), null, Ct);
+            await scheduler.QueueAsync(session, job, Aronia.Operations.Actor.System.ToRef(), null, Ct);
             await session.CommitAsync(Ct);
         }
         var now = host.Clock.GetUtcNow();
