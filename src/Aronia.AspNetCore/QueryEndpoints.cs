@@ -105,20 +105,23 @@ internal static class QueryEndpoints
     /// </summary>
     internal static async Task PreviewSessionAsync(HttpContext context)
     {
-        var row = await PreviewTokenAsync(context).ConfigureAwait(false);
-        var session = new JsonObject
-        {
-            ["kind"] = "preview",
-            ["site"] = row.SiteId,
-            ["changesets"] = row.Details["changesets"]?.DeepClone() ?? new JsonArray(),
-            ["shared"] = (bool?)row.Details["shared"] == true,
-            ["expiresAt"] = row.ExpiresAt is { } expires ? Aronia.Serialization.FieldJson.FormatInstant(expires) : null,
-            ["adminOrigin"] = context.RequestServices.GetService<IPreviewAdminOrigin>()?.Of(context),
-        };
+        var row = await PreviewTokenAsync(context, BearerToken(context)).ConfigureAwait(false);
+        var session = PreviewSessionJson(row, context.RequestServices.GetService<IPreviewAdminOrigin>()?.Of(context));
         context.Response.Headers.CacheControl = "private, no-store";
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsync(session.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
     }
+
+    /// <summary>What a preview token shows, as the check answers it and the overlay reads it.</summary>
+    internal static JsonObject PreviewSessionJson(Aronia.Storage.TokenRow row, string? adminOrigin) => new()
+    {
+        ["kind"] = "preview",
+        ["site"] = row.SiteId,
+        ["changesets"] = row.Details["changesets"]?.DeepClone() ?? new JsonArray(),
+        ["shared"] = (bool?)row.Details["shared"] == true,
+        ["expiresAt"] = row.ExpiresAt is { } expires ? Aronia.Serialization.FieldJson.FormatInstant(expires) : null,
+        ["adminOrigin"] = adminOrigin,
+    };
 
     /// <summary>
     /// The preview bridge's feed (docs/spec/07-frontend.md#preview): server-sent events for a preview token, a
@@ -127,10 +130,12 @@ internal static class QueryEndpoints
     /// connection open, and <c>expired</c> ends it when the token does. The adapter proxies it to the browser (an
     /// HttpOnly cookie can't be read by EventSource, and the token never reaches client-readable storage).
     /// </summary>
-    internal static async Task PreviewStreamAsync(HttpContext context)
+    internal static Task PreviewStreamAsync(HttpContext context) => PreviewStreamAsync(context, BearerToken(context));
+
+    /// <summary><see cref="PreviewStreamAsync(HttpContext)"/> for a token the caller has (a front end in this process reads it from its cookie).</summary>
+    internal static async Task PreviewStreamAsync(HttpContext context, string token)
     {
-        var token = BearerToken(context);
-        var row = await PreviewTokenAsync(context).ConfigureAwait(false);
+        var row = await PreviewTokenAsync(context, token).ConfigureAwait(false);
         var limits = context.RequestServices.GetRequiredService<PreviewStreamLimits>();
         using var lease = limits.TryAcquire(row.Id) ?? throw Fail.RateLimited(RateLimitedReason.TooManyStreams,
             "Too many preview streams are open (for this preview token, or on this host).", "Close other preview tabs, or try again shortly.");
@@ -223,11 +228,9 @@ internal static class QueryEndpoints
         return header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : "";
     }
 
-    private static async Task<Aronia.Storage.TokenRow> PreviewTokenAsync(HttpContext context)
+    /// <summary>The preview token's row; refuses a token that isn't one, or is unknown, expired or revoked.</summary>
+    internal static async Task<Aronia.Storage.TokenRow> PreviewTokenAsync(HttpContext context, string token)
     {
-        const string scheme = "Bearer ";
-        var header = context.Request.Headers.Authorization.ToString();
-        var token = header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : "";
         if (token.Length == 0)
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.MissingToken, "Checking a preview needs its token.", "Send 'Authorization: Bearer arp_…' from the adapter's server.");

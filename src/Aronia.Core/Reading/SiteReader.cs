@@ -106,7 +106,8 @@ public sealed class SiteReader
 
     /// <summary>
     /// What is at a path: a page with the includes its template declares, a redirect, or nothing. Later reads are in the
-    /// path's locale, unless the request named one. A type the code no longer has (a schema plan removing it is pending)
+    /// path's locale (also when nothing is there, so a not-found page reads its menus in the right one), unless the request
+    /// named one. A type the code no longer has (a schema plan removing it is pending)
     /// is nothing.
     /// </summary>
     public async Task<ResolvedPath> ResolveAsync(string path, CancellationToken cancellationToken = default)
@@ -117,6 +118,8 @@ public sealed class SiteReader
         var result = Track(await _engine.ResolveAsync(Scope, path, _requested, selection, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false));
         if (result.Problem is { } problem)
         {
+            // A not-found page is still in a language: the one the path starts with.
+            Locale = _requested ?? (Scope.Site.PathsNameLocale ? Scope.Site.LocaleOfPath(path) : null);
             return new ResolvedNothing(problem);
         }
         var body = result.Body!;

@@ -110,7 +110,7 @@ public static class Refs
 /// <see cref="File"/>, which is null on a value being authored, never takes part in equality (which is by
 /// <see cref="Id"/>) and is never written back.
 /// </summary>
-public sealed class Asset<T> : IEquatable<Asset<T>>, IEntryReference where T : IAsset
+public sealed class Asset<T> : IEquatable<Asset<T>>, IAssetReference where T : IAsset
 {
     public Asset(Guid id) => Id = id;
 
@@ -354,6 +354,13 @@ public static class Components
 public interface IEntryReference
 {
     Guid Id { get; }
+}
+
+/// <summary>An asset of any type (<see cref="Asset{T}"/>), for code that shows files without knowing the type argument.</summary>
+public interface IAssetReference : IEntryReference
+{
+    /// <summary>What rendering the asset's file needs, as read; null on a value being authored.</summary>
+    AssetFile? File { get; }
 }
 
 /// <summary>A component value of any union (<see cref="Component{T}"/>), for code that writes values without knowing the type argument.</summary>

@@ -217,6 +217,9 @@ public sealed class ShelfReadTests : IDisposable
         Assert.Equal("nb", site.Locale);
         Assert.Equal("Home", (await ResolveAsync<Note>(site, "/en")).Heading);
         Assert.Equal("en", site.Locale);
+        // A path with nothing at it still says its locale, for what a 404 page reads.
+        Assert.IsType<ResolvedNothing>(await site.ResolveAsync("/nb/ingenting", Ct));
+        Assert.Equal("nb", site.Locale);
     }
 
     private static async Task AddNbAsync(AroniaTestHost host, string key, string slug, string heading, JsonObject? more = null)
