@@ -350,7 +350,8 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
 
 `defineTemplates<Schema>()({ … })` takes one template per page type; a missing one is a type error unless the registry
-has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the head from it over `entry.sys.title`.
+has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the head from it over `entry.sys.title`; its
+`jsonLd(entry, context)` says what the page is about ([structured data](#structured-data)).
 
 **As built (M10-C1): `@aronia-cms/astro`.** The Astro adapter and its components, wiring only (behaviour stays in
 `@aronia-cms/client`, `@aronia-cms/preview` and `@aronia-cms/richtext`); typed by `aronia.gen.ts` (`App.Locals.aronia` is
@@ -442,8 +443,21 @@ change, and Razor can do nothing the Query API can't.
   type has no template is an error in development that names the type.
 - Templates are found again on hot reload, so a template added under `dotnet watch` shows without a restart.
 - **The site owns its document** (`App.razor`) and layouts. Aronia supplies the parts: the page head (title,
-  description, canonical URL, `hreflang`, `noindex`), `Picture`, `RichTextView`, `ComponentList` and the preview
-  scripts. Scoped CSS, slots (`RenderFragment`) and injected services are Razor's own.
+  description, canonical URL, `hreflang`, `noindex`, [structured data](#structured-data)), `Picture`,
+  `RichTextView`, `ComponentList` and the preview scripts. Scoped CSS, slots (`RenderFragment`) and injected services are Razor's own.
+- **Structured data** is the same graph as the other front ends', from the same cases (`tests/fixtures/jsonld`). A template
+  overrides `JsonLd` to say what its page is about, as `JsonObject`s, with the page's ids and a way to make a path absolute;
+  the site's name and organization are options of the site:
+
+  ```csharp
+  protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+  [
+      new() { ["@type"] = "Article", ["headline"] = Entry.Heading, ["author"] = new JsonObject { ["@type"] = "Person", ["name"] = Entry.Author?.Title } },
+  ];
+  ```
+
+  Building the graph needs no Razor, only a resolved page and its canonical URL, and `EntryRead<T>` needs
+  `firstPublishedAt` for it.
 - `Picture` takes its formats and widths from the model's image presets, so it never asks for a transform the
   policy refuses.
 - **Rendering is static.** Interactive parts are custom elements, the documented way to make an island. Nothing blocks
@@ -962,8 +976,8 @@ frame without a confirmed admin origin never carry it.
 - **The adapters.** `previewWantsStega(session, enabled)` (`@aronia-cms/preview`) decides; the TanStack Start adapter
   (`withRequest`'s `stega` option, so `loadPage` too) and Astro's middleware (`stega`) bind the client with
   `withStega(true)`, which sends `Aronia-Stega: 1` with a token only. `pageHead`, `seoHead` (both adapters) and both
-  `Image` components clean what they return; the client removes marks from paths and URLs it resolves. There is no
-  JSON-LD helper yet; one would clean too. The sample front end cleans the body before cutting the description to a
+  `Image` components clean what they return, as `jsonLd` does with [structured data](#structured-data); the client
+  removes marks from paths and URLs it resolves. The sample front end cleans the body before cutting the description to a
   length; the starters compare nothing, and their templates say where to clean.
 - **The overlay.** `MarkIndex` (`packages/preview/src/marks.ts`) keeps the regions in a `WeakMap` by element (and a
   set of the elements, pruned of those that left the page, for highlighting). The outlines of regions found from marks
@@ -1400,6 +1414,51 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   on publish; without one there is no cache, since nothing would say what changed. A CDN plugs in through `purge`
   (Cloudflare's, Fastly's or Netlify's purge-by-tag API with the same tags), and the pages' `s-maxage` lets it cache
   them until then. Recipes for the platforms in the list above are documentation, not code, in v0.
+
+## Structured data
+
+Every page gets its schema.org structured data as JSON-LD: one graph in one script in the head, written by `seoHead` from
+what the Query API returned. A front end adds what only it knows, beside the template it is true of. The content model
+says nothing about schema.org and editors never see it: a mapping kept in the CMS drifts from what the page shows, which is
+what search engines check it against, and which types they use changes faster than a content model should.
+
+| Node | `@id` | From |
+|---|---|---|
+| The site's `organization` option, when given | its own, else `{origin}/#organization` | the front end |
+| `WebSite` | `{origin}/#website` | the origin; `siteName`; the organization as `publisher` |
+| `WebPage` | the page's canonical URL | the head's title and description, the locale, `firstPublishedAt` and `publishedAt` |
+| `BreadcrumbList`, when the page has ancestors | `{url}#breadcrumbs` | `breadcrumbs`, then the page itself; one without a URL or title is left out |
+| The template's own | its own, else `{url}#{type}` in lower case, then `-2`, … | the template's `jsonLd` |
+
+```ts
+ArticlePage.jsonLd = (entry: Article, { absolute, ids }: JsonLdContext): JsonLdInput => ({
+  "@type": "Article",
+  headline: entry.fields.heading,
+  datePublished: entry.fields.publishedOn,
+  author: { "@type": "Person", name: entry.fields.author?.sys.title },
+  image: absolute(entry.fields.hero?.url),
+  publisher: { "@id": ids.organization },
+});
+
+// The route's head: pageHead passes the template's jsonLd on.
+seoHead(page, { ...pageHead(templates, page), site, siteName: "Example", organization: { "@type": "Organization", name: "Example AS" } });
+```
+
+- A template returns one node, a list or nothing. **The first is what the page is about**: it gets `mainEntityOfPage`
+  unless it has one. A node with the `@id` of another is merged into it, its properties winning: `{ "@type":
+  "ContactPage", "@id": ids.page }` makes the page a contact page.
+- **Empty values are left out** at any depth (null, an empty text or list, an object with nothing but its `@type`), so optional
+  fields need no conditions.
+- **Only what the page shows** belongs in it. Dates a reader sees come from the content's own field, not from `sys`.
+- Values are typed loosely. `schema-dts` (types only) works with it: `… satisfies Article`.
+- No graph without an absolute URL (the site has no origin here and there is no `baseUrl`); `jsonLd: false` turns it off.
+  A `noindex` page has one all the same, so it can be checked in development.
+- It carries no stega marks, and nothing in a value can end its script: `jsonLdText` escapes `<`, `>`, `&` and the line
+  separators for Astro's `SeoHead`, and TanStack Router writes its own `script:ld+json`.
+
+`jsonLd(page, options)` and `jsonLdText(graph)` are in `@aronia-cms/client`, for any front end. What the graph is, case by
+case, is in `tests/fixtures/jsonld/cases.json`, which `jsonld.test.ts` runs and the [Razor front
+end](#the-razor-front-end-m19) will (M19-B).
 
 ## SEO and i18n helpers
 

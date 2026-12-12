@@ -189,6 +189,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`ARONIA_PROPERTY_ITERATIONS=300`). The overlay loads its entries in bulk (`IContentStore.GetEntryInputsAsync` and
   `EntryLoader.Load(ctx, inputs, layer)`, the same view `LoadAsync` builds) on the Query pool; don't add per-entry
   queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap.
+- Structured data (`packages/client/src/jsonld.ts`, [07](docs/spec/07-frontend.md#structured-data)): the graph is defined by
+  `tests/fixtures/jsonld/cases.json`, which every front end's implementation runs (`jsonld.test.ts`; the Razor one comes with
+  M19-B). A change to a node, an id or what is left out is a change to the cases first. Nothing about schema.org goes in
+  the content model, the API or the admin.
 - The stega codec is written three times, on purpose: `Aronia.Content.Stega` (the engine's marking, and `Unmark` on
   writes), `@aronia-cms/preview`'s `stega.ts` (the overlay; re-exported by the adapters) and the clean rule
   `withoutMarks` in `packages/client/src/marks.ts` (the client can't import the preview package, which depends on it).

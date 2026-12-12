@@ -1,7 +1,8 @@
-import type { ResolvedEntry } from "@aronia-cms/client";
+import type { ResolvedEntry, Site } from "@aronia-cms/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Article, Schema } from "../src/aronia.gen";
+import { headOf } from "../src/seo";
 import { templates } from "../src/templates";
 import { formatDate } from "../src/templates/ArticlePage";
 import { PageTemplate, pageHead } from "@aronia-cms/tanstack-start";
@@ -103,11 +104,28 @@ describe("the template registry", () => {
   });
 
   it("derives head data from the template, over the entry's title", () => {
-    expect(pageHead<Schema>(templates, page)).toEqual({ title: "Layers <and> shells", description: "Body & soul" });
+    expect(pageHead<Schema>(templates, page)).toMatchObject({ title: "Layers <and> shells", description: "Body & soul" });
     const withSeo = { ...page, entry: { ...article, fields: { ...article.fields, seo: { title: "Search", description: "Meta", noIndex: false } } } };
-    expect(pageHead<Schema>(templates, withSeo)).toEqual({ title: "Search", description: "Meta" });
+    expect(pageHead<Schema>(templates, withSeo)).toMatchObject({ title: "Search", description: "Meta" });
     const withSummary = { ...page, entry: { ...article, fields: { ...article.fields, summary: "Short" } } };
     expect(pageHead<Schema>(templates, withSummary).description).toBe("Short");
+  });
+
+  it("describes the article in the structured data, without what it doesn't have", () => {
+    const site = { origin: "https://www.example.com", origins: {}, indexable: true } as unknown as Site;
+    const graph = headOf(page, { preview: null, site }).meta.flatMap((m) => ("script:ld+json" in m ? m["script:ld+json"]["@graph"] : []));
+    const url = "https://www.example.com/journal/2027/layers-and-shells";
+    expect(graph.find((node) => node["@type"] === "Article")).toEqual({
+      "@type": "Article",
+      "@id": `${url}#article`,
+      headline: "Layers <and> shells",
+      datePublished: "2027-03-02",
+      dateModified: "2027-03-01T09:30:00Z",
+      author: { "@type": "Person", name: "Ingrid" },
+      keywords: ["Hiking"],
+      inLanguage: "en",
+      mainEntityOfPage: { "@id": url },
+    });
   });
 
   it("formats dates without shifting them across time zones", () => {

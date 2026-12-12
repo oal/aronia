@@ -326,9 +326,14 @@ describe("templates, the head and rich text", () => {
   const home: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
 
   it("builds the head from the template's head over the entry's title, with canonical and hreflang links", () => {
-    const templates = defineTemplates<Schema>()({ landingPage: { component: () => null, head: (entry) => ({ description: `About ${entry.fields.heading}` }) } });
-    const { title, description } = pageHead<Schema>(templates, home);
-    expect(seoHead(home, { title, description, baseUrl: "https://www.example.com", xDefault: "en", noIndex: true })).toEqual({
+    const templates = defineTemplates<Schema>()({
+      landingPage: {
+        component: () => null,
+        head: (entry) => ({ description: `About ${entry.fields.heading}` }),
+        jsonLd: (entry, { absolute }) => ({ "@type": "Place", name: entry.fields.heading, image: absolute("/a.jpg") }),
+      },
+    });
+    expect(seoHead(home, { ...pageHead<Schema>(templates, home), baseUrl: "https://www.example.com", xDefault: "en", noIndex: true })).toEqual({
       title: "Home",
       description: "About Home",
       noIndex: true,
@@ -338,7 +343,16 @@ describe("templates, the head and rich text", () => {
         { hreflang: "nb", href: "https://www.example.com/nb" },
         { hreflang: "x-default", href: "https://www.example.com/" },
       ],
+      jsonLd: {
+        "@context": "https://schema.org",
+        "@graph": [
+          expect.objectContaining({ "@type": "WebSite" }),
+          expect.objectContaining({ "@type": "WebPage", name: "Home", description: "About Home" }),
+          { "@type": "Place", "@id": "https://www.example.com/#place", name: "Home", image: "https://www.example.com/a.jpg", mainEntityOfPage: { "@id": "https://www.example.com/" } },
+        ],
+      },
     });
+    expect(seoHead(home, { baseUrl: "https://www.example.com", jsonLd: false }).jsonLd).toBeNull();
   });
 
   it("takes absolute URLs from the site's origin and marks a site that isn't indexable noindex", () => {

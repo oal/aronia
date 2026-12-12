@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import { presetOf } from "@aronia-cms/client";
+import { presetOf, type JsonLdContext, type JsonLdInput } from "@aronia-cms/client";
 import { toPlainText } from "@aronia-cms/richtext";
 import { Image, RichText, stegaClean, useEditable, type RichTextComponentProps, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import { schema, type Article, type Quote, type Schema } from "../aronia.gen";
@@ -86,4 +86,23 @@ ArticlePage.head = (entry: Article): TemplateHead => {
   const { seo, summary, body } = entry.fields;
   const description = seo.description ?? summary ?? (stegaClean(toPlainText(body)).slice(0, 160) || null);
   return seo.title !== null ? { title: seo.title, description } : { description };
+};
+
+/**
+ * What the page is about, for search engines (docs/spec/07-frontend.md#structured-data): only what the page shows.
+ * Empty values are left out, so an article without an author or a lead image needs no conditions.
+ */
+ArticlePage.jsonLd = (entry: Article, { absolute }: JsonLdContext): JsonLdInput => {
+  const { heading, summary, publishedOn, author, hero, tags } = entry.fields;
+  return {
+    "@type": "Article",
+    headline: heading,
+    description: summary,
+    datePublished: publishedOn,
+    dateModified: entry.sys.publishedAt,
+    author: { "@type": "Person", name: author?.sys.title },
+    image: absolute(hero?.url),
+    keywords: tags.map((tag) => tag.sys.title),
+    inLanguage: entry.locale,
+  };
 };

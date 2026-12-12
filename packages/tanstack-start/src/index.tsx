@@ -3,12 +3,12 @@
 
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, type ReactNode } from "react";
-import { alternateLinks, canonicalUrl, type AnyEntry, type BaseOptions, type ResolvedEntry, type SiteOrigin } from "@aronia-cms/client";
+import { alternateLinks, canonicalUrl, jsonLd, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type SiteOrigin } from "@aronia-cms/client";
 import { PreviewBridge, PreviewProvider } from "@aronia-cms/react";
 import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
 
 export { defineTemplates, Image, PageTemplate, pageHead, PreviewProvider, RichText, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePreview } from "@aronia-cms/react";
-export type { Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
+export type { Editable, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, PageHead, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
 export type { PreviewSession } from "@aronia-cms/preview";
 
 /**
@@ -27,9 +27,13 @@ export function AroniaPreview({ session, children }: { session: PreviewSession |
   );
 }
 
+/** A page's structured data as TanStack Router's `script:ld+json` takes it (the router writes and escapes the script). */
+export type AroniaJsonLd = JsonLdGraph & Record<string, any>;
+
 /** What `seoHead` returns: TanStack Router's `head()` shape. */
 export interface AroniaHead {
-  meta: ({ title: string } | { name: string; content: string })[];
+  // The router types `meta` as <meta> attributes: `title` lets the structured data's entry through as one.
+  meta: ({ title: string } | { name: string; content: string } | { "script:ld+json": AroniaJsonLd; title?: never })[];
   links: { rel: string; href: string; hrefLang?: string }[];
 }
 
@@ -38,6 +42,7 @@ export interface AroniaHead {
  * canonical URL, and `hreflang` alternates for every locale the page has a path in, absolute on the site's origin
  * (`site`, from `cms.site()`) or an explicit `baseUrl`. Pages in preview, and every page of a site that isn't
  * indexable (by default every environment but production) or couldn't be read (`site: null`), are `noindex`.
+ * With an absolute URL the page gets its structured data too, one JSON-LD graph.
  * The head carries no stega marks (docs/spec/07-frontend.md#stega).
  */
 export function seoHead(
@@ -53,6 +58,12 @@ export function seoHead(
     site?: (SiteOrigin & { readonly indexable?: boolean }) | null;
     xDefault?: string;
     noIndex?: boolean;
+    /** The site's name, for the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
+    siteName?: string | null;
+    /** Who publishes the site: the structured data's `Organization` (or `Person`). */
+    organization?: JsonLdInput | null;
+    /** What the page is about, for the structured data (`pageHead` gives the template's); `false` writes none at all. */
+    jsonLd?: JsonLdPieces | false;
   } = {},
 ): AroniaHead {
   const meta: AroniaHead["meta"] = [];
@@ -71,5 +82,14 @@ export function seoHead(
   for (const alternate of alternateLinks(page.entry, { ...baseOptions, ...(options.xDefault !== undefined ? { xDefault: options.xDefault } : {}) })) {
     links.push({ rel: "alternate", hrefLang: alternate.hreflang, href: alternate.href });
   }
+  const graph = options.jsonLd === false ? null : jsonLd(page, {
+    ...baseOptions,
+    title,
+    description: description ?? null,
+    ...(options.siteName !== undefined ? { siteName: options.siteName } : {}),
+    ...(options.organization !== undefined ? { organization: options.organization } : {}),
+    ...(options.jsonLd ? { pieces: options.jsonLd } : {}),
+  });
+  if (graph) meta.push({ "script:ld+json": graph });
   return { meta, links };
 }

@@ -25,7 +25,8 @@ export function siteOrigin(site: SiteOrigin, locale?: string): string | null {
   return (locale !== undefined ? site.origins?.[locale] : undefined) ?? site.origin;
 }
 
-function baseFor(options: BaseOptions, locale: string | undefined): string | undefined {
+/** The origin paths in a locale go on, from an explicit `baseUrl` or the site (for this package's own helpers). */
+export function baseFor(options: BaseOptions, locale: string | undefined): string | undefined {
   return options.baseUrl ?? (options.site ? (siteOrigin(options.site, locale) ?? undefined) : undefined);
 }
 
@@ -49,7 +50,8 @@ function urlLocaleOf(entry: PageLike): string {
   return entry.sys.locale ?? entry.locale;
 }
 
-function absolute(path: string, baseUrl: string | undefined): string {
+/** A path on an origin; an absolute URL (or a path without an origin to put it on) as it is. */
+export function absolute(path: string, baseUrl: string | undefined): string {
   if (baseUrl === undefined || /^[a-z][a-z0-9+.-]*:/i.test(path)) return path;
   return baseUrl.replace(/\/+$/, "") + (path.startsWith("/") ? path : `/${path}`);
 }

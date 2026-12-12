@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { EntryOf, ResolvedEntry, SchemaShape } from "@aronia-cms/client";
+import type { EntryOf, JsonLdContext, JsonLdPieces, ResolvedEntry, SchemaShape } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
 
 /** What a template gets: the typed entry, and the resolved page around it (route, breadcrumbs). */
@@ -14,9 +14,10 @@ export interface TemplateHead {
   description?: string | null;
 }
 
-/** A template: a component, optionally with a `head` function for its entry type. */
+/** A template: a component, optionally with functions for its entry type: `head`, and `jsonLd` for what the page is about (its structured data). */
 export type Template<S extends SchemaShape, K extends S["pageTypes"]> = ComponentType<TemplateProps<S, K>> & {
   head?: (entry: EntryOf<S, K>) => TemplateHead;
+  jsonLd?: (entry: EntryOf<S, K>, context: JsonLdContext) => ReturnType<JsonLdPieces>;
 };
 
 /** One template per page type: a page type without one is a type error, unless the registry has a `fallback`. */
@@ -47,11 +48,23 @@ export function PageTemplate<S extends SchemaShape>({ templates, page }: { templ
   return <Template entry={page.entry} page={page} />;
 }
 
+/** What `pageHead` returns, for `seoHead`: `seoHead(page, { ...pageHead(templates, page), site })`. */
+export interface PageHead {
+  title: string | null;
+  description: string | null;
+  /** The template's `jsonLd` for this page, when it has one. */
+  jsonLd?: JsonLdPieces;
+}
+
 /**
- * The page's head data: the template's `head`, over the entry's title. Works for every page type. What it returns goes
- * outside the body, so it carries no stega marks (docs/spec/07-frontend.md#stega).
+ * The page's head data: the template's `head`, over the entry's title, and its `jsonLd`. Works for every page type. The
+ * title and description go outside the body, so they carry no stega marks (docs/spec/07-frontend.md#stega).
  */
-export function pageHead<S extends SchemaShape>(templates: Templates<S>, page: ResolvedEntry<EntryOf<S, S["pageTypes"]>>): { title: string | null; description: string | null } {
-  const own = templateFor(templates, page.entry.type).head?.(page.entry) ?? {};
-  return stegaClean({ title: own.title ?? page.entry.sys.title, description: own.description ?? null });
+export function pageHead<S extends SchemaShape>(templates: Templates<S>, page: ResolvedEntry<EntryOf<S, S["pageTypes"]>>): PageHead {
+  const template = templateFor(templates, page.entry.type);
+  const own = template.head?.(page.entry) ?? {};
+  return {
+    ...stegaClean({ title: own.title ?? page.entry.sys.title, description: own.description ?? null }),
+    ...(template.jsonLd ? { jsonLd: (context: JsonLdContext) => template.jsonLd!(page.entry, context) } : {}),
+  };
 }
