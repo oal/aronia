@@ -85,12 +85,17 @@ public sealed partial record SiteSettings : IEntry
     [Display("Journal", Description = "Articles are listed under this page.")]
     public required Ref<NewsPage> NewsPage { get; init; }
 
-    /// <summary>The site's main menu, in order.</summary>
-    [MaxItems(8), Display("Menu")]
+    /// <summary>
+    /// The site's first menu, retired: menus are the built-in <c>Menu</c> type now (the <c>main</c> and <c>footer</c>
+    /// menus, with labels per locale, which these settings never had). Expand/contract (docs/spec/04-schema.md): retired,
+    /// the field is read-only and still served, marked deprecated, so a front end built before the move keeps working;
+    /// removing it from the code later is the contract step (a <c>prune</c>).
+    /// </summary>
+    [Retired, MaxItems(8), Display("Menu (retired)", Description = "Replaced by the main and footer menus.")]
     public IReadOnlyList<MenuLink> Menu { get; init; } = [];
 }
 
-/// <summary>A menu entry: a label and where it goes (a page in the site, or an address elsewhere).</summary>
+/// <summary>An entry of the retired settings menu: a label and where it goes (a page in the site, or an address elsewhere).</summary>
 public sealed record MenuLink
 {
     [MaxLength(40), Display("Label")]

@@ -49,9 +49,11 @@ const en = {
   footerNav: "Footer",
   notFoundTitle: "Page not found",
   notFoundText: "Nothing is published at this address. The trail may have moved.",
-  goHome: "Go to the front page",
+  goHome: "The front page",
+  usefulLinks: "Try one of these instead",
+  inThisSection: "In this section",
   errorTitle: "Something went wrong",
-  errorText: "The page couldn't be loaded. Please try again later.",
+  errorText: "The page couldn't be loaded. Please try again in a moment.",
 };
 
 export type Words = typeof en;
@@ -76,9 +78,11 @@ const nb: Words = {
   footerNav: "Bunntekst",
   notFoundTitle: "Fant ikke siden",
   notFoundText: "Ingenting er publisert på denne adressen. Kanskje stien er flyttet.",
-  goHome: "Gå til forsiden",
+  goHome: "Forsiden",
+  usefulLinks: "Prøv en av disse i stedet",
+  inThisSection: "I denne delen",
   errorTitle: "Noe gikk galt",
-  errorText: "Siden kunne ikke lastes. Prøv igjen senere.",
+  errorText: "Siden kunne ikke lastes. Prøv igjen om litt.",
 };
 
 const words: Record<Locale, Words> = { en, nb };

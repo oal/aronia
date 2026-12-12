@@ -109,6 +109,11 @@ expect_contains() {
   grep -qF -- "$2" "$1" || { echo "--- $1:" >&2; head -c 4000 "$1" >&2; echo >&2; fail "$3: expected to find $2"; }
   ok "$3"
 }
+# expect_missing HAYSTACK_FILE NEEDLE DESCRIPTION
+expect_missing() {
+  ! grep -qF -- "$2" "$1" || fail "$3: didn't expect to find $2"
+  ok "$3"
+}
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -265,6 +270,17 @@ expect_contains "$WORK/prod-article.html" '<h2>About Ingrid Haugland</h2>' "the 
 expect_contains "$WORK/prod-article.html" 'Designs our shells and insulation layers, and tests every one of them in the rain.' "the author's bio (only GraphQL expands the author) renders"
 grep -qi "^cache-tag: .*e:$AUTHOR_ID" "$WORK/prod-article.headers" || fail "the page doesn't carry the GraphQL call's cache tags"
 ok "the page's Cache-Tag carries the GraphQL call's tags (the author's) beside the resolve's"
+# Production's site is indexable (no Aronia:Sites:main:Indexable, so true in production): only an article an editor hid
+# (seo.noIndex) is noindex, robots.txt allows everything and names the sitemap, and the sitemap leaves the hidden one out.
+expect_missing "$WORK/prod-article.html" '<meta name="robots" content="noindex"/>' "an indexable site's article isn't noindex"
+curl -fsS -o "$WORK/prod-dealers.html" "$PROD_WEB/journal/2026/spring-2027-for-dealers"
+expect_contains "$WORK/prod-dealers.html" '<meta name="robots" content="noindex"/>' "the article whose seo.noIndex is set is noindex"
+curl -fsS -o "$WORK/prod-robots.txt" "$PROD_WEB/robots.txt"
+expect_contains "$WORK/prod-robots.txt" 'Allow: /' "robots.txt allows everything on an indexable site"
+expect_contains "$WORK/prod-robots.txt" "Sitemap: $PROD_WEB/sitemap.xml" "robots.txt names the sitemap (on the request's origin: the production host has none configured)"
+curl -fsS -o "$WORK/prod-sitemap.xml" "$PROD_WEB/sitemap.xml"
+expect_contains "$WORK/prod-sitemap.xml" "<loc>$PROD_WEB/journal/2026/layering-for-autumn-hikes</loc>" "the sitemap lists the articles"
+expect_missing "$WORK/prod-sitemap.xml" 'spring-2027-for-dealers' "the sitemap leaves out the article hidden from search engines"
 kill "$PROD_WEB_PID" 2>/dev/null; wait "$PROD_WEB_PID" 2>/dev/null; PROD_WEB_PID=""
 kill "$PROD_PID" 2>/dev/null; wait "$PROD_PID" 2>/dev/null; PROD_PID=""
 
@@ -285,7 +301,11 @@ expect_contains "$page" '<a href="/journal">Journal</a>' "breadcrumbs link to th
 expect_contains "$page" '<title>Layering for autumn hikes</title>' "the page title comes from the entry"
 expect_contains "$page" '<html lang="en">' "the document's language is the page's locale"
 expect_contains "$page" '<a href="/nb/journalen/2026/lag-pa-lag-for-hostturer" hrefLang="nb" lang="nb">' "the language switcher links to the page's nb variant"
-expect_contains "$page" '<a href="/about">About</a>' "the header's menu comes from the site settings"
+expect_contains "$page" '<a href="/about">About</a>' "the header's menu is the main menu (the built-in Menu type)"
+expect_contains "$page" '<meta name="robots" content="noindex"/>' "a development site isn't indexable, so every page is noindex"
+expect_contains "$page" '<link rel="canonical" href="https://www.example.com/journal/2026/layering-for-autumn-hikes"/>' "the canonical link is absolute on the site's origin"
+expect_contains "$page" '<link rel="alternate" hrefLang="nb" href="https://www.example.com/nb/journalen/2026/lag-pa-lag-for-hostturer"/>' "hreflang alternates are absolute too"
+expect_contains "$page" '<h2 id="footer-company">Halvard</h2><ul aria-labelledby="footer-company"><li><a href="/about">About us</a></li><li><a href="/about/workshop">Our workshop</a></li>' "the footer shows the footer menu's nested groups"
 grep -qi "^cache-tag: .*e:$CHILD_ID" "$WORK/layering.headers" || fail "the page has no Cache-Tag header for its entry"
 ok "the page response carries the entry's cache tag"
 
@@ -298,6 +318,40 @@ expect_contains "$home" '<a href="/journal/2026/layering-for-autumn-hikes">Layer
 status="$(curl -sS -o "$WORK/missing.html" -w '%{http_code}' "$WEB/no-such-page")"
 [[ "$status" == "404" ]] || fail "/no-such-page returned HTTP $status, expected 404"
 expect_contains "$WORK/missing.html" "<title>Page not found</title>" "a missing route renders the not-found page, with a title, as 404"
+expect_contains "$WORK/missing.html" '<li><a href="/journal">Journal</a></li>' "the not-found page offers the main menu's links"
+status="$(curl -sS -o "$WORK/missing-nb.html" -w '%{http_code}' "$WEB/nb/finnes-ikke")"
+[[ "$status" == "404" ]] || fail "/nb/finnes-ikke returned HTTP $status, expected 404"
+expect_contains "$WORK/missing-nb.html" '<html lang="nb">' "a missing nb path gets the not-found page in Norwegian"
+expect_contains "$WORK/missing-nb.html" '<h1>Fant ikke siden</h1>' "with its heading in Norwegian"
+expect_contains "$WORK/missing-nb.html" '<li><a href="https://help.example.com/">Hjelp</a></li>' "and the nb main menu's labels (Help is Hjelp)"
+
+step "Site plumbing: menus per locale, the tree, redirects from the old site, robots.txt and the sitemap"
+nbhome="$WORK/home-nb.html"
+curl -fsS -o "$nbhome" "$WEB/nb"
+expect_contains "$nbhome" '<nav class="main-nav" aria-label="Hovedmeny"><ul><li><a href="/nb/journalen">Journalen</a></li><li><a href="/nb/om-oss">Om oss</a></li><li><a href="https://help.example.com/">Hjelp</a></li></ul></nav>' "the nb header shows the main menu's nb labels"
+expect_contains "$nbhome" '<h2 id="footer-read">Les</h2>' "the nb footer shows the footer menu's nb labels"
+expect_contains "$nbhome" '<a href="/nb/om-oss">hvem vi er</a>' "a key link in the seed's Markdown (aronia:\$about) renders as the page's nb URL"
+about="$WORK/about.html"
+curl -fsS -o "$about" "$WEB/about/workshop"
+expect_contains "$about" '<h2 id="section-nav-title"><a href="/about">About Halvard</a></h2><ul><li><a href="/about/workshop" aria-current="page">Our workshop</a></li><li><a href="/about/careers">Careers</a></li></ul>' "a page below About lists its section's pages from the tree, itself marked"
+for redirect in "/about-us 301 /about" "/nb/om-halvard 301 /nb/om-oss" "/blog/2026/a-long-day-on-the-ridge 308 /journal/2026/a-long-day-on-the-ridge" "/nb/blogg/2026/en-lang-dag-pa-ryggen 308 /nb/journalen/2026/en-lang-dag-pa-ryggen"; do
+  read -r from code to <<<"$redirect"
+  status="$(curl -sS -o /dev/null -D "$WORK/old.headers" -w '%{http_code}' "$WEB$from")"
+  [[ "$status" == "$code" ]] || fail "the front end answered the old site's $from with HTTP $status, expected $code"
+  location="$(sed -n 's/^[Ll]ocation: *//p' "$WORK/old.headers" | tr -d '\r')"
+  [[ "$location" == "$to" || "${location#*://*/}" == "${to#/}" ]] || fail "$from redirects to $location, expected $to"
+done
+ok "the old site's addresses redirect (Redirect entries: exact paths per locale with 301, prefixes keeping the rest with 308)"
+curl -fsS -o "$WORK/robots.txt" "$WEB/robots.txt"
+[[ "$(cat "$WORK/robots.txt")" == $'User-agent: *\nDisallow: /' ]] || { cat "$WORK/robots.txt" >&2; fail "robots.txt on a development site doesn't disallow everything"; }
+ok "robots.txt disallows everything on a site that isn't indexable (development)"
+curl -fsS -D "$WORK/sitemap.headers" -o "$WORK/sitemap.xml" "$WEB/sitemap.xml"
+expect_contains "$WORK/sitemap.xml" '<loc>https://www.example.com/about/workshop</loc>' "the sitemap lists the pages on the site's origin"
+expect_contains "$WORK/sitemap.xml" '<xhtml:link rel="alternate" hreflang="nb" href="https://www.example.com/nb/om-oss/verkstedet"/>' "with their hreflang alternates"
+expect_missing "$WORK/sitemap.xml" 'spring-2027-for-dealers' "and without the article hidden from search engines"
+grep -qi '^x-robots-tag: noindex' "$WORK/sitemap.headers" || fail "the sitemap of a site that isn't indexable isn't X-Robots-Tag: noindex"
+grep -qi '^cache-tag: .*r:main:en' "$WORK/sitemap.headers" || fail "the sitemap doesn't carry the routes listing's cache tag"
+ok "the sitemap is X-Robots-Tag: noindex on a site that isn't indexable, and tagged so a publish purges it"
 
 step "References, components and a second locale (M2)"
 ok "the seed gave the article an author, a tag and two sections, and Norwegian variants of the pages"

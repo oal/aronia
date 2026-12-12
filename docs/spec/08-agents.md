@@ -419,8 +419,8 @@ publish: true
   writes block values plain unless a reader could misread them (commas are fine outside flow), and multi-line text in a literal block (`|`). `aronia seed` applies the
   project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`); the sample's (Halvard Outdoor's site, in en
   and nb) seeds its pages, the journal's articles with their fact boxes, sections and lead images (`$asset`), authors,
-  tags, settings and menu, with bodies as the document format, as Markdown from `@texts` and with directives for
-  components, and the E2E script seeds through it. `--no-publish` on
+  tags, settings, the `main` and `footer` menus and redirects, with bodies as the document format, as Markdown from
+  `@texts` (its internal links as key links) and with directives for components, and the E2E script seeds through it. `--no-publish` on
   `apply` and `seed` sets the plan's `publish` to false: its changeset stays open, for a site where publishing needs a
   person's approval (a plan that publishes is refused there, `refused`/`approvalRequired`, and nothing of it is kept;
   the hint names the flag), to be reviewed (`aronia cs review`) and published by a person.

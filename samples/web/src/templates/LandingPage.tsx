@@ -1,19 +1,25 @@
-import { useContext } from "react";
+import { createContext, useContext } from "react";
 import { RichText, useEditable, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import type { LandingPage as LandingPageEntry, Schema } from "../aronia.gen";
 import { ArticleCard } from "../components/ArticleCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { SiteChromeContext } from "../components/Chrome";
 import { wordsOf } from "../i18n";
+import type { SectionNav } from "../server/navigation";
 import { LatestArticles } from "./NewsPage";
+
+/** The page's section and the pages below it, read from the tree by the route (null when the section has none). */
+export const SectionNavContext = createContext<SectionNav | null>(null);
 
 /**
  * A page in the site's tree. The front page (the root: no breadcrumbs) opens with the company's line and shows the
- * newest journal articles under its text; the pages under it are text pages.
+ * newest journal articles under its text; the pages under it are text pages, with their section's pages beside the
+ * text when it has any (About: the workshop and careers).
  */
 export function LandingPage({ entry, page }: TemplateProps<Schema, "landingPage">) {
   const { heading, summary, body } = entry.fields;
   const editable = useEditable();
+  const nav = useContext(SectionNavContext);
   if (page.breadcrumbs.length === 0) return <FrontPage entry={entry} />;
   return (
     <article className="text-page">
@@ -22,10 +28,37 @@ export function LandingPage({ entry, page }: TemplateProps<Schema, "landingPage"
         <h1 {...editable(entry, "heading")}>{heading}</h1>
         {summary !== null && <p className="summary" {...editable(entry, "summary")}>{summary}</p>}
       </header>
-      <div className="body prose" {...editable(entry, "body")}>
-        <RichText value={body} />
+      <div className={nav !== null ? "page-layout has-aside" : "page-layout"}>
+        <div className="body prose" {...editable(entry, "body")}>
+          <RichText value={body} />
+        </div>
+        {nav !== null && <SectionNavigation nav={nav} current={entry.id} locale={entry.locale} />}
       </div>
     </article>
+  );
+}
+
+/** The section's page and the pages below it, in the tree's order; the page being read is marked. */
+function SectionNavigation({ nav, current, locale }: { nav: SectionNav; current: string; locale: string }) {
+  const words = wordsOf(locale);
+  const link = (page: SectionNav["root"]) =>
+    page.href === null ? (
+      page.title
+    ) : (
+      <a href={page.href} {...(page.id === current ? { "aria-current": "page" as const } : {})}>
+        {page.title}
+      </a>
+    );
+  return (
+    <nav className="section-nav" aria-labelledby="section-nav-title">
+      <p className="eyebrow">{words.inThisSection}</p>
+      <h2 id="section-nav-title">{link(nav.root)}</h2>
+      <ul>
+        {nav.pages.map((page) => (
+          <li key={page.id}>{link(page)}</li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -34,7 +67,7 @@ function FrontPage({ entry }: { entry: LandingPageEntry }) {
   const editable = useEditable();
   const words = wordsOf(entry.locale);
   const articles = useContext(LatestArticles).slice(0, 3);
-  const journal = useContext(SiteChromeContext)?.fields.newsPage.sys.url ?? null;
+  const journal = useContext(SiteChromeContext)?.journal ?? null;
   return (
     <div className="front">
       <section className="front-intro">

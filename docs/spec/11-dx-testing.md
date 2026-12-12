@@ -101,12 +101,20 @@ files work with older CLIs.
 | `dev` | What `aronia dev` starts: `host` (the host project's directory), `web` (the front end's) and `webPort` (default 5181). |
 
 The sample site keeps its `aronia.json` in `samples/`, which plays the role of the project root. It is the website of
-Halvard Outdoor, a made-up maker of outdoor gear, in English and Norwegian: a front page, an about page and a journal
-(the `newsPage`, at `/journal`) whose articles are mounted at `/journal/{yyyy}/{slug}`, seeded by
-`samples/seed/plan.yaml` (its lead images are drawn by `samples/seed/images.py`). Its front end
-(`samples/web`) renders the site settings' menu, a language switcher from the page's alternates and the page's locale
-as `<html lang>`. The tests, the E2E scripts and the `aronia-test` blocks check its content, so a change to the seed
-is a change to them.
+Halvard Outdoor, a made-up maker of outdoor gear, in English and Norwegian: a front page, an about page with two pages
+below it (the workshop and careers), and a journal (the `newsPage`, at `/journal`) whose articles are mounted at
+`/journal/{yyyy}/{slug}` (one of them, for dealers, hidden from search engines with `seo.noIndex`), the `main` and
+`footer` menus (the built-in `Menu` type; the site settings' own menu field is `[Retired]`), and redirects from an
+old site (`/about-us`, `/nb/om-halvard`, and the prefixes `/blog/*` and `/nb/blogg/*`), seeded by
+`samples/seed/plan.yaml` (its lead images are drawn by `samples/seed/images.py`; internal links in its Markdown are
+key links). Its front end (`samples/web`) renders the menus in the header and footer, a language switcher from the
+page's alternates and the page's locale as `<html lang>`, a section's pages from the tree beside its text pages
+(`cms.tree`), `/sitemap.xml` and `/robots.txt` from the client's `sitemap()` and `robots()` (the sitemap without
+pages hidden from search engines), the CMS's redirects with their status, and a not-found page (404) and an error
+page (500, or 503 while the CMS can't answer) in the site's frame. `appsettings.Development.json` makes
+`http://localhost:3000` the site's origin, so a plain `dotnet run` gives absolute URLs (`aronia dev` and the E2E
+scripts set their own). The tests, the E2E scripts and the `aronia-test` blocks check its content, so a change to the
+seed is a change to them.
 
 ### Engineering baseline
 

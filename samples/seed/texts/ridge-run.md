@@ -21,4 +21,4 @@ We still missed a turn in the fog and spent twenty minutes finding the path agai
 
 The last eight kilometres drop a thousand metres. Short steps, soft knees, eyes three metres ahead. At the hut by the lake someone was selling waffles, and we bought four.
 
-Planning your own? Read our guide to [layering for autumn hikes](/journal/2026/layering-for-autumn-hikes) first.
+Planning your own? Read our guide to [layering for autumn hikes](aronia:$autumn-layering) first.

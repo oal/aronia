@@ -24,8 +24,9 @@ internal static class SampleContent
                 { "create": "tag", "key": "camping", "locale": "en", "fields": { "label": "Camping" } },
                 { "create": "landingPage", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Halvard Outdoor", "summary": "Gear for long days in the mountains." } },
                 { "create": "newsPage", "key": "journal", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": { "slug": "journal", "heading": "Journal" } },
-                { "create": "siteSettings", "key": "settings", "site": "main", "fields": { "newsPage": { "$key": "journal" },
-                    "menu": [ { "key": "journal", "fields": { "label": "Journal", "target": { "kind": "internal", "ref": { "$key": "journal" } } } } ] } },
+                { "create": "siteSettings", "key": "settings", "site": "main", "fields": { "newsPage": { "$key": "journal" } } },
+                { "create": "menu", "key": "main-menu", "site": "main", "locale": "en", "fields": { "key": "main",
+                    "items": [ { "type": "menuItem", "key": "journal", "fields": { "label": "Journal", "link": { "kind": "internal", "ref": { "$key": "journal" } } } } ] } },
                 { "create": "article", "key": "autumn-layering", "site": "main", "locale": "en", "fields": {
                     "slug": "layering-for-autumn-hikes", "heading": "Layering for autumn hikes", "summary": "Three layers for a mountain day.", "publishedOn": "2027-03-02", "kind": "guide",
                     "author": { "$key": "ingrid" }, "tags": [ { "$key": "hiking" } ],
@@ -33,6 +34,7 @@ internal static class SampleContent
                     "sections": [
                       { "type": "hero", "key": "start", "fields": { "headline": "Built in layers", "callToAction": { "kind": "internal", "ref": { "$key": "home" } } } },
                       { "type": "quote", "key": "tester", "fields": { "text": "Dry all day.", "attribution": "A tester" } } ],
+                    "factBox": { "type": "factBox", "key": "facts", "fields": { "title": "At a glance", "facts": [ { "key": "base", "fields": { "text": "A base layer" } } ] } },
                     "seo": { "title": "Layering", "description": null, "noIndex": false } } },
                 { "create": "article", "key": "ridge-run", "site": "main", "locale": "en", "fields": {
                     "slug": "a-long-day-on-the-ridge", "heading": "A long day on the ridge", "publishedOn": "2027-02-20", "kind": "guide",

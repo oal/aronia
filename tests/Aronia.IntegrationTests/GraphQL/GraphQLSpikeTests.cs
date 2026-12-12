@@ -225,7 +225,8 @@ public sealed class GraphQLSpikeTests
         var body = await gql.RunAsync($$"""
             {
               author: entry(id: "{{SampleContent.Id("ingrid")}}") { __typename ... on Author { name bio } }
-              settings: siteSettings { newsPage { heading sys { url } } menu { key label target { url } } }
+              settings: siteSettings { newsPage { heading sys { url } } }
+              menu(key: "main") { key items { key label link { url } } }
               missing: resolve(path: "/nothing/here") { __typename }
             }
             """);
@@ -233,8 +234,9 @@ public sealed class GraphQLSpikeTests
         Assert.Equal("Ingrid Haugland", (string?)body["data"]!["author"]!["name"]);
         Assert.Equal("Journal", (string?)body["data"]!["settings"]!["newsPage"]!["heading"]);
         Assert.Equal("/journal", (string?)body["data"]!["settings"]!["newsPage"]!["sys"]!["url"]);
-        Assert.Equal("journal", (string?)body["data"]!["settings"]!["menu"]![0]!["key"]);
-        Assert.Equal("/journal", (string?)body["data"]!["settings"]!["menu"]![0]!["target"]!["url"]);
+        Assert.Equal("main", (string?)body["data"]!["menu"]!["key"]);
+        Assert.Equal("journal", (string?)body["data"]!["menu"]!["items"]![0]!["key"]);
+        Assert.Equal("/journal", (string?)body["data"]!["menu"]!["items"]![0]!["link"]!["url"]);
         // A miss is the root field's error (the problem's code and reason), with the tags that would purge it.
         Assert.Null(body["data"]!["missing"]);
         var miss = body["errors"]!.AsArray().Single()!;

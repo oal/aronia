@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:82589fd216fe45d164b22f6c868d5b7c524f7f96e1018a386f43d1163c48151d). The model build writes it; don't edit it by hand.
+# manifest (sha256:d8b94f1aa6901b0f166ffa46625184a79bece54df92656ee98342dcf0b22ec62). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -603,7 +603,7 @@ type SiteSettings implements Entry {
   locale: String
   sys: Sys!
   newsPage: NewsPage
-  menu: [MenuLink!]!
+  menu: [MenuLink!]! @deprecated(reason: "Retired: it will be pruned.")
 }
 
 "Tag: the entry type 'tag'."

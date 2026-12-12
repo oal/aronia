@@ -243,6 +243,10 @@ public sealed partial record Author : IEntry
     [Retired]
     public string? Nickname { get; init; }
 
+    /// <summary>A retired list of objects: still served, read-only, until it is pruned.</summary>
+    [Retired]
+    public IReadOnlyList<LinkItem> Links { get; init; } = [];
+
     /// <summary>Not shown in the admin (the API still reads and writes it); never carries stega marks.</summary>
     [Hidden]
     public string? InternalNote { get; init; }

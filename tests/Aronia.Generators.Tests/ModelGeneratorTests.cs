@@ -588,6 +588,24 @@ public sealed class CompleteModelGeneratorTests
     }
 
     [Fact]
+    public void A_list_of_objects_takes_Retired_and_RenamedFrom()
+    {
+        var run = Run("""
+            public sealed record Line { public required string Label { get; init; } }
+            [Entry("e")] public sealed partial record E : IEntry
+            {
+                [Retired] public IReadOnlyList<Line> Old { get; init; } = [];
+                [RenamedFrom("links")] public IReadOnlyList<Line> Items { get; init; } = [];
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var manifest = run.Source("aronia.schema.g.cs");
+        Assert.Contains("\"object\": \"Line\",\n          \"retired\": true", manifest, StringComparison.Ordinal);
+        Assert.Contains("\"object\": \"Line\",\n          \"renamedFrom\": [\"links\"]", manifest, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Fallback_chains_are_written_only_when_declared()
     {
         var plain = Run("").Source("aronia.schema.g.cs");

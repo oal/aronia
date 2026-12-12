@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:d104727e059948038625ef29a106b5480347ab9fb9ae0e71d01a35cd5d6b6a55",
+  "hash": "sha256:7913a4cd260c1c78b32ec09fb5c6eb4a852b0b6b7831eb46c71baf08f9c23824",
   "sites": [
     {
       "id": "canonical",
@@ -302,6 +302,19 @@
           "default": null,
           "constraints": {},
           "builtIn": false,
+          "retired": true
+        },
+        {
+          "key": "links",
+          "kind": "objects",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "object": "LinkItem",
           "retired": true
         },
         {

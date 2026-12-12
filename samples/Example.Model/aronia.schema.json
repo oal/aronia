@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:82589fd216fe45d164b22f6c868d5b7c524f7f96e1018a386f43d1163c48151d",
+  "hash": "sha256:d8b94f1aa6901b0f166ffa46625184a79bece54df92656ee98342dcf0b22ec62",
   "sites": [
     {
       "id": "main",
@@ -778,7 +778,9 @@
           },
           "builtIn": false,
           "object": "MenuLink",
-          "label": "Menu"
+          "retired": true,
+          "label": "Menu (retired)",
+          "description": "Replaced by the main and footer menus."
         }
       ]
     },
@@ -1052,7 +1054,8 @@
       "redirect.status": "Statuskode",
       "redirect.to": "Til",
       "siteSettings": "Innstillinger for nettstedet",
-      "siteSettings.menu": "Meny",
+      "siteSettings.menu": "Meny (utg\u00e5tt)",
+      "siteSettings.menu:description": "Erstattet av hovedmenyen og bunnmenyen.",
       "siteSettings.newsPage": "Journal",
       "siteSettings.newsPage:description": "Artiklene listes under denne siden.",
       "tag": "Emneord",

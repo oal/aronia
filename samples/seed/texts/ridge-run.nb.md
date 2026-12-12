@@ -21,4 +21,4 @@ Vi bommet likevel på en sving i tåka og brukte tjue minutter på å finne stie
 
 De siste åtte kilometerne faller tusen høydemeter. Korte steg, myke knær, blikket tre meter fram. Ved hytta ved vannet solgte noen vafler, og vi kjøpte fire.
 
-Planlegger du din egen tur? Les veiledningen vår om [lag-på-lag for høstturer](/nb/journalen/2026/lag-pa-lag-for-hostturer) først.
+Planlegger du din egen tur? Les veiledningen vår om [lag-på-lag for høstturer](aronia:$autumn-layering) først.

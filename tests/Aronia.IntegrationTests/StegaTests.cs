@@ -92,9 +92,12 @@ public sealed class StegaTests
         Assert.Equal(Addr(Author, "name"), Stega.Decode((string)author["fields"]!["name"]!));
         Assert.Equal(Addr(Author, "bio"), Stega.Decode((string)author["fields"]!["bio"]!));
 
-        // A keyed list of objects is addressed by key; a singleton's menu label maps to its field.
-        var settings = (await host.Query.GetJson("sites/main/singletons/siteSettings", Marked(token))).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal($"{SampleContent.Id("settings")}:en:menu[k:journal].label", Stega.Decode((string)settings["fields"]!["menu"]![0]!["fields"]!["label"]!));
+        // A keyed list of objects is addressed by key, inside a component too.
+        var article = (await host.Query.GetJson($"entries/{Article}?site=main&select=factBox", Marked(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Addr(Article, "factBox.facts[k:base].text"), Stega.Decode((string)article["fields"]!["factBox"]!["fields"]!["facts"]![0]!["fields"]!["text"]!));
+        // A keyed singleton's (a menu's) nested label maps to its field.
+        var menu = (await host.Query.GetJson("sites/main/singletons/menu?key=main", Marked(token))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal($"{SampleContent.Id("main-menu")}:en:items[k:journal].label", Stega.Decode((string)menu["fields"]!["items"]![0]!["fields"]!["label"]!));
     }
 
     [Fact]
@@ -188,6 +191,7 @@ public sealed class StegaTests
             ["fields"] = new JsonObject
             {
                 ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["keywords"] = new JsonArray("red", "green"),
+                ["links"] = new JsonArray(new JsonObject { ["key"] = "docs", ["fields"] = new JsonObject { ["label"] = "Docs" } }),
                 ["body"] = Doc(Block("codeBlock", "dotnet run", new JsonObject { ["language"] = "sh" }), Block("paragraph", "After the code.")),
                 ["content"] = Doc(Block("paragraph", "Intro."),
                     new JsonObject { ["type"] = "component", ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "top", ["fields"] = new JsonObject { ["headline"] = "Big" } } },
@@ -216,6 +220,9 @@ public sealed class StegaTests
         var fields = (await host.Query.GetJson($"entries/{page}?site=main", Marked(token))).Expect(HttpStatusCode.OK).Json["fields"]!;
         // A list of text: each item with the list's path (its items have no keys).
         Assert.All(fields["keywords"]!.AsArray(), item => Assert.Equal($"{page}:en:keywords", Stega.Decode((string)item!)));
+        // A top-level keyed list of objects: each item's fields by its key.
+        Assert.Equal($"{page}:en:links[k:docs].label", Stega.Decode((string)fields["links"]![0]!["fields"]!["label"]!));
+        Assert.Equal("docs", (string?)fields["links"]![0]!["key"]);
         // Rich text: a code block carries no mark, the next block does; inside a quote, code stays unmarked too.
         Assert.Equal("dotnet run", (string?)fields["body"]!["content"]![0]!["content"]![0]!["text"]);
         Assert.Equal($"{page}:en:body", Stega.Decode((string)fields["body"]!["content"]![1]!["content"]![0]!["text"]!));

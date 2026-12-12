@@ -652,11 +652,12 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   // An article with every kind the sample has: text, multi-line text, rich text, a date, an enum, a reference, a
   // reference list, an asset, components (a hero with a link, a quote) and an object; published, then a draft change,
   // and a Norwegian variant as a draft.
-  // Articles live under the news page the site settings name: both made and published first.
+  // Articles live under the news page the site settings name: both made and published first. (The settings' own menu
+  // is retired; the site's menus are the built-in `menu` entries.)
   const home = (await asDev("GET", "entries?type=landingPage&limit=1")).items[0]?.id ?? fail("no front page");
   const news = (await asDev("POST", "entries", { type: "newsPage", site: "main", parent: home, locale: "en", fields: { slug: "news", heading: "News", intro: "What's growing at the nursery." } })).entry.id;
   await asDev("POST", `entries/${news}/publish`, {});
-  const settings = (await asDev("POST", "entries", { type: "siteSettings", site: "main", fields: { newsPage: news, menu: [{ fields: { label: "News", target: { kind: "internal", ref: news } } }] } })).entry.id;
+  const settings = (await asDev("POST", "entries", { type: "siteSettings", site: "main", fields: { newsPage: news } })).entry.id;
   await asDev("POST", `entries/${settings}/publish`, {});
   const author = (await asDev("GET", "entries?type=author&limit=1")).items[0]?.id ?? fail("no author");
   const tag = (await asDev("GET", "entries?type=tag&limit=1")).items[0]?.id ?? fail("no tag");
