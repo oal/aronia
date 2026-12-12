@@ -1,9 +1,5 @@
 # The sample host (samples/Example.Cms), built from this repository's source. Build from the repository root:
 #   docker build -f deploy/kitchensink/cms.Dockerfile .
-#
-# The SDK's runtime version must be the one the committed lock files name (Microsoft.NET.ILLink.Tasks follows it, 10.0.15
-# now), or the locked restore fails: move this tag when they move. global.json stays out, because it names a feature band
-# (10.0.1xx) that has no image of this runtime.
 FROM node:24-slim AS admin
 RUN npm install -g pnpm@12.4.1
 WORKDIR /src
@@ -12,6 +8,9 @@ COPY packages/ packages/
 RUN pnpm install --frozen-lockfile --filter "@aronia-cms/admin..."
 RUN pnpm --filter "@aronia-cms/admin..." build
 
+# The SDK's runtime version must be the one the committed lock files name (Microsoft.NET.ILLink.Tasks follows it, 10.0.15
+# now), or the locked restore fails: move this tag when they move. global.json stays out, because it names a feature band
+# (10.0.1xx) that has no image of this runtime.
 FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
 WORKDIR /src
 # NuGet audit findings (NU1901-NU1904) stay warnings here, so a new advisory doesn't block a deploy.
