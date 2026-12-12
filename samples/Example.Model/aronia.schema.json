@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:33518cdeffe02ba79204485f5155b78e9251674e8aa79c742e8cf197c2eb6cb9",
+  "hash": "sha256:5e444d5a3b8b6b270bffe97d5b82a5a5d8d767f79f05b00cf63c92c45bfaaf9a",
   "sites": [
     {
       "id": "main",
@@ -725,6 +725,19 @@
             "max": 308
           },
           "builtIn": false
+        },
+        {
+          "key": "fromLocale",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 35
+          },
+          "builtIn": false
         }
       ]
     },
@@ -1035,6 +1048,7 @@
       "quote.text": "Sitat",
       "redirect": "Omdirigering",
       "redirect.from": "Fra adresse",
+      "redirect.fromLocale": "Spr\u00e5k for adressen",
       "redirect.status": "Statuskode",
       "redirect.to": "Til",
       "siteSettings": "Innstillinger for nettstedet",

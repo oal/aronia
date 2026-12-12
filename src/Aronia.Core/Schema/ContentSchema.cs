@@ -695,6 +695,7 @@ public sealed class ContentSchema
             {
                 "localePrefix" => UrlStrategy.LocalePrefix,
                 "localePrefixExceptDefault" => UrlStrategy.LocalePrefixExceptDefault,
+                "hostPerLocale" => UrlStrategy.HostPerLocale,
                 _ => UrlStrategy.SingleLocale,
             },
             s.Fallbacks)

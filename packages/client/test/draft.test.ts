@@ -70,7 +70,7 @@ const draft: Draft<Article> = {
     summary: null,
     body: { type: "doc", attrs: { schemaVersion: 1 }, content: [] },
     publishedOn: "2027-03-01",
-    author: { id: "00000000-0000-7000-8000-000000000003", type: "author", sys: { title: "Kari", url: null } },
+    author: { id: "00000000-0000-7000-8000-000000000003", type: "author", sys: { title: "Kari", url: null, locale: null } },
     tags: [],
     related: null,
     hero: null,

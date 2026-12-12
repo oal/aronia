@@ -16,7 +16,7 @@ public sealed class SchemaTests
         var hash = TestModel.TestModel.ManifestHash;
 
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.schema_revisions WHERE number = 1 AND hash = $1", hash));
-        Assert.Equal(4, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.sites"));
+        Assert.Equal(5, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.sites"));
         Assert.Equal(1, await Database.CountEventsAsync(host, "schema.applied"));
 
         var plan = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK);

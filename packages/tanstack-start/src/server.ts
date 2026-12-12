@@ -5,6 +5,7 @@
 import { isNotFound, isRedirect, notFound, redirect } from "@tanstack/react-router";
 import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader } from "@tanstack/react-start/server";
 import {
+  ORIGIN_HEADER,
   createTagCache,
   createTagCollector,
   createRevalidateHandler,
@@ -13,6 +14,7 @@ import {
   type AroniaClient,
   type ResolvedEntry,
   type SchemaShape,
+  type Site,
   type TagCache,
 } from "@aronia-cms/client";
 import {
@@ -21,6 +23,8 @@ import {
   previewTokenOfRequest,
   previewWantsStega,
   readsPreviewSelector,
+  redirectOfRequest,
+  resolveOfRequest,
   requestedPreviewSlot,
   type PreviewSession,
 } from "@aronia-cms/preview";
@@ -60,6 +64,12 @@ function env(name: string): string | undefined {
 
 function cmsUrl(options: { baseUrl?: string }): string {
   return options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
+}
+
+/** Adds `Host` to the response's `Vary` (a page on a site with a host per locale is a different page on each host). */
+function varyOnHost(): void {
+  const names = (getResponseHeader("Vary") ?? "").split(",").map((n) => n.trim()).filter((n) => n.length > 0);
+  if (!names.some((n) => n.toLowerCase() === "host" || n === "*")) setResponseHeader("Vary", [...names, "Host"].join(", "));
 }
 
 /** Splits a `Cache-Tag` value into its tags. */
@@ -105,27 +115,71 @@ export async function withRequest<S extends SchemaShape, T>(
   }
 }
 
-/** What the catch-all route's loader gets: the page, and the preview session (null outside preview). */
+let siteWarned = false;
+
+/** The site for the head (`cms.site()`), or null with a warning (once per process) when the host can't say. */
+async function readSite<S extends SchemaShape>(client: AroniaClient<S>): Promise<Site | null> {
+  try {
+    return await client.site();
+  } catch (error) {
+    if (!siteWarned) {
+      siteWarned = true;
+      (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
+        "Aronia: the site couldn't be read (GET /sites/{site}), so pages are rendered noindex and without absolute URLs until it can.",
+        error,
+      );
+    }
+    return null;
+  }
+}
+
+/**
+ * What the catch-all route's loader gets: the page, the preview session (null outside preview), and the site as the
+ * host configures it in this environment (`cms.site()`: its origin and whether it may be indexed, for `seoHead`; null
+ * when it couldn't be read, which `seoHead` renders `noindex`).
+ */
 export interface LoadedPage<E extends AnyEntry> {
   page: ResolvedEntry<E>;
   preview: PreviewSession | null;
+  site: Site | null;
 }
 
 /**
  * Resolves the path for the catch-all route (docs/spec/07-frontend.md#routing-one-catch-all-route), in a server
- * function: a page comes back typed with the preview session; a redirect is thrown as the router's redirect and a
- * missing route as its not-found, so the response gets the right status.
+ * function: a page comes back typed with the preview session and the site (read beside it); a redirect is thrown as the
+ * router's redirect (an absolute location too) and a missing route as its not-found, so the response gets the right status.
  */
 export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path: string, options: RequestOptions = {}) {
   return withRequest(
     cms,
     async (client, preview) => {
       try {
-        const result = await client.resolve(path);
+        // The site is for the head (a host that can't say leaves the page without absolute URLs and `noindex`:
+        // seoHead fails closed on a null site) and, with a host per locale, for the request's locale. It is kept a
+        // minute (cms.site()), so reading it first costs a round trip only then.
+        const site = await readSite(client);
+        // With a host per locale the request's host names the locale (in the admin's pane, the locale it names); a host
+        // that is no locale's origin is resolved by its full URL (an alias redirects; an unknown host is a 404 on an
+        // indexable site).
+        const request = { url: getRequestUrl().href, headers: { get: (name: string) => getRequestHeader(name) ?? null } };
+        const { result, locale, offOrigin } = await resolveOfRequest(site, request, { path, preview: preview !== null }, {
+          byPath: (locale) => client.resolve(path, locale === undefined ? undefined : { locale: locale as S["sites"][keyof S["sites"]]["locales"] & string }),
+          byUrl: (url) => client.resolveUrl(url),
+        });
+        // With a host per locale the page depends on the host (the page cache keys it by host only then), and a page
+        // for a host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and
+        // kept out of caches, so made-up hosts never take a cached page's place.
+        if (site?.urlStrategy === "hostPerLocale") varyOnHost();
+        // A page rendered without the site (noindex, no absolute URLs) is never kept either: a cached noindex page would
+        // outlive the blip that made it.
+        if (offOrigin || (site === null && preview === null)) setResponseHeader("Cache-Control", "no-store");
+        // On any other site the page names its origin, so the page cache serves it on that host only and an alias's
+        // request reaches resolve and its redirect.
+        if (site !== null && site.urlStrategy !== "hostPerLocale" && site.origin !== null) setResponseHeader(ORIGIN_HEADER, site.origin);
         if (result.kind === "redirect") {
-          throw redirect({ href: result.location, statusCode: result.status });
+          throw redirect({ href: redirectOfRequest(result, site, locale, preview !== null), statusCode: result.status });
         }
-        return { page: result, preview };
+        return { page: result, preview, site: offOrigin && site !== null ? { ...site, indexable: false } : site };
       } catch (error) {
         if (isAroniaError(error, "not_found")) throw notFound();
         throw error;

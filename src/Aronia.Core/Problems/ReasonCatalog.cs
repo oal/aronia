@@ -66,6 +66,7 @@ public static class ReasonCatalog
         Info(UsageReason.UnknownField, "A field the content type doesn't have.", "Use the field keys from the schema (GET /schema)."),
         Info(UsageReason.UnknownType, "A content type the model doesn't have.", "Use a type key from the schema (GET /schema)."),
         Info(UsageReason.BadRef, "An entry reference in a form the operation doesn't accept here (a version ref for a write, say).", "Name the entry by its id (or id:locale)."),
+        Info(UsageReason.MissingLocale, "The site serves each locale on its own host, so a path doesn't say its locale.", "Send the locale with the path (locale=nb), or resolve the full URL with GET /resolve?url=, whose host names the locale."),
         Info(UsageReason.BadPath, "A field path that doesn't address a field, an object's field or a component by key.", "Write paths like heading, seo.title or sections[k:7Hq2].headline."),
         Info(UsageReason.NotSupported, "The change isn't supported (a schema step that can't apply, an unsupported value).", "Follow the hint: often expand/contract with a content migration."),
         Info(UsageReason.ReadOnlyField, "The field is retired or computed, so it can't be written.", "Leave it out of the input; a retired field is read-only until it is pruned."),
@@ -135,7 +136,7 @@ public static class ReasonCatalog
         Info(NotFoundReason.Client, "There is no registered OAuth client with the id.", "List the registered clients with clients.list (aronia clients ls)."),
         Info(NotFoundReason.SyncSource, "No sync source of the name is configured.", "Add it under Aronia:Sync:Sources:{name} (Url and Token, a read-only token of the source) on this environment's host."),
         Info(NotFoundReason.TrustedDocument, "No trusted GraphQL document is registered with the id (the SHA-256 of its text).", "Register the front end's documents (aronia graphql register, graphql.registerDocuments) before deploying it."),
-        Info(NotFoundReason.Host, "No site served here is configured for the URL's host.", "Use a host in Aronia:Sites:{site}:Hosts, or resolve by path with /sites/{site}/resolve."),
+        Info(NotFoundReason.Host, "No site served here is configured for the URL's host.", "Use the host of a site's origin or one of its aliases (Aronia:Sites:{site}:Origin, :Aliases), or resolve by path with /sites/{site}/resolve."),
 
         Info(ConflictReason.RevisionMismatch, "The draft or changeset moved on since the revision or version sent.", "Read it again and retry with the current revision (sys.revision, or the ETag)."),
         Info(ConflictReason.FieldConflict, "A field the patch changes was changed since the base revision.", "fields[] has both values: merge them and patch again with the current revision."),

@@ -191,6 +191,7 @@ partial class SampleModel
         ["from"] = global::Aronia.Serialization.FieldJson.FromString(value.From),
         ["to"] = global::Aronia.Serialization.FieldJson.FromLink(value.To),
         ["status"] = global::Aronia.Serialization.FieldJson.FromInt32(value.Status),
+        ["fromLocale"] = global::Aronia.Serialization.FieldJson.FromString(value.FromLocale),
     };
 
     private static global::Aronia.Navigation.Redirect RedirectFromFields(global::System.Text.Json.Nodes.JsonObject fields) => new()
@@ -198,6 +199,7 @@ partial class SampleModel
         From = global::Aronia.Serialization.FieldJson.ToRequiredString(fields, "from"),
         To = global::Aronia.Serialization.FieldJson.RequiredReference(global::Aronia.Serialization.FieldJson.ToLink(fields, "to"), "to"),
         Status = global::Aronia.Serialization.FieldJson.ToInt32(fields, "status"),
+        FromLocale = global::Aronia.Serialization.FieldJson.ToString(fields, "fromLocale"),
     };
 
     /// <summary>The generated type info and serializers for Tag ("tag").</summary>

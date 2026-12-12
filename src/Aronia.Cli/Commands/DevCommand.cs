@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Aronia.Cli.Codegen;
 using Aronia.Cli.Config;
 using Aronia.Cli.Host;
+using Aronia.Cli.Manifest;
 using Aronia.Cli.Output;
 using Aronia.Cli.Plans;
 
@@ -66,7 +67,8 @@ internal static class DevCommand
             log.Note($"Postgres: container {name} (volume {name}-pgdata) on 127.0.0.1:{pgPort}");
             await EnsurePostgresAsync(context, runtime, name, pgPort, stop.Token).ConfigureAwait(false);
 
-            var hostEnvironment = HostEnvironment(pgPort, token, baseUrl, web is null ? null : webUrl, secret);
+            var only = OnlySite(context, config);
+            var hostEnvironment = HostEnvironment(pgPort, token, baseUrl, web is null ? null : webUrl, secret, only?.Id, only?.Locale);
             log.Note($"Host: dotnet watch in {context.Display(host)} at {baseUrl}");
             children.Add(Start(context, "host", "dotnet", ["watch", "run", "--project", host, "--no-launch-profile", "--non-interactive", "--", "--urls", baseUrl], host, hostEnvironment));
             await WaitForHostAsync(baseUrl, children[0], stop.Token).ConfigureAwait(false);
@@ -151,10 +153,35 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// The environment the host runs in under <c>dotnet watch</c>: development, the container's database, the development
-    /// token, and (with a front end) the revalidate webhook and the preview URL, wired as Aspire does.
+    /// The model's site when it declares exactly one (from the committed manifest): the one the front end serves, so its
+    /// origin is the front end's URL; with a host per locale, its default locale's origin (the other locales have none in
+    /// development, so they are read by path with their locale). Null otherwise (which site a front end serves isn't
+    /// known then).
     /// </summary>
-    internal static Dictionary<string, string> HostEnvironment(int pgPort, string token, string baseUrl, string? webUrl, string secret)
+    internal static (string Id, string? Locale)? OnlySite(CliContext context, ProjectConfig config)
+    {
+        if (config.ManifestPath is not { } path || !File.Exists(path))
+        {
+            return null;
+        }
+        try
+        {
+            return ManifestLoader.FromFile(path, context).Manifest.Sites is [{ } only]
+                ? (only.Id, only.UrlStrategy == "hostPerLocale" ? only.DefaultLocale ?? only.Locales.FirstOrDefault() : null)
+                : null;
+        }
+        catch (CliProblemException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The environment the host runs in under <c>dotnet watch</c>: development, the container's database, the development
+    /// token, and (with a front end) the revalidate webhook, the preview URL and, for a model with one site, the site's
+    /// origin (the front end's URL, so GET /sites gives front ends their absolute URLs), wired as Aspire does.
+    /// </summary>
+    internal static Dictionary<string, string> HostEnvironment(int pgPort, string token, string baseUrl, string? webUrl, string secret, string? site = null, string? locale = null)
     {
         var environment = new Dictionary<string, string>
         {
@@ -174,6 +201,10 @@ internal static class DevCommand
             environment["Aronia__Webhooks__Endpoints__web__Kind"] = "revalidate";
             // The admin's preview pane and the remote MCP server's preview_link open the front end's preview route.
             environment["Aronia__Mcp__PreviewUrl"] = $"{webUrl}/__aronia/preview?path=/#token={{token}}";
+            if (site is not null)
+            {
+                environment[locale is null ? $"Aronia__Sites__{site}__Origin" : $"Aronia__Sites__{site}__Locales__{locale}__Origin"] = webUrl;
+            }
         }
         return environment;
     }

@@ -113,7 +113,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
 }
 
 [Operation("sites.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "List the sites this host serves: each one's id, locales (the first is the default), URL strategy and the host names configured for it (Aronia:Sites:{site}:Hosts).")]
+    Summary = "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}).")]
 [HttpEndpoint("GET", "sites")]
 [OperationExample("Every site", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -121,12 +121,23 @@ public sealed record ListSites : IOperation<SiteList>;
 
 public sealed record SiteList(IReadOnlyList<SiteView> Items);
 
-/// <summary>A served site: its locales (the default first), how its URLs carry the locale, and its configured host names (empty when none are).</summary>
-public sealed record SiteView(string Id, IReadOnlyList<string> Locales, string DefaultLocale, string UrlStrategy, IReadOnlyList<string> Hosts);
+/// <summary>
+/// A served site: its locales (the default first), how its URLs carry the locale, and, from this environment's
+/// configuration, its origin (null when none is configured; with a host per locale, the default locale's), the aliases
+/// that redirect to it, whether search engines may index it, each locale's origin (<see cref="Origins"/>: with a host per
+/// locale its own, a locale without one left out; otherwise the site's) and, with a host per locale, each locale's
+/// aliases (<see cref="LocaleAliases"/>, empty otherwise).
+/// </summary>
+public sealed record SiteView(string Id, IReadOnlyList<string> Locales, string DefaultLocale, string UrlStrategy, string? Origin, IReadOnlyList<string> Aliases, bool Indexable,
+    IReadOnlyDictionary<string, string> Origins, IReadOnlyDictionary<string, IReadOnlyList<string>> LocaleAliases);
 
 internal sealed class ListSitesHandler(SchemaRegistry registry, IUrlSites? hosts = null) : IOperationHandler<ListSites, SiteList>
 {
     public ValueTask<SiteList> Handle(ListSites op, OperationContext ctx, CancellationToken ct) => ValueTask.FromResult(new SiteList([..
-        registry.ServedSites.Select(s => new SiteView(s.Id, s.Locales, s.DefaultLocale, JsonNamingPolicy.CamelCase.ConvertName(s.UrlStrategy.ToString()),
-            hosts?.HostsOf(s.Id) ?? []))]));
+        registry.ServedSites.Select(s =>
+        {
+            var address = hosts?.AddressOf(s.Id) ?? new SiteAddress(null, [], false);
+            return new SiteView(s.Id, s.Locales, s.DefaultLocale, JsonNamingPolicy.CamelCase.ConvertName(s.UrlStrategy.ToString()), address.Origin, address.Aliases, address.Indexable,
+                address.Origins(s.Locales), address.Locales.ToDictionary(l => l.Key, l => l.Value.Aliases, StringComparer.Ordinal));
+        })]));
 }

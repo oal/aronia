@@ -73,3 +73,63 @@ describe("the connections page", () => {
     expect(await screen.findByText("No live connections.")).toBeTruthy();
   });
 });
+
+describe("the sites page", () => {
+  it("shows each site's locales, addresses, origin, aliases and indexing, read only, and warns about a missing origin", async () => {
+    const fake = fakeHost((call) =>
+      call.path === "/api/authoring/v1/sites"
+        ? {
+            status: 200,
+            body: {
+              items: [
+                { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com", aliases: ["example.com", "www.example.org:8443"], indexable: true },
+                { id: "docs", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: null, aliases: [], indexable: false },
+              ],
+            },
+          }
+        : undefined,
+    );
+    renderAt("/admin/settings/sites", fake);
+    const main = (await screen.findByRole("heading", { name: "www.example.com" })).closest("section")!;
+    expect(within(main).getByText("https://www.example.com")).toBeTruthy();
+    expect(within(main).getByText("example.com, www.example.org:8443")).toBeTruthy();
+    expect(within(main).getByText("May index")).toBeTruthy();
+    expect(within(main).getByText(/Every address but the default locale's/)).toBeTruthy();
+    expect(within(main).getByText("Configured under Aronia:Sites:main.")).toBeTruthy();
+    const docs = screen.getByRole("heading", { name: "docs" }).closest("section")!;
+    expect(within(docs).getByText("Not configured")).toBeTruthy();
+    expect(within(docs).getByText("Asked not to index")).toBeTruthy();
+    expect(within(docs).getByText(/Set Aronia:Sites:docs:Origin\./)).toBeTruthy();
+    expect(screen.getByText(/comes from the host's configuration in this environment/)).toBeTruthy();
+    // Nothing on the page writes.
+    expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+    expect(fake.calls.filter((c) => c.method !== "GET" && c.path.startsWith("/api/")).map((c) => c.path)).toEqual([]);
+  });
+
+  it("shows each locale's own origin and aliases on a site with a host per locale, and warns about a locale without one", async () => {
+    const fake = fakeHost((call) =>
+      call.path === "/api/authoring/v1/sites"
+        ? {
+            status: 200,
+            body: {
+              items: [
+                {
+                  id: "hosts", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "hostPerLocale", origin: "https://www.example.com", aliases: [], indexable: true,
+                  origins: { en: "https://www.example.com" }, localeAliases: { en: [], nb: ["example.no"] },
+                },
+              ],
+            },
+          }
+        : undefined,
+    );
+    renderAt("/admin/settings/sites", fake);
+    const site = (await screen.findByRole("heading", { name: "www.example.com" })).closest("section")!;
+    expect(within(site).getByText(/Each locale on its own host/)).toBeTruthy();
+    expect(within(site).getByText("Origin (en)")).toBeTruthy();
+    expect(within(site).getByText("https://www.example.com")).toBeTruthy();
+    expect(within(site).getByText("Aliases (nb)")).toBeTruthy();
+    expect(within(site).getByText("example.no")).toBeTruthy();
+    expect(within(site).getByText(/nb has no origin here.*Aronia:Sites:hosts:Locales:nb:Origin\./)).toBeTruthy();
+    expect(within(site).queryByText("Origin")).toBeNull();
+  });
+});

@@ -843,17 +843,29 @@ public interface IQueryStore
     ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
-    /// A tree page's ancestors (and the page itself with <paramref name="includeSelf"/>), root first, as stubs in a locale:
-    /// those with a document there, with its visibility. A stack reads the drafted parents of its layers.
+    /// A tree page's ancestors (and the page itself with <paramref name="includeSelf"/>), root first, as stubs in the first
+    /// of <paramref name="locales"/>: those with a document in one of them (the first that has one), with its visibility,
+    /// and their URL in the first locale (its canonical route, else for a document from a later locale its fallback
+    /// route). A stack reads the drafted parents of its layers.
     /// </summary>
-    ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(Query.ReadSource source, string siteId, string locale, Guid entryId, bool includeSelf,
+    ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(Query.ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
         CancellationToken cancellationToken);
 
     /// <summary>
     /// For each id, the entry's type and site and its document in the first locale of <paramref name="locales"/> that has
-    /// one, in the site or shared: what reference stubs and shared components are expanded from.
+    /// one, in the site or shared: what reference stubs and shared components are expanded from. With
+    /// <paramref name="urls"/> (the locale read in, on a site with a host per locale), a document from another locale
+    /// takes that locale's URL (<see cref="GetUrlsInLocaleAsync"/>) when it has one the reader may see.
     /// </summary>
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(Query.ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
+        ReadLocaleUrls? urls, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Pages' URLs on a locale's host (a site with a host per locale), for entries read from another locale's document:
+    /// the URL that host serves each at (its canonical route in the locale, else its fallback route there), when the reader
+    /// sees the document it serves. Entries without one are left out.
+    /// </summary>
+    ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,
         CancellationToken cancellationToken);
 
     /// <summary>A listing: the query engine's plan compiled to one SQL query (and one more with <c>count</c>).</summary>

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:c28ff7b55d0bbda8d0797888cabd85c5778ca1e483eb54cdba52db094f6bf0eb",
+  "hash": "sha256:ce120082874196d816317ae438949daaa3cda523eaf2b7bce21ad34dbf612a5c",
   "sites": [
     {
       "id": "main",
@@ -203,6 +203,19 @@
           "constraints": {
             "min": 301,
             "max": 308
+          },
+          "builtIn": false
+        },
+        {
+          "key": "fromLocale",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 35
           },
           "builtIn": false
         }

@@ -1,20 +1,42 @@
-import { isAroniaError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected } from "@aronia-cms/client";
-import type { PreviewSession } from "@aronia-cms/preview";
+import { ORIGIN_HEADER, isAroniaError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
+import { redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, type AroniaLocals } from "./locals.js";
 
 /** The page `resolvePage` resolved with the select `X`: what a layout or component that takes the page declares. */
 export type ResolvedPage<S extends SchemaShape, X = undefined> = ResolvedEntry<Selected<S, PageKeyOf<S>, X>>;
 
-/** The catch-all page's result: the page with the preview session, or the response to return (a redirect, a 404). */
+/**
+ * The catch-all page's result: the page with the preview session and the site (`cms.site()`, for `seoHead`; null when
+ * it couldn't be read, which `seoHead` renders `noindex`), or the response to return (a redirect, a 404).
+ */
 export type PageResult<S extends SchemaShape, X = undefined> =
-  | { kind: "page"; page: ResolvedPage<S, X>; preview: PreviewSession | null; client: AroniaClient<S> }
+  | { kind: "page"; page: ResolvedPage<S, X>; preview: PreviewSession | null; site: Site | null; client: AroniaClient<S> }
   | { kind: "redirect"; response: Response }
   | { kind: "notFound"; response: Response };
 
-/** What `resolvePage` needs of `Astro`: its locals (set by the middleware) and URL. */
+let siteWarned = false;
+
+/** The site for the head (`cms.site()`), or null with a warning (once per process) when the host can't say. */
+async function readSite<S extends SchemaShape>(client: AroniaClient<S>): Promise<Site | null> {
+  try {
+    return await client.site();
+  } catch (error) {
+    if (!siteWarned) {
+      siteWarned = true;
+      (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
+        "Aronia: the site couldn't be read (GET /sites/{site}), so pages are rendered noindex and without absolute URLs until it can.",
+        error,
+      );
+    }
+    return null;
+  }
+}
+
+/** What `resolvePage` needs of `Astro`: its locals (set by the middleware), URL and request (for its headers). */
 export interface PageContext<S extends SchemaShape> {
   locals: { aronia?: AroniaLocals<S> };
   url: URL;
+  request?: { headers: { get(name: string): string | null } };
 }
 
 /**
@@ -29,7 +51,10 @@ export interface PageContext<S extends SchemaShape> {
  * ---
  * ```
  *
- * A redirect comes back as its response (its status and `Location`); a path with nothing published as an empty 404,
+ * On a site with a host per locale the request's host picks the locale (in the admin's pane, the locale its link named);
+ * a host that is no locale's origin is resolved by its full URL, so an alias redirects to its origin and an unknown host
+ * is a 404 on an indexable site (the default locale's page otherwise), and a redirect to another locale goes to its origin.
+ * A redirect comes back as its response (its status and `Location`, absolute or not); a path with nothing published as an empty 404,
  * which Astro renders with `src/pages/404.astro`. `select` picks what comes back, per page type where a template needs
  * more than the page's own fields: `{ "*": true, "...post": { authors: { name: true } } }` returns every field of every
  * page, and a post with its authors expanded, in the one request.
@@ -40,11 +65,43 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
 ): Promise<PageResult<S, X>> {
   const aronia = aroniaOf(astro.locals);
   try {
-    const result = await aronia.client.resolve(options.path ?? astro.url.pathname, options.select === undefined ? undefined : { select: options.select });
+    // The site is for the head (a host that can't say leaves the page without absolute URLs and `noindex`: seoHead
+    // fails closed on a null site) and, with a host per locale, for the request's locale. It is kept a minute
+    // (cms.site()), so reading it first costs a round trip only then.
+    const site = await readSite(aronia.client);
+    const inPreview = aronia.preview !== null;
+    const path = options.path ?? astro.url.pathname;
+    const request = { url: astro.url.href, headers: astro.request?.headers ?? { get: () => null } };
+    const { result, locale, offOrigin } = await resolveOfRequest(site, request, { path, preview: inPreview }, {
+      byPath: (locale) =>
+        aronia.client.resolve(path, {
+          ...(options.select === undefined ? {} : { select: options.select }),
+          ...(locale === undefined ? {} : { locale }),
+        } as Parameters<AroniaClient<S>["resolve"]>[1]),
+      byUrl: (url) =>
+        aronia.client.resolveUrl(url, (options.select === undefined ? {} : { select: options.select }) as Parameters<AroniaClient<S>["resolveUrl"]>[1]),
+    });
+    // With a host per locale the page depends on the host (the page cache keys it by host only then), and a page for a
+    // host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and kept out of
+    // caches, so made-up hosts never take a cached page's place. The middleware applies the headers.
+    if (site?.urlStrategy === "hostPerLocale") aronia.responseHeaders?.append("Vary", "Host");
+    // A page rendered without the site (noindex, no absolute URLs) or for a host that is no origin of the site is never
+    // kept: a cached noindex page would outlive the blip that made it.
+    if (offOrigin || (site === null && !inPreview)) aronia.responseHeaders?.set("Cache-Control", "no-store");
+    // On any other site the page names its origin, so the page cache serves it on that host only and an alias's request
+    // reaches resolve and its redirect.
+    if (site !== null && site.urlStrategy !== "hostPerLocale" && site.origin !== null) aronia.responseHeaders?.set(ORIGIN_HEADER, site.origin);
     if (result.kind === "redirect") {
-      return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: result.location } }) };
+      const location = redirectOfRequest(result, site, locale, inPreview);
+      return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };
     }
-    return { kind: "page", page: result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>, preview: aronia.preview, client: aronia.client };
+    return {
+      kind: "page",
+      page: result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>,
+      preview: aronia.preview,
+      site: offOrigin && site !== null ? { ...site, indexable: false } : site,
+      client: aronia.client,
+    };
   } catch (error) {
     if (isAroniaError(error, "not_found")) return { kind: "notFound", response: new Response(null, { status: 404 }) };
     throw error;

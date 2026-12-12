@@ -32,6 +32,8 @@ import type {
   SchemaInfo,
   SchemaShape,
   SearchList,
+  Site,
+  SiteList,
   SiteOf,
   Tree,
   TreePage,
@@ -56,7 +58,8 @@ const MAX_PAGE = 500;
  * the compact syntax. The typed builder (`client.q`) produces them; nothing parses URLs.
  */
 export interface QueryArgs {
-  resolve: { site: string; path: string; select?: string };
+  /** `locale` names the locale the path is in; a site with a host per locale needs it (its paths have no locale prefix). */
+  resolve: { site: string; path: string; locale?: string; select?: string };
   /** A full URL, its site picked by the host (`GET /resolve?url=`; the host's configured host names). */
   resolveUrl: { url: string; select?: string };
   entries: {
@@ -76,14 +79,18 @@ export interface QueryArgs {
   routes: { site: string; locale?: string; limit?: number; cursor?: string };
   search: { site: string; q: string; type?: string; locale?: string; mode?: "fts"; select?: string; limit?: number; cursor?: string; snippet?: boolean };
   feed: { site: string; since?: string; limit?: number };
+  /** One served site: its locales, URL strategy, origin and whether it may be indexed. */
+  site: { site: string };
+  /** The served sites the request may read. */
+  sites: Record<never, never>;
   /** Sub-queries by name, each `{ kind: args }`. */
   batch: { queries: { readonly [name: string]: BatchEntry } };
 }
 
 export type QueryKind = keyof QueryArgs;
 
-/** The kinds a batch can hold (the feed moves on by itself, so it isn't one; a batch resolves by site and path). */
-export type BatchableKind = Exclude<QueryKind, "feed" | "batch" | "resolveUrl">;
+/** The kinds a batch can hold (the feed moves on by itself, so it isn't one; a batch resolves by site and path; sites are configuration). */
+export type BatchableKind = Exclude<QueryKind, "feed" | "batch" | "resolveUrl" | "site" | "sites">;
 
 /** One sub-query of a batch on the wire: `{ "resolve": { "site": …, "path": … } }`. */
 export type BatchEntry = { [K in BatchableKind]?: QueryArgs[K] };
@@ -103,7 +110,7 @@ export type Query<TResult, K extends QueryKind = QueryKind> = {
 
 /** A query as one entry of a batch: `{ "resolve": { "site": …, "path": … } }`. */
 export function toBatchEntry(query: Query<unknown>): BatchEntry {
-  if (query.kind === "feed" || query.kind === "batch" || query.kind === "resolveUrl") {
+  if (query.kind === "feed" || query.kind === "batch" || query.kind === "resolveUrl" || query.kind === "site" || query.kind === "sites") {
     throw new TypeError(`A batch can't hold a ${query.kind} query.`);
   }
   return { [query.kind]: { ...query.args } } as BatchEntry;
@@ -120,8 +127,9 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
   const params: Record<string, string> = {};
   switch (query.kind) {
     case "resolve": {
-      const { site, path, select } = query.args;
+      const { site, path, locale, select } = query.args;
       set(params, "path", path);
+      set(params, "locale", locale);
       set(params, "select", select);
       return { path: `/sites/${enc(site)}/resolve`, params };
     }
@@ -195,6 +203,10 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       set(params, "limit", limit);
       return { path: "/feed", params };
     }
+    case "site":
+      return { path: `/sites/${enc(query.args.site)}`, params };
+    case "sites":
+      return { path: "/sites", params };
     case "batch":
       return { path: "/batch", params: { q: canonicalJson(query.args.queries) } };
   }
@@ -310,6 +322,11 @@ interface SiteOption<S extends SchemaShape> {
 }
 
 export interface ResolveQueryOptions<S extends SchemaShape, X> extends SiteOption<S> {
+  /**
+   * The locale the path is in. Required on a site with a host per locale (`hostPerLocale`: no locale in its paths, so
+   * "/" is every locale's root); elsewhere the path's prefix says it. The adapters pass the request host's locale.
+   */
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
   /** What to return of the page (any page type's fields); references expanded when selected. Default: every field. */
   select?: X;
 }
@@ -448,6 +465,10 @@ export interface QueryBuilder<S extends SchemaShape> {
   ): Query<SearchList<Selected<S, K, X>>, "search">;
   /** The change feed since a cursor (not batchable; never cached). */
   feed(options?: FeedOptions<S>): Query<Feed, "feed">;
+  /** A served site: its locales, URL strategy, origin and whether it may be indexed (not batchable). Default: the client's site. */
+  site(id?: SiteOf<S>): Query<Site, "site">;
+  /** The served sites the request may read (not batchable). */
+  sites(): Query<SiteList, "sites">;
   /** Several queries in one round trip (up to 10, named; not `meta`). */
   batch<const Q extends Record<string, Query<unknown, BatchableKind>>>(queries: Q & { meta?: never }): Query<BatchResult<Q>, "batch">;
 }
@@ -501,6 +522,18 @@ export interface AroniaClient<S extends SchemaShape> {
   ): Promise<SearchList<Selected<S, K, X>>>;
   feed(options?: FeedOptions<S> & RequestOptions): Promise<Feed>;
   /**
+   * A served site as the host is configured in this environment (`GET /sites/{site}`; default: the client's site): its
+   * locales, URL strategy, `origin` (and `origins` per locale) and whether search engines may `indexable` it. Pass it
+   * to the SEO helpers (`sitemap`, `canonicalUrl`, `alternateLinks`, `robots`) for absolute URLs without hard-coding a
+   * domain. It changes only when the host restarts, so the answer is kept for 60 seconds (`SITE_CACHE_MS`, the
+   * response's `s-maxage`) per client, site and token. A failed read isn't kept; when a refresh fails for a reason that
+   * passes (the host unreachable, a 5xx, a 429), the last answer is used instead for up to `SITE_STALE_MS`, so a blip
+   * neither renders pages `noindex` nor leaves a site with a host per locale without its locales.
+   */
+  site(id?: SiteOf<S>, options?: RequestOptions): Promise<Site>;
+  /** The served sites the request may read (`GET /sites`; a private site only with a token for it), kept as `site()` is. */
+  sites(options?: RequestOptions): Promise<SiteList>;
+  /**
    * Several queries in one round trip: `GET /batch` with the canonical encoding (CDN-cacheable), or a POST when the
    * URL would be longer than `batchGetLimit`. Each name holds its query's result or its problem (`isProblem`,
    * `unwrap`); the cache tags of all of them reach the tag collector.
@@ -546,7 +579,36 @@ export interface AroniaClient<S extends SchemaShape> {
  * ```
  */
 export function createClient<S extends SchemaShape>(options: ClientOptions<S>): AroniaClient<S> {
-  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false });
+  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false }, new Map());
+}
+
+/**
+ * How long `site()` and `sites()` keep an answer, per client (and the clients made from it), URL and token: the
+ * response's own `s-maxage`. Sites come from the host's configuration and change only when it restarts, and the
+ * adapters read the site for every page's head.
+ */
+export const SITE_CACHE_MS = 60_000;
+
+/**
+ * How long `site()` and `sites()` fall back on their last answer while refreshing it fails for a reason that passes (the
+ * host unreachable or timing out, a 5xx, a 429). Sites change only when the host restarts, so the last answer is
+ * almost always still right; a 4xx other than 429 (a site no longer served, a token refused) is never covered.
+ */
+export const SITE_STALE_MS = 24 * 60 * 60_000;
+
+/**
+ * A kept `site()`/`sites()` answer: until when it is fresh, and the last answer that succeeded (when it came), which a
+ * refresh that fails for a passing reason falls back on. A failed read with nothing to fall back on is never kept.
+ */
+interface KeptSite {
+  expires: number;
+  value: Promise<unknown>;
+  good: { value: unknown; at: number } | null;
+}
+
+/** Whether a failed read may pass: the host unreachable or timing out (status 0), a 5xx or a 429. */
+function passing(error: unknown): boolean {
+  return error instanceof AroniaError && (error.status === 0 || error.status === 429 || error.status >= 500);
 }
 
 interface Config {
@@ -624,7 +686,7 @@ function args<T extends object>(base: Record<string, unknown>, options?: object,
 /** The stale trusted-document entries already reported, per documents module (once per operation, not per call). */
 const staleReported = new WeakMap<TrustedDocuments, Set<string>>();
 
-function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string, Promise<Fetched>>, scope: Scope): AroniaClient<S> {
+function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string, Promise<Fetched>>, scope: Scope, sitesKept: Map<string, KeptSite>): AroniaClient<S> {
   const siteFor = (site: string | undefined): string => {
     const id = site ?? config.site;
     if (!id) {
@@ -639,7 +701,7 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
 
   const q: QueryBuilder<S> = {
     resolve(path, options) {
-      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path: withoutMarks(path), select: select(pageTypes(), options?.select) }) };
+      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path: withoutMarks(path), locale: options?.locale, select: select(pageTypes(), options?.select) }) };
     },
     resolveUrl(url, options) {
       return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url: withoutMarks(url), select: select(pageTypes(), options?.select) }) };
@@ -685,6 +747,12 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     feed(options) {
       return { kind: "feed", args: args<QueryArgs["feed"]>({ site: siteFor(options?.site) }, options) };
     },
+    site(id) {
+      return { kind: "site", args: { site: siteFor(id) } };
+    },
+    sites() {
+      return { kind: "sites", args: {} };
+    },
     batch(queries) {
       const names = Object.keys(queries);
       if (names.length === 0 || names.length > MAX_BATCH) {
@@ -702,6 +770,33 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
   };
 
   async function run<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
+    if (query.kind === "site" || query.kind === "sites") {
+      const key = `${buildUrl(config.baseUrl, query)}\n${options?.token ?? scope.token ?? ""}`;
+      const now = Date.now();
+      const kept = sitesKept.get(key);
+      if (kept !== undefined && kept.expires > now) return kept.value as Promise<T>;
+      const good = kept?.good ?? null;
+      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
+      const value = send_(query, options).then(
+        (answer) => {
+          entry.good = { value: answer, at: Date.now() };
+          return answer;
+        },
+        (error: unknown) => {
+          // A blip: the last answer stands (the entry stays, so the host is asked again a minute later, not per request).
+          if (good !== null && passing(error) && Date.now() - good.at < SITE_STALE_MS) return good.value as T;
+          if (sitesKept.get(key) === entry) sitesKept.delete(key);
+          throw error;
+        },
+      );
+      entry.value = value;
+      sitesKept.set(key, entry);
+      return value;
+    }
+    return send_(query, options);
+  }
+
+  async function send_<T>(query: Query<T>, options?: RequestOptions): Promise<T> {
     let url = buildUrl(config.baseUrl, query);
     let body: string | undefined;
     if (query.kind === "batch" && url.length > config.batchGetLimit) {
@@ -895,19 +990,25 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     feed(options) {
       return run(q.feed(options), options);
     },
+    site(id, options) {
+      return run(q.site(id), options);
+    },
+    sites(options) {
+      return run(q.sites(), options);
+    },
     batch(queries, options) {
       return run(q.batch(queries), options);
     },
     graphql,
     pages,
     withTags(collector) {
-      return makeClient<S>(config, inFlight, { ...scope, collector });
+      return makeClient<S>(config, inFlight, { ...scope, collector }, sitesKept);
     },
     withToken(token) {
-      return makeClient<S>(config, inFlight, { ...scope, token: token ?? null });
+      return makeClient<S>(config, inFlight, { ...scope, token: token ?? null }, sitesKept);
     },
     withStega(on) {
-      return makeClient<S>(config, inFlight, { ...scope, stega: on });
+      return makeClient<S>(config, inFlight, { ...scope, stega: on }, sitesKept);
     },
   };
 }

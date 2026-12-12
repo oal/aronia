@@ -5,7 +5,7 @@
 #   2. Seed the site with its plan (aronia login, aronia seed: samples/seed/plan.yaml), then change it over HTTP.
 #   3. Run `aronia codegen --from` against the host; the committed samples/web/src/aronia.gen.ts must not change.
 #   4. Build and start the TanStack Start front end (samples/web) and fetch its pages over HTTP.
-#   (G-A) GET /resolve?url= by the configured host names.
+#   (G-A) GET /resolve?url= by the site's origin, an alias redirecting to it, and GET /sites with the origin.
 #   4b. (M2-A) The seeded author, tag, sections and Norwegian variants: resolve, where-used and the rendered pages
 #   (M6-A) The seed's hero image uploaded by the CLI, its preset rendered as WebP, a signed revalidation webhook
 #      (byline, sections, /nb pages).
@@ -139,7 +139,7 @@ step "Starting the sample host at $CMS"
   ConnectionStrings__aronia="Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e" \
   Aronia__Plans__DryRunStepLimit=3 Aronia__Plans__ChunkSize=2 Aronia__Worker__RunInterval=00:00:00.500 \
   Blobs__Root="$WORK/blobs" Aronia__Media__StagingDirectory="$WORK/staging" \
-  Aronia__Sites__main__Hosts__0="www.example.com" Aronia__Sites__main__Hosts__1="example.com" \
+  Aronia__Sites__main__Origin="https://www.example.com" Aronia__Sites__main__Aliases__0="example.com" \
   exec dotnet bin/Debug/net10.0/Example.Cms.dll --urls "$CMS"
 ) >"$WORK/cms.log" 2>&1 &
 CMS_PID=$!
@@ -174,13 +174,23 @@ ok "the front page $ROOT_ID, the news page $NEWS_ID and the article $CHILD_ID ar
 curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/news/2027/hello-world" >"$WORK/resolve.json"
 [[ "$(json '$.entry.fields.heading' <"$WORK/resolve.json")" == "Hello world" ]] || fail "resolve doesn't return the published heading"
 ok "resolve on the Query API returns the published article below its mount"
-# The v0 gap phase: a full URL, its site picked by the host (Aronia:Sites:main:Hosts), resolves to the same body.
+# The v0 gap phase: a full URL, its site picked by the host (Aronia:Sites:main:Origin), resolves to the same body.
 curl -fsS -D "$WORK/resolve-url.headers" "$CMS/api/query/v1/resolve?url=https%3A%2F%2Fwww.example.com%2Fnews%2F2027%2Fhello-world%3Futm%3De2e" >"$WORK/resolve-url.json"
 cmp -s "$WORK/resolve.json" "$WORK/resolve-url.json" || fail "resolve?url= doesn't return what resolve?path= does"
 grep -qi "^cache-tag: .*e:$CHILD_ID" "$WORK/resolve-url.headers" || fail "resolve?url= doesn't carry the entry's cache tag"
 [[ "$(curl -s -o "$WORK/resolve-host.json" -w '%{http_code}' "$CMS/api/query/v1/resolve?url=https%3A%2F%2Fcms.example.net%2F")" == "404" ]] || fail "an unknown host isn't a 404"
 [[ "$(json '$.reason' <"$WORK/resolve-host.json")" == "host" ]] || fail "an unknown host isn't reason host"
 ok "GET /resolve?url= picks the site by the URL's host and resolves like the path; an unknown host is not_found/host"
+# An alias (Aronia:Sites:main:Aliases) answers with a redirect to the same path and query on the origin.
+curl -fsS "$CMS/api/query/v1/resolve?url=http%3A%2F%2Fexample.com%2Fnews%2F2027%2Fhello-world%3Futm%3De2e" >"$WORK/resolve-alias.json"
+[[ "$(json '$.kind' <"$WORK/resolve-alias.json")" == "redirect" ]] || fail "resolve?url= on an alias isn't a redirect"
+[[ "$(json '$.location' <"$WORK/resolve-alias.json")" == "https://www.example.com/news/2027/hello-world?utm=e2e" ]] || fail "the alias doesn't redirect to the same path on the origin"
+[[ "$(json '$.status' <"$WORK/resolve-alias.json")" == "308" ]] || fail "the alias's redirect isn't permanent (308)"
+curl -fsS "$CMS/api/query/v1/sites" >"$WORK/sites.json"
+[[ "$(json '$.items.find(s => s.id === "main").origin' <"$WORK/sites.json")" == "https://www.example.com" ]] || fail "GET /sites doesn't give the site's origin"
+[[ "$(json '$.items.find(s => s.id === "main").indexable' <"$WORK/sites.json")" == "false" ]] || fail "a development host's site is indexable"
+[[ "$(json '"aliases" in $.items[0]' <"$WORK/sites.json")" == "false" ]] || fail "GET /sites shows the aliases"
+ok "an alias redirects to the origin (308, path and query kept); GET /sites gives the origin, not indexable in development, and no aliases"
 
 step "aronia codegen from the host"
 # --check writes nothing and fails (exit 5) if the host's manifest gives a different module.

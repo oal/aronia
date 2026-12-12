@@ -24,6 +24,20 @@ export const PREVIEW_SLOT_HEADER = "aronia-preview-slot";
 /** The query parameter a frame's full-page loads name their slot with. */
 export const PREVIEW_SLOT_PARAM = "aronia_slot";
 
+/**
+ * The request header a frame's fetches name the locale it previews with: a site with a host per locale serves every
+ * locale on its own origin, and the pane frames one origin, so the locale travels beside the slot.
+ */
+export const PREVIEW_LOCALE_HEADER = "aronia-preview-locale";
+
+/** The query parameter a frame's full-page loads name the locale it previews with. */
+export const PREVIEW_LOCALE_PARAM = "aronia_locale";
+
+/** Whether a value is a locale name as sites declare them (letters, digits and hyphens, at most 35). */
+export function isPreviewLocale(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9-]{1,35}$/.test(value);
+}
+
 /** Where the frame's bootstrap leaves its slot and cookie flavour (sessionStorage, which is per tab). */
 export const PREVIEW_SLOT_STORAGE = "aronia:preview";
 
@@ -46,6 +60,8 @@ export function isPreviewSlot(value: unknown): value is string {
 export interface SlotState {
   slot: string | null;
   secure: boolean;
+  /** The locale the pane previews (with a host per locale), or null. */
+  locale?: string | null;
 }
 
 /** The tab's slot state, or null when the bootstrap left none (or storage is blocked). */
@@ -53,8 +69,8 @@ export function readSlotState(win: Window): SlotState | null {
   try {
     const raw = win.sessionStorage.getItem(PREVIEW_SLOT_STORAGE);
     if (raw === null) return null;
-    const parsed = JSON.parse(raw) as { slot?: unknown; secure?: unknown } | null;
-    return { slot: isPreviewSlot(parsed?.slot) ? parsed.slot : null, secure: parsed?.secure !== false };
+    const parsed = JSON.parse(raw) as { slot?: unknown; secure?: unknown; locale?: unknown } | null;
+    return { slot: isPreviewSlot(parsed?.slot) ? parsed.slot : null, secure: parsed?.secure !== false, locale: isPreviewLocale(parsed?.locale) ? parsed.locale : null };
   } catch {
     return null;
   }
@@ -79,20 +95,22 @@ export function claimPreviewSlot(doc: Document | undefined = typeof document ===
   return state.slot;
 }
 
-/** A URL with `aronia_slot` set to the slot (relative URLs resolve against `base`). */
-export function withSlotParam(url: string | URL, slot: string, base?: string): string {
+/** A URL with `aronia_slot` set to the slot, and `aronia_locale` to the locale when one is given (relative URLs resolve against `base`). */
+export function withSlotParam(url: string | URL, slot: string, base?: string, locale: string | null = null): string {
   const parsed = new URL(url, base);
   parsed.searchParams.set(PREVIEW_SLOT_PARAM, slot);
+  if (locale !== null) parsed.searchParams.set(PREVIEW_LOCALE_PARAM, locale);
   return parsed.toString();
 }
 
-/** A path and query without `aronia_slot` (what the admin and the exit link see). */
+/** A path and query without `aronia_slot` and `aronia_locale` (what the admin and the exit link see). */
 export function withoutSlotParam(pathAndQuery: string): string {
   const at = pathAndQuery.indexOf("?");
   if (at < 0) return pathAndQuery;
   const query = new URLSearchParams(pathAndQuery.slice(at + 1));
-  if (!query.has(PREVIEW_SLOT_PARAM)) return pathAndQuery;
+  if (!query.has(PREVIEW_SLOT_PARAM) && !query.has(PREVIEW_LOCALE_PARAM)) return pathAndQuery;
   query.delete(PREVIEW_SLOT_PARAM);
+  query.delete(PREVIEW_LOCALE_PARAM);
   const rest = query.toString();
   return pathAndQuery.slice(0, at) + (rest.length > 0 ? `?${rest}` : "");
 }
@@ -104,8 +122,9 @@ export function withoutSlotParam(pathAndQuery: string): string {
 export function reloadPreview(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
   const win = doc?.defaultView;
   if (!win) return;
-  const slot = readSlotState(win)?.slot ?? null;
-  const target = slot !== null ? withSlotParam(win.location.href, slot) : win.location.href;
+  const state = readSlotState(win);
+  const slot = state?.slot ?? null;
+  const target = slot !== null ? withSlotParam(win.location.href, slot, undefined, state?.locale ?? null) : win.location.href;
   if (target === win.location.href) win.location.reload();
   else win.location.replace(target);
 }
@@ -129,14 +148,17 @@ function sameOrigin(win: Window, url: string): URL | null {
 /**
  * Makes every request the frame makes name its slot (the admin's pane; nothing outside it): same-origin fetches get the
  * `aronia-preview-slot` header (a client-side router's loaders and server functions), and a same-origin link or form
- * nothing else handled (a full-page navigation) goes to its URL with `aronia_slot`. Counted per window, so the overlay
- * and the bridge can both install it; returns a function that removes this installation.
+ * nothing else handled (a full-page navigation) goes to its URL with `aronia_slot`. With a locale (a site with a host per
+ * locale), `aronia-preview-locale` and `aronia_locale` name it the same way. Counted per window, so the overlay and the
+ * bridge can both install it; returns a function that removes this installation.
  */
 export function installSlotTransport(doc: Document | undefined = typeof document === "undefined" ? undefined : document): () => void {
   const win = doc?.defaultView;
   if (!doc || !win) return () => {};
-  const slot = readSlotState(win)?.slot ?? null;
+  const state = readSlotState(win);
+  const slot = state?.slot ?? null;
   if (slot === null) return () => {};
+  const locale = state?.locale ?? null;
   const existing = transports.get(win);
   if (existing) {
     existing.count += 1;
@@ -150,6 +172,7 @@ export function installSlotTransport(doc: Document | undefined = typeof document
     if (sameOrigin(win, url) !== null) {
       const headers = new Headers(init?.headers ?? request?.headers);
       if (!headers.has(PREVIEW_SLOT_HEADER)) headers.set(PREVIEW_SLOT_HEADER, slot);
+      if (locale !== null && !headers.has(PREVIEW_LOCALE_HEADER)) headers.set(PREVIEW_LOCALE_HEADER, locale);
       return original.call(win, input, { ...init, headers });
     }
     return original.call(win, input, init);
@@ -168,7 +191,7 @@ export function installSlotTransport(doc: Document | undefined = typeof document
     // A jump within the page stays one.
     if (url.hash.length > 0 && url.pathname === win.location.pathname && url.search === win.location.search) return;
     event.preventDefault();
-    win.location.assign(withSlotParam(url, slot));
+    win.location.assign(withSlotParam(url, slot, undefined, locale));
   };
   const onSubmit = (event: SubmitEvent) => {
     if (event.defaultPrevented) return;
@@ -188,8 +211,18 @@ export function installSlotTransport(doc: Document | undefined = typeof document
         form.appendChild(input);
       }
       input.value = slot;
+      if (locale !== null) {
+        let named = form.querySelector(`input[name="${PREVIEW_LOCALE_PARAM}"]`) as HTMLInputElement | null;
+        if (named === null) {
+          named = doc.createElement("input");
+          named.type = "hidden";
+          named.name = PREVIEW_LOCALE_PARAM;
+          form.appendChild(named);
+        }
+        named.value = locale;
+      }
     } else {
-      form.setAttribute("action", withSlotParam(action, slot));
+      form.setAttribute("action", withSlotParam(action, slot, undefined, locale));
     }
   };
   win.addEventListener("click", onClick);

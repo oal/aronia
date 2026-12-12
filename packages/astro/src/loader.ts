@@ -84,10 +84,13 @@ export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions
     }
   }
 
-  /** Resolves a path into a page of the collection, or null when nothing (or another entry) is published there. */
-  async function page(path: string, expected?: string): Promise<AroniaPage<S> | null> {
+  /**
+   * Resolves a path in a locale into a page of the collection, or null when nothing (or another entry) is published
+   * there. The locale goes along: a site with a host per locale has the same paths in every locale.
+   */
+  async function page(path: string, locale: string, expected?: string): Promise<AroniaPage<S> | null> {
     try {
-      const result = await client.resolve(path, siteOption);
+      const result = await client.resolve(path, { ...siteOption, locale } as Parameters<typeof client.resolve>[1]);
       if (result.kind !== "entry") return null;
       const resolved = result as ResolvedEntry<EntryOf<S, S["pageTypes"]>>;
       const entry = resolved.entry;
@@ -114,7 +117,7 @@ export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions
     }
     const seen = new Set<string>();
     await inParallel(routes, concurrency, async (route) => {
-      const data = await page(route.path, route.id);
+      const data = await page(route.path, route.locale, route.id);
       if (data && wanted(data.type, data.locale)) {
         keep(context, data);
         seen.add(pageKey(data.id, data.locale));
@@ -163,7 +166,7 @@ export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions
         context.store.delete(key);
         return;
       }
-      const data = await page(path, target.id);
+      const data = await page(path, target.locale, target.id);
       if (data && wanted(data.type, data.locale)) keep(context, data);
       else if (data) context.store.delete(key);
       // Nothing of the entry at its URL a moment later (it moved again meanwhile): it still exists, so its stored page

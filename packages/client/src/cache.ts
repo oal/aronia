@@ -5,7 +5,40 @@
 //
 // Only GET responses are stored; a HEAD is answered from a stored GET (headers, no body) or passed through. The cache
 // is bounded by entries and by bytes, keeps a few query-string variants per path (tracking parameters dropped, the rest
-// sorted), and honours `Vary` (`Vary: *` is never stored; other named headers become part of the key).
+// sorted), and honours `Vary` (`Vary: *` is never stored; other named headers become part of the key, `Vary: Host` the
+// URL's host: what the adapters send on a site with a host per locale, where "/" is a different page on each host).
+// A page that names its site's origin (`Aronia-Origin`, which the adapters send on other sites) is served from the
+// cache on that origin's host only (and to a probe host): a request on an alias renders, so it gets the alias's redirect.
+
+/**
+ * The response header the adapters name a page's origin in (a site whose paths name the locale, or that has one): the
+ * page cache serves the page from its cache on that host only, so an alias's request reaches the app and its redirect.
+ */
+export const ORIGIN_HEADER = "Aronia-Origin";
+
+/** The most hosts a cache remembers as rendering an origin's pages rather than redirecting. */
+const MAX_SHARED_HOSTS = 64;
+
+/**
+ * Whether a host name is a machine's rather than a site's: an IP address (a pod's, a load balancer's health check) or
+ * `localhost` (and `*.localhost`).
+ */
+export function isProbeHost(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/\.$/, "");
+  if (name === "localhost" || name.endsWith(".localhost")) return true;
+  if (name.startsWith("[") && name.endsWith("]")) return true;
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(name);
+}
+
+/** Whether a URL is on an origin's host (its port too, where the origin names one; the scheme doesn't matter). */
+function onOrigin(url: URL, origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname.toLowerCase() === url.hostname.toLowerCase() && (parsed.port === "" || parsed.port === url.port);
+  } catch {
+    return true;
+  }
+}
 
 export interface TagCacheOptions {
   /** How long a page is kept without a purge, in milliseconds. Default one hour: a publish purges, not expiry. */
@@ -14,12 +47,18 @@ export interface TagCacheOptions {
   maxEntries?: number;
   /** The most bytes of bodies kept (the oldest go first). Default 64 MiB. A body larger than a quarter of it isn't kept. */
   maxBytes?: number;
-  /** The most query-string variants kept per path; further variants are rendered but not kept. Default 8. */
+  /**
+   * The most variants kept per path, across query strings and the headers a page varies on (`Vary: Host` included);
+   * further variants are rendered but not kept. Default 8. The host isn't part of the default key, so made-up `Host`
+   * headers share the path's one page; a page that varies on it says so (`Vary: Host`), and the adapters keep pages
+   * for hosts that are no origin of the site out of caches (`no-store`), so they never take a variant.
+   */
   maxVariantsPerPath?: number;
   /**
    * The cache key of a URL. Default: the path and the query string sorted, without tracking parameters (`utm_*`,
-   * `gclid`, `fbclid`, `msclkid`). Return the same key for URLs the app renders the same, e.g. `url.pathname` to
-   * ignore the query string entirely.
+   * `gclid`, `fbclid`, `msclkid`); the host only for pages that vary on it (`Vary: Host`: a site with a host per locale
+   * serves a different page at "/" on each). Return the same key for URLs the app renders the same, e.g. `url.pathname`
+   * to ignore the query string entirely.
    */
   key?: (url: URL) => string;
   /** The response header that carries the page's cache tags. Default `Cache-Tag`. */
@@ -38,6 +77,8 @@ interface CachedPage {
   site: string | null;
   storedAt: number;
   path: string;
+  /** The origin the page named (`Aronia-Origin`): it is served on that host only. */
+  origin: string | null;
 }
 
 export interface TagCache {
@@ -67,7 +108,7 @@ function siteOf(tags: readonly string[]): string | null {
 
 const TRACKING = /^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid)$/i;
 
-/** The default key: the path and its query string sorted, tracking parameters dropped. */
+/** The default key: the path and its query string sorted, tracking parameters dropped (the host only through `Vary: Host`). */
 export function defaultCacheKey(url: URL): string {
   const params = [...url.searchParams].filter(([name]) => !TRACKING.test(name));
   params.sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0));
@@ -134,8 +175,13 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
 
   function fullKey(base: string, names: readonly string[], request: Request): string {
     if (names.length === 0) return base;
-    return `${base}\n${names.map((name) => `${name}=${request.headers.get(name) ?? ""}`).join("\n")}`;
+    // The host is the URL's (a request built from a URL may carry no Host header).
+    const value = (name: string) => (name === "host" ? new URL(request.url).host.toLowerCase() : (request.headers.get(name) ?? ""));
+    return `${base}\n${names.map((name) => `${name}=${value(name)}`).join("\n")}`;
   }
+
+  /** Hosts other than a page's origin that render its page rather than redirect, until when (bounded by clearing). */
+  const sharedHosts = new Map<string, number>();
 
   return {
     async handle(request, render) {
@@ -147,6 +193,18 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       const base = keyOf(url);
       const key = fullKey(base, varyByKey.get(base) ?? [], request);
       const hit = pages.get(key);
+      // A page of an origin, asked for on another host: rendered (an alias answers with its redirect), and the kept page
+      // stays. A host that rendered the page itself (a proxy that rewrites Host, a host the CMS doesn't know) is
+      // remembered for the ttl, so it is served from the cache from then on.
+      const host = url.host.toLowerCase();
+      if (hit && hit.origin !== null && !onOrigin(url, hit.origin) && !isProbeHost(url.hostname) && !((sharedHosts.get(host) ?? 0) > now())) {
+        const response = await render(request);
+        if (!head && response.status === 200) {
+          if (sharedHosts.size >= MAX_SHARED_HOSTS) sharedHosts.clear();
+          sharedHosts.set(host, now() + ttl);
+        }
+        return response;
+      }
       if (hit && now() - hit.storedAt < ttl) {
         // Refresh its place in the eviction order (the Map keeps insertion order).
         pages.delete(key);
@@ -187,7 +245,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
         if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
         varyByKey.set(base, vary);
-        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.pathname });
+        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.pathname, origin: response.headers.get(ORIGIN_HEADER) });
       }
       return new Response(body.slice(0), { status: response.status, headers: fresh });
     },

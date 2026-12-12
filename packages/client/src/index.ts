@@ -53,9 +53,9 @@ export type {
   VariablesArgument,
 } from "./graphql.js";
 export type * from "./query.js";
-export { alternateLinks, canonicalUrl, localeFromPath, sitemap } from "./seo.js";
+export { alternateLinks, canonicalUrl, localeFromHost, localeFromPath, redirectLocation, robots, routesByLocale, siteOrigin, sitemap, urlOf } from "./seo.js";
 export { nestTree } from "./navigation.js";
-export type { AlternateLink, SitemapOptions } from "./seo.js";
+export type { AlternateLink, BaseOptions, SiteOrigin, SitemapOptions } from "./seo.js";
 export { AroniaError, isAroniaError, toProblem, codeForStatus } from "./errors.js";
 export type { JsonValue, ProblemCode, ProblemDetails, ProblemError, ProblemFix } from "./errors.js";
 export type * from "./types.js";
@@ -65,5 +65,5 @@ export type { ImageFormat, ImageSource, ImageUrlOptions, NamedPreset, PictureImg
 export { verifyWebhook, signWebhook, parseRevalidation, handleRevalidate, createRevalidateHandler, createReplayGuard, WebhookVerificationError } from "./revalidate.js";
 export type { ReplayGuard } from "./revalidate.js";
 export type { RevalidatePayload, RevalidateHandlerOptions, VerifyOptions } from "./revalidate.js";
-export { createTagCache, defaultCacheKey } from "./cache.js";
+export { createTagCache, defaultCacheKey, isProbeHost, ORIGIN_HEADER } from "./cache.js";
 export type { TagCache, TagCacheOptions } from "./cache.js";

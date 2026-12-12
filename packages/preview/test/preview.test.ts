@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { AroniaError } from "@aronia-cms/client";
 import {
   PREVIEW_ADMIN_COOKIE,
   PREVIEW_COOKIE,
@@ -10,11 +11,14 @@ import {
   editableAttributes,
   editableComponentAttributes,
   handlePreviewRequest,
+  isProbeHost,
   parseEditableRef,
   previewSessionOf,
   previewSessionOfRequest,
   previewTokenFrom,
+  requestedPreviewLocale,
   requestedPreviewSlot,
+  resolveOfRequest,
   MAX_PREVIEW_SLOTS,
   safeRedirectPath,
   startPreviewBridge,
@@ -233,6 +237,19 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
     expect((await previewSessionOfRequest(at("https://www.example.com/en"), opts))?.token).toBe(other);
   });
 
+  it("a link's locale (a site with a host per locale) goes along in the URL and its requests name it", async () => {
+    const entered = await enter({ token, slot: "SlotA1234", path: "/veiledning", locale: "nb" });
+    expect(entered.headers.get("location")).toBe("/veiledning?aronia_locale=nb&aronia_slot=SlotA1234");
+    // A value that isn't a locale is dropped.
+    expect((await enter({ token, slot: "SlotA1234", path: "/", locale: "../x" })).headers.get("location")).toBe("/?aronia_slot=SlotA1234");
+    const at = (url: string, headers: Record<string, string> = {}) => new Request(url, { headers });
+    expect(requestedPreviewLocale(at("https://www.example.com/_serverFn/x", { "aronia-preview-locale": "nb" }))).toBe("nb");
+    expect(requestedPreviewLocale(at("https://www.example.com/x?aronia_locale=nb"))).toBe("nb");
+    expect(requestedPreviewLocale(at("https://www.example.com/_serverFn/x", { referer: "https://www.example.com/x?aronia_locale=nb" }))).toBe("nb");
+    expect(requestedPreviewLocale(at("https://www.example.com/_serverFn/x", { referer: "https://evil.example.net/?aronia_locale=nb" }))).toBeNull();
+    expect(requestedPreviewLocale(at("https://www.example.com/x"))).toBeNull();
+  });
+
   it("the pane's first load names its slot in the URL, and entering a slot expires the oldest slots beyond eight", async () => {
     const entered = await enter({ token, slot: "SlotA1234", path: "/en/news?page=2" });
     expect(entered.headers.get("location")).toBe("/en/news?page=2&aronia_slot=SlotA1234");
@@ -253,7 +270,7 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
   });
 
   it("the bootstrap gives a link without a slot a random one of its own, so a new tab's preview is that tab's only", () => {
-    const run = (hash: string) => {
+    const run = (hash: string, search = "?path=/en") => {
       const posted: Record<string, string>[] = [];
       const stored: string[] = [];
       const fields: { name: string; value: string }[] = [];
@@ -265,8 +282,8 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
         },
       };
       const fn = new Function("location", "history", "sessionStorage", "document", "crypto", "URLSearchParams", bootstrapScript());
-      fn({ hash, pathname: "/__aronia/preview", search: "?path=/en" }, { replaceState: () => {} }, { setItem: (_: string, v: string) => stored.push(v) }, doc, globalThis.crypto, URLSearchParams);
-      return { form: posted[0]!, stored: JSON.parse(stored[0]!) as { slot: string } };
+      fn({ hash, pathname: "/__aronia/preview", search }, { replaceState: () => {} }, { setItem: (_: string, v: string) => stored.push(v) }, doc, globalThis.crypto, URLSearchParams);
+      return { form: posted[0]!, stored: JSON.parse(stored[0]!) as { slot: string; locale: string | null } };
     };
     const named = run(`#token=${token}&slot=SlotA1234`);
     expect(named.form.slot).toBe("SlotA1234");
@@ -277,12 +294,110 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
     expect(a.stored.slot).toBe(a.form.slot);
     expect(b.form.slot).not.toBe(a.form.slot);
     expect(a.form.path).toBe("/en");
+    expect(a.form.locale).toBe("");
+    expect(a.stored.locale).toBeNull();
+    // A link's locale (a site with a host per locale) is posted and kept for the frame's later requests.
+    const nb = run(`#token=${token}&slot=SlotA1234`, "?path=/veiledning&locale=nb");
+    expect(nb.form.locale).toBe("nb");
+    expect(nb.stored.locale).toBe("nb");
+    expect(run(`#token=${token}`, "?path=/&locale=%3Cx%3E").form.locale).toBe("");
   });
 
   it("the bootstrap posts the fragment's slot and leaves it, with the cookie flavour, in the tab's storage", () => {
     expect(bootstrapScript()).toContain('["slot",id]');
-    expect(bootstrapScript()).toContain('sessionStorage.setItem("aronia:preview",JSON.stringify({slot:id,secure:true}))');
+    expect(bootstrapScript()).toContain('sessionStorage.setItem("aronia:preview",JSON.stringify({slot:id,secure:true,locale:l||null}))');
     expect(bootstrapScript("/__aronia/preview", false)).toContain("secure:false");
+  });
+});
+
+describe("resolveOfRequest on a site with a host per locale", () => {
+  const site = {
+    id: "hosts", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "hostPerLocale",
+    origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" }, indexable: true,
+  };
+  type Result = { kind: string; route?: { site?: string; locale: string }; locale?: string; via: string };
+  const asked: string[] = [];
+  const resolvers = {
+    byPath: async (locale: string | undefined): Promise<Result> => (asked.push(`path:${locale}`), { kind: "entry", route: { site: "hosts", locale: locale ?? "?" }, via: "path" }),
+    byUrl: async (url: string): Promise<Result> => {
+      asked.push(`url:${url}`);
+      throw new AroniaError({ type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "host", detail: null, hint: null, fix: null, errors: [] });
+    },
+  };
+  const request = (url: string) => ({ url, headers: { get: () => null } });
+
+  it("tells probe hosts (IP addresses, localhost) from a site's", () => {
+    for (const host of ["10.0.0.7", "127.0.0.1", "[::1]", "[fd00::1]", "localhost", "LOCALHOST", "web.localhost"]) expect(isProbeHost(host)).toBe(true);
+    for (const host of ["www.example.com", "example.no", "10.0.0.7.example.com", "localhost.example.com", "web.internal"]) expect(isProbeHost(host)).toBe(false);
+  });
+
+  it("serves a health check on an IP address or localhost the default locale, off the site's origins, on an indexable site", async () => {
+    for (const url of ["http://10.1.2.3:3000/healthz", "http://localhost:3000/", "http://[::1]:3000/"]) {
+      asked.length = 0;
+      const { result, locale, offOrigin } = await resolveOfRequest(site, request(url), { path: new URL(url).pathname, preview: false }, resolvers);
+      expect(result.route?.locale).toBe("en");
+      expect(locale).toBe("en");
+      expect(offOrigin).toBe(true);
+      // Asked by URL first (an alias the host knows still redirects), then by path in the default locale.
+      expect(asked).toEqual([`url:${url}`, "path:en"]);
+    }
+  });
+
+  it("refuses another unknown host on an indexable site, and reads a locale's origin on it", async () => {
+    await expect(resolveOfRequest(site, request("http://web.internal:3000/"), { path: "/", preview: false }, resolvers)).rejects.toMatchObject({ code: "not_found", reason: "host" });
+    const staging = await resolveOfRequest({ ...site, indexable: false }, request("http://web.internal:3000/"), { path: "/", preview: false }, resolvers);
+    expect(staging.offOrigin).toBe(true);
+    const nb = await resolveOfRequest(site, request("https://www.example.no/"), { path: "/", preview: false }, resolvers);
+    expect(nb).toMatchObject({ locale: "nb", offOrigin: false });
+    // Preview reads the default locale on the pane's origin, never cached anyway.
+    expect((await resolveOfRequest(site, request("http://localhost:3000/"), { path: "/", preview: true }, resolvers)).offOrigin).toBe(false);
+  });
+});
+
+describe("resolveOfRequest on a site whose paths name the locale", () => {
+  const site = {
+    id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault",
+    origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true,
+  };
+  type Result = { kind: string; location?: string; status?: number; via: string };
+  const asked: string[] = [];
+  const resolvers = {
+    byPath: async (): Promise<Result> => (asked.push("path"), { kind: "entry", via: "path" }),
+    byUrl: async (url: string): Promise<Result> => {
+      asked.push(`url:${url}`);
+      const target = new URL(url);
+      if (target.host === "example.com") return { kind: "redirect", location: `https://www.example.com${target.pathname}${target.search}`, status: 308, via: "url" };
+      // Another site's host: its own redirect, never this site's alias.
+      if (target.host === "docs.example.org") return { kind: "redirect", location: "https://docs.example.org/start", status: 301, via: "url" };
+      throw new AroniaError({ type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "host", detail: null, hint: null, fix: null, errors: [] });
+    },
+  };
+  const request = (url: string) => ({ url, headers: { get: () => null } });
+
+  it("answers an alias with its redirect to the origin, keeping the query", async () => {
+    asked.length = 0;
+    const { result, offOrigin } = await resolveOfRequest(site, request("https://example.com/nb/hello?page=2"), { path: "/nb/hello", preview: false }, resolvers);
+    expect(result).toMatchObject({ kind: "redirect", location: "https://www.example.com/nb/hello?page=2", status: 308 });
+    expect(offOrigin).toBe(false);
+    expect(asked).toEqual(["url:https://example.com/nb/hello?page=2"]);
+  });
+
+  it("serves the path on the origin, a probe host, in preview, or without an origin, asking nothing by URL", async () => {
+    asked.length = 0;
+    await resolveOfRequest(site, request("https://www.example.com/"), { path: "/", preview: false }, resolvers);
+    await resolveOfRequest(site, request("http://10.0.0.5:3000/"), { path: "/", preview: false }, resolvers);
+    await resolveOfRequest(site, request("https://example.com/"), { path: "/", preview: true }, resolvers);
+    await resolveOfRequest({ ...site, origin: null }, request("https://example.com/"), { path: "/", preview: false }, resolvers);
+    await resolveOfRequest(null, request("https://example.com/"), { path: "/", preview: false }, resolvers);
+    expect(asked).toEqual(["path", "path", "path", "path", "path"]);
+  });
+
+  it("serves the path on a host the CMS doesn't know or another site's, and asks about such a host once a minute", async () => {
+    asked.length = 0;
+    expect((await resolveOfRequest(site, request("http://web.internal:3000/a"), { path: "/a", preview: false }, resolvers)).result.kind).toBe("entry");
+    expect((await resolveOfRequest(site, request("http://web.internal:3000/b"), { path: "/b", preview: false }, resolvers)).result.kind).toBe("entry");
+    expect((await resolveOfRequest(site, request("https://docs.example.org/"), { path: "/", preview: false }, resolvers)).result.kind).toBe("entry");
+    expect(asked).toEqual(["url:http://web.internal:3000/a", "path", "path", "url:https://docs.example.org/", "path"]);
   });
 });
 

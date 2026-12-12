@@ -569,7 +569,26 @@ internal static class Routing
         {
             throw Invalid("/fields/status", $"'status' is {status}; a redirect is 301, 302, 307 or 308.");
         }
-        var locale = site.LocaleOfPath(path);
+        // The locale whose URLs the path is among: its prefix says it, or with a host per locale the redirect names it.
+        var named = ((string?)values["fromLocale"])?.Trim() is { Length: > 0 } given ? given : null;
+        if (named is not null && !site.Locales.Contains(named))
+        {
+            throw Invalid("/fields/fromLocale", $"'fromLocale' is '{named}', which isn't a locale of '{site.Id}' ({string.Join(", ", site.Locales)}).");
+        }
+        string locale;
+        if (site.PathsNameLocale)
+        {
+            locale = site.LocaleOfPath(path);
+            if (named is not null && named != locale)
+            {
+                throw Invalid("/fields/fromLocale", $"'fromLocale' is '{named}', but '{from}' is a path in '{locale}' on '{site.Id}' (its locale prefix says so). Leave fromLocale out, or make it '{locale}'.");
+            }
+        }
+        else
+        {
+            locale = named ?? throw Invalid("/fields/fromLocale",
+                $"'{site.Id}' serves each locale on its own host, so '{from}' doesn't say which locale's URLs it is among: set fromLocale ({string.Join(", ", site.Locales)}).");
+        }
         var row = new RouteRow(site.Id, locale, path, entry.Id, prefix ? RouteRow.PrefixRedirect : RouteRow.Redirect, ctx.Now)
         {
             Status = status,
@@ -621,7 +640,9 @@ internal static class Routing
                     $"'{from}' would redirect to '{target}', which leads back to '{path}'.",
                     "Point the redirect at a page that isn't redirected back.", [new ProblemError("/fields/to", "redirectLoop", "The redirect leads back to itself")]);
             }
-            var hop = manual.FirstOrDefault(r => r.Kind == RouteRow.Redirect && r.Path == normalized);
+            // A relative target stays on the redirect's host: in its locale when paths don't name one.
+            var hopLocale = site.PathsNameLocale ? site.LocaleOfPath(normalized) : locale;
+            var hop = manual.FirstOrDefault(r => r.Kind == RouteRow.Redirect && r.Path == normalized && r.Locale == hopLocale);
             next = hop is null ? null : hop.Location ?? (await state.CanonicalRouteAsync(hop.SiteId, hop.Locale, hop.EntryId, ct).ConfigureAwait(false))?.Path;
         }
         IReadOnlyList<RouteRow> rows = [row];

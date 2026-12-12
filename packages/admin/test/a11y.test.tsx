@@ -130,6 +130,7 @@ const pages: [string, string, string][] = [
   ["Settings", "/admin/settings", "Browser default"],
   ["Passkeys", "/admin/settings/passkeys", "Laptop"],
   ["Connections", "/admin/settings/connections", "claude.example.com"],
+  ["Sites", "/admin/settings/sites", "Not configured"],
   ["an unknown page", "/admin/nowhere", "Page not found"],
 ];
 

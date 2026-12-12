@@ -28,9 +28,10 @@ export function previewOrigin(template: string): string | null {
 /**
  * The preview link for a token, opening `path`: the template's `{token}` filled in and its `path` set; with
  * `adminOrigin`, `&admin=` in the fragment, and with `slot`, `&slot=` (the pane's link; a link for a new tab names
- * neither, so it never touches the pane's cookies).
+ * neither, so it never touches the pane's cookies). With `locale` (a site with a host per locale, whose paths name
+ * none), `&locale=` beside the path, which the front end's preview route carries along.
  */
-export function previewLink(template: string, token: string, path: string, adminOrigin: string | null, slot: string | null = null): string | null {
+export function previewLink(template: string, token: string, path: string, adminOrigin: string | null, slot: string | null = null, locale: string | null = null): string | null {
   let url: URL;
   try {
     url = new URL(template.replace("{token}", encodeURIComponent(token)));
@@ -38,6 +39,7 @@ export function previewLink(template: string, token: string, path: string, admin
     return null;
   }
   url.searchParams.set("path", path.startsWith("/") ? path : `/${path}`);
+  if (locale !== null) url.searchParams.set("locale", locale);
   const extra = [...(adminOrigin !== null ? [`admin=${encodeURIComponent(adminOrigin)}`] : []), ...(slot !== null ? [`slot=${slot}`] : [])];
   if (extra.length > 0) {
     const hash = url.hash.replace(/^#/, "");

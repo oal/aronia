@@ -38,7 +38,8 @@
       "type": "author",
       "sys": {
         "title": "Kari",
-        "url": null
+        "url": null,
+        "locale": null
       }
     },
     "tags": [],

@@ -33,7 +33,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddAronia(cms => cms
     .UsePostgres(builder.Configuration.GetConnectionString("aronia")!)
     .AddContentModel<SiteModel>()          // generated registry of content types in that assembly
-    .AddSite<MainSite>()                   // site definition in code; host names from configuration
+    .AddSite<MainSite>()                   // site definition in code; its origin from configuration
     .ConfigureModel<NewsPage>(m => m.AllowChild<PressRelease>())   // typed rules, never strings
     .UseFileSystemBlobs("./data/blobs")    // or .UseS3Blobs(...), .UseAzureBlobs(...)
     .AddGraphQL()                          // optional, from v1: read-only GraphQL on the query engine
@@ -48,9 +48,10 @@ app.Run();
 - `MapAronia()` maps every surface with sensible prefixes. Each surface can be mapped on its own (`MapAroniaQuery()`,
   `MapAroniaAuthoring()`, `MapAroniaMcp()`) to put it on another host name or port, or to leave it out.
 - **Sites are declared in code, host names in configuration.** The site's id, locales and root come from code, and
-  its host names per environment come from `appsettings.{Environment}.json`, each with a kind (`primary`, `alias`,
-  `preview`, `media`). A restored production database
-  therefore never brings production host names into a developer's machine (a recurring chore in CMSs that keep host names in the database).
+  where it is public per environment (its origin, its aliases and whether it may be indexed, `Aronia:Sites:{site}`;
+  [03](03-content-model.md#sites)) from `appsettings.{Environment}.json` or the environment. A restored production
+  database therefore never brings production host names into a developer's machine or a staging host (a recurring
+  chore in CMSs that keep host names in the database; [ADR 0029](../adr/0029-site-host-names-in-configuration.md)).
 - Configuration lives under the `Aronia` section and is validated at startup. A misconfiguration stops the host
   with a clear message. It never limps along. Today it holds `Aronia:Environment` (`development`, `test`,
   `staging` or `production`; defaults from the hosting environment), `Aronia:EnvironmentName` (M10-B: the

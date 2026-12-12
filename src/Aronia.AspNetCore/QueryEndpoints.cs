@@ -26,8 +26,8 @@ internal static class QueryEndpoints
 
     public static RouteGroupBuilder Map(IEndpointRouteBuilder endpoints)
     {
-        // Host names are checked against the served sites here, so a misconfigured host fails at startup.
-        _ = endpoints.ServiceProvider.GetRequiredService<SiteHosts>();
+        // Origins and aliases are checked against the served sites here, so a misconfigured host fails at startup.
+        _ = endpoints.ServiceProvider.GetRequiredService<SiteOrigins>();
         var group = endpoints.MapGroup(BasePath);
         group.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Query);
         foreach (var endpoint in QueryApi.Endpoints)
@@ -420,6 +420,67 @@ internal static class QueryEndpoints
         }
     }
 
+    /// <summary>
+    /// A site as <c>GET /sites</c> shows it: its locales, URL strategy, origin (the default locale's with a host per
+    /// locale), the origin per locale (<c>origins</c>: each locale's own with a host per locale, a locale without one left
+    /// out; otherwise the site's origin for every locale) and whether it may be indexed. Aliases aren't public.
+    /// </summary>
+    internal static JsonObject SiteJson(SiteDefinition site, Aronia.Content.SiteAddress address) => new()
+    {
+        ["id"] = site.Id,
+        ["locales"] = new JsonArray([.. site.Locales.Select(l => (JsonNode)l)]),
+        ["defaultLocale"] = site.DefaultLocale,
+        ["urlStrategy"] = JsonNamingPolicy.CamelCase.ConvertName(site.UrlStrategy.ToString()),
+        ["origin"] = address.Origin,
+        ["origins"] = new JsonObject(address.Origins(site.Locales).Select(p => KeyValuePair.Create(p.Key, (JsonNode?)p.Value))),
+        ["indexable"] = address.Indexable,
+    };
+
+    /// <summary>
+    /// <c>GET /sites</c>: every served site the request may read. Without a token, the public ones; with one, each site the
+    /// token reads as well (its private site included), and the response is personal. A token that isn't valid is a problem
+    /// as anywhere on the Query API.
+    /// </summary>
+    internal static async Task SitesAsync(HttpContext context)
+    {
+        var services = context.RequestServices;
+        var registry = services.GetRequiredService<SchemaRegistry>();
+        SetSchemaHeader(context, registry);
+        var options = services.GetRequiredService<QueryOptions>();
+        var origins = services.GetRequiredService<SiteOrigins>();
+        var access = services.GetRequiredService<IQueryAccess>();
+        var withToken = !string.IsNullOrEmpty(context.Request.Headers.Authorization.ToString());
+        var items = new JsonArray();
+        var personal = false;
+        foreach (var site in registry.ServedSites)
+        {
+            var isPrivate = options.PrivateSites.Contains(site.Id, StringComparer.Ordinal);
+            if (withToken)
+            {
+                try
+                {
+                    personal |= (await access.AuthorizeAsync(context, site.Id).ConfigureAwait(false)).Personal;
+                }
+                catch (ProblemException e) when (e.Problem.Code == ProblemCode.Refused && !isPrivate)
+                {
+                    // A token for another site still sees the public ones.
+                    personal = true;
+                }
+                catch (ProblemException e) when (e.Problem.Code == ProblemCode.Refused)
+                {
+                    continue;
+                }
+            }
+            else if (isPrivate)
+            {
+                continue;
+            }
+            items.Add(SiteJson(site, origins.AddressOf(site.Id)));
+        }
+        var body = new JsonObject { ["items"] = items, ["meta"] = new JsonObject { ["cacheTags"] = new JsonArray() } };
+        await WriteBodyAsync(context, options, body, [], CacheControl(options, cacheable: true, preview: false, personal: personal || withToken)).ConfigureAwait(false);
+    }
+
     /// <summary>Writes a JSON body with its cache tags, <c>Cache-Control</c> and a strong ETag (304 on a match).</summary>
     internal static async Task WriteBodyAsync(HttpContext context, QueryOptions options, JsonObject body, IReadOnlyList<string> tags, string cacheControl,
         string contentType = "application/json", bool conditional = true, bool stega = false)
@@ -635,17 +696,18 @@ internal static class QueryApi
 
     public static IReadOnlyList<Endpoint> Endpoints { get; } =
     [
-        new("resolve", "sites/{site}/resolve", "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status }; a 404 problem when nothing is there.",
-            [SitePath, new("path", "query", "string", "The path, with the locale prefix.", Required: true), SelectQuery], "Resolved",
+        new("resolve", "sites/{site}/resolve", "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status, locale }; a 404 problem when nothing is there. On a site with a host per locale, locale is required (usage problem missingLocale without it).",
+            [SitePath, new("path", "query", "string", "The path, with the locale prefix (none with a host per locale).", Required: true),
+             new("locale", "query", "string", "The locale the path is in: required with a host per locale, where the path doesn't say it; otherwise the path's prefix says it (a locale given is the one looked in)."), SelectQuery], "Resolved",
             async context =>
             {
                 var scope = await QueryEndpoints.ScopeAsync(context, Route(context, "site")).ConfigureAwait(false);
                 var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-                var result = await Engine(context).ResolveAsync(scope, context.Request.Query["path"].ToString(), Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
+                var result = await Engine(context).ResolveAsync(scope, context.Request.Query["path"].ToString(), Query(context, "locale"), Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
                 await QueryEndpoints.WriteAsync(context, scope, result).ConfigureAwait(false);
             }),
-        new("resolve.url", "resolve", "Resolve a full URL, picking the site by its host (Aronia:Sites:{site}:Hosts): the same result, cache tags and ETag as sites/{site}/resolve with the URL's path. A host no served site has is a 404 problem (reason host).",
-            [new("url", "query", "string", "The absolute http or https URL, with the locale prefix in its path. Its query string and fragment are ignored.", Required: true), SelectQuery], "Resolved",
+        new("resolve.url", "resolve", "Resolve a full URL, picking the site by its host (Aronia:Sites:{site}:Origin and :Aliases, or a locale's with a host per locale, which picks the locale too): on the origin's host, the same result, cache tags and ETag as sites/{site}/resolve with the URL's path; on an alias, { kind: \"redirect\", location, status: 308 } to the same path and query on the origin. A host no served site has is a 404 problem (reason host).",
+            [new("url", "query", "string", "The absolute http or https URL, with the locale prefix in its path (none with a host per locale). Its fragment is ignored, and its query string too unless it redirects from an alias.", Required: true), SelectQuery], "Resolved",
             async context =>
             {
                 var text = Query(context, "url");
@@ -654,14 +716,49 @@ internal static class QueryApi
                     throw Fail.Usage(UsageReason.BadInput, "url must be an absolute http or https URL.", "Send ?url=https://www.example.com/en/hello (URL-encoded), or resolve by path with sites/{site}/resolve.",
                         [new ProblemError("/url", "badInput", text is null ? "missing" : "not an absolute http(s) URL")]);
                 }
-                var hosts = context.RequestServices.GetRequiredService<SiteHosts>();
-                var site = hosts.Find(url) ?? throw Fail.NotFound(NotFoundReason.Host,
-                    hosts.Configured ? $"No site served here is configured for the host '{url.Authority}'." : "No site has host names configured, and this host serves more than one site.",
-                    "Add the host to Aronia:Sites:{site}:Hosts, or resolve by path with sites/{site}/resolve.");
-                var scope = await QueryEndpoints.ScopeAsync(context, site.Id).ConfigureAwait(false);
+                var origins = context.RequestServices.GetRequiredService<SiteOrigins>();
+                var match = origins.Match(url) ?? throw Fail.NotFound(NotFoundReason.Host,
+                    origins.Configured ? $"No site served here has the host '{url.Authority}' as its origin or an alias." : "No site has an origin configured, and this host serves more than one site.",
+                    "Set the site's origin or aliases (Aronia:Sites:{site}:Origin, :Aliases), or resolve by path with sites/{site}/resolve.");
+                if (!match.Site.PathsNameLocale && match.Locale is null)
+                {
+                    // A host per locale: only a locale's origin or alias says which locale the path is in.
+                    throw Fail.NotFound(NotFoundReason.Host, $"'{match.Site.Id}' serves each locale on its own host, and no locale's origin or alias here is '{url.Authority}'.",
+                        $"Set Aronia:Sites:{match.Site.Id}:Locales:{{locale}}:Origin, or resolve by path with sites/{match.Site.Id}/resolve?locale=.");
+                }
+                var scope = await QueryEndpoints.ScopeAsync(context, match.Site.Id).ConfigureAwait(false);
+                var address = origins.AddressOf(match.Site.Id);
+                if (match.Alias && (match.Locale is not null ? address.OriginOf(match.Locale) : address.Origin) is { } origin)
+                {
+                    // An alias answers with the origin (its locale's, with a host per locale): the same path and query there,
+                    // permanently (the method kept).
+                    var redirect = new JsonObject { ["kind"] = "redirect", ["location"] = origin + url.PathAndQuery, ["status"] = StatusCodes.Status308PermanentRedirect };
+                    if (match.Locale is not null)
+                    {
+                        redirect["locale"] = match.Locale;
+                    }
+                    await QueryEndpoints.WriteAsync(context, scope, new QueryResult(redirect, [], false)).ConfigureAwait(false);
+                    return;
+                }
                 var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-                var result = await Engine(context).ResolveAsync(scope, Uri.UnescapeDataString(url.AbsolutePath), Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
+                var result = await Engine(context).ResolveAsync(scope, Uri.UnescapeDataString(url.AbsolutePath), match.Locale, Query(context, "select"), now, context.RequestAborted).ConfigureAwait(false);
                 await QueryEndpoints.WriteAsync(context, scope, result).ConfigureAwait(false);
+            }),
+        new("sites.list", "sites", "The sites this host serves that the request may read: { items }, each with its locales, URL strategy, origin (and origins per locale) and whether search engines may index it, from this environment's configuration (Aronia:Sites:{site}). A private site is listed only with a token for it. Changes only when the host restarts.",
+            [], "SiteList",
+            async context =>
+            {
+                CheckKnown(context, []);
+                await QueryEndpoints.SitesAsync(context).ConfigureAwait(false);
+            }),
+        new("sites.get", "sites/{site}", "One site: its locales, URL strategy, origin (and origins per locale) and whether search engines may index it, from this environment's configuration (Aronia:Sites:{site}).",
+            [SitePath], "Site",
+            async context =>
+            {
+                var scope = await QueryEndpoints.ScopeAsync(context, Route(context, "site")).ConfigureAwait(false);
+                CheckKnown(context, []);
+                var origins = context.RequestServices.GetRequiredService<SiteOrigins>();
+                await QueryEndpoints.WriteAsync(context, scope, new QueryResult(QueryEndpoints.SiteJson(scope.Site, origins.AddressOf(scope.Site.Id)), [], false)).ConfigureAwait(false);
             }),
         new("entries.list", "entries", "List entries: { items, next } (and total with count=exact). where uses bracket syntax: where[publishedOn][gte]=2027-01-01, where[tags][contains]=…, where[or][0][type]=article.",
             [SiteQuery, new("type", "query", "string", "A content type (or several, separated by commas)."), LocaleQuery,

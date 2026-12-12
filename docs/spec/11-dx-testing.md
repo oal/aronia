@@ -54,7 +54,13 @@ Example/
   As built (M7): the host calls `AddMcp()` (the remote MCP server at `/mcp` with its OAuth flow), and the project has a
   `.mcp.json` pointing Claude Code at `http://localhost:5180/mcp`; in development the local developer signs in, and
   `aronia.WithOidc(authority, clientId, secret)` in the AppHost names an identity provider instead. `WithAronia` also
-  sets the host's `Aronia:Mcp:PreviewUrl` to the front end's preview route. The template E2E checks `.mcp.json` and the
+  sets the host's `Aronia:Mcp:PreviewUrl` to the front end's preview route, and with `site:` (the starter passes
+  `"main"`) the site's origin (`Aronia:Sites:{site}:Origin`) to the front end's address, so the head's canonical and
+  `hreflang` links are absolute; `aronia dev` does the same for a model with exactly one site. For a site with a host
+  per locale both set the default locale's origin (`Aronia:Sites:{site}:Locales:{locale}:Origin`; `WithAronia` takes
+  `locale:`), since one front end on one port is one host: the other locales resolve by path with their locale, and
+  get an origin of their own in configuration (another port, or a name such as `nb.localhost` that resolves to the
+  same machine). The template E2E checks `.mcp.json` and the
   401 challenge and metadata of `/mcp`.
 
   As built, `aronia.json` also has `dev`: `{ "host": "Example.Cms", "web": "web", "webPort": 5181 }`, what
@@ -182,7 +188,8 @@ One command that says what's wrong and what to run:
 - whether the installed skill is current;
 - outbox lag per consumer;
 - whether the scheduler is on, whether the database looks restored, and whether the host's connection pools fit the database's limit;
-- the Query API configuration (public or not, CORS) and whether preview URLs are configured for the front end.
+- the Query API configuration (public or not, CORS), whether preview URLs are configured for the front end, and
+  whether each site has an origin.
 
 Each finding has a severity and a `fix` command.
 
@@ -196,7 +203,11 @@ database is this environment's, a `warning` with the fix `aronia env adopt` when
 when the host checks no identity). A stored token the host answers `invalidToken` to is named for what it usually is,
 a token from an earlier project on the same URL (tokens are kept per URL, and every project starts on
 `http://localhost:5180`), with the fix `aronia login --env <name>`; on a development host over loopback the CLI has
-already replaced it with the local developer's, and the `signedInAgain` finding (`info`) says so. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
+already replaced it with the local developer's, and the `signedInAgain` finding (`info`) says so. The `siteOrigin`
+finding reads `sites.list`: a site without an origin (`Aronia:Sites:{site}:Origin`) is a `warning` on a production
+host (front ends can't build absolute URLs for sitemaps and canonical links) and `info` elsewhere, and so is a site
+with a host per locale with a locale missing from its `origins` (the finding names
+`Aronia:Sites:{site}:Locales:{locale}:Origin`); otherwise it lists each site's origin and whether it may be indexed. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
 exit code is 5 when one is an error.
 
 ## Testing
@@ -333,8 +344,10 @@ exit code is 5 when one is an error.
   HTTP, and a C# model change flowing through to the TS types. Starter E2E tests in CI grow out of it. Since M7 it also
   runs a second front-end instance with a revalidate secret to check its page cache: a HEAD is never stored, the news
   page's `Cache-Tag` merges both server functions' tags, and a publish of the page purges it. Since the v0 gap phase it
-  configures the sample's host names (`Aronia__Sites__main__Hosts__*`) and checks that `GET /resolve?url=` returns
-  what the path-based resolve does, and that an unknown host is `not_found`/`host`. Since M9-B2 it proves GraphQL:
+  configures the sample site's origin and an alias (`Aronia__Sites__main__Origin`, `Aronia__Sites__main__Aliases__0`)
+  and checks that `GET /resolve?url=` on the origin returns what the path-based resolve does, that an alias answers
+  with a 308 redirect to the same path and query on the origin, that an unknown host is `not_found`/`host`, and that
+  `GET /sites` gives the origin (not indexable in development) and no aliases. Since M9-B2 it proves GraphQL:
   codegen's GraphQL outputs match the host and the front end's sources (`--check`), `aronia graphql register` sends the
   trusted documents (idempotent), `GET /graphql?id=` runs one with REST's caching (public, its cache tags in the header
   and `extensions.cacheTags`, 304 on its ETag, `private, no-store` with a preview token), an unregistered id is

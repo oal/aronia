@@ -14,12 +14,27 @@ import { isMarkdownSpace } from "./space.js";
 /** Renders one embedded component to HTML. The returned string is inserted as is. */
 export type ComponentHtmlRenderer<C extends ComponentLike> = (node: ComponentNode<C>) => string;
 
+/**
+ * Where internal links go on a site with a host per locale: the page's locale and the site's origin per locale
+ * (`cms.site()`'s `origins`). A link whose URL is in another locale (`ref.sys.locale`) is made absolute on that
+ * locale's origin; without it, links keep the URL as the Query API returns it.
+ */
+export interface LinkOrigins {
+  readonly locale: string;
+  readonly origins: Readonly<Record<string, string>>;
+}
+
 export interface ToHtmlOptions<C extends ComponentLike = never> {
   /**
    * Renderers for embedded components, by component type. A component without a renderer renders nothing.
    */
   components?: { [K in C["type"]]?: ComponentHtmlRenderer<Extract<C, { type: K }>> };
+  /** The page's locale and the site's origins, for internal links into another locale's origin (`LinkOrigins`). */
+  links?: LinkOrigins;
 }
+
+// The links option of the toHtml call in progress (rendering is synchronous; a nested call restores it).
+let currentLinks: LinkOrigins | undefined;
 
 const SAFE_SCHEMES = ["https:", "http:", "mailto:", "tel:"];
 
@@ -30,11 +45,17 @@ const SAFE_SCHEMES = ["https:", "http:", "mailto:", "tel:"];
  * has an unsafe scheme renders as plain text.
  */
 export function toHtml<C extends ComponentLike = never>(doc: RichText<C>, options: ToHtmlOptions<C> = {}): string {
-  let html = "";
-  for (const node of doc.content) {
-    html += node.type === "component" ? component(node as ComponentNode<C>, options) : block(node as BlockNode);
+  const previous = currentLinks;
+  currentLinks = options.links;
+  try {
+    let html = "";
+    for (const node of doc.content) {
+      html += node.type === "component" ? component(node as ComponentNode<C>, options) : block(node as BlockNode);
+    }
+    return html;
+  } finally {
+    currentLinks = previous;
   }
-  return html;
 }
 
 function component<C extends ComponentLike>(node: ComponentNode<C>, options: ToHtmlOptions<C>): string {
@@ -124,7 +145,7 @@ function wrap(mark: Mark, inner: string): string {
     case "superscript":
       return `<sup>${inner}</sup>`;
     case "link": {
-      const href = linkHref(mark);
+      const href = linkHref(mark, currentLinks);
       if (href === null) return inner;
       const title = mark.attrs.title ? ` title="${escapeAttr(mark.attrs.title)}"` : "";
       return `<a href="${escapeAttr(href)}"${title}>${inner}</a>`;
@@ -132,10 +153,17 @@ function wrap(mark: Mark, inner: string): string {
   }
 }
 
-/** The URL a link mark points to, or null when it can't be rendered as a link. */
-export function linkHref(mark: Extract<Mark, { type: "link" }>): string | null {
+/**
+ * The URL a link mark points to, or null when it can't be rendered as a link. With `links`, an internal link whose URL
+ * is in another locale than the page's goes to that locale's origin (a host per locale).
+ */
+export function linkHref(mark: Extract<Mark, { type: "link" }>, links?: LinkOrigins): string | null {
   const href = mark.attrs.kind === "internal" ? mark.attrs.ref.sys.url : mark.attrs.href;
-  return href !== null && isSafeHref(href) ? href : null;
+  if (href === null || !isSafeHref(href)) return null;
+  if (mark.attrs.kind !== "internal" || links === undefined || !href.startsWith("/")) return href;
+  const locale = mark.attrs.ref.sys.locale;
+  const origin = locale !== null && locale !== undefined && locale !== links.locale ? links.origins[locale] : undefined;
+  return origin === undefined || origin === links.origins[links.locale] ? href : origin.replace(/\/+$/, "") + href;
 }
 
 /**

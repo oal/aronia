@@ -432,7 +432,8 @@ internal static class EntryLoader
         {
             if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
             {
-                result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject);
+                result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject,
+                    row.UrlLocale ?? row.Locale);
             }
             else
             {

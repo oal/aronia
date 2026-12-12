@@ -12,13 +12,14 @@ import { pickLanguage } from "../i18n/language.js";
 import type { PlainKey } from "../i18n/types.js";
 import { methodLabel } from "../model/review.js";
 
-const TABS: readonly { to: "/settings" | "/settings/passkeys" | "/settings/connections"; label: PlainKey; icon: IconName; exact: boolean }[] = [
+const TABS: readonly { to: "/settings" | "/settings/passkeys" | "/settings/connections" | "/settings/sites"; label: PlainKey; icon: IconName; exact: boolean }[] = [
   { to: "/settings", label: "settings.tab.general", icon: "globe", exact: true },
   { to: "/settings/passkeys", label: "settings.tab.passkeys", icon: "key", exact: false },
   { to: "/settings/connections", label: "settings.tab.connections", icon: "link", exact: false },
+  { to: "/settings/sites", label: "settings.tab.sites", icon: "site", exact: false },
 ];
 
-/** Settings: the person's own language, passkeys and connections, each its own page under one heading. */
+/** Settings: the person's own language, passkeys and connections, and the sites as configured, each its own page under one heading. */
 export function SettingsLayout() {
   const { t } = useI18n();
   return (

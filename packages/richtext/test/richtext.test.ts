@@ -106,6 +106,29 @@ describe("toHtml", () => {
     expect(html).toBe('<p><a href="/guide">live</a> gone</p>');
   });
 
+  it("puts an internal link into another locale on that locale's origin with links (a host per locale)", () => {
+    const doc: RichText = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "en", marks: [{ type: "link", attrs: { kind: "internal", ref: { id: "1", type: "article", sys: { url: "/guide", locale: "en" } } } }] },
+            { type: "text", text: " nb", marks: [{ type: "link", attrs: { kind: "internal", ref: { id: "2", type: "article", sys: { url: "/veiledning", locale: "nb" } } } }] },
+          ],
+        },
+      ],
+    };
+    const links = { locale: "nb", origins: { en: "https://www.example.com", nb: "https://www.example.no" } };
+    expect(toHtml(doc, { links })).toBe('<p><a href="https://www.example.com/guide">en</a><a href="/veiledning"> nb</a></p>');
+    // Without links, or with every locale on one origin, the URL as returned.
+    expect(toHtml(doc)).toBe('<p><a href="/guide">en</a><a href="/veiledning"> nb</a></p>');
+    expect(toHtml(doc, { links: { locale: "nb", origins: { en: "https://www.example.com", nb: "https://www.example.com" } } })).toBe(
+      '<p><a href="/guide">en</a><a href="/veiledning"> nb</a></p>',
+    );
+  });
+
   it("renders embedded components through the given renderers", () => {
     type Hero = { type: "hero"; fields: { headline: string } };
     const withHero: RichText<Hero> = {

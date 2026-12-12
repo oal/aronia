@@ -258,11 +258,11 @@ internal static class PlanExport
         return result;
     }
 
-    /// <summary>A link field's value as the Query API reads it: <c>{ kind: external, href, url }</c> or <c>{ kind: internal, ref, anchor, query, url }</c>.</summary>
+    /// <summary>A link field's value as the Query API reads it: <c>{ kind: external, href, url }</c> or <c>{ kind: internal, ref, anchor, query, url, locale }</c>.</summary>
     private static bool IsLink(JsonObject obj) => obj.ContainsKey("url") && obj["kind"] is JsonValue kind && kind.TryGetValue<string>(out var text) && text switch
     {
         "external" => obj.All(p => p.Key is "kind" or "href" or "url"),
-        "internal" => obj.All(p => p.Key is "kind" or "ref" or "anchor" or "query" or "url"),
+        "internal" => obj.All(p => p.Key is "kind" or "ref" or "anchor" or "query" or "url" or "locale"),
         _ => false,
     };
 
@@ -277,8 +277,9 @@ internal static class PlanExport
                 nodes.Add(reference);
                 return reference;
             case JsonObject link when IsLink(link):
-                // A link as a write takes it: the url the host computes left out, and an internal link's empty anchor and query.
-                return new JsonObject(link.Where(p => p.Key != "url" && !(p.Key is "anchor" or "query" && p.Value is null))
+                // A link as a write takes it: the url (and its locale) the host computes left out, and an internal link's empty
+                // anchor and query.
+                return new JsonObject(link.Where(p => p.Key is not ("url" or "locale") && !(p.Key is "anchor" or "query" && p.Value is null))
                     .Select(p => KeyValuePair.Create(p.Key, Ids(p.Value, references, nodes))));
             case JsonObject obj:
                 if (obj["sys"] is JsonObject { Count: 1 } sys && sys["ref"] is JsonValue shared && shared.TryGetValue<string>(out var sharedId))

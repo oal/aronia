@@ -3,7 +3,7 @@
 // rendered by its Astro component from `components` (one per component type the field allows; a component without one
 // renders nothing), and each top-level block with an override in `nodes` by that (it gets `node` and `html`, the markup
 // it would have had). Internal links render by their resolved URL, unsafe links as their text.
-import type { ComponentLike, RichText } from "@aronia-cms/richtext";
+import type { ComponentLike, LinkOrigins, RichText } from "@aronia-cms/richtext";
 import { richTextSegments } from "../dist/richtext.js";
 
 interface Props {
@@ -14,14 +14,19 @@ interface Props {
   nodes?: Record<string, ((props: never) => unknown) | undefined>;
   /** Wraps the content in a `<div>` with this class; without it the content renders on its own. */
   class?: string;
+  /**
+   * The page's locale and the site's origins (`{ locale: page.entry.locale, origins: site.origins }`): with a host per
+   * locale, internal links into another locale go to its origin.
+   */
+  links?: LinkOrigins;
 }
 
 type Renderer = (props: { fields: ComponentLike["fields"]; node: unknown }) => unknown;
 type NodeRenderer = (props: { node: unknown; html: string }) => unknown;
 
-const { value, components = {}, nodes = {}, class: className } = Astro.props;
+const { value, components = {}, nodes = {}, class: className, links } = Astro.props;
 const overridden = Object.keys(nodes).filter((type) => nodes[type] !== undefined);
-const parts = richTextSegments(value, overridden).map((segment) =>
+const parts = richTextSegments(value, overridden, links).map((segment) =>
   segment.kind === "html"
     ? { html: segment.html }
     : segment.kind === "node"

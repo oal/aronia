@@ -153,6 +153,69 @@ describe("the tag cache", () => {
     expect(cache.size).toBe(0);
   });
 
+  it("keeps each host's page apart when the page varies on Host (a site with a host per locale serves a different page at / on each)", async () => {
+    const cache = createTagCache();
+    const vary = { headers: { Vary: "Host" } };
+    await cache.handle(new Request("https://www.example.com/"), page("e:1,r:hosts:en", "en", vary));
+    const nb = await cache.handle(new Request("https://www.example.no/"), page("e:1,r:hosts:nb", "nb", vary));
+    expect(await nb.text()).toBe("nb");
+    expect(await (await cache.handle(new Request("https://WWW.example.com/"), page("e:1", "other"))).text()).toBe("en");
+    expect(await (await cache.handle(new Request("https://www.example.no/"), page("e:1", "other"))).text()).toBe("nb");
+    expect(cache.size).toBe(2);
+  });
+
+  it("serves a page that names its origin on that host only, so an alias renders its redirect; a host that renders the page is remembered", async () => {
+    const cache = createTagCache();
+    const origin = { headers: { "Aronia-Origin": "https://www.example.com" } };
+    await cache.handle(new Request("https://www.example.com/news"), page("e:1", "page", origin));
+    expect((await cache.handle(new Request("https://WWW.example.com/news"), page("e:1", "other", origin))).headers.get("X-Aronia-Cache")).toBe("hit");
+    // An alias: the app answers with its redirect, never the kept page; the page stays.
+    const alias = await cache.handle(new Request("https://example.com/news"), async () => new Response(null, { status: 308, headers: { Location: "https://www.example.com/news" } }));
+    expect(alias.status).toBe(308);
+    expect((await cache.handle(new Request("https://example.com/news"), async () => new Response(null, { status: 308 }))).status).toBe(308);
+    // A probe host is served the kept page.
+    expect((await cache.handle(new Request("http://10.0.0.5:3000/news"), page("e:1", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+    // A host that renders the page itself (a proxy that rewrites Host) renders once, then shares the kept page.
+    let renders = 0;
+    const upstream = async () => {
+      renders++;
+      return page("e:1", "page", origin)();
+    };
+    await cache.handle(new Request("http://web:3000/news"), upstream);
+    expect((await cache.handle(new Request("http://web:3000/news"), upstream)).headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(renders).toBe(1);
+    expect(cache.size).toBe(1);
+  });
+
+  it("leaves the host out of the key otherwise, so made-up Host headers share the path's page and can't fill its variants", async () => {
+    const cache = createTagCache({ maxEntries: 4, maxVariantsPerPath: 2 });
+    for (let i = 0; i < 10; i++) {
+      await cache.handle(new Request(`https://x${i}.example.net/news`), page("e:1", "made-up"));
+    }
+    expect(cache.size).toBe(1);
+    // The real host's request is served the one page (a site whose paths name the locale renders the same on any host).
+    expect((await cache.handle(new Request("https://www.example.com/news"), page("e:1", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+    // A real query-string variant still has room.
+    expect((await cache.handle(new Request("https://www.example.com/news?page=2"), page("e:1", "p2"))).headers.get("X-Aronia-Cache")).toBe("miss");
+    expect(cache.size).toBe(2);
+  });
+
+  it("caps a path's variants across hosts that vary on Host; pages for hosts that are no origin come no-store and never take one", async () => {
+    const cache = createTagCache({ maxEntries: 8, maxVariantsPerPath: 2 });
+    const vary = { headers: { Vary: "Host" } };
+    // The adapters render a host that is no origin of the site (a probe's IP, a made-up Host) no-store.
+    for (let i = 0; i < 10; i++) {
+      const random = await cache.handle(new Request(`https://x${i}.example.net/`), page("e:1", "en", { headers: { Vary: "Host", "Cache-Control": "no-store" } }));
+      expect(random.headers.get("X-Aronia-Cache")).toBeNull();
+    }
+    expect(cache.size).toBe(0);
+    await cache.handle(new Request("https://www.example.com/"), page("e:1", "en", vary));
+    await cache.handle(new Request("https://www.example.no/"), page("e:2", "nb", vary));
+    expect(cache.size).toBe(2);
+    expect((await cache.handle(new Request("https://www.example.com/"), page("e:1", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(await (await cache.handle(new Request("https://www.example.no/"), page("e:2", "other"))).text()).toBe("nb");
+  });
+
   it("never keeps private, untagged, failed or cookie-setting responses, nor bypassed requests", async () => {
     const cache = createTagCache({ bypass: (r) => r.headers.has("cookie") });
     await cache.handle(new Request("https://www.example.com/a"), page("e:1", "x", { headers: { "Cache-Control": "private, no-store" } }));

@@ -1,11 +1,14 @@
 export {
   PREVIEW_ADMIN_COOKIE,
   PREVIEW_COOKIE,
+  PREVIEW_LOCALE_HEADER,
+  PREVIEW_LOCALE_PARAM,
   PREVIEW_SLOT_COOKIE,
   PREVIEW_SLOT_HEADER,
   PREVIEW_SLOT_PARAM,
   PREVIEW_SLOT_STORAGE,
   MAX_PREVIEW_SLOTS,
+  isPreviewLocale,
   isPreviewSlot,
   previewSlotFrom,
   slotAdminCookieName,
@@ -19,7 +22,9 @@ export {
   exitPreview,
   handlePreviewRequest,
   isPreviewToken,
+  isProbeHost,
   isSameOriginPost,
+  localeOfRequest,
   normalizeOrigin,
   previewCookie,
   previewSessionOf,
@@ -28,10 +33,13 @@ export {
   previewTokenFrom,
   previewTokenOfRequest,
   readsPreviewSelector,
+  redirectOfRequest,
+  requestedPreviewLocale,
   requestedPreviewSlot,
+  resolveOfRequest,
   safeRedirectPath,
 } from "./server.js";
-export type { PreviewOptions, PreviewSession } from "./server.js";
+export type { PreviewOptions, PreviewSession, RequestResolvers, RequestSite } from "./server.js";
 export { editableAttributes, editableComponentAttributes, editableRef, parseEditableRef } from "./editable.js";
 export type { ComponentField, ComponentIn, EditableAttributes, EditableComponent, EditableEntry, FieldPath } from "./editable.js";
 export { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, withSlotParam, withoutSlotParam } from "./slot.js";

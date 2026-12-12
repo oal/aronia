@@ -291,7 +291,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
         var requested = Locale(site, locale);
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], ct).ConfigureAwait(false);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
         if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
         {
@@ -621,10 +621,17 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// gone), as it would once the stack is published.
     /// </summary>
     public ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, string? select, DateTimeOffset now, CancellationToken ct) =>
-        ResolveAsync(scope, requested, SelectParser.Parse(select), now, ct);
+        ResolveAsync(scope, requested, null, SelectParser.Parse(select), now, ct);
+
+    /// <summary>
+    /// Resolve in a locale: <paramref name="locale"/> names it (required on a site with a host per locale, where a path
+    /// doesn't say its locale; elsewhere the path's own locale when left out, and a locale given is the one looked in).
+    /// </summary>
+    public ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, string? locale, string? select, DateTimeOffset now, CancellationToken ct) =>
+        ResolveAsync(scope, requested, locale, SelectParser.Parse(select), now, ct);
 
     /// <summary>Resolve with the selection already parsed (GraphQL compiles to it).</summary>
-    public async ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, Selection select, DateTimeOffset now, CancellationToken ct)
+    public async ValueTask<QueryResult> ResolveAsync(ReadScope scope, string requested, string? requestedLocale, Selection select, DateTimeOffset now, CancellationToken ct)
     {
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
@@ -633,9 +640,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             throw Fail.Usage(UsageReason.BadPath, "Resolve needs a path.", "Send ?path=/your/page.");
         }
         NoNul(requested, "path", UsageReason.BadPath);
+        if (requestedLocale is null && !site.PathsNameLocale)
+        {
+            throw Fail.Usage(UsageReason.MissingLocale, $"'{site.Id}' serves each locale on its own host, so a path doesn't say its locale: name it.",
+                $"Send ?locale= ({string.Join(", ", site.Locales)}) with the path, or resolve the full URL with GET /resolve?url=.",
+                [new ProblemError("/locale", "missingLocale", "missing")]);
+        }
         var selection = select;
         var path = RoutePaths.Normalize(requested);
-        var locale = path is null ? site.DefaultLocale : site.LocaleOfPath(path);
+        var locale = requestedLocale is not null ? Locale(site, requestedLocale) : path is null ? site.DefaultLocale : site.LocaleOfPath(path);
         var miss = new List<string> { $"r:{site.Id}:{locale}" };
         if (path is null)
         {
@@ -671,13 +684,16 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 tags.Add($"e:{route.EntryId}");
                 if (route.Status is { } status)
                 {
-                    return Redirect(target.Path, status, tags);
+                    return Redirect(target.Path, status, tags, target.Locale);
                 }
                 return await ResolvedEntryAsync(scope, target, locale, path, target.Path, selection, tags, miss, ct).ConfigureAwait(false);
             }
             default:
             {
                 string? location;
+                // The locale whose URL the location is (a path: on that locale's host with a host per locale); a relative
+                // location stays in the route's locale, an absolute one names none.
+                string? targetLocale = route.Locale;
                 if (route.Kind == RouteRow.PrefixRedirect && match.TargetPrefix is { } anchor)
                 {
                     location = RouteRow.Join(anchor, match.Rest ?? "");
@@ -690,10 +706,16 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                         var routes = await LiveRoutesAsync(scope, route.EntryId, ct).ConfigureAwait(false);
                         // Route history redirects within the locale; a page that isn't live there any more is gone. A manual
                         // redirect goes to the target's URL in the first locale of the chain where it is live, as planned.
-                        target = route.SourceEntryId is null
-                            ? routes.FirstOrDefault(r => r.Locale == route.Locale)?.Path
-                            : site.FallbackChain(route.Locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null)?.Path;
+                        var targetRoute = route.SourceEntryId is null
+                            ? routes.FirstOrDefault(r => r.Locale == route.Locale)
+                            : site.FallbackChain(route.Locale).Select(l => routes.FirstOrDefault(r => r.Locale == l)).FirstOrDefault(r => r is not null);
+                        target = targetRoute?.Path;
+                        targetLocale = targetRoute?.Locale;
                         tags.Add($"e:{route.EntryId}");
+                    }
+                    else if (target is not null && !target.StartsWith('/'))
+                    {
+                        targetLocale = null;
                     }
                     if (target is null)
                     {
@@ -703,7 +725,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     location = route.Kind == RouteRow.PrefixRedirect && match.Rest is { Length: > 0 } rest ? target.TrimEnd('/') + "/" + rest : target;
                 }
                 tags.Add($"r:{site.Id}:{locale}");
-                return Redirect(location, route.Status ?? 301, tags);
+                return Redirect(location, route.Status ?? 301, tags, targetLocale);
             }
         }
     }
@@ -752,15 +774,26 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         return match;
     }
 
-    private static QueryResult Redirect(string location, int status, List<string> tags) =>
-        new(new JsonObject { ["kind"] = "redirect", ["location"] = location, ["status"] = status }, tags, false);
+    /// <summary>
+    /// A redirect: its location, status and, when the location is a path of the site, the locale it is a URL of (with a
+    /// host per locale, the host to put in front of it is that locale's origin).
+    /// </summary>
+    private static QueryResult Redirect(string location, int status, List<string> tags, string? locale)
+    {
+        var body = new JsonObject { ["kind"] = "redirect", ["location"] = location, ["status"] = status };
+        if (locale is not null && location.StartsWith('/'))
+        {
+            body["locale"] = locale;
+        }
+        return new QueryResult(body, tags, false);
+    }
 
     /// <summary>A resolved page: its document shaped like any other entry, the route and the breadcrumbs.</summary>
     private async ValueTask<QueryResult> ResolvedEntryAsync(ReadScope scope, RouteRow route, string requestedLocale, string path, string? canonical, Selection selection,
         List<string> tags, List<string> miss, CancellationToken ct)
     {
         var site = scope.Site;
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], ct).ConfigureAwait(false);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
         if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
         {
@@ -771,18 +804,22 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         var entry = (await shaper.ShapeAsync([new ShapeRequest(hit, selection, requestedLocale)]).ConfigureAwait(false))[0];
 
-        // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors.
+        // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors. They are read in the route's
+        // locale, except with a host per locale, where a path means nothing without its locale: a page served from its
+        // fallback's content has its ancestors read in the requested locale (they have routes there, or it wouldn't),
+        // each at the URL that locale's host serves.
+        IReadOnlyList<string> crumbLocales = site.PathsNameLocale ? [route.Locale] : site.FallbackChain(requestedLocale);
         IReadOnlyList<BreadcrumbRow> breadcrumbs = [];
         if (type.IsTreePage)
         {
-            breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, route.Locale, route.EntryId, includeSelf: false, ct).ConfigureAwait(false);
+            breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, route.EntryId, includeSelf: false, ct).ConfigureAwait(false);
         }
         else if (route.AnchorKey is { } key && key.StartsWith("mount:", StringComparison.Ordinal) && route.AnchorPath is { } anchorPath)
         {
             var mount = await FindAsync(scope, route.Locale, anchorPath, DateTimeOffset.MinValue, ct).ConfigureAwait(false);
             if (mount?.Route is { Kind: RouteRow.Canonical } page)
             {
-                breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, route.Locale, page.EntryId, includeSelf: true, ct).ConfigureAwait(false);
+                breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, page.EntryId, includeSelf: true, ct).ConfigureAwait(false);
             }
         }
         // Ancestors the reader can't see are left out, like references it can't see.
@@ -791,7 +828,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var routeJson = new JsonObject { ["site"] = site.Id, ["locale"] = requestedLocale, ["path"] = path };
         if (canonical is not null)
         {
+            // The canonical URL is the fallback locale's: its locale says which origin it is on (a host per locale).
             routeJson["canonical"] = canonical;
+            routeJson["canonicalLocale"] = route.Locale;
         }
         var body = new JsonObject
         {
@@ -802,7 +841,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 ["id"] = c.EntryId.ToString(),
                 ["type"] = c.Type,
-                ["sys"] = new JsonObject { ["title"] = c.Title, ["url"] = c.Url },
+                ["sys"] = new JsonObject { ["title"] = c.Title, ["url"] = c.Url, ["locale"] = c.Url is null ? null : crumbLocales[0] },
             })]),
         };
         tags.AddRange(shaper.Tags);
@@ -988,7 +1027,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     private static readonly Dictionary<string, string[]> BatchParameters = new(StringComparer.Ordinal)
     {
-        ["resolve"] = ["site", "path", "select"],
+        ["resolve"] = ["site", "path", "locale", "select"],
         ["entries"] = ["site", "type", "locale", "where", "sort", "limit", "cursor", "select", "count"],
         ["entry"] = ["site", "id", "locale", "select"],
         ["tree"] = ["site", "root", "depth", "locale", "select", "limit", "cursor"],
@@ -1022,7 +1061,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         switch (kind)
         {
             case "resolve":
-                return await ResolveAsync(scope, Text(args, "path") ?? "", Text(args, "select"), now, ct).ConfigureAwait(false);
+                return await ResolveAsync(scope, Text(args, "path") ?? "", Text(args, "locale"), Text(args, "select"), now, ct).ConfigureAwait(false);
             case "entries":
                 var sort = args["sort"] is JsonArray keys ? string.Join(",", keys.Select(k => (string?)k)) : Text(args, "sort");
                 var count = args["count"] switch

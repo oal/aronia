@@ -159,7 +159,15 @@ As built (M6-A):
   `entry.deleted`, `changeset.published`, `schema.applied`, `entry.moved`, any event with cache tags); the entry events
   of a changeset publish are left out, because the changeset's event carries every tag of the publish. More than
   `Aronia:Webhooks:MaxTagsPerDelivery` (default 250) tags are sent in parts. The adapter verifies the signature, then
-  purges or revalidates every tag (`s:{site}` means the whole site).
+  purges or revalidates every tag (`s:{site}` means the whole site). A site with a host per locale needs nothing else:
+  the route tags already name the locale (`r:{site}:{locale}`), and the page cache keys its pages by host and path
+  (the adapters send `Vary: Host` there), so a purge reaches each locale's host's pages.
+- **Deploying a front end on a host per locale.** The front end tells the locale from the browser's `Host`, so whatever
+  sits in front of it keeps that header (nginx: `proxy_set_header Host $host;`; Caddy and most platforms keep it by
+  default), or redirects the aliases to their origins itself before the request reaches the front end. A proxy that
+  sends its upstream's name instead makes every request an unknown host: a 404 on an indexable site
+  ([07](07-frontend.md#seo-and-i18n-helpers)). Health checks may ask the pod's IP address or `localhost`: those hosts
+  get the default locale's page (`noindex`, `Cache-Control: no-store`), so a probe on `/` passes.
 
 ## Jobs
 
@@ -380,8 +388,8 @@ decompression-bomb checks):
   cross-origin`, `Content-Disposition: attachment` for active types (HTML, SVG, XML, PDF; `inline` otherwise, with an
   ASCII `filename` and the UTF-8 name in `filename*`), `Cache-Tag: e:{id}`, and
   `Cache-Control: public, max-age=31536000, immutable` when `v` is given (the URL changes with the file).
-  `Aronia:Media:BaseUrl` puts asset URLs on another origin (the `media` host kind, until host names are configured per
-  site).
+  `Aronia:Media:BaseUrl` puts asset URLs on another origin (one for every site; a media host per site isn't built,
+  [03](03-content-model.md#sites)).
 - **Transforms** (`Aronia.Media.NetVips`, `cms.UseNetVips()`, libvips 8.17 from `NetVips.Native`): `w`, `h`, `fit`
   (`cover`, `contain`, `fill`, `inside`; cover by default), `fmt` (`webp`, `jpeg`, `png`; WebP by default), `q`,
   `dpr` (1–3), `fp` (`x,y`), or `preset` (with an optional `w` bucket, `fmt` among the preset's formats, and `dpr`).

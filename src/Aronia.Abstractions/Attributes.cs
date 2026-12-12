@@ -259,6 +259,13 @@ public enum UrlStrategy
 
     /// <summary>Every path but the default locale's starts with the locale: <c>/news/hello</c> and <c>/nb/nyheter/hei</c>.</summary>
     LocalePrefixExceptDefault = 3,
+
+    /// <summary>
+    /// Each locale on its own host, no locale in the path: <c>https://www.example.com/news/hello</c> and
+    /// <c>https://www.example.no/nyheter/hei</c>. The hosts are each locale's origin in configuration
+    /// (<c>Aronia:Sites:{site}:Locales:{locale}:Origin</c>); a path alone doesn't say its locale, so reads by path name it.
+    /// </summary>
+    HostPerLocale = 4,
 }
 
 /// <summary>

@@ -1,6 +1,6 @@
 export * from "./types.js";
 export { toHtml, linkHref, isSafeHref, escapeText, escapeAttr } from "./html.js";
-export type { ToHtmlOptions, ComponentHtmlRenderer } from "./html.js";
+export type { ToHtmlOptions, ComponentHtmlRenderer, LinkOrigins } from "./html.js";
 export { toPlainText } from "./text.js";
 export type { ToPlainTextOptions } from "./text.js";
 export {

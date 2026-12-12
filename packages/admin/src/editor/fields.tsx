@@ -14,6 +14,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { canonical, isObject, isReference, isRichText } from "../model/diff.js";
 import { enumLabel, typeLabel, type FieldDef, type FormModel } from "../model/form.js";
 import { slugify } from "../model/slug.js";
+import { hostOf, originOf } from "../model/site.js";
 import { useForm } from "./context.js";
 import type { FieldEditorProps } from "./registry.js";
 
@@ -292,7 +293,7 @@ export function SlugEditor(p: FieldEditorProps) {
   const title = titleKey ? ctx.session.values[titleKey] : undefined;
   const fromTitle = typeof title === "string" ? slugify(title) : "";
   const text = textOf(p.value);
-  const prefix = useSlugPrefix(ctx.site, ctx.session.sys.url);
+  const prefix = useSlugPrefix(ctx.site, ctx.session.sys.url, ctx.session.target.locale ?? null);
   return (
     <div className="slug-editor">
       <div className={`slug-box${p.readOnly ? " slug-box-readonly" : ""}${p.invalid ? " slug-box-invalid" : ""}`}>
@@ -316,16 +317,19 @@ export function SlugEditor(p: FieldEditorProps) {
 }
 
 /**
- * What comes before the slug in the page's address, shown in front of the field: the site's first host and the path of
- * the page's place (its address without the slug). A page with no address yet shows none (where it will be isn't
- * known until it has one). Short of room, the host gives way before the path.
+ * What comes before the slug in the page's address, shown in front of the field: the host of the site's origin (the
+ * form's locale's own with a host per locale) and the path of the page's place (its address without the slug). A page
+ * with no address yet shows none (where it will be isn't known until it has one). Short of room, the host gives way
+ * before the path.
  */
-function useSlugPrefix(siteId: string | null, url: string | null): { host: string; dir: string } | null {
+function useSlugPrefix(siteId: string | null, url: string | null, locale: string | null): { host: string; dir: string } | null {
   const { sites } = useSite();
-  const host = sites.find((s) => s.id === siteId)?.hosts[0] ?? null;
-  if (host === null || !url) return null;
+  const site = sites.find((s) => s.id === siteId);
+  const origin = site ? originOf(site, locale) : null;
+  if (origin === null || !url) return null;
+  const host = hostOf(origin);
   try {
-    return { host, dir: new URL(url, `https://${host}`).pathname.replace(/[^/]*\/?$/, "") || "/" };
+    return { host, dir: new URL(url, origin).pathname.replace(/[^/]*\/?$/, "") || "/" };
   } catch {
     return { host, dir: "/" };
   }

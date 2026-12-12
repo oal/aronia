@@ -318,7 +318,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         {
             throw FieldValues.Invalid(field, pointer + "/kind", "must have a link kind of \"internal\" or \"external\"");
         }
-        CheckKeys(field, pointer, link, ["kind", "ref", "anchor", "query", "url"]);
+        CheckKeys(field, pointer, link, ["kind", "ref", "anchor", "query", "url", "locale"]);
         var reference = ParseReference(link["ref"])
             ?? throw FieldValues.Invalid(field, pointer + "/ref", "must have an internal link \"ref\" with the target entry's \"id\"");
         References.Add(new PendingReference(reference, pointer + "/ref", field.Key, ReferenceKind.Link, null, field.Required));

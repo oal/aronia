@@ -16,7 +16,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ToggleButton, ToggleButtonGroup } from "react-aria-components";
-import { useApp } from "../../app.js";
+import { useApp, useSite } from "../../app.js";
 import { useWorkingState } from "../../components/WorkingIn.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
@@ -162,6 +162,9 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
+  const { sites } = useSite();
+  // A site with a host per locale: its paths name no locale, so the link and the resolver carry the form's.
+  const linkLocale = sites.find((s) => s.id === site)?.urlStrategy === "hostPerLocale" ? (target.locale ?? null) : null;
   const changeset = target.changeset;
   const [device, setDevice] = useState<DeviceWidth>(readDevice);
   // The page the pane opens (the entry's, or one using it), and the page it shows now (the overlay says, after a load).
@@ -240,7 +243,7 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   // The tab's slot: another admin tab holding it (a duplicated tab) makes this one take a new one. Null until its
   // claim settled, so the first frame never loads with a slot a duplicated tab copied from a live one.
   const slot = useSyncExternalStore(TAB_SLOT.subscribe, () => TAB_SLOT.settled);
-  const src = secret && linkPath.current && slot !== null ? previewLink(template, secret, linkPath.current, window.location.origin, slot) : null;
+  const src = secret && linkPath.current && slot !== null ? previewLink(template, secret, linkPath.current, window.location.origin, slot, linkLocale) : null;
   // A new link loads a new page: linked again once its overlay says it is listening. The first `ready` after it is the
   // pane's own load (wherever the site took it), never a page to follow.
   const ownLoad = useRef(true);
@@ -261,17 +264,17 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
   onPageLoadRef.current = onPageLoad;
   // The fields the page may edit: sent when they change (the channel sends only what changed, and again after a load).
   useEffect(() => channel.fields(fields), [channel, fields]);
-  const where = useRef({ site, secret });
-  where.current = { site, secret };
+  const where = useRef({ site, secret, linkLocale });
+  where.current = { site, secret, linkLocale };
   const showingRef = useRef<string | null>(null);
   const follows = useRef(0);
   useEffect(() => {
     // A page the person went to inside the frame: its entry in the token's stack, the latest navigation's only.
     const follow = (path: string) => {
-      const { site: on, secret: token } = where.current;
+      const { site: on, secret: token, linkLocale: inLocale } = where.current;
       const asked = ++follows.current;
       if (token === null || onFollowRef.current === undefined) return;
-      void resolvePreview(on, path, token).then((place) => {
+      void resolvePreview(on, path, token, inLocale).then((place) => {
         if (place !== null && asked === follows.current) onFollowRef.current?.(place);
       });
     };
@@ -355,7 +358,7 @@ export function PreviewPane({ channel, template, site, target, model, routed, ur
 
   const openInTab = () => {
     if (!secret) return;
-    const link = previewLink(template, secret, showing ?? linkPath.current ?? "/", null);
+    const link = previewLink(template, secret, showing ?? linkPath.current ?? "/", null, null, linkLocale);
     if (link) window.open(link, "_blank", "noopener,noreferrer");
   };
   const reload = () => setNonce((n) => n + 1);

@@ -4645,7 +4645,11 @@ export interface SitesListResult {
     locales: string[];
     defaultLocale: string;
     urlStrategy: string;
-    hosts: string[];
+    origin: string | null;
+    aliases: string[];
+    indexable: boolean;
+    origins: { [key: string]: string };
+    localeAliases: { [key: string]: string[] };
   })[];
 }
 
@@ -5675,7 +5679,7 @@ export interface AuthoringOperations {
   "schema.get": { input: SchemaGetInput; result: SchemaGetResult };
   /** Diff the applied manifest against the code's manifest: the steps a schema apply would take, each classified as consumer-safe or breaking, destructive or not, with the stored entries it affects. */
   "schema.plan": { input: SchemaPlanInput; result: SchemaPlanResult };
-  /** List the sites this host serves: each one's id, locales (the first is the default), URL strategy and the host names configured for it (Aronia:Sites:{site}:Hosts). */
+  /** List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}). */
   "sites.list": { input: SitesListInput; result: SitesListResult };
   /** A site's page tree as the shared drafts (or a changeset) have it, depth first, a page at a time: published, changed and unpublished pages alike, each with its title, type, status per locale and whether it has children. Paged with next; the cost is the page's, never the tree's. */
   "sites.tree": { input: SitesTreeInput; result: SitesTreeResult };

@@ -657,6 +657,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             "localePrefix" => "LocalePrefix",
             "localePrefixExceptDefault" => "LocalePrefixExceptDefault",
+            "hostPerLocale" => "HostPerLocale",
             _ => "SingleLocale",
         };
         var sb = new StringBuilder(Header(site.Namespace));

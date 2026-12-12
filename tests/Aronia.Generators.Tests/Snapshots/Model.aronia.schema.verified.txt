@@ -6,13 +6,13 @@ namespace Sample.Model;
 partial class SampleModel
 {
     /// <summary>The schema manifest hash.</summary>
-    public const string ManifestHash = "sha256:8e0ee818396029f3dc74aba93904f8f80b09686139902379d2d6515fb71037b7";
+    public const string ManifestHash = "sha256:74aefe7b4595d1f7c89fa5e6aaf7cacd65d9234006ac13d44538341ff6d42d68";
 
     /// <summary>The schema manifest, exactly as the build writes it to aronia.schema.json.</summary>
     public const string ManifestJson = """"
 {
   "formatVersion": 1,
-  "hash": "sha256:8e0ee818396029f3dc74aba93904f8f80b09686139902379d2d6515fb71037b7",
+  "hash": "sha256:74aefe7b4595d1f7c89fa5e6aaf7cacd65d9234006ac13d44538341ff6d42d68",
   "sites": [
     {
       "id": "docs",
@@ -354,6 +354,19 @@ partial class SampleModel
           "constraints": {
             "min": 301,
             "max": 308
+          },
+          "builtIn": false
+        },
+        {
+          "key": "fromLocale",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 35
           },
           "builtIn": false
         }

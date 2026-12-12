@@ -800,13 +800,13 @@
     "/resolve": {
       "get": {
         "operationId": "resolve.url",
-        "summary": "Resolve a full URL, picking the site by its host (Aronia:Sites:{site}:Hosts): the same result, cache tags and ETag as sites/{site}/resolve with the URL's path. A host no served site has is a 404 problem (reason host).",
+        "summary": "Resolve a full URL, picking the site by its host (Aronia:Sites:{site}:Origin and :Aliases, or a locale's with a host per locale, which picks the locale too): on the origin's host, the same result, cache tags and ETag as sites/{site}/resolve with the URL's path; on an alias, { kind: \"redirect\", location, status: 308 } to the same path and query on the origin. A host no served site has is a 404 problem (reason host).",
         "parameters": [
           {
             "name": "url",
             "in": "query",
             "required": true,
-            "description": "The absolute http or https URL, with the locale prefix in its path. Its query string and fragment are ignored.",
+            "description": "The absolute http or https URL, with the locale prefix in its path (none with a host per locale). Its fragment is ignored, and its query string too unless it redirects from an alias.",
             "schema": {
               "type": "string"
             }
@@ -994,10 +994,84 @@
         }
       }
     },
+    "/sites": {
+      "get": {
+        "operationId": "sites.list",
+        "summary": "The sites this host serves that the request may read: { items }, each with its locales, URL strategy, origin (and origins per locale) and whether search engines may index it, from this environment's configuration (Aronia:Sites:{site}). A private site is listed only with a token for it. Changes only when the host restarts.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteList"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sites/{site}": {
+      "get": {
+        "operationId": "sites.get",
+        "summary": "One site: its locales, URL strategy, origin (and origins per locale) and whether search engines may index it, from this environment's configuration (Aronia:Sites:{site}).",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "required": true,
+            "description": "The site.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Carries ETag, Cache-Control, the cache tags (Cache-Tag, configurable) and Aronia-Schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Site"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "default": {
+            "description": "A problem (application/problem+json); a 404 still carries the cache tags that purge it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sites/{site}/resolve": {
       "get": {
         "operationId": "resolve",
-        "summary": "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status }; a 404 problem when nothing is there.",
+        "summary": "Resolve a path: { kind: \"entry\", entry, route, breadcrumbs } or { kind: \"redirect\", location, status, locale }; a 404 problem when nothing is there. On a site with a host per locale, locale is required (usage problem missingLocale without it).",
         "parameters": [
           {
             "name": "site",
@@ -1012,7 +1086,16 @@
             "name": "path",
             "in": "query",
             "required": true,
-            "description": "The path, with the locale prefix.",
+            "description": "The path, with the locale prefix (none with a host per locale).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "description": "The locale the path is in: required with a host per locale, where the path doesn't say it; otherwise the path's prefix says it (a locale given is the one looked in).",
             "schema": {
               "type": "string"
             }
@@ -1327,7 +1410,7 @@
           },
           "sys": {
             "type": "object",
-            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale; on a site with a host per locale also locale, the locale url is in (the origin to put it on: a page served from a fallback's content has the reading locale's URL, and its own among its alternates).",
             "additionalProperties": true
           },
           "fields": {
@@ -1391,7 +1474,7 @@
           },
           "sys": {
             "type": "object",
-            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale; on a site with a host per locale also locale, the locale url is in (the origin to put it on: a page served from a fallback's content has the reading locale's URL, and its own among its alternates).",
             "additionalProperties": true
           },
           "fields": {
@@ -1431,11 +1514,19 @@
                   "string",
                   "null"
                 ]
+              },
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The locale url is a URL of (with a host per locale, put it on that locale's origin); null without a URL."
               }
             },
             "required": [
               "title",
-              "url"
+              "url",
+              "locale"
             ]
           }
         },
@@ -1459,7 +1550,7 @@
           },
           "sys": {
             "type": "object",
-            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale; on a site with a host per locale also locale, the locale url is in (the origin to put it on: a page served from a fallback's content has the reading locale's URL, and its own among its alternates).",
             "additionalProperties": true
           },
           "fields": {
@@ -1508,6 +1599,14 @@
                   },
                   "path": {
                     "type": "string"
+                  },
+                  "canonical": {
+                    "type": "string",
+                    "description": "A fallback route served in the canonical mode: the path of the page the content is from, in canonicalLocale."
+                  },
+                  "canonicalLocale": {
+                    "type": "string",
+                    "description": "The locale canonical is a URL of (with a host per locale, put it on that locale's origin)."
                   }
                 },
                 "required": [
@@ -1575,6 +1674,10 @@
               "status": {
                 "type": "integer"
               },
+              "locale": {
+                "type": "string",
+                "description": "When location is a path of the site: the locale it is a URL of (with a host per locale, put it on that locale's origin)."
+              },
               "meta": {
                 "type": "object",
                 "properties": {
@@ -1619,6 +1722,187 @@
         "discriminator": {
           "propertyName": "kind"
         }
+      },
+      "Site": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "locales": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "defaultLocale": {
+            "type": "string"
+          },
+          "urlStrategy": {
+            "enum": [
+              "localePrefix",
+              "localePrefixExceptDefault",
+              "hostPerLocale",
+              "singleLocale"
+            ]
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the site is public in this environment (scheme, host and optional port, no trailing slash): Aronia:Sites:{site}:Origin, or with a host per locale the default locale's origin. Null when none is configured."
+          },
+          "origins": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The origin per locale: with a host per locale each locale's own (Aronia:Sites:{site}:Locales:{locale}:Origin; a locale without one is left out), otherwise the site's origin for every locale; empty when there is none. Build a locale's absolute URLs from origins[locale]."
+          },
+          "indexable": {
+            "type": "boolean",
+            "description": "Whether search engines may index the site: Aronia:Sites:{site}:Indexable, by default true only in a production environment."
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "locales",
+          "defaultLocale",
+          "urlStrategy",
+          "origin",
+          "origins",
+          "indexable",
+          "meta"
+        ]
+      },
+      "SiteList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "locales": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "defaultLocale": {
+                  "type": "string"
+                },
+                "urlStrategy": {
+                  "enum": [
+                    "localePrefix",
+                    "localePrefixExceptDefault",
+                    "hostPerLocale",
+                    "singleLocale"
+                  ]
+                },
+                "origin": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Where the site is public in this environment (scheme, host and optional port, no trailing slash): Aronia:Sites:{site}:Origin, or with a host per locale the default locale's origin. Null when none is configured."
+                },
+                "origins": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "The origin per locale: with a host per locale each locale's own (Aronia:Sites:{site}:Locales:{locale}:Origin; a locale without one is left out), otherwise the site's origin for every locale; empty when there is none. Build a locale's absolute URLs from origins[locale]."
+                },
+                "indexable": {
+                  "type": "boolean",
+                  "description": "Whether search engines may index the site: Aronia:Sites:{site}:Indexable, by default true only in a production environment."
+                }
+              },
+              "required": [
+                "id",
+                "locales",
+                "defaultLocale",
+                "urlStrategy",
+                "origin",
+                "origins",
+                "indexable"
+              ]
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "cacheTags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cacheTags"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "meta"
+        ]
       },
       "EntryList": {
         "type": "object",
@@ -1688,7 +1972,7 @@
           },
           "sys": {
             "type": "object",
-            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            "description": "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale; on a site with a host per locale also locale, the locale url is in (the origin to put it on: a page served from a fallback's content has the reading locale's URL, and its own among its alternates).",
             "additionalProperties": true
           },
           "fields": {
@@ -2455,6 +2739,7 @@
               "maintenance",
               "methodNotAllowed",
               "migration",
+              "missingLocale",
               "missingPermission",
               "missingScope",
               "missingToken",
@@ -2598,6 +2883,12 @@
             "reason": "badRef",
             "description": "An entry reference in a form the operation doesn't accept here (a version ref for a write, say).",
             "hint": "Name the entry by its id (or id:locale)."
+          },
+          {
+            "code": "usage",
+            "reason": "missingLocale",
+            "description": "The site serves each locale on its own host, so a path doesn't say its locale.",
+            "hint": "Send the locale with the path (locale=nb), or resolve the full URL with GET /resolve?url=, whose host names the locale."
           },
           {
             "code": "usage",
@@ -2999,7 +3290,7 @@
             "code": "not_found",
             "reason": "host",
             "description": "No site served here is configured for the URL's host.",
-            "hint": "Use a host in Aronia:Sites:{site}:Hosts, or resolve by path with /sites/{site}/resolve."
+            "hint": "Use the host of a site's origin or one of its aliases (Aronia:Sites:{site}:Origin, :Aliases), or resolve by path with /sites/{site}/resolve."
           },
           {
             "code": "conflict",

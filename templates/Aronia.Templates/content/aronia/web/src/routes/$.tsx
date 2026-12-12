@@ -13,7 +13,7 @@ export const Route = createFileRoute("/$")({
   head: ({ loaderData }) => {
     if (!loaderData) return {};
     const { title, description } = pageHead<Schema>(templates, loaderData.page);
-    return seoHead(loaderData.page, { title, description, noIndex: loaderData.preview !== null });
+    return seoHead(loaderData.page, { title, description, site: loaderData.site, noIndex: loaderData.preview !== null });
   },
   component: CatchAll,
 });

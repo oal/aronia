@@ -70,6 +70,15 @@ public sealed record DiscardEdit(int Page, bool TakeDown) : RouteCommand;
 /// </summary>
 public sealed record ChangesetEdit(int Page, bool TakeDown) : RouteCommand;
 
+/// <summary>
+/// Gives an article an nb variant with a slug of its own (or renames the one it has), published now or in a changeset:
+/// on a site with a host per locale both locales then have pages at the same paths ("/" first).
+/// </summary>
+public sealed record PublishNb(int Page, int Slug, bool InChangeset) : RouteCommand;
+
+/// <summary>Unpublishes an article's nb variant: nb serves it from en's content again, at nb's fallback route.</summary>
+public sealed record UnpublishNb(int Page) : RouteCommand;
+
 /// <summary>Generators for route programs.</summary>
 public static class RoutePrograms
 {
@@ -79,7 +88,8 @@ public static class RoutePrograms
     private static readonly Gen<int> Page = Gen.Int[0, 6];
     private static readonly Gen<int> Slug = Gen.Int[0, Slugs.Length - 1];
 
-    public static readonly Gen<RouteCommand> Command = Gen.Frequency(
+    private static readonly (int, IGen<RouteCommand>)[] Commands =
+    [
         (4, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddPage(p, s))),
         (4, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new Rename(p, s, c))),
         (4, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new MovePage(p, q, c))),
@@ -95,9 +105,21 @@ public static class RoutePrograms
         (2, Page.Select(p => (RouteCommand)new UnpublishLocale(p))),
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new RevertEdit(p, d))),
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new DiscardEdit(p, d))),
-        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new ChangesetEdit(p, d))));
+        (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new ChangesetEdit(p, d))),
+    ];
+
+    public static readonly Gen<RouteCommand> Command = Gen.Frequency(Commands);
 
     public static readonly Gen<RouteCommand[]> Program = Command.Array[1, 16];
+
+    /// <summary>A site with two locales: the commands above, and nb variants published, renamed, moved (with their page) and unpublished.</summary>
+    public static readonly Gen<RouteCommand[]> TwoLocaleProgram = Gen.Frequency(
+    [
+        .. Commands,
+        (8, Gen.Select(Page, Slug, Gen.Bool, (p, s, c) => (RouteCommand)new PublishNb(p, s, c))),
+        (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
+        (2, Page.Select(p => (RouteCommand)new UnpublishNb(p))),
+    ]).Array[1, 18];
 
     /// <summary>Rounds of two to four commands that run at the same time.</summary>
     public static readonly Gen<RouteCommand[][]> Rounds = Command.Array[2, 4].Array[1, 6];
@@ -130,11 +152,34 @@ public sealed class RouteProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// The same programs on a site with a host per locale, with nb variants published, renamed, moved and unpublished: no
+    /// locale in its paths, so both locales have pages at "/" and may share any path; every invariant holds per locale
+    /// (en-only pages are served in nb at nb's fallback routes).
+    /// </summary>
+    [Fact]
+    public async Task Routes_hold_on_a_site_with_a_host_per_locale()
+    {
+        await RoutePrograms.TwoLocaleProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<HostsSite>());
+                await new RouteRunner(host, "hosts").RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Math.Max(5, Iterations / 2),
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
 }
 
 /// <summary>Runs a route program against a host of its own and checks the invariants after every step.</summary>
-public sealed class RouteRunner(AroniaTestHost host)
+public sealed class RouteRunner(AroniaTestHost host, string site = "main")
 {
+    /// <summary>The site's locales: the invariants are checked in each.</summary>
+    private readonly string[] _locales = site == "main" ? ["en"] : ["en", "nb"];
+
     private readonly List<Guid> _pages = [];
     private Guid? _settings;
 
@@ -248,7 +293,7 @@ public sealed class RouteRunner(AroniaTestHost host)
             {
                 var body = new JsonObject
                 {
-                    ["type"] = "landingPage", ["site"] = "main", ["target"] = "shared", ["parent"] = Page(parent).ToString(),
+                    ["type"] = "landingPage", ["site"] = site, ["target"] = "shared", ["parent"] = Page(parent).ToString(),
                     ["fields"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Draft", ["publishedOn"] = "2027-03-01" },
                 };
                 if (after >= 0)
@@ -329,6 +374,36 @@ public sealed class RouteRunner(AroniaTestHost host)
                 });
                 break;
             }
+            case PublishNb(var page, var slug, var inChangeset):
+            {
+                if (Article(page) is not { } localized)
+                {
+                    break;
+                }
+                var nb = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Artikkel " + RoutePrograms.Slugs[slug] };
+                // A first nb variant is added in the shared draft; one it has is renamed now or in a changeset.
+                var (added, _) = await SendAsync(HttpMethod.Post, $"entries/{localized}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = nb.DeepClone() });
+                Guid? changeset = added != HttpStatusCode.Created && inChangeset ? await ChangesetAsync() : null;
+                if (added != HttpStatusCode.Created)
+                {
+                    var body = new JsonObject { ["locale"] = "nb", ["set"] = nb };
+                    body[changeset is null ? "target" : "changeset"] = changeset?.ToString() ?? "shared";
+                    var (status, json) = await SendAsync(HttpMethod.Patch, $"entries/{localized}", body);
+                    if (status != HttpStatusCode.OK)
+                    {
+                        Expect((int)status is >= 400 and < 500 && json?["code"] is not null, $"renaming {localized}'s nb variant answered {(int)status}: {json}");
+                        break;
+                    }
+                }
+                await AllowedAsync(changeset is null ? $"entries/{localized}/publish" : $"changesets/{changeset}/publish");
+                break;
+            }
+            case UnpublishNb(var page):
+                if (Article(page) is { } taken)
+                {
+                    await AllowedAsync($"entries/{taken}/unpublish", new JsonObject { ["locales"] = new JsonArray("nb") });
+                }
+                break;
             case UnpublishPage(var page):
                 await AllowedAsync($"entries/{Page(page)}/unpublish");
                 break;
@@ -350,12 +425,12 @@ public sealed class RouteRunner(AroniaTestHost host)
                 {
                     var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
                     {
-                        ["type"] = "settings", ["site"] = "main", ["fields"] = new JsonObject { ["newsPage"] = Page(page).ToString() },
+                        ["type"] = "settings", ["site"] = site, ["fields"] = new JsonObject { ["newsPage"] = Page(page).ToString() },
                     });
                     if (status == HttpStatusCode.Conflict)
                     {
                         // A concurrent Mount created it first.
-                        var (_, found) = await SendAsync(HttpMethod.Get, "singletons/settings?site=main", null);
+                        var (_, found) = await SendAsync(HttpMethod.Get, $"singletons/settings?site={site}", null);
                         _settings ??= Guid.Parse((string)found!["id"]!);
                         break;
                     }
@@ -377,7 +452,7 @@ public sealed class RouteRunner(AroniaTestHost host)
             {
                 var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
                 {
-                    ["type"] = "story", ["site"] = "main",
+                    ["type"] = "story", ["site"] = site,
                     ["fields"] = new JsonObject { ["slug"] = RoutePrograms.Slugs[slug], ["heading"] = "Story", ["publishedOn"] = "2027-03-01" },
                 });
                 Expect(status == HttpStatusCode.Created, $"creating a story: {json}");
@@ -391,7 +466,7 @@ public sealed class RouteRunner(AroniaTestHost host)
     {
         var body = new JsonObject
         {
-            ["type"] = "landingPage", ["site"] = "main", ["target"] = "shared",
+            ["type"] = "landingPage", ["site"] = site, ["target"] = "shared",
             ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = "Page " + slug, ["publishedOn"] = "2027-03-01" },
         };
         if (parent is not null)
@@ -429,7 +504,7 @@ public sealed class RouteRunner(AroniaTestHost host)
     {
         var (status, json) = await SendAsync(HttpMethod.Post, "entries", new JsonObject
         {
-            ["type"] = "article", ["site"] = "main", ["target"] = "shared", ["locale"] = "en", ["parent"] = parent.ToString(),
+            ["type"] = "article", ["site"] = site, ["target"] = "shared", ["locale"] = "en", ["parent"] = parent.ToString(),
             ["fields"] = new JsonObject { ["slug"] = slug, ["heading"] = "Article " + slug, ["publishedOn"] = "2027-03-01", ["author"] = _author.ToString() },
         });
         if ((int)status is >= 400 and < 500 && json?["code"] is not null)
@@ -617,7 +692,7 @@ public sealed class RouteRunner(AroniaTestHost host)
     /// <summary>The children of a page (null: the top level) in the shared draft's tree, published or not.</summary>
     private async Task<List<Guid>> TreeChildrenAsync(Guid? parent)
     {
-        var (status, json) = await SendAsync(HttpMethod.Get, parent is null ? "sites/main/tree?depth=0&limit=200" : $"sites/main/tree?root={parent}&depth=1&limit=200", null);
+        var (status, json) = await SendAsync(HttpMethod.Get, parent is null ? $"sites/{site}/tree?depth=0&limit=200" : $"sites/{site}/tree?root={parent}&depth=1&limit=200", null);
         Expect(status == HttpStatusCode.OK, $"sites.tree answered {(int)status}: {json}");
         return [.. json!["items"]!.AsArray().Where(i => (int)i!["depth"]! == (parent is null ? 0 : 1)).Select(i => Guid.Parse((string)i!["id"]!))];
     }
@@ -629,10 +704,10 @@ public sealed class RouteRunner(AroniaTestHost host)
         return (long)(await command.ExecuteScalarAsync())! > 0;
     }
 
-    private static async Task<List<Guid>> PlacementChildrenAsync(NpgsqlConnection connection, Guid? parent)
+    private async Task<List<Guid>> PlacementChildrenAsync(NpgsqlConnection connection, Guid? parent)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT entry_id FROM aronia.placements WHERE site_id = 'main' AND parent_id IS NOT DISTINCT FROM $1 ORDER BY sort_key", connection);
+            $"SELECT entry_id FROM aronia.placements WHERE site_id = '{site}' AND parent_id IS NOT DISTINCT FROM $1 ORDER BY sort_key", connection);
         command.Parameters.Add(new NpgsqlParameter { Value = (object?)parent ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid });
         var ids = new List<Guid>();
         await using var reader = await command.ExecuteReaderAsync();
@@ -765,33 +840,8 @@ public sealed class RouteRunner(AroniaTestHost host)
             Expect(stale == 0, $"{stale} find key rows differ from what they derive from.");
         }
 
-        // Every canonical route with its full path, and every live page (a published document) with its slug.
-        var routes = new List<(Guid Entry, string Path, string? AnchorKey)>();
-        await using (var command = new NpgsqlCommand(
-            """
-            SELECT r.entry_id, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END, r.anchor_key
-            FROM aronia.routes r LEFT JOIN aronia.routes a ON a.id = r.anchor_route_id
-            WHERE r.kind = 'canonical' AND r.site_id = 'main' AND r.locale = 'en'
-            """, connection))
-        await using (var reader = await command.ExecuteReaderAsync())
-        {
-            while (await reader.ReadAsync())
-            {
-                routes.Add((reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
-            }
-        }
-        var live = new Dictionary<Guid, (string Type, string Slug)>();
-        await using (var command = new NpgsqlCommand(
-            "SELECT entry_id, type, doc->'fields'->>'slug' FROM aronia.published_documents WHERE site_id = 'main' AND locale = 'en' AND type IN ('landingPage', 'article', 'story')", connection))
-        await using (var reader = await command.ExecuteReaderAsync())
-        {
-            while (await reader.ReadAsync())
-            {
-                live[reader.GetGuid(0)] = (reader.GetString(1), reader.GetString(2));
-            }
-        }
         var placements = new Dictionary<Guid, (Guid? Parent, string TreePath)>();
-        await using (var command = new NpgsqlCommand("SELECT entry_id, parent_id, tree_path FROM aronia.placements WHERE site_id = 'main'", connection))
+        await using (var command = new NpgsqlCommand($"SELECT entry_id, parent_id, tree_path FROM aronia.placements WHERE site_id = '{site}'", connection))
         await using (var reader = await command.ExecuteReaderAsync())
         {
             while (await reader.ReadAsync())
@@ -800,103 +850,156 @@ public sealed class RouteRunner(AroniaTestHost host)
             }
         }
 
-        // Unique canonical paths, also across anchors.
-        foreach (var group in routes.GroupBy(r => r.Path).Where(g => g.Count() > 1))
+        foreach (var locale in _locales)
         {
-            throw new PropertyFailure($"'{group.Key}' is canonical for {string.Join(", ", group.Select(r => r.Entry))}.");
-        }
-        // Exactly one canonical route per live page, and none for a page that isn't live.
-        foreach (var (entry, _) in live)
-        {
-            Expect(routes.Count(r => r.Entry == entry) == 1, $"The live page {entry} has {routes.Count(r => r.Entry == entry)} canonical routes.");
-        }
-        foreach (var route in routes)
-        {
-            Expect(live.ContainsKey(route.Entry), $"The route '{route.Path}' belongs to {route.Entry}, which isn't live.");
-        }
-        var paths = routes.ToDictionary(r => r.Entry, r => r.Path);
-
-        // The path is the one the pattern gives.
-        foreach (var (entry, (type, slug)) in live)
-        {
-            string expected;
-            if (type is "landingPage" or "article")
+            // Every canonical route with its full path, and every live page (a published document) with its slug.
+            var routes = new List<(Guid Entry, string Path, string? AnchorKey)>();
+            await using (var command = new NpgsqlCommand(
+                $"""
+                SELECT r.entry_id, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END, r.anchor_key
+                FROM aronia.routes r LEFT JOIN aronia.routes a ON a.id = r.anchor_route_id
+                WHERE r.kind = 'canonical' AND r.site_id = '{site}' AND r.locale = '{locale}'
+                """, connection))
+            await using (var reader = await command.ExecuteReaderAsync())
             {
-                Expect(placements.TryGetValue(entry, out var placement), $"The live page {entry} has no placement.");
-                if (placement.Parent is { } parent)
+                while (await reader.ReadAsync())
                 {
-                    Expect(paths.ContainsKey(parent) && placements.ContainsKey(parent), $"The parent {parent} of the live page {entry} isn't live.");
-                    expected = (paths[parent] == "/" ? "" : paths[parent]) + "/" + slug;
-                    Expect(placement.TreePath == placements[parent].TreePath + "/" + entry, $"The tree path of {entry} doesn't extend its parent's.");
+                    routes.Add((reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+                }
+            }
+            var live = new Dictionary<Guid, (string Type, string Slug)>();
+            await using (var command = new NpgsqlCommand(
+                $"SELECT entry_id, type, doc->'fields'->>'slug' FROM aronia.published_documents WHERE site_id = '{site}' AND locale = '{locale}' AND type IN ('landingPage', 'article', 'story')", connection))
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    live[reader.GetGuid(0)] = (reader.GetString(1), reader.GetString(2));
+                }
+            }
+            // Unique canonical paths, also across anchors.
+            foreach (var group in routes.GroupBy(r => r.Path).Where(g => g.Count() > 1))
+            {
+                throw new PropertyFailure($"'{group.Key}' is canonical in {locale} for {string.Join(", ", group.Select(r => r.Entry))}.");
+            }
+            // Exactly one canonical route per live page, and none for a page that isn't live.
+            foreach (var (entry, _) in live)
+            {
+                Expect(routes.Count(r => r.Entry == entry) == 1, $"The live page {entry} has, in {locale}, {routes.Count(r => r.Entry == entry)} canonical routes.");
+            }
+            foreach (var route in routes)
+            {
+                Expect(live.ContainsKey(route.Entry), $"The route '{route.Path}' belongs to {route.Entry}, which isn't live.");
+            }
+            var paths = routes.ToDictionary(r => r.Entry, r => r.Path);
+
+            // The path is the one the pattern gives.
+            foreach (var (entry, (type, slug)) in live)
+            {
+                string expected;
+                if (type is "landingPage" or "article")
+                {
+                    Expect(placements.TryGetValue(entry, out var placement), $"The live page {entry} has no placement.");
+                    if (placement.Parent is { } parent)
+                    {
+                        Expect(paths.ContainsKey(parent) && placements.ContainsKey(parent), $"The parent {parent} of the live page {entry} isn't live.");
+                        expected = (paths[parent] == "/" ? "" : paths[parent]) + "/" + slug;
+                        Expect(placement.TreePath == placements[parent].TreePath + "/" + entry, $"The tree path of {entry} doesn't extend its parent's.");
+                    }
+                    else
+                    {
+                        expected = "/";
+                        Expect(placement.TreePath == entry.ToString(), $"The root {entry} has the tree path {placement.TreePath}.");
+                    }
                 }
                 else
                 {
-                    expected = "/";
-                    Expect(placement.TreePath == entry.ToString(), $"The root {entry} has the tree path {placement.TreePath}.");
+                    var mountPage = await NewsPageAsync(connection);
+                    Expect(mountPage is { } m && paths.ContainsKey(m), $"The live story {entry} has no live mount page.");
+                    expected = (paths[mountPage!.Value] == "/" ? "" : paths[mountPage.Value]) + "/2027/" + slug;
                 }
+                Expect(paths[entry] == expected, $"The page {entry} is at '{paths[entry]}' in {locale}, but its pattern gives '{expected}'.");
             }
-            else
-            {
-                var mountPage = await NewsPageAsync(connection);
-                Expect(mountPage is { } m && paths.ContainsKey(m), $"The live story {entry} has no live mount page.");
-                expected = (paths[mountPage!.Value] == "/" ? "" : paths[mountPage.Value]) + "/2027/" + slug;
-            }
-            Expect(paths[entry] == expected, $"The page {entry} is at '{paths[entry]}', but its pattern gives '{expected}'.");
-        }
 
-        // Resolve finds every live page at its path, and every redirect leads to a live page's URL or reports it gone.
-        foreach (var (entry, path) in paths)
-        {
-            var resolved = await ResolveAsync(path);
-            Expect(resolved.Status == HttpStatusCode.OK && (string?)resolved.Json?["entry"]?["id"] == entry.ToString(),
-                $"Resolving '{path}' didn't give {entry}: {resolved.Json}");
-        }
-        var redirects = new List<string>();
-        await using (var command = new NpgsqlCommand(
-            "SELECT DISTINCT path FROM aronia.routes WHERE kind IN ('redirect', 'prefixRedirect') AND site_id = 'main' AND locale = 'en'", connection))
-        await using (var reader = await command.ExecuteReaderAsync())
-        {
-            while (await reader.ReadAsync())
+            // Resolve finds every live page at its path, and every redirect leads to a live page's URL or reports it gone.
+            foreach (var (entry, path) in paths)
             {
-                redirects.Add(reader.GetString(0));
+                var resolved = await ResolveAsync(path, locale);
+                Expect(resolved.Status == HttpStatusCode.OK && (string?)resolved.Json?["entry"]?["id"] == entry.ToString(),
+                    $"Resolving '{path}' in {locale} didn't give {entry}: {resolved.Json}");
             }
-        }
-        foreach (var path in redirects)
-        {
-            var resolved = await ResolveAsync(path);
-            if (resolved.Status == HttpStatusCode.NotFound)
+            var redirects = new List<string>();
+            await using (var command = new NpgsqlCommand(
+                $"SELECT DISTINCT path FROM aronia.routes WHERE kind IN ('redirect', 'prefixRedirect') AND site_id = '{site}' AND locale = '{locale}'", connection))
+            await using (var reader = await command.ExecuteReaderAsync())
             {
-                continue;
-            }
-            Expect(resolved.Status == HttpStatusCode.OK, $"Resolving the redirect '{path}' answered {(int)resolved.Status}.");
-            if ((string?)resolved.Json?["kind"] == "entry")
-            {
-                continue;
-            }
-            // Follow the redirect: it leads to a live page (possibly through the redirects of later moves) or to a miss,
-            // never in a loop.
-            var seen = new HashSet<string>(StringComparer.Ordinal) { path };
-            var location = (string)resolved.Json!["location"]!;
-            for (var hop = 0; ; hop++)
-            {
-                Expect(seen.Add(location) && hop < 6, $"The redirect '{path}' loops through '{location}'.");
-                var target = await ResolveAsync(location);
-                Expect(target.Status is HttpStatusCode.OK or HttpStatusCode.NotFound, $"The redirect '{path}' leads to '{location}', which answered {(int)target.Status}.");
-                if (target.Status == HttpStatusCode.NotFound || (string?)target.Json?["kind"] == "entry")
+                while (await reader.ReadAsync())
                 {
-                    break;
+                    redirects.Add(reader.GetString(0));
                 }
-                location = (string)target.Json!["location"]!;
+            }
+            foreach (var path in redirects)
+            {
+                var resolved = await ResolveAsync(path, locale);
+                if (resolved.Status == HttpStatusCode.NotFound)
+                {
+                    continue;
+                }
+                Expect(resolved.Status == HttpStatusCode.OK, $"Resolving the redirect '{path}' answered {(int)resolved.Status}.");
+                if ((string?)resolved.Json?["kind"] == "entry")
+                {
+                    continue;
+                }
+                // Follow the redirect: it leads to a live page (possibly through the redirects of later moves) or to a miss,
+                // never in a loop.
+                var seen = new HashSet<string>(StringComparer.Ordinal) { path };
+                var location = (string)resolved.Json!["location"]!;
+                for (var hop = 0; ; hop++)
+                {
+                    Expect(seen.Add(location) && hop < 6, $"The redirect '{path}' loops through '{location}'.");
+                    var target = await ResolveAsync(location, locale);
+                    Expect(target.Status is HttpStatusCode.OK or HttpStatusCode.NotFound, $"The redirect '{path}' leads to '{location}', which answered {(int)target.Status}.");
+                    if (target.Status == HttpStatusCode.NotFound || (string?)target.Json?["kind"] == "entry")
+                    {
+                        break;
+                    }
+                    location = (string)target.Json!["location"]!;
+                }
+            }
+
+            // Pages not live here but in a fallback locale are served at the locale's fallback routes, which resolve
+            // to them (a canonical route at the same path wins); a path means nothing without its locale.
+            var fallbacks = new List<(Guid Entry, string Path)>();
+            await using (var command = new NpgsqlCommand(
+                $"""
+                SELECT r.entry_id, CASE WHEN a.id IS NULL THEN r.path WHEN a.path = '/' THEN '/' || r.path ELSE a.path || '/' || r.path END
+                FROM aronia.routes r LEFT JOIN aronia.routes a ON a.id = r.anchor_route_id
+                WHERE r.kind = 'fallback' AND r.site_id = '{site}' AND r.locale = '{locale}'
+                """, connection))
+            await using (var reader = await command.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    fallbacks.Add((reader.GetGuid(0), reader.GetString(1)));
+                }
+            }
+            foreach (var (entry, path) in fallbacks)
+            {
+                Expect(!live.ContainsKey(entry), $"The page {entry}, live in {locale}, also has a fallback route there ('{path}').");
+                var resolved = await ResolveAsync(path, locale);
+                var shown = (string?)resolved.Json?["entry"]?["id"];
+                Expect(resolved.Status == HttpStatusCode.OK && (shown == entry.ToString() || routes.Any(r => r.Path == path && r.Entry.ToString() == shown)),
+                    $"Resolving the fallback route '{path}' of {entry} in {locale} gave {(int)resolved.Status}: {resolved.Json}");
             }
         }
     }
 
     /// <summary>The active tree pages without a placement whose drafted parent is active (or the top level), with that parent.</summary>
-    private static async Task<List<(Guid Page, Guid? Parent)>> UnplacedAsync(NpgsqlConnection connection)
+    private async Task<List<(Guid Page, Guid? Parent)>> UnplacedAsync(NpgsqlConnection connection)
     {
-        await using var command = new NpgsqlCommand("""
+        await using var command = new NpgsqlCommand($"""
             SELECT dp.entry_id, dp.parent_id FROM aronia.draft_places dp JOIN aronia.entries e ON e.id = dp.entry_id
-            WHERE e.lifecycle = 'active' AND e.site_id = 'main' AND NOT EXISTS (SELECT 1 FROM aronia.placements p WHERE p.entry_id = dp.entry_id)
+            WHERE e.lifecycle = 'active' AND e.site_id = '{site}' AND NOT EXISTS (SELECT 1 FROM aronia.placements p WHERE p.entry_id = dp.entry_id)
               AND (dp.parent_id IS NULL OR EXISTS (SELECT 1 FROM aronia.entries pe WHERE pe.id = dp.parent_id AND pe.lifecycle = 'active'))
             """, connection);
         var rows = new List<(Guid, Guid?)>();
@@ -909,10 +1012,10 @@ public sealed class RouteRunner(AroniaTestHost host)
     }
 
     /// <summary>The live tree pages that have placed children (and null for the top level when it has any).</summary>
-    private static async Task<List<Guid?>> TreeParentsAsync(NpgsqlConnection connection)
+    private async Task<List<Guid?>> TreeParentsAsync(NpgsqlConnection connection)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT DISTINCT p.parent_id FROM aronia.placements p JOIN aronia.entries e ON e.id = p.entry_id WHERE p.site_id = 'main' AND e.lifecycle = 'active'", connection);
+            $"SELECT DISTINCT p.parent_id FROM aronia.placements p JOIN aronia.entries e ON e.id = p.entry_id WHERE p.site_id = '{site}' AND e.lifecycle = 'active'", connection);
         var parents = new List<Guid?>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -929,14 +1032,14 @@ public sealed class RouteRunner(AroniaTestHost host)
             return null;
         }
         await using var command = new NpgsqlCommand(
-            "SELECT doc->'fields'->'newsPage'->>'id' FROM aronia.published_documents WHERE entry_id = $1 AND site_id = 'main'", connection);
+            $"SELECT doc->'fields'->'newsPage'->>'id' FROM aronia.published_documents WHERE entry_id = $1 AND site_id = '{site}'", connection);
         command.Parameters.Add(new NpgsqlParameter { Value = _settings.Value });
         return await command.ExecuteScalarAsync() is string id ? Guid.Parse(id) : null;
     }
 
-    private async Task<(HttpStatusCode Status, JsonNode? Json)> ResolveAsync(string path)
+    private async Task<(HttpStatusCode Status, JsonNode? Json)> ResolveAsync(string path, string locale)
     {
-        using var response = await host.Query.GetAsync($"sites/main/resolve?path={Uri.EscapeDataString(path)}");
+        using var response = await host.Query.GetAsync($"sites/{site}/resolve?path={Uri.EscapeDataString(path)}&locale={locale}");
         var text = await response.Content.ReadAsStringAsync();
         return (response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text));
     }

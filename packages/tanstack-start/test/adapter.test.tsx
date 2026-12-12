@@ -4,9 +4,10 @@ import { seoHead } from "../src/index.js";
 
 const headers = new Map<string, string>();
 let cookie: string | undefined;
+let requestUrl = "https://www.example.com/";
 vi.mock("@tanstack/react-start/server", () => ({
   getRequestHeader: (name: string) => (name === "cookie" ? cookie : undefined),
-  getRequestUrl: () => new URL("https://www.example.com/"),
+  getRequestUrl: () => new URL(requestUrl),
   getResponseHeader: (name: string) => headers.get(name),
   setResponseHeader: (name: string, value: string) => void headers.set(name, value),
 }));
@@ -31,6 +32,10 @@ const cms: typeof fetch = async (input, init) => {
     return preview
       ? Response.json({ kind: "preview", site: "main", changesets: ["cs"], shared: false, expiresAt: null })
       : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
+  }
+  if (url.pathname === "/api/query/v1/sites/main") {
+    return Response.json({ id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com",
+      origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } });
   }
   if (url.pathname === "/api/query/v1/graphql") {
     // A trusted document by id: its data, with the cache tags in the header and extensions.cacheTags.
@@ -79,6 +84,170 @@ describe("loadPage", () => {
     await expect(loadPage(client, "/old", options)).rejects.toMatchObject({ options: { href: "/", statusCode: 301 } });
     await expect(loadPage(client, "/missing", options)).rejects.toMatchObject({ isNotFound: true });
     expect(headers.get("Cache-Tag")).toBe("r:main:en");
+  });
+});
+
+describe("loadPage and a site that can't be read", () => {
+  beforeEach(() => {
+    headers.clear();
+    cookie = undefined;
+  });
+
+  it("fails closed: the site is null, the head noindex, and the warning comes once", async () => {
+    // This CMS can't answer GET /sites/{site}: reading the site fails.
+    const failing = createClient<Schema>({
+      baseUrl: "https://cms.example.com", site: "main", retries: 0,
+      fetch: async (input, init) =>
+        new URL(new Request(input, init).url).pathname === "/api/query/v1/sites/main"
+          ? Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 })
+          : cms(input, init),
+    });
+    vi.resetModules();
+    const fresh = await import("../src/server.js");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const first = await fresh.loadPage(failing, "/", options);
+      const second = await fresh.loadPage(failing, "/", options);
+      expect(first.site).toBeNull();
+      expect(second.site).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain("noindex");
+      expect(seoHead(first.page, { site: first.site }).meta).toContainEqual({ name: "robots", content: "noindex" });
+      // Never kept: a cached noindex page would outlive the blip.
+      expect(headers.get("Cache-Control")).toBe("no-store");
+      // No site at all (none passed) is the caller's choice: indexable.
+      expect(seoHead(first.page, {}).meta).not.toContainEqual({ name: "robots", content: "noindex" });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe("loadPage on a site with a host per locale", () => {
+  const site = {
+    id: "hosts", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "hostPerLocale",
+    origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" }, indexable: true,
+  };
+  const asked: (string | null)[] = [];
+  /** The CMS; `indexable` is the site's (a staging copy's isn't). By URL it knows nb's alias example.no, no other host. */
+  const cmsFor = (indexable: boolean): typeof fetch => async (input, init) => {
+    const url = new URL(new Request(input, init).url);
+    if (url.pathname === "/api/query/v1/sites/hosts") return Response.json({ ...site, indexable });
+    if (url.pathname === "/api/query/v1/preview") return Response.json({ kind: "preview", site: "hosts", changesets: [], shared: true, expiresAt: null });
+    if (url.pathname === "/api/query/v1/resolve") {
+      const target = new URL(url.searchParams.get("url")!);
+      asked.push(target.href);
+      if (target.host === "example.no") return Response.json({ kind: "redirect", location: `https://www.example.no${target.pathname}${target.search}`, status: 308, locale: "nb", meta: { cacheTags: [] } });
+      return Response.json({ code: "not_found", reason: "host", title: "Not found", status: 404 }, { status: 404 });
+    }
+    const locale = url.searchParams.get("locale");
+    asked.push(locale);
+    const path = url.searchParams.get("path");
+    if (path === "/guide" && locale === "nb") return Response.json({ kind: "redirect", location: "/guide", status: 301, locale: "en", meta: { cacheTags: ["r:hosts:nb"] } });
+    if (path === "/veiledning" && locale === "nb") return Response.json({ kind: "redirect", location: "/rettledning", status: 301, locale: "nb", meta: { cacheTags: ["r:hosts:nb"] } });
+    const entry = { id: "0195-home", type: "landingPage", locale, sys: { ...sys, site: "hosts", alternates: {} }, fields: { heading: locale === "nb" ? "Hjem" : "Home" } };
+    return Response.json({ kind: "entry", entry, route: { site: "hosts", locale, path: "/" }, breadcrumbs: [], meta: { cacheTags: ["e:0195-home"] } });
+  };
+  interface HostsSchema {
+    types: { landingPage: Page };
+    pageTypes: "landingPage";
+    sites: { hosts: { locales: "en" | "nb" } };
+  }
+  const hosts = cmsFor(true);
+  const hostsClient = createClient<HostsSchema>({ baseUrl: "https://cms.example.com", site: "hosts", fetch: hosts });
+  const hostsOptions = { baseUrl: "https://cms.example.com", fetch: hosts };
+  const staging = cmsFor(false);
+  const stagingClient = createClient<HostsSchema>({ baseUrl: "https://cms.example.com", site: "hosts", fetch: staging });
+  const stagingOptions = { baseUrl: "https://cms.example.com", fetch: staging };
+
+  beforeEach(() => {
+    headers.clear();
+    cookie = undefined;
+    asked.length = 0;
+  });
+
+  it("resolves in the locale whose origin the request is on, and sends a redirect to another locale's origin", async () => {
+    requestUrl = "https://www.example.no/";
+    try {
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Hjem");
+      requestUrl = "https://www.example.com/";
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Home");
+      expect(asked).toEqual(["nb", "en"]);
+      requestUrl = "https://www.example.no/guide";
+      await expect(loadPage(hostsClient, "/guide", hostsOptions)).rejects.toMatchObject({ options: { href: "https://www.example.com/guide", statusCode: 301 } });
+      requestUrl = "https://www.example.no/veiledning";
+      await expect(loadPage(hostsClient, "/veiledning", hostsOptions)).rejects.toMatchObject({ options: { href: "/rettledning", statusCode: 301 } });
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+
+  it("resolves a host that is no locale's origin by its URL: an alias redirects, an unknown host is a 404 when indexable", async () => {
+    try {
+      requestUrl = "https://example.no/veiledning?page=2";
+      await expect(loadPage(hostsClient, "/veiledning", hostsOptions)).rejects.toMatchObject({ options: { href: "https://www.example.no/veiledning?page=2", statusCode: 308 } });
+      // A proxy that rewrites Host (or a host nobody configured) shows up as a 404 rather than one locale on every host.
+      requestUrl = "http://web.internal:3000/";
+      await expect(loadPage(hostsClient, "/", hostsOptions)).rejects.toMatchObject({ isNotFound: true });
+      expect(asked).toEqual(["https://example.no/veiledning?page=2", "http://web.internal:3000/"]);
+      // A site that isn't indexable (development, staging) reads the default locale there: noindex, and kept out of caches.
+      asked.length = 0;
+      headers.clear();
+      const staged = await loadPage(stagingClient, "/", stagingOptions);
+      expect(staged.page.entry.fields.heading).toBe("Home");
+      expect(staged.site?.indexable).toBe(false);
+      expect(headers.get("Cache-Control")).toBe("no-store");
+      expect(asked).toEqual(["http://web.internal:3000/", "en"]);
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+
+  it("answers a health check on an IP address or localhost with the default locale's page, noindex and no-store, on an indexable site", async () => {
+    try {
+      for (const probe of ["http://10.1.2.3:3000/", "http://localhost:3000/", "http://[::1]:3000/"]) {
+        requestUrl = probe;
+        headers.clear();
+        const loaded = await loadPage(hostsClient, "/", hostsOptions);
+        expect(loaded.page.entry.fields.heading).toBe("Home");
+        expect(loaded.site?.indexable).toBe(false);
+        expect(seoHead(loaded.page, { site: loaded.site }).meta).toContainEqual({ name: "robots", content: "noindex" });
+        expect(headers.get("Cache-Control")).toBe("no-store");
+        expect(headers.get("Vary")).toBe("Host");
+      }
+      // A locale's own origin is public, and varies on Host.
+      requestUrl = "https://www.example.no/";
+      headers.clear();
+      const nb = await loadPage(hostsClient, "/", hostsOptions);
+      expect(nb.site?.indexable).toBe(true);
+      expect(headers.get("Cache-Control")).toMatch(/^public/);
+      expect(headers.get("Vary")).toBe("Host");
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+
+  it("in the admin's pane, a locale its link names wins over the host's, even on a locale's own origin", async () => {
+    cookie = `aronia_preview=${token}`;
+    requestUrl = "https://www.example.com/?aronia_locale=nb";
+    try {
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Hjem");
+      expect(asked).toEqual(["nb"]);
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+
+  it("in the admin's pane, reads the locale its link named and keeps a redirect on the pane's origin", async () => {
+    cookie = `aronia_preview=${token}`;
+    requestUrl = "http://localhost:3000/?aronia_locale=nb";
+    try {
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Hjem");
+      requestUrl = "http://localhost:3000/guide?aronia_locale=nb";
+      await expect(loadPage(hostsClient, "/guide", hostsOptions)).rejects.toMatchObject({ options: { href: "/guide?aronia_locale=en" } });
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
   });
 });
 
@@ -201,6 +370,22 @@ describe("seoHead", () => {
       ],
     });
   });
+
+  it("takes absolute URLs from the site's origin and marks a site that isn't indexable noindex", () => {
+    const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+    const site = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: false };
+    const head = seoHead(page, { site });
+    expect(head.meta).toContainEqual({ name: "robots", content: "noindex" });
+    expect(head.links[0]).toEqual({ rel: "canonical", href: "https://www.example.com/" });
+    expect(seoHead(page, { site: { ...site, indexable: true }, baseUrl: "http://localhost:3000" })).toEqual({
+      meta: [{ title: "Home" }],
+      links: [
+        { rel: "canonical", href: "http://localhost:3000/" },
+        { rel: "alternate", hrefLang: "en", href: "http://localhost:3000/" },
+        { rel: "alternate", hrefLang: "nb", href: "http://localhost:3000/nb" },
+      ],
+    });
+  });
 });
 
 describe("stega marks in the admin's pane (M17-A)", () => {
@@ -213,7 +398,8 @@ describe("stega marks in the admin's pane (M17-A)", () => {
       if (request.headers.get("authorization") !== `Bearer ${token}`) return cms(input, init);
       return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: admin });
     }
-    asked.push(request.headers.get("aronia-stega"));
+    // The site beside each page (the head's origin) isn't content: only content reads count here.
+    if (!/^\/api\/query\/v1\/sites\/[^/]+$/.test(new URL(request.url).pathname)) asked.push(request.headers.get("aronia-stega"));
     return cms(input, init);
   };
   const stegaClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: stegaCms });

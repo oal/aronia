@@ -1,6 +1,7 @@
 // The server half of preview (docs/spec/07-frontend.md#preview), framework-free: Request in, Response out.
 //
-//   GET  {base}?path=/en/news/hello#token=arp_…  the bootstrap page: a tiny script posts the fragment's token
+//   GET  {base}?path=/en/news/hello[&locale=nb]#token=arp_…  the bootstrap page: a tiny script posts the fragment's token
+//                                                (and the locale, for a site with a host per locale)
 //   POST {base}                                  checks the token with the CMS (GET /api/query/v1/preview), sets an
 //                                                HttpOnly, Secure, SameSite=None, Partitioned cookie that expires
 //                                                with the token (and the admin's origin, when the link named it and
@@ -21,20 +22,37 @@
 // oldest slots' cookies beyond eight. A link without a slot (a new tab, a shared link) gets a random slot from the
 // bootstrap, so its preview is that tab's only; the plain cookies are for a client that posts none.
 
-import { AroniaError, QUERY_API_PATH, toProblem } from "@aronia-cms/client";
+export { isProbeHost } from "@aronia-cms/client";
+import { AroniaError, QUERY_API_PATH, isAroniaError, isProbeHost, localeFromHost, redirectLocation, toProblem, type SiteOrigin } from "@aronia-cms/client";
 import {
   PREVIEW_ADMIN_COOKIE,
   PREVIEW_COOKIE,
+  PREVIEW_LOCALE_HEADER,
+  PREVIEW_LOCALE_PARAM,
   PREVIEW_SLOT_COOKIE,
   PREVIEW_SLOT_HEADER,
   PREVIEW_SLOT_PARAM,
   PREVIEW_SLOT_STORAGE,
+  isPreviewLocale,
   isPreviewSlot,
   slotAdminCookieName,
   slotCookieName,
 } from "./slot.js";
 
-export { PREVIEW_ADMIN_COOKIE, PREVIEW_COOKIE, PREVIEW_SLOT_COOKIE, PREVIEW_SLOT_HEADER, PREVIEW_SLOT_PARAM, PREVIEW_SLOT_STORAGE, isPreviewSlot, slotAdminCookieName, slotCookieName };
+export {
+  PREVIEW_ADMIN_COOKIE,
+  PREVIEW_COOKIE,
+  PREVIEW_LOCALE_HEADER,
+  PREVIEW_LOCALE_PARAM,
+  PREVIEW_SLOT_COOKIE,
+  PREVIEW_SLOT_HEADER,
+  PREVIEW_SLOT_PARAM,
+  PREVIEW_SLOT_STORAGE,
+  isPreviewLocale,
+  isPreviewSlot,
+  slotAdminCookieName,
+  slotCookieName,
+};
 
 /** Where the adapter mounts preview's routes. */
 export const PREVIEW_PATH = "/__aronia/preview";
@@ -194,10 +212,11 @@ export function bootstrapScript(basePath: string = PREVIEW_PATH, secureCookie = 
   return `(function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h);history.replaceState(null,"",location.pathname+location.search);` +
     `var id=s?s[1]:"";if(!id){var c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}` +
     `if(!m){document.body.textContent="This preview link has no token.";return;}` +
-    `try{sessionStorage.setItem(${JSON.stringify(PREVIEW_SLOT_STORAGE)},JSON.stringify({slot:id,secure:${secureCookie ? "true" : "false"}}));}catch(e){}` +
+    `var q=new URLSearchParams(location.search),l=q.get("locale")||"";if(!/^[A-Za-z0-9-]{1,35}$/.test(l))l="";` +
+    `try{sessionStorage.setItem(${JSON.stringify(PREVIEW_SLOT_STORAGE)},JSON.stringify({slot:id,secure:${secureCookie ? "true" : "false"},locale:l||null}));}catch(e){}` +
     `var f=document.createElement("form");f.method="post";f.action=${JSON.stringify(basePath)};` +
     `var o="";try{o=a?decodeURIComponent(a[1]):"";}catch(e){}` +
-    `[["token",m[1]],["admin",o],["slot",id],["path",new URLSearchParams(location.search).get("path")||"/"]].forEach(function(p){var i=document.createElement("input");i.type="hidden";i.name=p[0];i.value=p[1];f.appendChild(i);});` +
+    `[["token",m[1]],["admin",o],["slot",id],["path",q.get("path")||"/"],["locale",l]].forEach(function(p){var i=document.createElement("input");i.type="hidden";i.name=p[0];i.value=p[1];f.appendChild(i);});` +
     `document.body.appendChild(f);f.submit();})();`;
 }
 
@@ -240,6 +259,7 @@ interface Entry {
   path: unknown;
   admin: unknown;
   slot: unknown;
+  locale: unknown;
 }
 
 async function readEntry(request: Request): Promise<Entry> {
@@ -251,10 +271,10 @@ async function readEntry(request: Request): Promise<Entry> {
     } catch {
       body = null;
     }
-    return { token: body?.token, path: body?.path, admin: body?.admin, slot: body?.slot };
+    return { token: body?.token, path: body?.path, admin: body?.admin, slot: body?.slot, locale: body?.locale };
   }
   const form = new URLSearchParams(await request.text());
-  return { token: form.get("token"), path: form.get("path"), admin: form.get("admin"), slot: form.get("slot") };
+  return { token: form.get("token"), path: form.get("path"), admin: form.get("admin"), slot: form.get("slot"), locale: form.get("locale") };
 }
 
 /**
@@ -286,7 +306,7 @@ export function isSameOriginPost(request: Request): boolean {
  */
 export async function enterPreview(request: Request, options: PreviewOptions): Promise<Response> {
   if (!isSameOriginPost(request)) return problemResponse(403, "Preview is entered from this site's own preview link only.");
-  const { token, path, admin, slot } = await readEntry(request);
+  const { token, path, admin, slot, locale } = await readEntry(request);
   if (!isPreviewToken(token)) return problemResponse(400, "Post a preview token (arp_…) as 'token'.");
   try {
     const session = await checkPreviewToken(token, options);
@@ -295,9 +315,10 @@ export async function enterPreview(request: Request, options: PreviewOptions): P
     const slotted = isPreviewSlot(slot) ? slot : null;
     const tokenName = slotted !== null ? slotCookieName(slotted) : PREVIEW_COOKIE;
     const adminName = slotted !== null ? slotAdminCookieName(slotted) : PREVIEW_ADMIN_COOKIE;
-    const target = safeRedirectPath(path);
+    // The locale the link names (a site with a host per locale) goes along as `aronia_locale`.
+    const target = isPreviewLocale(locale) ? pathWithParam(safeRedirectPath(path), PREVIEW_LOCALE_PARAM, locale) : safeRedirectPath(path);
     // The pane's first load names its slot in the URL, as its later loads do.
-    return redirect(slotted !== null ? pathWithSlot(target, slotted) : target, [
+    return redirect(slotted !== null ? pathWithParam(target, PREVIEW_SLOT_PARAM, slotted) : target, [
       cookie(tokenName, token, session.expiresAt, options),
       trusted ? cookie(adminName, named, session.expiresAt, options) : clearCookie(adminName, options),
       slotted !== null ? cookie(PREVIEW_SLOT_COOKIE, slotted, session.expiresAt, options, false) : clearCookie(PREVIEW_SLOT_COOKIE, options, false),
@@ -314,10 +335,10 @@ export async function enterPreview(request: Request, options: PreviewOptions): P
 /** How many slots' cookies a browser keeps on the site: entering one more expires the oldest. */
 export const MAX_PREVIEW_SLOTS = 8;
 
-/** A same-origin path with `aronia_slot` set. */
-function pathWithSlot(path: string, slot: string): string {
+/** A same-origin path with a query parameter set (`aronia_slot`, `aronia_locale`). */
+function pathWithParam(path: string, name: string, value: string): string {
   const url = new URL(path, "http://aronia.invalid");
-  url.searchParams.set(PREVIEW_SLOT_PARAM, slot);
+  url.searchParams.set(name, value);
   return url.pathname + url.search + url.hash;
 }
 
@@ -434,6 +455,191 @@ export function requestedPreviewSlot(request: { url: string; headers: { get(name
   } catch {
     return null;
   }
+}
+
+/**
+ * The locale a preview request names (a site with a host per locale, in the admin's pane): the `aronia-preview-locale`
+ * header (the frame's fetches), else the `aronia_locale` query parameter (its full-page loads), else that parameter on a
+ * same-origin `Referer`. Null when it names none; only meaningful in preview (an adapter reads the host's locale first).
+ */
+export function requestedPreviewLocale(request: { url: string; headers: { get(name: string): string | null } }): string | null {
+  const header = request.headers.get(PREVIEW_LOCALE_HEADER);
+  if (isPreviewLocale(header)) return header;
+  let url: URL;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return null;
+  }
+  const param = url.searchParams.get(PREVIEW_LOCALE_PARAM);
+  if (isPreviewLocale(param)) return param;
+  const referer = request.headers.get("referer");
+  if (referer === null) return null;
+  try {
+    const from = new URL(referer);
+    const named = from.searchParams.get(PREVIEW_LOCALE_PARAM);
+    return from.origin === url.origin && isPreviewLocale(named) ? named : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The parts of a site (`cms.site()`) the request helpers read. */
+export type RequestSite = SiteOrigin & {
+  readonly id?: string;
+  readonly urlStrategy: string;
+  readonly locales: readonly string[];
+  readonly defaultLocale: string;
+  readonly indexable?: boolean;
+};
+
+/**
+ * The locale a request names on a site with a host per locale, or null when it names none: in preview the locale the
+ * admin's pane named (`requestedPreviewLocale`; the pane frames one origin, which may be any locale's, so a locale it
+ * names wins over the host's), else the locale whose origin the request's host is.
+ */
+function namedLocaleOf(site: RequestSite, request: { url: string; headers: { get(name: string): string | null } }, preview: boolean): string | null {
+  const named = preview ? requestedPreviewLocale(request) : null;
+  if (named !== null && site.locales.includes(named)) return named;
+  return site.origins !== undefined ? localeFromHost(request.url, { origins: site.origins }) : null;
+}
+
+/**
+ * The locale a request reads on a site with a host per locale (`hostPerLocale`; undefined on other sites, whose paths
+ * name it), for the framework adapters: in preview the locale the admin's pane named (`requestedPreviewLocale`; it
+ * wins over the host's, since the pane frames one origin whatever the locale), else the locale whose origin the
+ * request's host is, else the site's default locale. `resolveOfRequest` doesn't take the default on a host that is no
+ * locale's origin outside preview: it resolves the full URL.
+ */
+export function localeOfRequest(site: RequestSite | null, request: { url: string; headers: { get(name: string): string | null } }, preview: boolean): string | undefined {
+  if (site?.urlStrategy !== "hostPerLocale") return undefined;
+  return namedLocaleOf(site, request, preview) ?? site.defaultLocale;
+}
+
+/** How `resolveOfRequest` resolves: by path in a locale (undefined: the path's own), or by the full URL. */
+export interface RequestResolvers<R> {
+  byPath(locale: string | undefined): Promise<R>;
+  byUrl(url: string): Promise<R>;
+}
+
+/**
+ * Resolves a request's page for the framework adapters, and says which locale it is in (for `redirectOfRequest`). On
+ * any other site a request on a host that isn't the origin (outside preview, not a probe host) is resolved by its full
+ * URL first, so an alias answers with its redirect to the origin; any other host gets the path's page as before. On
+ * a site with a host per locale, where a path means nothing without its locale: the locale the request names
+ * (`localeOfRequest` without its default) resolves the path. On a host that is no locale's origin, outside preview, the
+ * full URL is resolved (`GET /resolve?url=`), which knows the aliases (an alias answers with a redirect to its origin)
+ * and the host's site; a host it doesn't know is a 404 (`not_found`) on an indexable site, so a proxy that rewrites
+ * `Host` shows up instead of serving one locale on every host, and on a site that isn't indexable (development,
+ * staging, a local dev server) the default locale's page. An IP address or `localhost` (`isProbeHost`: a health check
+ * of a pod or a load balancer) gets the default locale's page on an indexable site too. Such pages, for a host that is
+ * no origin of the site, come back with `offOrigin`: the adapters render them `noindex` and keep them out of caches
+ * (`no-store`), so they never take a cached page's place. In preview the pane frames one origin, so a request naming
+ * no locale reads the default locale.
+ */
+export async function resolveOfRequest<R extends { kind: string; route?: { site?: string; locale: string }; locale?: string }>(
+  site: RequestSite | null,
+  request: { url: string; headers: { get(name: string): string | null } },
+  options: { path: string; preview: boolean },
+  resolvers: RequestResolvers<R>,
+): Promise<{ result: R; locale: string | undefined; offOrigin: boolean }> {
+  if (site?.urlStrategy !== "hostPerLocale") {
+    const alias = options.preview ? null : await aliasRedirect(site, request, options.path, resolvers);
+    return { result: alias ?? (await resolvers.byPath(undefined)), locale: undefined, offOrigin: false };
+  }
+  const named = namedLocaleOf(site, request, options.preview);
+  if (named !== null) return { result: await resolvers.byPath(named), locale: named, offOrigin: false };
+  if (!options.preview) {
+    const requested = new URL(request.url);
+    const url = new URL(options.path, requested.origin);
+    if (url.pathname === requested.pathname) url.search = requested.search;
+    try {
+      const result = await resolvers.byUrl(url.href);
+      // A host of another site is as unknown here as a host no site has.
+      if (result.route?.site === undefined || site.id === undefined || result.route.site === site.id) {
+        return { result, locale: result.route?.locale ?? result.locale, offOrigin: false };
+      }
+    } catch (error) {
+      if (!isAroniaError(error, "not_found") || error.reason !== "host") throw error;
+    }
+    if (site.indexable !== false && !isProbeHost(requested.hostname)) {
+      throw new AroniaError({
+        type: "urn:aronia:problem:not_found",
+        title: "Not found",
+        status: 404,
+        code: "not_found",
+        reason: "host",
+        detail: `${requested.host} is no origin of a locale of ${site.id ?? "the site"}: keep the original Host through the proxy, or redirect aliases before the front end.`,
+        hint: null,
+        fix: null,
+        errors: [],
+      });
+    }
+    return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale, offOrigin: true };
+  }
+  return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale, offOrigin: false };
+}
+
+/** Hosts that turned out to be no alias of a site (`host\nsite`), until when, so such a host costs a round trip a minute. */
+const notAliases = new Map<string, number>();
+const NOT_ALIAS_MS = 60_000;
+const MAX_NOT_ALIASES = 256;
+
+/**
+ * On a site whose paths name the locale (or that has one), the redirect an alias answers with: for a request on a host
+ * that isn't the site's origin (nor a probe host), the full URL is resolved (`GET /resolve?url=`), and a redirect to
+ * the site's own origin (an alias's 308) is returned. Anything else (a host the CMS doesn't know, a proxy that rewrote
+ * `Host`, another site's host) is null, and the path is served as on the origin: its canonical URL names the origin.
+ */
+async function aliasRedirect<R extends { kind: string }>(
+  site: RequestSite | null,
+  request: { url: string },
+  path: string,
+  resolvers: RequestResolvers<R>,
+): Promise<R | null> {
+  if (site === null || site.origin === null) return null;
+  const requested = new URL(request.url);
+  if (isProbeHost(requested.hostname) || localeFromHost(requested, { origins: { origin: site.origin } }) !== null) return null;
+  const memo = `${requested.host.toLowerCase()}\n${site.id ?? ""}`;
+  const now = Date.now();
+  if ((notAliases.get(memo) ?? 0) > now) return null;
+  const url = new URL(path, requested.origin);
+  if (url.pathname === requested.pathname) url.search = requested.search;
+  try {
+    const result = await resolvers.byUrl(url.href);
+    const location = (result as { location?: unknown }).location;
+    if (result.kind === "redirect" && typeof location === "string" && sameOrigin(location, site.origin)) return result;
+  } catch (error) {
+    if (!isAroniaError(error, "not_found") || error.reason !== "host") throw error;
+  }
+  if (notAliases.size >= MAX_NOT_ALIASES) notAliases.clear();
+  notAliases.set(memo, now + NOT_ALIAS_MS);
+  return null;
+}
+
+function sameOrigin(location: string, origin: string): boolean {
+  try {
+    return new URL(location).origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Where a redirect `resolve` returned sends the browser, for the framework adapters: a path in another locale of a site
+ * with a host per locale goes to that locale's origin (`redirectLocation`), or in preview (the pane frames one origin)
+ * stays on this one and names the locale (`aronia_locale`).
+ */
+export function redirectOfRequest(
+  result: { location: string; locale?: string },
+  site: SiteOrigin | null,
+  locale: string | undefined,
+  preview: boolean,
+): string {
+  if (preview && result.locale !== undefined && result.locale !== locale && result.location.startsWith("/")) {
+    return pathWithParam(result.location, PREVIEW_LOCALE_PARAM, result.locale);
+  }
+  return redirectLocation(result, { site, ...(locale !== undefined ? { locale } : {}) });
 }
 
 /** `previewSessionOf` for a request: its cookies, and the slot it names (`requestedPreviewSlot`). */

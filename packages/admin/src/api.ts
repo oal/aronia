@@ -122,8 +122,11 @@ export interface PreviewPlace {
   locale: string | null;
 }
 
-/** Resolves a path on a site in a preview token's stack: its entry, or null (nothing there, a redirect, an error). */
-export type PreviewResolver = (site: string, path: string, token: string) => Promise<PreviewPlace | null>;
+/**
+ * Resolves a path on a site in a preview token's stack: its entry, or null (nothing there, a redirect, an error). A
+ * site with a host per locale needs the locale the path is in.
+ */
+export type PreviewResolver = (site: string, path: string, token: string, locale?: string | null) => Promise<PreviewPlace | null>;
 
 /**
  * The preview pane's resolver: the Query API's `GET /sites/{site}/resolve?path=` on this host with the pane's preview
@@ -131,9 +134,10 @@ export type PreviewResolver = (site: string, path: string, token: string) => Pro
  */
 export function previewResolverFor(fetchImpl?: typeof fetch): PreviewResolver {
   const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
-  return async (site, path, token) => {
+  return async (site, path, token, inLocale) => {
     try {
-      const response = await doFetch(`${QUERY_API_PATH}/sites/${encodeURIComponent(site)}/resolve?${new URLSearchParams({ path })}`, {
+      const query = new URLSearchParams({ path, ...(inLocale ? { locale: inLocale } : {}) });
+      const response = await doFetch(`${QUERY_API_PATH}/sites/${encodeURIComponent(site)}/resolve?${query}`, {
         credentials: "omit",
         headers: { accept: "application/json", authorization: `Bearer ${token}` },
       });

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:5cd1cbc627ea2add5ffb2cfc79cd947146ef58ed392764f83b27cdf1402a78fd"
+    "x-aronia-catalog-hash": "sha256:aad76410f6a48fd499c61fbab0f0748029ad997e47c31742ccb975cb6577817a"
   },
   "servers": [
     {
@@ -7608,7 +7608,7 @@
     "/sites": {
       "get": {
         "operationId": "sites.list",
-        "summary": "List the sites this host serves: each one's id, locales (the first is the default), URL strategy and the host names configured for it (Aronia:Sites:{site}:Hosts).",
+        "summary": "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}).",
         "tags": [
           "sites"
         ],
@@ -34327,10 +34327,34 @@
                 "urlStrategy": {
                   "type": "string"
                 },
-                "hosts": {
+                "origin": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "aliases": {
                   "type": "array",
                   "items": {
                     "type": "string"
+                  }
+                },
+                "indexable": {
+                  "type": "boolean"
+                },
+                "origins": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "localeAliases": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               },
@@ -34339,7 +34363,11 @@
                 "locales",
                 "defaultLocale",
                 "urlStrategy",
-                "hosts"
+                "origin",
+                "aliases",
+                "indexable",
+                "origins",
+                "localeAliases"
               ]
             }
           }
@@ -38789,6 +38817,7 @@
               "maintenance",
               "methodNotAllowed",
               "migration",
+              "missingLocale",
               "missingPermission",
               "missingScope",
               "missingToken",
@@ -38932,6 +38961,12 @@
             "reason": "badRef",
             "description": "An entry reference in a form the operation doesn't accept here (a version ref for a write, say).",
             "hint": "Name the entry by its id (or id:locale)."
+          },
+          {
+            "code": "usage",
+            "reason": "missingLocale",
+            "description": "The site serves each locale on its own host, so a path doesn't say its locale.",
+            "hint": "Send the locale with the path (locale=nb), or resolve the full URL with GET /resolve?url=, whose host names the locale."
           },
           {
             "code": "usage",
@@ -39333,7 +39368,7 @@
             "code": "not_found",
             "reason": "host",
             "description": "No site served here is configured for the URL's host.",
-            "hint": "Use a host in Aronia:Sites:{site}:Hosts, or resolve by path with /sites/{site}/resolve."
+            "hint": "Use the host of a site's origin or one of its aliases (Aronia:Sites:{site}:Origin, :Aliases), or resolve by path with /sites/{site}/resolve."
           },
           {
             "code": "conflict",

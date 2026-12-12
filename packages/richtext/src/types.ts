@@ -42,7 +42,8 @@ export interface ExternalLinkAttrs {
  */
 export interface InternalLinkAttrs {
   kind: "internal";
-  ref: { id: string; type: string; sys: { title?: string | null; url: string | null } };
+  /** `sys.locale`: the locale `sys.url` is in (with a host per locale, the origin to put it on; see `LinkOrigins`). */
+  ref: { id: string; type: string; sys: { title?: string | null; url: string | null; locale?: string | null } };
   title?: string;
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   buildUrl,
   createClient,
@@ -134,6 +134,13 @@ describe("resolve", () => {
     }
   });
 
+  it("sends the locale the path is in (a site with a host per locale needs it)", async () => {
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com/", schema, fetch: impl });
+    await cms.resolve("/", { locale: "en" });
+    expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/sites/main/resolve?locale=en&path=%2F");
+  });
+
   it("resolves a full URL by its host, typed like resolve, and never batches it", async () => {
     const { impl, calls } = fakeFetch([() => json(resolved)]);
     const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
@@ -145,6 +152,86 @@ describe("resolve", () => {
     expect(result.kind).toBe("entry");
     expect(cms.q.resolveUrl("https://example.com/")).toEqual({ kind: "resolveUrl", args: { url: "https://example.com/" } });
     expect(() => toBatchEntry(cms.q.resolveUrl("https://example.com/"))).toThrow(/batch/);
+  });
+
+  it("reads a site and the sites, and never batches them", async () => {
+    const site = { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com",
+      origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } };
+    const { impl, calls } = fakeFetch([() => json(site), () => json({ items: [site], meta: { cacheTags: [] } })]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+
+    const one = await cms.site();
+    expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/sites/main");
+    expect(one.origin).toBe("https://www.example.com");
+    expectTypeOf(one.indexable).toEqualTypeOf<boolean>();
+    const all = await cms.sites();
+    expect(calls[1]!.url).toBe("http://cms.example.com/api/query/v1/sites");
+    expect(all.items[0]!.id).toBe("main");
+    expect(() => toBatchEntry(cms.q.site())).toThrow(/batch/);
+    expect(() => toBatchEntry(cms.q.sites())).toThrow(/batch/);
+  });
+
+  it("keeps a site's answer for a minute per site and token, and never a failure", async () => {
+    const site = { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: null, origins: {}, indexable: false, meta: { cacheTags: [] } };
+    const failure = { title: "Unavailable", status: 503, code: "internal", reason: "unavailable", detail: null, hint: null, fix: null, errors: [] };
+    const { impl, calls } = fakeFetch([
+      () => json(failure, { status: 503, headers: { "content-type": "application/problem+json" } }),
+      () => json(failure, { status: 503, headers: { "content-type": "application/problem+json" } }),
+      () => json(site),
+    ]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      await expect(cms.site()).rejects.toBeInstanceOf(AroniaError);
+      await expect(cms.site()).rejects.toBeInstanceOf(AroniaError);
+      expect(calls.length).toBe(2);
+      expect((await cms.site()).id).toBe("main");
+      // Kept: the same client, and those made from it with the same token, read it once.
+      await cms.site();
+      await cms.withTags(createTagCollector()).site();
+      expect(calls.length).toBe(3);
+      // Another token is another answer.
+      await cms.withToken("arr_other").site();
+      expect(calls.length).toBe(4);
+      expect(calls[3]!.headers["authorization"] ?? calls[3]!.headers["Authorization"]).toBe("Bearer arr_other");
+      now += 60_001;
+      await cms.site();
+      expect(calls.length).toBe(5);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("falls back on the last site when a refresh fails for a passing reason, never on a 4xx or past a day", async () => {
+    const site = { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: "https://www.example.com", origins: { en: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } };
+    const problem = (status: number) => () =>
+      json({ title: "Failed", status, code: status === 404 ? "not_found" : "internal", reason: null, detail: null, hint: null, fix: null, errors: [] }, { status, headers: { "content-type": "application/problem+json" } });
+    const { impl, calls } = fakeFetch([() => json(site), problem(503), problem(503), problem(404), () => json(site), problem(503)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      expect((await cms.site()).origin).toBe("https://www.example.com");
+      now += 60_001;
+      // The refresh fails with a 503: the last answer stands, and the host is asked again only a minute later.
+      expect((await cms.site()).origin).toBe("https://www.example.com");
+      expect((await cms.site()).origin).toBe("https://www.example.com");
+      expect(calls.length).toBe(2);
+      now += 60_001;
+      expect((await cms.site()).indexable).toBe(true);
+      expect(calls.length).toBe(3);
+      // A 404 isn't a blip: the site is gone, and nothing covers it.
+      now += 60_001;
+      await expect(cms.site()).rejects.toBeInstanceOf(AroniaError);
+      // A good answer, then a failure more than a day later: too old to fall back on.
+      await cms.site();
+      now += 25 * 60 * 60_000;
+      await expect(cms.site()).rejects.toBeInstanceOf(AroniaError);
+      expect(calls.length).toBe(6);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("throws a typed not_found error with the problem's details", async () => {

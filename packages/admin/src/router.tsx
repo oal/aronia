@@ -18,6 +18,7 @@ import { Home } from "./pages/Home.js";
 import { Passkeys } from "./pages/Passkeys.js";
 import { SchemaPlan } from "./pages/SchemaPlan.js";
 import { GeneralSettings, SettingsLayout } from "./pages/Settings.js";
+import { SiteSettings } from "./pages/SiteSettings.js";
 
 const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
 
@@ -169,7 +170,9 @@ const passkeys = createRoute({ getParentRoute: () => settings, path: "/passkeys"
 
 const connections = createRoute({ getParentRoute: () => settings, path: "/connections", component: Connections });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, entry, people, schemaPlan, settings.addChildren([general, passkeys, connections])]);
+const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
+
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, entry, people, schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

@@ -157,7 +157,7 @@ The catalog today:
 | `sync.push` | Write | `POST /sync/push` (`changes`, a page of `sync.changes`; `finish`, `theirs`, `reset`; published in development, waiting for approval elsewhere; M10-B2: a scrubbed page bringing personal data is `refused`/`environmentPolicy`) |
 | `sync.sources` | Read | `GET /sync/sources` (the cursor and pending changeset kept per source; the configured sources) |
 | `access.mine` | Read | `GET /access` (M11-A, [13](13-admin.md#permissions-in-the-admin): the actor, its scopes, its concrete permissions, `publishDirectly` and `publishApproval`, `approve`, per served site each entry type's permissions, `publishDirectly`, `publishApproval` and `readOnlyFields`, the operations it may run at all, and its `preferences`; M15-B: `unsited`, the same rows for the types whose entries stand outside any site, the approval policy asked for no site) |
-| `sites.list` | Read | `GET /sites` (M11-A: each served site's `id`, `locales`, `defaultLocale`, `urlStrategy` and configured `hosts`) |
+| `sites.list` | Read | `GET /sites` (M11-A: each served site's `id`, `locales`, `defaultLocale` and `urlStrategy`; and from this environment's configuration its `origin` (null when none), `aliases` and `indexable`, [03](03-content-model.md#sites)) |
 | `sites.tree` | Read | `GET /sites/{site}/tree` (M11-C: `root`, `depth`, `changeset`, `locale`, `limit` 1–200, default 50, `cursor`; the site's pages as the shared drafts or a changeset have them, depth first, [below](#searching-entries-and-the-authoring-tree)) |
 | `entries.search` | Read | `GET /entries/search` (M11-C: `q`, `locale`, `type`, `site`, `changeset`, `limit` 1–50, default 20, `cursor`; full text over the layer's view, drafts included, [below](#searching-entries-and-the-authoring-tree)) |
 | `entries.duplicate` | Write | `POST /entries/{entry}/duplicate` (201; M11-C: `id`, `changeset`, `target`; every part as the layer has it, into a new entry written as a draft, never published; a page's slug is the first of `{slug}-copy`, `{slug}-copy-2`, … no page's path holds, published or drafted in the shared drafts or the layer (after 50, `-copy-` and six hex digits); the copy goes right after the original (in a changeset as a recorded place, in the shared drafts as its draft place,
@@ -271,7 +271,7 @@ two can never collide:
            "publishedAt": "2027-03-01T09:30:00Z", "requestedLocale": "en" },
   "fields": {
     "heading": "Hello",
-    "author": { "id": "0195…", "type": "author", "sys": { "title": "Kari", "url": null } },
+    "author": { "id": "0195…", "type": "author", "sys": { "title": "Kari", "url": null, "locale": null } },
     "sections": [
       { "key": "7Hq2", "type": "hero", "sys": { "ref": null }, "fields": { "headline": "Welcome", "callToAction": null } },
       { "key": "Mx91", "type": "hero", "sys": { "ref": "0195…" }, "fields": { "headline": "Shared" } }
@@ -280,8 +280,8 @@ two can never collide:
 }
 ```
 
-- A reference that isn't selected comes back as a **stub**: `id`, `type`, and `sys` with `title` and `url`. That's
-  enough to render a link. A selected reference comes back as the full object. The type follows from the selection,
+- A reference that isn't selected comes back as a **stub**: `id`, `type`, and `sys` with `title`, `url` and `locale`,
+  the locale the URL is in (`null` with the URL). That's enough to render a link. A selected reference comes back as the full object. The type follows from the selection,
   so there is never a `string | Asset` union (a `MediaRef`-style union).
 - `type` is always top-level, so TS discriminated unions narrow on it.
 - Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. (So the TS
@@ -293,12 +293,23 @@ two can never collide:
   `fields.blob.url`. Authoring reads build the same stubs.
 - A **link** comes back as `{ kind: "internal", ref: <stub>, anchor, query, url }` or
   `{ kind: "external", href, url }`; `url` is resolved on the server (an internal link's target URL with its query and
-  anchor, `null` when the target has no URL). Rich-text internal links come back with `ref.sys` (`title`, `url`).
+  anchor, `null` when the target has no URL) and an internal link's `locale` is the locale that URL is in. Rich-text
+  internal links come back with `ref.sys` (`title`, `url`, `locale`).
+- **The URL a reference, a link or a breadcrumb carries** is the target's in the locale being read. On a site whose
+  paths name no locale (a host per locale, [03](03-content-model.md#sites)) that is the target's route in the
+  requested locale, also from a document served from a fallback locale: its canonical route there, else its fallback
+  route there (a target live only in another locale of the chain), with the requested locale, when the reader sees the
+  document that route serves (else the target's own URL: a variant for a group only never shows its path to others);
+  without either, its canonical URL in the locale it is live in, with that locale. Whenever the target's document is
+  another locale's than the requested one, the response adds the target's `e:{id}` cache tag, since that locale's routes
+  can change its URL. An expanded reference or a listing's item there carries the same URL in `sys.url`, with
+  `sys.locale` (every entry on such a site has it), and its own URL among `sys.alternates`. On a site with prefixes the canonical URL names its own locale, so `locale` is the target's.
+  Breadcrumbs read the ancestors in the requested locale's fallback chain there too.
 - **Published reads** (the Query API) expand references in the site's fallback chain for the document's locale:
   an optional reference to an entry that isn't live is `null` and drops out of lists, shared components come back
   with their entry's fields (and add its `e:{id}` cache tag). **Authoring reads** keep every reference, with the
   target's published title and URL (`null` when it isn't published) and a shared component's published fields.
-- Everything returned is accepted back: stubs lose their `sys`, links their `url`, shared components their `fields`.
+- Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale`, shared components their `fields`.
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
   Responses that return an entry carry the revision as their `ETag`.
@@ -330,8 +341,8 @@ operation's input schema with the id of the page published there, before the inp
 - A bare path is looked up in every served site and must match in exactly one; a path that matches in several is
   `usage`/`badRef` and asks for the site.
 - `site:/path` is looked up in that site.
-- A URL is looked up in the site its host names (`Aronia:Sites:{site}:Hosts`, as `GET /resolve?url=` picks it), or
-  in the only served site when none has host names.
+- A URL is looked up in the site whose origin or aliases name its host (`Aronia:Sites:{site}:Origin`, `:Aliases`, as
+  `GET /resolve?url=` picks it), or in the only served site when none has an origin.
 
 A path where no page is published is `not_found`/`route`. In a route (`entries/{entry}`), the path's slashes are sent
 escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "path" }` for a parent).
@@ -882,7 +893,8 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /sites/{site}/resolve?path=/en/news/hello` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }` or `{ kind: "redirect", location, status }`; a missing route is a 404 problem. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
+| `GET /sites` and `GET /sites/{site}` | The served sites ([below](#sites)): locales, URL strategy, the **origin** (per locale too) and whether search engines may index each, from the environment's configuration |
+| `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }` or `{ kind: "redirect", location, status }`; a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
 | `GET /entries/{id}?site=&locale=&select=` | One entry |
 | `GET /entries?site=&type=&locale=&where=&sort=&limit=&cursor=&select=&count=` | Listings |
 | `GET /sites/{site}/tree?root=&depth=&limit=&cursor=&select=` | Navigation trees, a page of a depth-first walk at a time |
@@ -908,7 +920,7 @@ A resolved page today:
                       "firstPublishedAt": "…Z", "parent": "0195…", "requestedLocale": "en" },
              "fields": { "slug": "hello", "heading": "Hello", "summary": null, "body": { "type": "doc", … }, "publishedOn": "2027-03-01" } },
   "route": { "site": "main", "locale": "en", "path": "/hello" },
-  "breadcrumbs": [ { "id": "0195…", "type": "article", "sys": { "title": "Home", "url": "/" } } ]
+  "breadcrumbs": [ { "id": "0195…", "type": "article", "sys": { "title": "Home", "url": "/", "locale": "en" } } ]
 }
 ```
 
@@ -1021,18 +1033,61 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   `alternates` and the values field fallback borrows (M4-B). Authoring tokens are `unauthenticated`/`invalidToken`. A
   preview token reads its stack (below).
 - While a schema plan is pending, reads use the newest applied manifest (04), and `Aronia-Schema` names it.
-- **`GET /resolve?url=&select=`** (the v0 gap phase) resolves a full URL: the site is the served site whose
-  configured host names (`Aronia:Sites:{site}:Hosts`, per environment, so in configuration rather than in the site's
-  code) match the URL's host. A name without a port matches the host on any port, one with a port only that port (the
-  scheme's default when the URL has none); matching ignores case, the scheme (http or https) and the URL's query
-  string and fragment. When no site has host names and the host serves one site, every host is that site's. A host
-  no site has is `not_found`/`host`, a URL that isn't absolute http(s) `usage`/`badInput`. The URL's path then
-  resolves exactly as `sites/{site}/resolve?path=` does (locale prefix, fallback routing, redirects, misses), with the
-  same body, cache tags and ETag. The URL's path is decoded as a URL path: a `+` in it stays a `+`. In `path=`, the
-  path is itself a query parameter, so form decoding turns an unescaped `+` into a space; send `%2B` there for a
-  literal plus (neither is changed: both follow their standards). Host names naming a site the host doesn't serve,
-  malformed names, or one name given to two sites fail at startup. `batch` resolves by site and path only. Assets, the transform policy and the preview
-  handshake check are M6-A's, the preview stream M6-B's (below).
+- **`GET /resolve?url=&select=`** (the v0 gap phase) resolves a full URL: the site is the served site whose origin or
+  aliases (`Aronia:Sites:{site}:Origin` and `:Aliases`, per environment, so in configuration rather than in the
+  database or the site's code; [03](03-content-model.md#sites)) match the URL's host. A name without a port (an origin
+  on the scheme's default port) matches the host on any port, one with a port only that port (the scheme's default
+  when the URL has none); matching ignores case and the scheme (http or https). When no site has an origin and the host
+  serves one site, every host is that site's. A host no site has is `not_found`/`host`, a URL that isn't absolute
+  http(s) `usage`/`badInput`. On the origin's host, the URL's path then resolves exactly as `sites/{site}/resolve?path=`
+  does (locale prefix, fallback routing, redirects, misses), with the same body, cache tags and ETag; its query string
+  and fragment are ignored. On an **alias**, the answer is `{ kind: "redirect", location, status: 308 }` with
+  `location` the origin plus the URL's path and query (published or not: the front end redirects before it resolves),
+  read with the site's access rules (a private site's alias redirects only for a token that reads it). The URL's path is
+  decoded as a URL path: a `+` in it stays a `+`. In `path=`, the path is itself a query parameter, so form decoding
+  turns an unescaped `+` into a space; send `%2B` there for a literal plus (neither is changed: both follow their
+  standards). An origin or aliases naming a site the host doesn't serve, malformed ones, one host given to two sites,
+  an alias that is the origin itself (its host on the origin's port, which would redirect to itself), the renamed
+  `Hosts` key or any other key a site doesn't take fail at startup. On a site with a host per locale, the host names
+  the locale too (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:Aliases`): the path resolves in that locale, and
+  an alias redirects to its own locale's origin, with `locale` in the answer. `batch` resolves by site, path and locale only. Assets, the transform policy and the preview handshake check
+  are M6-A's, the preview stream M6-B's (below).
+
+### Sites
+
+`GET /sites` lists the served sites the request may read: every public site, and a private site
+(`Aronia:Query:PrivateSites`) only with a read or preview token for it (with a token the response is personal);
+`GET /sites/{site}` is one site, read with the site's access rules as every other site read is. Each site is
+
+```json
+{
+  "id": "main",
+  "locales": ["en", "nb"],
+  "defaultLocale": "en",
+  "urlStrategy": "localePrefixExceptDefault",
+  "origin": "https://www.example.com",
+  "origins": { "en": "https://www.example.com", "nb": "https://www.example.com" },
+  "indexable": true
+}
+```
+
+and with a host per locale (`"urlStrategy": "hostPerLocale"`), each locale's own:
+`"origin": "https://www.example.com", "origins": { "en": "https://www.example.com", "nb": "https://www.example.no" }`.
+
+`origin` is `Aronia:Sites:{site}:Origin` as front ends need it (scheme, lower-case host, a port only when it isn't the
+scheme's, no trailing slash), or null when the environment configures none. `origins` gives each locale's origin, so a
+front end builds a locale's absolute URLs from `origins[locale]`: every locale's is `origin`, except with a host per
+locale, where each is `Aronia:Sites:{site}:Locales:{locale}:Origin` and `origin` is the default locale's (a locale
+without one is left out; empty when there is no origin). `indexable` is
+`Aronia:Sites:{site}:Indexable`, by default true only in a production environment. Aliases are never listed: they are
+the host's business (`resolve?url=` redirects from them), and `sites.list` on the Authoring API shows them (with a host
+per locale, `origins` and `localeAliases` per locale). The
+answer changes only when the host restarts: it carries an ETag and the usual `Cache-Control` (public with `s-maxage`
+without a token), no cache tags, and `Aronia-Schema`. Since nothing purges it (configuration isn't content, so no
+publish names it), a cache may serve the old answer for up to `s-maxage` plus `stale-while-revalidate` after a
+restart with new configuration; so may an alias's redirect from `resolve?url=`, which carries no cache tags either.
+The client keeps a `site()` or `sites()` answer for 60 seconds itself. The client reads it with `cms.site()` and `cms.sites()`
+([07](07-frontend.md#seo-and-i18n-helpers)).
 
 ### Trees
 

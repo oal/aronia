@@ -9,9 +9,9 @@ import { templates } from "../templates";
 
 const result = await resolvePage(Astro);
 if (result.kind !== "page") return result.response;
-const { page, preview } = result;
+const { page, preview, site } = result;
 const { title, description } = pageHead<Schema>(templates, page);
 ---
-<Layout head={seoHead(page, { title, description, noIndex: preview !== null })} preview={preview}>
+<Layout head={seoHead(page, { title, description, site, noIndex: preview !== null })} preview={preview}>
   <PageTemplate templates={templates} page={page} />
 </Layout>

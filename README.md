@@ -28,7 +28,7 @@ site yet, and APIs may change without notice before a first release. The package
 
 - **Code-first content model.** Entries, per-locale variants with an invariant part, components with stable keys,
   typed references with integrity checks, assets with image transforms and focal points, singletons, multi-site with
-  host names and locale fallback chains.
+  locale fallback chains and per-environment origins (configuration, never the database).
 - **Schema changes as plans.** A model change shows up as a reviewed plan of steps, with expand/contract for renames
   and removals so consumers keep working.
 - **Drafts, changesets and approvals.** A shared draft per page; changesets that fork drafts, merge field by field with

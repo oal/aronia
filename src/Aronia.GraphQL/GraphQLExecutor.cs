@@ -652,8 +652,9 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             {
                 var select = EntrySelection(operation, Subfields(operation, nodes, "EntryRoute", "entry"), schema.EntryTypes);
                 var path = operation.String(field, "path") ?? "";
+                var locale = operation.String(field, "locale");
                 return new Call(key, root, nodes, site, Cost(schema, select, schema.EntryTypes, 1), select.ToString(),
-                    (scope, ct) => _engine.ResolveAsync(scope, path, select, _clock.GetUtcNow(), ct), body => ProjectResolve(operation, nodes, body));
+                    (scope, ct) => _engine.ResolveAsync(scope, path, locale, select, _clock.GetUtcNow(), ct), body => ProjectResolve(operation, nodes, body));
             }
             case "entry":
             {
@@ -954,7 +955,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
 
     private static readonly HashSet<string> AssetStubFields = new(StringComparer.Ordinal) { "__typename", "id", "sys", "url", "mediaType", "width", "height", "alt", "focalPoint", "presets" };
 
-    private static readonly HashSet<string> StubSysFields = new(StringComparer.Ordinal) { "__typename", "title", "url" };
+    private static readonly HashSet<string> StubSysFields = new(StringComparer.Ordinal) { "__typename", "title", "url", "locale" };
 
     private static bool StubOnly(Operation operation, List<FieldNode> nodes, bool asset, IReadOnlyList<ContentTypeSchema> targets)
     {
@@ -993,6 +994,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "__typename" => typeName,
                 "location" => body["location"]?.DeepClone(),
                 "status" => body["status"]?.DeepClone(),
+                "locale" when redirect => body["locale"]?.DeepClone(),
                 "entry" when body["entry"] is JsonObject entry => ProjectEntry(operation, fields, entry),
                 "route" when body["route"] is JsonObject route => ProjectPlain(operation, fields, route, "Route"),
                 "breadcrumbs" when body["breadcrumbs"] is JsonArray crumbs => new JsonArray([.. crumbs.OfType<JsonObject>().Select(c => (JsonNode)ProjectBreadcrumb(operation, fields, c))]),
@@ -1013,6 +1015,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "id" => crumb["id"]?.DeepClone(),
                 "title" => crumb["sys"]?["title"]?.DeepClone(),
                 "url" => crumb["sys"]?["url"]?.DeepClone(),
+                "locale" => crumb["sys"]?["locale"]?.DeepClone(),
                 _ => null,
             };
         }
@@ -1135,7 +1138,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "__typename" => typeName,
                 "id" => entry["id"]?.DeepClone(),
                 "locale" => entry["locale"]?.DeepClone(),
-                "sys" => entry["sys"] is JsonObject sys ? ProjectSys(operation, fields, sys) : null,
+                "sys" => entry["sys"] is JsonObject sys ? ProjectSys(operation, fields, sys, entry["locale"]) : null,
                 // An asset's file: on a stub at its top level, on an asset read whole in its blob value.
                 "url" or "mediaType" or "width" or "height" or "focalPoint" when type?.Manifest.AssetKind is not null =>
                     entry.TryGetPropertyValue(name, out var top) ? top?.DeepClone() : blob?[name]?.DeepClone(),
@@ -1148,7 +1151,11 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
         return result;
     }
 
-    private static JsonObject ProjectSys(Operation operation, List<FieldNode> nodes, JsonObject sys)
+    /// <summary>
+    /// An entry's <c>sys</c>. <c>locale</c> is the locale <c>url</c> is in: a stub's own (REST's <c>sys.locale</c>), or for
+    /// an entry read whole its document's locale.
+    /// </summary>
+    private static JsonObject ProjectSys(Operation operation, List<FieldNode> nodes, JsonObject sys, JsonNode? entryLocale)
     {
         var result = new JsonObject();
         foreach (var (key, fields) in Collect(operation, Sets(nodes), _ => true))
@@ -1160,6 +1167,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 // REST's { "nb": "/nb/…" } as a list of { locale, url }.
                 "alternates" => new JsonArray([.. (sys["alternates"] as JsonObject ?? []).Select(a => (JsonNode)ProjectPlain(operation, fields,
                     new JsonObject { ["locale"] = a.Key, ["url"] = a.Value?.DeepClone() }, "Alternate"))]),
+                "locale" => sys.TryGetPropertyValue("locale", out var own) ? own?.DeepClone() : sys["url"] is null ? null : entryLocale?.DeepClone(),
                 _ => sys[name]?.DeepClone(),
             };
         }

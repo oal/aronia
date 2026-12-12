@@ -54,6 +54,12 @@ export interface PublishedSys {
   firstPublishedAt: IsoInstant;
   parent: string | null;
   requestedLocale: string;
+  /**
+   * On a site with a host per locale, the locale `url` is in (the origin to put it on: `urlOf`): a page served from its
+   * fallback's content has the reading locale's URL, and its own among `alternates`. Absent on other sites, where it
+   * is the entry's `locale`.
+   */
+  locale?: string | null;
 }
 
 /**
@@ -71,11 +77,15 @@ export interface Entry<TType extends string, TFields extends object> {
 /** An entry type in general, for constraints. */
 export type AnyEntry = Entry<string, object>;
 
-/** A reference that isn't selected: enough to render a link. */
+/**
+ * A reference that isn't selected: enough to render a link. `sys.locale` is the locale `sys.url` is in (null without a
+ * URL): with a host per locale, the origin to put it on (`urlOf`), which is the reading locale's own for a page served
+ * there from its fallback's content.
+ */
 export interface EntryStub<TType extends string = string> {
   id: string;
   type: TType;
-  sys: { title: string | null; url: string | null };
+  sys: { title: string | null; url: string | null; locale?: string | null };
 }
 
 /**
@@ -106,6 +116,8 @@ export interface InternalLink {
   anchor: string | null;
   query: string | null;
   url: string | null;
+  /** The locale `url` is in (with a host per locale, the origin to put it on: `urlOf`); null without a URL. */
+  locale?: string | null;
 }
 
 /** An external link: a URL with a safe scheme, or a relative path. */
@@ -143,6 +155,8 @@ export interface ResolvedRoute {
   path: string;
   /** With canonical fallback routing: the URL of the locale whose content is served at this path. */
   canonical?: string;
+  /** The locale `canonical` is in (with a host per locale, it says which origin the canonical URL is on). */
+  canonicalLocale?: string;
 }
 
 /** `resolve` found a page. */
@@ -157,8 +171,14 @@ export interface ResolvedEntry<E extends AnyEntry> {
 /** `resolve` found a redirect. Redirects are returned, not followed: the front end owns the response. */
 export interface ResolvedRedirect {
   kind: "redirect";
+  /** A path on the site, or an absolute URL (an external target, or an alias redirected to its origin). */
   location: string;
   status: 301 | 302 | 303 | 307 | 308;
+  /**
+   * The locale a path `location` is in: with a host per locale it says which origin the path is on (`redirectUrl`
+   * makes it absolute when that isn't the request's). Absent for an absolute `location`.
+   */
+  locale?: string;
 }
 
 /**
@@ -233,6 +253,33 @@ export type TreeNode<E> = TreeItem<E> & { children: TreeNode<E>[] };
 export interface Tree<E> {
   root: TreeNode<E>;
   truncated: boolean;
+}
+
+/**
+ * A served site as `GET /sites` returns it: its locales, URL strategy and, from the host's configuration in this
+ * environment (`Aronia:Sites:{site}`), where it is public and whether search engines may index it. Build absolute URLs
+ * from `origins[locale]` (each locale's origin: the site's `origin` for every locale, or each locale's own with a host
+ * per locale), or pass the site to the SEO helpers.
+ */
+export interface Site {
+  id: string;
+  locales: string[];
+  defaultLocale: string;
+  urlStrategy: "localePrefix" | "localePrefixExceptDefault" | "singleLocale" | "hostPerLocale";
+  /**
+   * The site's origin (`https://www.example.com`, no trailing slash), or null when the host has none configured. With
+   * a host per locale, the default locale's.
+   */
+  origin: string | null;
+  /** The origin per locale (a locale without one is left out); empty when the site has no origin. */
+  origins: Record<string, string>;
+  /** Whether search engines may index the site (by default only in a production environment). */
+  indexable: boolean;
+}
+
+/** `sites`: the served sites the request may read (a private site only with a token for it). */
+export interface SiteList {
+  items: Site[];
 }
 
 /** A canonical route, for sitemaps and static builds. */

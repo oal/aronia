@@ -134,7 +134,7 @@ public static class QueryOpenApi
         var sys = new JsonObject
         {
             ["type"] = "object",
-            ["description"] = "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            ["description"] = "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale; on a site with a host per locale also locale, the locale url is in (the origin to put it on: a page served from a fallback's content has the reading locale's URL, and its own among its alternates).",
             ["additionalProperties"] = true,
         };
         var entry = Object(("id", Type("string")), ("type", Type("string")), ("locale", Type("string")), ("sys", sys),
@@ -163,9 +163,18 @@ public static class QueryOpenApi
         item["properties"]!["hasChildren"] = Described(Type("boolean"), "Whether the page has a child live in the locale that the reader sees (exact, whatever the depth asked for).");
         item["required"]!.AsArray().Add("depth");
         item["required"]!.AsArray().Add("hasChildren");
+        var site = Object(("id", Type("string")), ("locales", Array(Type("string"))), ("defaultLocale", Type("string")),
+            ("urlStrategy", new JsonObject { ["enum"] = new JsonArray("localePrefix", "localePrefixExceptDefault", "hostPerLocale", "singleLocale") }),
+            ("origin", Described(Type("string", true), "Where the site is public in this environment (scheme, host and optional port, no trailing slash): Aronia:Sites:{site}:Origin, or with a host per locale the default locale's origin. Null when none is configured.")),
+            ("origins", Described(new JsonObject { ["type"] = "object", ["additionalProperties"] = Type("string") }, "The origin per locale: with a host per locale each locale's own (Aronia:Sites:{site}:Locales:{locale}:Origin; a locale without one is left out), otherwise the site's origin for every locale; empty when there is none. Build a locale's absolute URLs from origins[locale].")),
+            ("indexable", Described(Type("boolean"), "Whether search engines may index the site: Aronia:Sites:{site}:Indexable, by default true only in a production environment.")));
         var redirect = Object(("kind", new JsonObject { ["const"] = "redirect" }), ("location", Type("string")), ("status", Type("integer")));
+        redirect["properties"]!["locale"] = Described(Type("string"), "When location is a path of the site: the locale it is a URL of (with a host per locale, put it on that locale's origin).");
+        var route = Object(("site", Type("string")), ("locale", Type("string")), ("path", Type("string")));
+        route["properties"]!["canonical"] = Described(Type("string"), "A fallback route served in the canonical mode: the path of the page the content is from, in canonicalLocale.");
+        route["properties"]!["canonicalLocale"] = Described(Type("string"), "The locale canonical is a URL of (with a host per locale, put it on that locale's origin).");
         var resolvedEntry = Object(("kind", new JsonObject { ["const"] = "entry" }), ("entry", Ref("EntryItem")),
-            ("route", Object(("site", Type("string")), ("locale", Type("string")), ("path", Type("string")))),
+            ("route", route),
             ("breadcrumbs", Array(Ref("Stub"))));
         var withMeta = (JsonObject schema) =>
         {
@@ -186,9 +195,12 @@ public static class QueryOpenApi
             ["Entry"] = withMeta(entry.DeepClone().AsObject()),
             // An entry inside a response (a list's item, a resolved entry): the response's meta is beside it, not in it.
             ["EntryItem"] = entry.DeepClone(),
-            ["Stub"] = Object(("id", Type("string")), ("type", Type("string")), ("sys", Object(("title", Type("string", true)), ("url", Type("string", true))))),
+            ["Stub"] = Object(("id", Type("string")), ("type", Type("string")), ("sys", Object(("title", Type("string", true)), ("url", Type("string", true)),
+                ("locale", Described(Type("string", true), "The locale url is a URL of (with a host per locale, put it on that locale's origin); null without a URL."))))),
             ["TreeItem"] = item,
             ["Resolved"] = new JsonObject { ["oneOf"] = new JsonArray(withMeta(resolvedEntry), withMeta(redirect)), ["discriminator"] = new JsonObject { ["propertyName"] = "kind" } },
+            ["Site"] = withMeta(site.DeepClone().AsObject()),
+            ["SiteList"] = withMeta(Object(("items", Array(site)))),
             ["EntryList"] = withMeta(Object(("items", Array(Ref("EntryItem"))), ("next", Type("string", true)))),
             ["SearchHit"] = hit,
             ["SearchList"] = withMeta(Object(("items", Array(Ref("SearchHit"))), ("next", Type("string", true)))),

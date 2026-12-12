@@ -8,25 +8,27 @@ var aronia = builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms");
 // The remote MCP server (/mcp, in .mcp.json) signs the local developer in. To sign people in through your identity
 // provider instead: aronia.WithOidc("https://login.example.com", "aronia", builder.AddParameter("oidc-secret", secret: true));
 
-// The front end gets ARONIA_URL, and the host posts a signed revalidate webhook to it on every publish.
+// The front end gets ARONIA_URL, and the host posts a signed revalidate webhook to it on every publish. It serves the
+// site "main", whose origin (Aronia:Sites:main:Origin, for absolute URLs in the head) is the front end's address.
 // It listens on aronia.json's dev.webPort, so preview links (preview.url there) stay the same; the host's port is
 // aronia.json's local environment. aronia dev uses the same two.
 builder.AddViteApp("web", "../web")
     .WithNpm(install: true)
     .WithEndpoint("http", endpoint => endpoint.Port = aronia.WebPort)
-    .WithAronia(aronia);
+    .WithAronia(aronia, site: "main");
 //#elseif (astro)
 var aronia = builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms");
 // The remote MCP server (/mcp, in .mcp.json) signs the local developer in. To sign people in through your identity
 // provider instead: aronia.WithOidc("https://login.example.com", "aronia", builder.AddParameter("oidc-secret", secret: true));
 
 // The front end (astro dev, its port in PORT) gets ARONIA_URL, and the host posts a signed revalidate webhook to it on
-// every publish. It listens on aronia.json's dev.webPort, so preview links (preview.url there) stay the same; the host's
-// port is aronia.json's local environment. aronia dev uses the same two.
+// every publish. It serves the site "main", whose origin (Aronia:Sites:main:Origin) is the front end's address. It
+// listens on aronia.json's dev.webPort, so preview links (preview.url there) stay the same; the host's port is
+// aronia.json's local environment. aronia dev uses the same two.
 builder.AddJavaScriptApp("web", "../web")
     .WithNpm(install: true)
     .WithHttpEndpoint(port: aronia.WebPort, env: "PORT")
-    .WithAronia(aronia);
+    .WithAronia(aronia, site: "main");
 //#else
 // No front end (--frontend none): nothing to generate TS types for.
 builder.AddAronia<Projects.AroniaStarterIdentifier_Cms>("cms", new AroniaResourceOptions { Codegen = false });

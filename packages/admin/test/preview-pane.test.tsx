@@ -10,7 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessOf, axeViolations, fakeHost, renderAt, type Call, type Json } from "./harness.js";
 import { focusTarget, markTarget } from "../src/editor/EntryEditor.js";
-import { PreviewChannel, SLOT_CLAIM_MS, SLOT_SETTLE_MS, SLOT_STORAGE_KEY, TAB_SLOT, TabSlot, tabSlot, type SlotChannel, type SlotPage } from "../src/editor/preview/link.js";
+import { PreviewChannel, previewLink, SLOT_CLAIM_MS, SLOT_SETTLE_MS, SLOT_STORAGE_KEY, TAB_SLOT, TabSlot, tabSlot, type SlotChannel, type SlotPage } from "../src/editor/preview/link.js";
 
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
@@ -691,6 +691,13 @@ describe("the preview pane", () => {
     expect(iframe.title).toBe("Forhåndsvisning av Hello");
     expect(screen.getByRole("toolbar", { name: "Kontroller for forhåndsvisningen" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Last forhåndsvisningen på nytt" })).toBeTruthy();
+  });
+
+  it("names the form's locale beside the path for a site with a host per locale, whose paths name none", () => {
+    const link = new URL(previewLink("https://www.example.com/__aronia/preview#token={token}", "arp_x", "/veiledning", "https://cms.example.com", "SlotA1234", "nb")!);
+    expect(link.searchParams.get("path")).toBe("/veiledning");
+    expect(link.searchParams.get("locale")).toBe("nb");
+    expect(new URL(previewLink("https://www.example.com/__aronia/preview#token={token}", "arp_x", "/en", null)!).searchParams.has("locale")).toBe(false);
   });
 
   it("keeps the tab's slot in its session storage, so a reload reuses the slot's cookies on the site (M14-A2)", () => {

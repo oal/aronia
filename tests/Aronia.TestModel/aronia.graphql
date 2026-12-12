@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:e219fde6e22232ab0e85d1d5c10a22f2fc19da3464318fab01f64bde163c4320). The model build writes it; don't edit it by hand.
+# manifest (sha256:d104727e059948038625ef29a106b5480347ab9fb9ae0e71d01a35cd5d6b6a55). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -34,6 +34,8 @@ interface Entry {
 type Sys {
   title: String
   url: String
+  "The locale url is a URL of (with a host per locale, the origin to put it on): a reference's may be the locale read in, served from a fallback's content."
+  locale: String
   site: String
   status: String
   version: ID
@@ -61,6 +63,8 @@ type RichText {
 type Link {
   kind: String
   url: String
+  "The locale an internal link's url is a URL of (with a host per locale, the origin to put it on)."
+  locale: String
   href: String
   anchor: String
   query: String
@@ -72,6 +76,8 @@ type Breadcrumb {
   id: ID!
   title: String
   url: String
+  "The locale url is a URL of (with a host per locale, the origin to put it on)."
+  locale: String
 }
 
 "The route a path resolved to."
@@ -80,6 +86,8 @@ type Route {
   locale: String!
   path: String!
   canonical: String
+  "The locale canonical is a URL of (with a host per locale, the origin to put it on)."
+  canonicalLocale: String
 }
 
 "A path that resolved to a published entry."
@@ -93,6 +101,8 @@ type EntryRoute {
 type Redirect {
   location: String!
   status: Int!
+  "When location is a path of the site: the locale it is a URL of (with a host per locale, the origin to put it on)."
+  locale: String
 }
 
 "What resolve returns: an entry, or a redirect."
@@ -792,6 +802,7 @@ type RedirectEntry implements Entry {
   from: String
   to: Link
   status: Int
+  fromLocale: String
 }
 
 input RedirectEntryWhere {
@@ -1012,8 +1023,8 @@ enum SearchMode {
 }
 
 type Query {
-  "The catch-all route: the entry published at a path, or a redirect."
-  resolve(site: String, path: String!): ResolveResult
+  "The catch-all route: the entry published at a path (in locale, required with a host per locale), or a redirect."
+  resolve(site: String, path: String!, locale: String): ResolveResult
   "One entry, in a locale of the site (or the first locale of its chain where it is live)."
   entry(id: ID!, site: String, locale: String): Entry
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."

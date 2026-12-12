@@ -56,6 +56,9 @@ public enum UsageReason
 
     /// <summary>The API has the path, but not for the request's method (HTTP 405, with <c>Allow</c>).</summary>
     MethodNotAllowed,
+
+    /// <summary>A read by path on a site with a host per locale names no locale: the path alone doesn't say which locale's it is.</summary>
+    MissingLocale,
 }
 
 public enum UnauthenticatedReason

@@ -207,13 +207,19 @@ public sealed class QueryProperties
     /// <summary>Pages 3 and 4 are children of page 0, so a slug change of page 0 in one layer moves pages another layer drafts.</summary>
     private static int? ParentPage(int page) => page >= 3 ? 0 : null;
 
-    private static readonly Gen<LayerChange> Change = Gen.Frequency(
+    /// <summary>
+    /// The changes; on a site with fallback routing (the hosts site) without unpublishing the article's nb variant, nor
+    /// bringing en back alone after a whole-entry unpublish (<see cref="PreviewProgram"/>): a stack serves the published
+    /// fallback routes only (it doesn't plan its own), so the nb path would be gone in the stack and served from en's
+    /// content once published.
+    /// </summary>
+    private static Gen<LayerChange> ChangeFor(bool fallbackRouting) => Gen.Frequency(
         (6, Gen.Select(Gen.Int[0, 2], Gen.Int[0, Pages - 1], Gen.OneOfConst("readingMinutes", "summary", "slug"), Gen.Int[0, 60], (l, p, f, v) => (LayerChange)new SetField(l, p, f, v))),
         (3, Gen.Select(Gen.Int[0, 2], Gen.Int[0, 60], Gen.Int[-1, 0], Gen.Int[-1, 1], (l, m, parent, after) => (LayerChange)new NewPage(l, m, parent, after))),
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], (l, p) => (LayerChange)new Unpublish(l, p))),
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], (l, p) => (LayerChange)new Delete(l, p))),
         (2, Gen.Select(Gen.Int[0, 2], Gen.OneOfConst("invariant", "en", "nb"), Gen.Int[0, 60], (l, part, v) => (LayerChange)new SetArticle(l, part, v))),
-        (1, Gen.Select(Gen.Int[1, 2], Gen.OneOfConst<string?>(null, "nb"), (l, locale) => (LayerChange)new UnpublishArticle(l, locale))),
+        (1, Gen.Select(Gen.Int[1, 2], fallbackRouting ? Gen.Const((string?)null) : Gen.OneOfConst<string?>(null, "nb"), (l, locale) => (LayerChange)new UnpublishArticle(l, locale))),
         (1, Gen.Select(Gen.Int[1, 2], Gen.Int[1, Pages - 1], Gen.Bool, (l, p, leftover) => (LayerChange)new RestorePage(l, p, leftover))));
 
     /// <summary>
@@ -227,7 +233,7 @@ public sealed class QueryProperties
     /// changeset's other changes too). A page a changeset restores was deleted before the layers: nothing else takes it
     /// down, and only the restoring changeset drafts it, after the restore.
     /// </summary>
-    private static readonly Gen<(int[] Minutes, LayerChange[] Changes)> PreviewProgram = Gen.Select(Gen.Int[0, 60].Array[Pages], Change.Array[1, 14], (minutes, changes) =>
+    private static Gen<(int[] Minutes, LayerChange[] Changes)> PreviewProgram(bool fallbackRouting) => Gen.Select(Gen.Int[0, 60].Array[Pages], ChangeFor(fallbackRouting).Array[1, 14], (minutes, changes) =>
     {
         var fieldOwner = new Dictionary<(int Page, string Field), int>();
         var takenDown = new Dictionary<int, LayerChange>();
@@ -256,16 +262,39 @@ public sealed class QueryProperties
         {
             kept.RemoveAll(c => c is SetArticle { Part: not "invariant" } variant && variant.Layer > whole.Layer
                 && !kept.Any(i => i is SetArticle { Part: "invariant" } inv && inv.Layer > whole.Layer && inv.Layer <= variant.Layer));
+            // With fallback routing, en coming back alone gives nb a fallback route when published, which a stack doesn't
+            // plan (above): en comes back only with nb.
+            var nbBack = kept.Any(c => c is SetArticle { Part: "nb" } nb && nb.Layer > whole.Layer);
+            if (fallbackRouting && !nbBack)
+            {
+                kept.RemoveAll(c => c is SetArticle { Part: "en" } en && en.Layer > whole.Layer);
+            }
         }
         return (minutes, kept.ToArray());
     });
 
-    [Fact]
-    public async Task Reading_a_stack_returns_what_publishing_its_layers_in_order_returns()
+    /// <summary>
+    /// The main site's pages, and a localized article in <paramref name="localized"/>: the docs site (a locale prefix), or
+    /// the hosts site (a host per locale: the article's paths are the same in both locales and resolve with the locale,
+    /// and it references an en-only page that nb serves from its fallback's content, below which a page's breadcrumbs
+    /// in nb are nb's).
+    /// </summary>
+    [Theory]
+    [InlineData("docs")]
+    [InlineData("hosts")]
+    public async Task Reading_a_stack_returns_what_publishing_its_layers_in_order_returns(string localized)
     {
-        await PreviewProgram.SampleAsync(async program =>
+        var hosts = localized == "hosts";
+        await PreviewProgram(hosts).SampleAsync(async program =>
         {
-            await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());
+            await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+            {
+                cms.AddSite<MainSite>().AddSite<DocsSite>();
+                if (hosts)
+                {
+                    cms.AddSite<HostsSite>();
+                }
+            });
             var api = new Api(host);
             var root = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "landingPage", ["site"] = "main", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01" } });
             var pages = new List<string>();
@@ -278,10 +307,24 @@ public sealed class QueryProperties
                 }));
             }
             var docsAuthor = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari" } });
-            var docsRoot = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = "docs", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor } });
+            var docsRoot = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = localized, ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor } });
             await api.AddAndPublishLocaleAsync(docsRoot, "nb", new JsonObject { ["heading"] = "Hjem", ["slug"] = "home" });
-            var article = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = "docs", ["parent"] = docsRoot, ["fields"] = new JsonObject { ["slug"] = "x", ["heading"] = "X", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor } });
-            await api.AddAndPublishLocaleAsync(article, "nb", new JsonObject { ["heading"] = "X nb", ["slug"] = "x" });
+            var articleFields = new JsonObject { ["slug"] = "x", ["heading"] = "X", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor };
+            if (hosts)
+            {
+                // Live in en only: nb serves it at its fallback route, and the article's reference to it is that URL in nb.
+                var only = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = localized, ["parent"] = docsRoot, ["fields"] = new JsonObject { ["slug"] = "only", ["heading"] = "Only", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor } });
+                await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = localized, ["parent"] = only, ["fields"] = new JsonObject { ["slug"] = "deep", ["heading"] = "Deep", ["publishedOn"] = "2027-01-01", ["author"] = docsAuthor } });
+                articleFields["related"] = new JsonObject { ["id"] = only };
+                articleFields["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = only };
+            }
+            var article = await api.CreateAndPublishAsync(new JsonObject { ["type"] = "article", ["site"] = localized, ["parent"] = docsRoot, ["fields"] = articleFields });
+            var nbFields = new JsonObject { ["heading"] = "X nb", ["slug"] = "x" };
+            if (hosts)
+            {
+                nbFields["callToAction"] = articleFields["callToAction"]!.DeepClone();
+            }
+            await api.AddAndPublishLocaleAsync(article, "nb", nbFields);
             var changesets = new List<string>();
             foreach (var title in new[] { "Lower", "Upper" })
             {
@@ -392,8 +435,8 @@ public sealed class QueryProperties
                 new JsonObject { ["site"] = "main", ["shared"] = true, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) }, HttpStatusCode.Created))["secret"]!;
             var preview = await ReadSiteAsync(api, token);
             var docsToken = (string)(await api.SendAsync(HttpMethod.Post, "preview-tokens",
-                new JsonObject { ["site"] = "docs", ["shared"] = true, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) }, HttpStatusCode.Created))["secret"]!;
-            await ReadDocsAsync(api, docsToken, preview);
+                new JsonObject { ["site"] = localized, ["shared"] = true, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) }, HttpStatusCode.Created))["secret"]!;
+            await ReadLocalizedAsync(api, localized, docsToken, preview);
 
             foreach (var id in sharedDrafts.Order(StringComparer.Ordinal))
             {
@@ -404,7 +447,19 @@ public sealed class QueryProperties
                 await api.SendAsync(HttpMethod.Post, $"changesets/{changeset}/publish", null, HttpStatusCode.OK);
             }
             var published = await ReadSiteAsync(api, null);
-            await ReadDocsAsync(api, null, published);
+            await ReadLocalizedAsync(api, localized, null, published);
+            if (hosts)
+            {
+                // Not only the same: on nb's host, the en-only page is nb's fallback route, and so are the breadcrumbs.
+                if (published["hosts path=/x&locale=nb&select=heading,publishedOn,related,callToAction"] is JsonObject { } nb)
+                {
+                    Assert.Equal("""{"title":"Only","url":"/only","locale":"nb"}""", nb["entry"]!["fields"]!["related"]!["sys"]!.ToJsonString());
+                    Assert.Equal("nb", (string?)nb["entry"]!["fields"]!["callToAction"]!["locale"]);
+                }
+                var deep = published["hosts path=/only/deep&locale=nb&select=heading"]!;
+                Assert.Equal("""[{"url":"/","locale":"nb"},{"url":"/only","locale":"nb"}]""",
+                    new JsonArray([.. deep["breadcrumbs"]!.AsArray().Select(c => (JsonNode)new JsonObject { ["url"] = c!["sys"]!["url"]!.DeepClone(), ["locale"] = c["sys"]!["locale"]!.DeepClone() })]).ToJsonString());
+            }
             // Siblings never share a sort key (finding 21), and the tree index follows the placements, the article's
             // second locale and the deleted and restored pages included.
             Assert.False(await TiedSiblingsAsync(host), "Two siblings share a sort key.");
@@ -446,13 +501,21 @@ public sealed class QueryProperties
         return reads;
     }
 
-    /// <summary>The localized article as the docs site serves it in each locale (its status when it isn't served).</summary>
-    private static async Task ReadDocsAsync(Api api, string? token, Dictionary<string, JsonNode?> reads)
+    /// <summary>
+    /// The localized article as its site serves it in each locale (its status when it isn't served): in docs by its
+    /// prefixed paths, in hosts by its one path with each locale, with its reference and link to the en-only page, and
+    /// that page's child with its breadcrumbs.
+    /// </summary>
+    private static async Task ReadLocalizedAsync(Api api, string site, string? token, Dictionary<string, JsonNode?> reads)
     {
-        foreach (var path in new[] { "/en/x", "/nb/x" })
+        string[] queries = site == "hosts"
+            ? ["path=/x&locale=en&select=heading,publishedOn,related,callToAction", "path=/x&locale=nb&select=heading,publishedOn,related,callToAction",
+               "path=/only/deep&locale=en&select=heading", "path=/only/deep&locale=nb&select=heading"]
+            : ["path=/en/x&select=heading,publishedOn", "path=/nb/x&select=heading,publishedOn"];
+        foreach (var query in queries)
         {
-            var (status, json) = await api.QueryStatusAsync($"sites/docs/resolve?path={Uri.EscapeDataString(path)}&select=heading,publishedOn", token);
-            reads["docs " + path] = status == HttpStatusCode.OK ? Strip(json) : JsonValue.Create((int)status);
+            var (status, json) = await api.QueryStatusAsync($"sites/{site}/resolve?{query}", token);
+            reads[site + " " + query] = status == HttpStatusCode.OK ? Strip(json) : JsonValue.Create((int)status);
         }
     }
 
