@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Aronia.Generators/Aronia.Generators.csproj" />
     <ProjectReference Include="../../src/Aronia.Core/Aronia.Core.csproj" />
+    <ProjectReference Include="../../src/Aronia.Razor.Analyzers/Aronia.Razor.Analyzers.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />

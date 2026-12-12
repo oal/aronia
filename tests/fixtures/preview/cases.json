@@ -1,0 +1,517 @@
+{
+  "bootstrapScript": {
+    "secure": "(function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h);history.replaceState(null,\"\",location.pathname+location.search);var id=s?s[1]:\"\";if(!id){var c=\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}if(!m){document.body.textContent=\"This preview link has no token.\";return;}var q=new URLSearchParams(location.search),l=q.get(\"locale\")||\"\";if(!/^[A-Za-z0-9-]{1,35}$/.test(l))l=\"\";try{sessionStorage.setItem(\"aronia:preview\",JSON.stringify({slot:id,secure:true,locale:l||null}));}catch(e){}var f=document.createElement(\"form\");f.method=\"post\";f.action=\"/__aronia/preview\";var o=\"\";try{o=a?decodeURIComponent(a[1]):\"\";}catch(e){}[[\"token\",m[1]],[\"admin\",o],[\"slot\",id],[\"path\",q.get(\"path\")||\"/\"],[\"locale\",l]].forEach(function(p){var i=document.createElement(\"input\");i.type=\"hidden\";i.name=p[0];i.value=p[1];f.appendChild(i);});document.body.appendChild(f);f.submit();})();",
+    "insecure": "(function(){var h=location.hash,m=/(?:^#|&)token=(arp_[A-Za-z0-9_-]+)/.exec(h),a=/(?:^#|&)admin=([^&]{1,600})/.exec(h),s=/(?:^#|&)slot=([A-Za-z0-9]{8,32})(?:&|$)/.exec(h);history.replaceState(null,\"\",location.pathname+location.search);var id=s?s[1]:\"\";if(!id){var c=\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\",b=new Uint8Array(16);crypto.getRandomValues(b);for(var i=0;i<16;i++)id+=c.charAt(b[i]%62);}if(!m){document.body.textContent=\"This preview link has no token.\";return;}var q=new URLSearchParams(location.search),l=q.get(\"locale\")||\"\";if(!/^[A-Za-z0-9-]{1,35}$/.test(l))l=\"\";try{sessionStorage.setItem(\"aronia:preview\",JSON.stringify({slot:id,secure:false,locale:l||null}));}catch(e){}var f=document.createElement(\"form\");f.method=\"post\";f.action=\"/__aronia/preview\";var o=\"\";try{o=a?decodeURIComponent(a[1]):\"\";}catch(e){}[[\"token\",m[1]],[\"admin\",o],[\"slot\",id],[\"path\",q.get(\"path\")||\"/\"],[\"locale\",l]].forEach(function(p){var i=document.createElement(\"input\");i.type=\"hidden\";i.name=p[0];i.value=p[1];f.appendChild(i);});document.body.appendChild(f);f.submit();})();"
+  },
+  "origins": [
+    {
+      "value": "https://cms.example.com",
+      "origin": "https://cms.example.com"
+    },
+    {
+      "value": "https://cms.example.com/",
+      "origin": "https://cms.example.com"
+    },
+    {
+      "value": "https://cms.example.com:443",
+      "origin": null
+    },
+    {
+      "value": "https://CMS.example.com",
+      "origin": null
+    },
+    {
+      "value": "http://localhost:5180",
+      "origin": "http://localhost:5180"
+    },
+    {
+      "value": "http://127.0.0.1:5180",
+      "origin": "http://127.0.0.1:5180"
+    },
+    {
+      "value": "http://[::1]:5180",
+      "origin": "http://[::1]:5180"
+    },
+    {
+      "value": "https://cms.example.com/admin",
+      "origin": null
+    },
+    {
+      "value": "https://user@cms.example.com",
+      "origin": null
+    },
+    {
+      "value": "javascript:alert(1)",
+      "origin": null
+    },
+    {
+      "value": "null",
+      "origin": null
+    },
+    {
+      "value": "",
+      "origin": null
+    }
+  ],
+  "redirectPaths": [
+    {
+      "value": "/en/news",
+      "path": "/en/news"
+    },
+    {
+      "value": "/",
+      "path": "/"
+    },
+    {
+      "value": "",
+      "path": "/"
+    },
+    {
+      "value": "en",
+      "path": "/"
+    },
+    {
+      "value": "//evil.example.net",
+      "path": "/"
+    },
+    {
+      "value": "/\\evil.example.net",
+      "path": "/"
+    },
+    {
+      "value": "https://evil.example.net",
+      "path": "/"
+    },
+    {
+      "value": "/a\nb",
+      "path": "/"
+    },
+    {
+      "value": "/å?b=c#d",
+      "path": "/å?b=c#d"
+    }
+  ],
+  "requests": [
+    {
+      "name": "no cookies",
+      "url": "https://www.example.com/en",
+      "headers": {},
+      "slot": null,
+      "locale": null,
+      "slotRead": null,
+      "token": null
+    },
+    {
+      "name": "the plain cookie",
+      "url": "https://www.example.com/en",
+      "headers": {
+        "Cookie": "theme=dark; aronia_preview=arp_0123456789abcdef"
+      },
+      "slot": null,
+      "locale": null,
+      "slotRead": null,
+      "token": "arp_0123456789abcdef"
+    },
+    {
+      "name": "not a token",
+      "url": "https://www.example.com/en",
+      "headers": {
+        "Cookie": "aronia_preview=ars_0123456789abcdef"
+      },
+      "slot": null,
+      "locale": null,
+      "slotRead": null,
+      "token": null
+    },
+    {
+      "name": "the header names a slot",
+      "url": "https://www.example.com/en",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222",
+        "aronia-preview-slot": "AAAAbbbb1111",
+        "Sec-Fetch-Dest": "empty"
+      },
+      "slot": "AAAAbbbb1111",
+      "locale": null,
+      "slotRead": "AAAAbbbb1111",
+      "token": "arp_0123456789abcdef"
+    },
+    {
+      "name": "the parameter names a slot",
+      "url": "https://www.example.com/en?aronia_slot=AAAAbbbb1111&aronia_locale=nb",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222",
+        "Sec-Fetch-Dest": "document"
+      },
+      "slot": "AAAAbbbb1111",
+      "locale": "nb",
+      "slotRead": "AAAAbbbb1111",
+      "token": "arp_0123456789abcdef"
+    },
+    {
+      "name": "the referer names a slot",
+      "url": "https://www.example.com/en",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222",
+        "Referer": "https://www.example.com/nb?aronia_slot=AAAAbbbb1111&aronia_locale=nb",
+        "Sec-Fetch-Dest": "empty"
+      },
+      "slot": "AAAAbbbb1111",
+      "locale": "nb",
+      "slotRead": "AAAAbbbb1111",
+      "token": "arp_0123456789abcdef"
+    },
+    {
+      "name": "another site's referer names nothing",
+      "url": "https://www.example.com/en",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222",
+        "Referer": "https://evil.example.net/?aronia_slot=AAAAbbbb1111",
+        "Sec-Fetch-Dest": "document"
+      },
+      "slot": null,
+      "locale": null,
+      "slotRead": null,
+      "token": null
+    },
+    {
+      "name": "a frame reads the selector",
+      "url": "https://www.example.com/en",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222",
+        "Sec-Fetch-Dest": "iframe"
+      },
+      "slot": null,
+      "locale": null,
+      "slotRead": "CCCCdddd2222",
+      "token": "arp_other-token_0123"
+    },
+    {
+      "name": "a browser that doesn't say reads the selector",
+      "url": "https://www.example.com/en",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222"
+      },
+      "slot": null,
+      "locale": null,
+      "slotRead": "CCCCdddd2222",
+      "token": "arp_other-token_0123"
+    },
+    {
+      "name": "a tab of its own doesn't read the selector",
+      "url": "https://www.example.com/en",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222",
+        "Sec-Fetch-Dest": "document"
+      },
+      "slot": null,
+      "locale": null,
+      "slotRead": null,
+      "token": null
+    },
+    {
+      "name": "a slot without a token falls back to the plain cookie",
+      "url": "https://www.example.com/en?aronia_slot=EEEEffff3333",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222; aronia_preview=arp_0123456789abcdef",
+        "Sec-Fetch-Dest": "document"
+      },
+      "slot": "EEEEffff3333",
+      "locale": null,
+      "slotRead": null,
+      "token": "arp_0123456789abcdef"
+    },
+    {
+      "name": "an invalid slot and locale",
+      "url": "https://www.example.com/en?aronia_slot=no&aronia_locale=n%2Fb",
+      "headers": {
+        "Cookie": "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; aronia_preview_s_CCCCdddd2222=arp_other-token_0123; aronia_preview_slot=CCCCdddd2222",
+        "Sec-Fetch-Dest": "document"
+      },
+      "slot": null,
+      "locale": null,
+      "slotRead": null,
+      "token": null
+    }
+  ],
+  "posts": [
+    {
+      "name": "neither header",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {},
+      "sameOrigin": true
+    },
+    {
+      "name": "same origin",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {
+        "Sec-Fetch-Site": "same-origin",
+        "Origin": "https://www.example.com"
+      },
+      "sameOrigin": true
+    },
+    {
+      "name": "same site",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {
+        "Sec-Fetch-Site": "same-site"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "cross site",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {
+        "Sec-Fetch-Site": "cross-site",
+        "Origin": "https://www.example.com"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "the own Origin",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {
+        "Origin": "https://www.example.com"
+      },
+      "sameOrigin": true
+    },
+    {
+      "name": "another Origin",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {
+        "Origin": "https://evil.example.net"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "a null Origin",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {
+        "Origin": "null"
+      },
+      "sameOrigin": false
+    },
+    {
+      "name": "behind a proxy",
+      "url": "http://10.0.0.4:3000/__aronia/preview",
+      "headers": {
+        "Origin": "https://www.example.com",
+        "X-Forwarded-Host": "www.example.com, proxy"
+      },
+      "sameOrigin": true
+    },
+    {
+      "name": "another port",
+      "url": "http://localhost:3000/__aronia/preview",
+      "headers": {
+        "Origin": "http://localhost:3001"
+      },
+      "sameOrigin": false
+    }
+  ],
+  "enter": [
+    {
+      "name": "a link opened by itself",
+      "cookies": null,
+      "form": {
+        "token": "arp_0123456789abcdef",
+        "path": "/en/news"
+      },
+      "hostAdmin": null,
+      "expiresAt": "2030-01-01T12:00:00Z",
+      "secure": true,
+      "location": "/en/news",
+      "setCookies": [
+        "aronia_preview=arp_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Expires=Tue, 01 Jan 2030 12:00:00 GMT",
+        "aronia_preview_admin=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_slot=; Path=/; Secure; SameSite=None; Partitioned; Max-Age=0"
+      ]
+    },
+    {
+      "name": "the admin's pane",
+      "cookies": null,
+      "form": {
+        "token": "arp_0123456789abcdef",
+        "path": "/nb?tab=2#top",
+        "admin": "https://cms.example.com",
+        "slot": "AAAAbbbb1111",
+        "locale": "nb"
+      },
+      "hostAdmin": "https://cms.example.com",
+      "expiresAt": "2030-01-01T12:00:00Z",
+      "secure": true,
+      "location": "/nb?tab=2&aronia_locale=nb&aronia_slot=AAAAbbbb1111#top",
+      "setCookies": [
+        "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Expires=Tue, 01 Jan 2030 12:00:00 GMT",
+        "aronia_preview_admin_s_AAAAbbbb1111=https%3A%2F%2Fcms.example.com; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Expires=Tue, 01 Jan 2030 12:00:00 GMT",
+        "aronia_preview_slot=AAAAbbbb1111; Path=/; Secure; SameSite=None; Partitioned; Expires=Tue, 01 Jan 2030 12:00:00 GMT"
+      ]
+    },
+    {
+      "name": "an admin the host doesn't confirm",
+      "cookies": null,
+      "form": {
+        "token": "arp_0123456789abcdef",
+        "path": "/",
+        "admin": "https://evil.example.net",
+        "slot": "AAAAbbbb1111"
+      },
+      "hostAdmin": "https://cms.example.com",
+      "expiresAt": null,
+      "secure": true,
+      "location": "/?aronia_slot=AAAAbbbb1111",
+      "setCookies": [
+        "aronia_preview_s_AAAAbbbb1111=arp_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=None; Partitioned",
+        "aronia_preview_admin_s_AAAAbbbb1111=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_slot=AAAAbbbb1111; Path=/; Secure; SameSite=None; Partitioned"
+      ]
+    },
+    {
+      "name": "another site's path",
+      "cookies": null,
+      "form": {
+        "token": "arp_0123456789abcdef",
+        "path": "//evil.example.net/"
+      },
+      "hostAdmin": null,
+      "expiresAt": null,
+      "secure": false,
+      "location": "/",
+      "setCookies": [
+        "aronia_preview=arp_0123456789abcdef; Path=/; HttpOnly; SameSite=Lax",
+        "aronia_preview_admin=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+        "aronia_preview_slot=; Path=/; SameSite=Lax; Max-Age=0"
+      ]
+    },
+    {
+      "name": "a ninth slot expires the oldest",
+      "cookies": "aronia_preview_s_Slot0000=arp_0123456789abcdef; aronia_preview_s_Slot0001=arp_0123456789abcdef; aronia_preview_s_Slot0002=arp_0123456789abcdef; aronia_preview_s_Slot0003=arp_0123456789abcdef; aronia_preview_s_Slot0004=arp_0123456789abcdef; aronia_preview_s_Slot0005=arp_0123456789abcdef; aronia_preview_s_Slot0006=arp_0123456789abcdef; aronia_preview_s_Slot0007=arp_0123456789abcdef; aronia_preview_s_Slot0008=arp_0123456789abcdef",
+      "form": {
+        "token": "arp_0123456789abcdef",
+        "path": "/en",
+        "slot": "NewSlot99"
+      },
+      "hostAdmin": null,
+      "expiresAt": null,
+      "secure": true,
+      "location": "/en?aronia_slot=NewSlot99",
+      "setCookies": [
+        "aronia_preview_s_NewSlot99=arp_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=None; Partitioned",
+        "aronia_preview_admin_s_NewSlot99=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_slot=NewSlot99; Path=/; Secure; SameSite=None; Partitioned",
+        "aronia_preview_s_Slot0000=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_admin_s_Slot0000=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_s_Slot0001=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_admin_s_Slot0001=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0"
+      ]
+    },
+    {
+      "name": "an invalid slot is none",
+      "cookies": null,
+      "form": {
+        "token": "arp_0123456789abcdef",
+        "path": "/en",
+        "slot": "a b",
+        "locale": "n/b"
+      },
+      "hostAdmin": null,
+      "expiresAt": null,
+      "secure": true,
+      "location": "/en",
+      "setCookies": [
+        "aronia_preview=arp_0123456789abcdef; Path=/; HttpOnly; Secure; SameSite=None; Partitioned",
+        "aronia_preview_admin=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_slot=; Path=/; Secure; SameSite=None; Partitioned; Max-Age=0"
+      ]
+    }
+  ],
+  "exit": [
+    {
+      "query": "",
+      "secure": true,
+      "location": "/",
+      "setCookies": [
+        "aronia_preview=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_admin=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0"
+      ]
+    },
+    {
+      "query": "?path=/en/news&slot=AAAAbbbb1111",
+      "secure": true,
+      "location": "/en/news",
+      "setCookies": [
+        "aronia_preview_s_AAAAbbbb1111=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_admin_s_AAAAbbbb1111=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0",
+        "aronia_preview_slot=; Path=/; Secure; SameSite=None; Partitioned; Max-Age=0"
+      ]
+    },
+    {
+      "query": "?path=https://evil.example.net/",
+      "secure": false,
+      "location": "/",
+      "setCookies": [
+        "aronia_preview=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
+        "aronia_preview_admin=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "name": "the same locale",
+      "location": "/a",
+      "redirectLocale": "en",
+      "locale": "en",
+      "preview": false,
+      "origins": {
+        "en": "https://example.com",
+        "nb": "https://example.no"
+      },
+      "to": "/a"
+    },
+    {
+      "name": "no locale",
+      "location": "https://other.example.org/x",
+      "redirectLocale": null,
+      "locale": "en",
+      "preview": false,
+      "origins": {
+        "en": "https://example.com",
+        "nb": "https://example.no"
+      },
+      "to": "https://other.example.org/x"
+    },
+    {
+      "name": "another locale, on its origin",
+      "location": "/b?x=1",
+      "redirectLocale": "nb",
+      "locale": "en",
+      "preview": false,
+      "origins": {
+        "en": "https://example.com",
+        "nb": "https://example.no"
+      },
+      "to": "https://example.no/b?x=1"
+    },
+    {
+      "name": "another locale in preview",
+      "location": "/b?x=1#y",
+      "redirectLocale": "nb",
+      "locale": "en",
+      "preview": true,
+      "origins": {
+        "en": "https://example.com",
+        "nb": "https://example.no"
+      },
+      "to": "/b?x=1&aronia_locale=nb#y"
+    },
+    {
+      "name": "another locale without origins",
+      "location": "/nb/b",
+      "redirectLocale": "nb",
+      "locale": null,
+      "preview": false,
+      "origins": {},
+      "to": "/nb/b"
+    }
+  ]
+}

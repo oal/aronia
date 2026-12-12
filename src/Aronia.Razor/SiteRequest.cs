@@ -1,0 +1,129 @@
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using Aronia.Content;
+using Aronia.Reading;
+
+namespace Aronia.Razor;
+
+/// <summary>What a request in preview shows: the session the admin's preview pane and the overlay work with.</summary>
+public sealed class PreviewSession
+{
+    internal PreviewSession(JsonObject json, string token, DateTimeOffset? expiresAt)
+    {
+        Json = json;
+        Token = token;
+        ExpiresAt = expiresAt;
+    }
+
+    /// <summary>The site the preview token is for.</summary>
+    public string Site => (string)Json["site"]!;
+
+    /// <summary>When the token, and so the preview, ends.</summary>
+    public DateTimeOffset? ExpiresAt { get; }
+
+    /// <summary>
+    /// The admin's origin, when the page is in the admin's preview pane and the host confirms it serves its admin there; null
+    /// in a tab of its own. A site that sends <c>frame-ancestors</c> itself adds this origin.
+    /// </summary>
+    public string? AdminOrigin => (string?)Json["adminOrigin"];
+
+    /// <summary>The session as the overlay's script reads it.</summary>
+    internal JsonObject Json { get; }
+
+    internal string Token { get; }
+}
+
+/// <summary>
+/// The request a page is rendered for: its site, what is at its path, and how to read more and link. Every component of the
+/// page can inject it; templates and component views (<see cref="SiteComponent"/>) have its parts as properties.
+/// </summary>
+public sealed class SiteRequest
+{
+    private SiteReader? _site;
+    private SiteAddress? _address;
+    private HttpContext? _context;
+
+    /// <summary>Reads the site as the request's visitor sees it, or its preview. What it reads adds its cache tags to the page's.</summary>
+    public SiteReader Site => _site ?? throw Unopened();
+
+    /// <summary>The page at the request's path; null on a not-found or error page and on a page the app renders itself.</summary>
+    public ResolvedPage? Page { get; internal set; }
+
+    /// <summary>The locale of the request: the path's, or its host's with a host per locale.</summary>
+    public string Locale => _site is null ? throw Unopened() : _site.Locale ?? _site.Scope.Site.DefaultLocale;
+
+    /// <summary>The preview this request is in, or null.</summary>
+    public PreviewSession? Preview { get; internal set; }
+
+    /// <summary>Where the site is public in this environment: its origin, or one per locale.</summary>
+    public SiteAddress Address => _address ?? throw Unopened();
+
+    /// <summary>
+    /// Whether search engines may index what this request gets: the site says so (<c>Aronia:Sites:{site}:Indexable</c>), it
+    /// isn't a preview, and the request came to a host name of the site.
+    /// </summary>
+    public bool Indexable { get; internal set; }
+
+    /// <summary>The request and its response.</summary>
+    public HttpContext HttpContext => _context ?? throw Unopened();
+
+    /// <summary>The page's canonical URL; null on a page without one.</summary>
+    public string? CanonicalUrl => Page is { } page ? SeoRules.Canonical(Urls(page), page.Path, page.Canonical, page.CanonicalLocale, Address) : null;
+
+    /// <summary>The page in each of its locales, for <c>hreflang</c> links and a language menu.</summary>
+    /// <param name="xDefault">The locale to name as <c>x-default</c> too.</param>
+    public IReadOnlyList<AlternateLink> Alternates(string? xDefault = null) => Page is { } page ? SeoRules.Alternates(Urls(page), Address, xDefault) : [];
+
+    /// <summary>Where a link to a referenced entry goes; null when it has no page.</summary>
+    public string? UrlOf<T>(Ref<T>? target) where T : IEntry => target is null ? null : UrlOf(target.Url, target.UrlLocale);
+
+    /// <summary>Where a link field goes; null when its target has no page, or its URL isn't safe to link to.</summary>
+    public string? UrlOf(Link? link) => link is { Url: { } url } && Markdown.IsSafeHref(url) ? UrlOf(url, link.UrlLocale) : null;
+
+    /// <summary>Where a link to an entry that was read goes; null when it has no page.</summary>
+    public string? UrlOf<T>(EntryRead<T>? entry) where T : class => entry is null ? null : UrlOf(entry.Url, entry.UrlLocale);
+
+    /// <summary>Where a link to a page above this one goes.</summary>
+    public string? UrlOf(Breadcrumb? crumb) => crumb is null ? null : UrlOf(crumb.Url, crumb.UrlLocale);
+
+    /// <summary>
+    /// A URL of the site as a page in this request's locale links to it: with a host per locale, a path in another locale goes
+    /// to that locale's origin; on every other site it is the path itself.
+    /// </summary>
+    public string? UrlOf(string? url, string? locale) => SeoRules.LinkTo(url, locale, Locale, Address);
+
+    /// <summary>What the page shows: a component with its parameters.</summary>
+    internal (Type Component, IReadOnlyDictionary<string, object?> Parameters) Body { get; set; }
+
+    /// <summary>Whether each locale has a host of its own, so what is at a path depends on the host.</summary>
+    internal bool VariesByHost => !Site.Scope.Site.PathsNameLocale;
+
+    /// <summary>Whether the request came to a host name that isn't the site's, so nothing may keep what it gets.</summary>
+    internal bool OffOrigin { get; set; }
+
+    /// <summary>Whether the page said there is nothing to show (<c>NavigationManager.NotFound()</c>).</summary>
+    internal bool NothingFound { get; set; }
+
+    internal bool Opened => _site is not null;
+
+    internal void Open(HttpContext context, SiteReader site, SiteAddress address, PreviewSession? preview, bool offOrigin)
+    {
+        _context = context;
+        _site = site;
+        _address = address;
+        Preview = preview;
+        OffOrigin = offOrigin;
+        Indexable = address.Indexable && preview is null && !offOrigin;
+    }
+
+    /// <summary>The same request for another render, in services of its own.</summary>
+    internal void Continue(SiteRequest earlier)
+    {
+        Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin);
+    }
+
+    private static SeoRules.PageUrls Urls(ResolvedPage page) => new(page.Page.Locale, page.Page.Url, page.Page.UrlLocale, page.Page.Alternates);
+
+    private static InvalidOperationException Unopened() =>
+        new("This isn't a request for a page of the site. An endpoint of the app's own renders one with a SitePageResult.");
+}

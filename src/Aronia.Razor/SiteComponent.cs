@@ -1,0 +1,141 @@
+using System.Linq.Expressions;
+using Microsoft.AspNetCore.Components;
+using Aronia.Content;
+using Aronia.Reading;
+
+namespace Aronia.Razor;
+
+/// <summary>
+/// The entry (and where in it) that fields are addressed in for editing on the page: the page's entry, then each
+/// component's place in it. None for a shared component, which is edited in its own entry.
+/// </summary>
+internal sealed record EditScope(Guid Entry, string Locale, string Prefix)
+{
+    public EditScope Inside(string field, string? key) => this with { Prefix = $"{Prefix}{TemplateNames.Field(field)}{(key is null ? "" : $"[k:{key}]")}." };
+
+    public string Address(string path) => Stega.Address(Entry, Locale, Prefix + path);
+}
+
+internal static class TemplateNames
+{
+    /// <summary>A field's key: its property's name with a lower-case first letter (a key comes back as it is).</summary>
+    public static string Field(string property) => property.Length == 0 ? property : char.ToLowerInvariant(property[0]) + property[1..];
+
+    /// <summary>The path of <c>a => a.Seo.Title</c>: <c>seo.title</c>.</summary>
+    public static string PathOf(LambdaExpression field)
+    {
+        var names = new Stack<string>();
+        var at = field.Body is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : field.Body;
+        while (at is MemberExpression member)
+        {
+            names.Push(Field(member.Member.Name));
+            at = member.Expression;
+        }
+        return at is ParameterExpression && names.Count > 0 ? string.Join('.', names)
+            : throw new ArgumentException($"'{field}' doesn't name a field: write it as a => a.Heading, or a => a.Seo.Title for one in a plain object.", nameof(field));
+    }
+}
+
+/// <summary>
+/// A Razor component of the site: what the page being rendered is, and how to read and link. Templates and component views
+/// inherit it; any other component of the site can (<c>@inherits SiteComponent</c>).
+/// </summary>
+public abstract class SiteComponent : ComponentBase
+{
+    /// <summary>The request the page is rendered for.</summary>
+    [Inject]
+    public SiteRequest Request { get; set; } = null!;
+
+    [CascadingParameter]
+    internal EditScope? Scope { get; set; }
+
+    /// <summary>Reads the site: <c>Site.Query&lt;Article&gt;()</c>, <c>Site.SingletonAsync&lt;Menu&gt;("main")</c>.</summary>
+    protected SiteReader Site => Request.Site;
+
+    /// <summary>The page at the request's path, with what the system knows about it (its id, title, URL, breadcrumbs); null on a not-found or error page.</summary>
+    protected ResolvedPage? Page => Request.Page;
+
+    /// <inheritdoc cref="SiteRequest.UrlOf{T}(Ref{T})"/>
+    protected string? UrlOf<T>(Ref<T>? target) where T : IEntry => Request.UrlOf(target);
+
+    /// <inheritdoc cref="SiteRequest.UrlOf(Link)"/>
+    protected string? UrlOf(Link? link) => Request.UrlOf(link);
+
+    /// <inheritdoc cref="SiteRequest.UrlOf{T}(EntryRead{T})"/>
+    protected string? UrlOf<T>(EntryRead<T>? entry) where T : class => Request.UrlOf(entry);
+
+    /// <inheritdoc cref="SiteRequest.UrlOf(Breadcrumb)"/>
+    protected string? UrlOf(Breadcrumb? crumb) => Request.UrlOf(crumb);
+
+    /// <summary>
+    /// The attributes that make an element open a field of an entry that was read (a listing's item, a singleton) in the
+    /// admin's preview pane: <c>&lt;h2 @attributes="Edit(item, a => a.Heading)"&gt;</c>. Null outside a preview.
+    /// </summary>
+    protected IReadOnlyDictionary<string, object>? Edit<T>(EntryRead<T> entry, Expression<Func<T, object?>> field) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return Request.Preview is null ? null : Attributes(Stega.Address(entry.Id, entry.Locale, TemplateNames.PathOf(field)));
+    }
+
+    private protected IReadOnlyDictionary<string, object>? EditHere(LambdaExpression field) =>
+        Request.Preview is null || Scope is not { } scope ? null : Attributes(scope.Address(TemplateNames.PathOf(field)));
+
+    private static Dictionary<string, object> Attributes(string address) => new(StringComparer.Ordinal) { ["data-aronia"] = address };
+}
+
+/// <summary>
+/// Renders the pages of a type: a Razor component with <c>@inherits PageTemplate&lt;Article&gt;</c> is found by that alone.
+/// <typeparamref name="T"/> may be an interface (<see cref="IPage"/> for every page type without a template of its own).
+/// References it reads whole are named with <see cref="IncludeAttribute"/>; a layout with <c>@layout</c>, as in any Razor component.
+/// </summary>
+/// <typeparam name="T">A routable content type of the model, or an interface page types have.</typeparam>
+public abstract class PageTemplate<T> : SiteComponent where T : class
+{
+    /// <summary>The page's entry. Its references, images and links carry what was read.</summary>
+    [Parameter]
+    public T Entry { get; set; } = null!;
+
+    /// <summary>The attributes that make an element open a field in the admin's preview pane: <c>&lt;h1 @attributes="Edit(a => a.Heading)"&gt;</c>. Null outside a preview.</summary>
+    protected IReadOnlyDictionary<string, object>? Edit(Expression<Func<T, object?>> field) => EditHere(field);
+}
+
+/// <summary>
+/// Renders the components of a type wherever <see cref="ComponentList"/>, <see cref="ComponentItem"/> or
+/// <see cref="RichTextView"/> finds one: a Razor component with <c>@inherits ComponentView&lt;Hero&gt;</c> is found by that alone.
+/// </summary>
+/// <typeparam name="T">A component type of the model, or an interface several have.</typeparam>
+public abstract class ComponentView<T> : SiteComponent where T : IComponent
+{
+    /// <summary>The component's fields.</summary>
+    [Parameter]
+    public T Value { get; set; } = default!;
+
+    /// <summary>The component's key, the same for its whole life: for an <c>id</c> to link to.</summary>
+    [Parameter]
+    public string? Key { get; set; }
+
+    /// <summary>
+    /// The attributes that make an element open a field in the admin's preview pane. Null outside a preview, and for a shared
+    /// component, which is edited in its own entry.
+    /// </summary>
+    protected IReadOnlyDictionary<string, object>? Edit(Expression<Func<T, object?>> field) => EditHere(field);
+}
+
+/// <summary>The site's 404 page: a Razor component with <c>@inherits NotFoundTemplate</c>. Without one, visitors get a plain line of text.</summary>
+public abstract class NotFoundTemplate : SiteComponent
+{
+    /// <summary>Whether something was published at the path once.</summary>
+    [Parameter]
+    public bool Gone { get; set; }
+}
+
+/// <summary>
+/// The site's error page, outside development: a Razor component with <c>@inherits ErrorTemplate</c>. Keep it simple: when it
+/// fails too, visitors get a plain line of text.
+/// </summary>
+public abstract class ErrorTemplate : SiteComponent
+{
+    /// <summary>The request's trace identifier, which the host's log has too.</summary>
+    [Parameter]
+    public string TraceId { get; set; } = "";
+}

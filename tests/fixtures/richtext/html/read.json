@@ -1,0 +1,324 @@
+{
+  "cases": [
+    {
+      "description": "Internal links go where the read resolved them",
+      "doc": {
+        "type": "doc",
+        "attrs": {
+          "schemaVersion": 1
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "internal",
+                      "ref": {
+                        "id": "0198c1d2-0000-7000-8000-000000000001",
+                        "sys": {
+                          "title": "T",
+                          "url": "/en/jam?x=1#y"
+                        }
+                      },
+                      "title": "Jam & \"more\""
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "b",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "internal",
+                      "ref": {
+                        "id": "0198c1d2-0000-7000-8000-000000000001",
+                        "sys": {
+                          "title": "T",
+                          "url": null
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "html": "<p><a href=\"/en/jam?x=1#y\" title=\"Jam &amp; &quot;more&quot;\">a</a>b</p>"
+    },
+    {
+      "description": "With a host per locale, into another locale's origin",
+      "doc": {
+        "type": "doc",
+        "attrs": {
+          "schemaVersion": 1
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "internal",
+                      "ref": {
+                        "id": "0198c1d2-0000-7000-8000-000000000001",
+                        "sys": {
+                          "title": "T",
+                          "url": "/jam",
+                          "locale": "en"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "b",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "internal",
+                      "ref": {
+                        "id": "0198c1d2-0000-7000-8000-000000000001",
+                        "sys": {
+                          "title": "T",
+                          "url": "/syltetoy",
+                          "locale": "nb"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "c",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "internal",
+                      "ref": {
+                        "id": "0198c1d2-0000-7000-8000-000000000001",
+                        "sys": {
+                          "title": "T",
+                          "url": "/marmelad",
+                          "locale": "sv"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "links": {
+        "locale": "en",
+        "origins": {
+          "en": "https://example.com",
+          "nb": "https://example.no"
+        }
+      },
+      "html": "<p><a href=\"/jam\">a</a><a href=\"https://example.no/syltetoy\">b</a><a href=\"/marmelad\">c</a></p>"
+    },
+    {
+      "description": "A URL that isn't safe to link to is its text",
+      "doc": {
+        "type": "doc",
+        "attrs": {
+          "schemaVersion": 1
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "external",
+                      "href": "javascript:alert(1)"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "b",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "external",
+                      "href": "JaVaScRiPt:alert(1)"
+                    }
+                  },
+                  {
+                    "type": "bold"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "c",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "external",
+                      "href": "data:text/html,x"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "d",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "external",
+                      "href": "//example.com"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "e",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "external",
+                      "href": "mailto:post@example.com"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "html": "<p>a<strong>b</strong>c<a href=\"//example.com\">d</a><a href=\"mailto:post@example.com\">e</a></p>"
+    },
+    {
+      "description": "Text is never markup",
+      "doc": {
+        "type": "doc",
+        "attrs": {
+          "schemaVersion": 1
+        },
+        "content": [
+          {
+            "type": "heading",
+            "attrs": {
+              "level": 2,
+              "id": "\"><script>"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "<script>alert('x')</script> & \"å 🫙\""
+              }
+            ]
+          },
+          {
+            "type": "codeBlock",
+            "attrs": {
+              "language": "c\" onload=\"x"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "if (a < b) {\n  </code>\n}"
+              }
+            ]
+          }
+        ]
+      },
+      "html": "<h2 id=\"&quot;&gt;&lt;script&gt;\">&lt;script&gt;alert('x')&lt;/script&gt; &amp; \"å 🫙\"</h2><pre><code class=\"language-c&quot; onload=&quot;x\">if (a &lt; b) {\n  &lt;/code&gt;\n}</code></pre>"
+    },
+    {
+      "description": "Marks nest in their order",
+      "doc": {
+        "type": "doc",
+        "attrs": {
+          "schemaVersion": 1
+        },
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a",
+                "marks": [
+                  {
+                    "type": "italic"
+                  },
+                  {
+                    "type": "bold"
+                  },
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "kind": "external",
+                      "href": "/x",
+                      "title": "Title"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "hardBreak"
+              },
+              {
+                "type": "text",
+                "text": "b",
+                "marks": [
+                  {
+                    "type": "code"
+                  },
+                  {
+                    "type": "superscript"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "horizontalRule"
+          },
+          {
+            "type": "paragraph"
+          }
+        ]
+      },
+      "html": "<p><em><strong><a href=\"/x\" title=\"Title\">a</a></strong></em><br><code><sup>b</sup></code></p><hr><p></p>"
+    }
+  ]
+}

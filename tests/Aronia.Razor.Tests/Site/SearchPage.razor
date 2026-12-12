@@ -1,0 +1,12 @@
+@inherits SiteComponent
+<PageTitle>Search</PageTitle>
+<h1>Results for @Query in @Request.Locale: @_count</h1>
+
+@code {
+    private int _count;
+
+    [Parameter]
+    public string? Query { get; set; }
+
+    protected override async Task OnInitializedAsync() => _count = (await Site.Query<Story>().ToListAsync()).Count;
+}

@@ -1,0 +1,23 @@
+@if ((Title ?? (IsDefault ? Request.Page?.Page.Title : null)) is { } title)
+{
+    <PageTitle>@title</PageTitle>
+}
+<SectionContent SectionId="SiteHead.Section">
+    @if (!string.IsNullOrEmpty(Description))
+    {
+        <meta name="description" content="@Description" />
+    }
+    @if (NoIndex || !Request.Indexable || Request.HttpContext.Response.StatusCode >= 400)
+    {
+        <meta name="robots" content="noindex" />
+    }
+    @if (Request.CanonicalUrl is { } canonical)
+    {
+        <link rel="canonical" href="@canonical" />
+    }
+    @foreach (var alternate in Request.Alternates(XDefault))
+    {
+        <link rel="alternate" hreflang="@alternate.HrefLang" href="@alternate.Href" />
+    }
+    @ChildContent
+</SectionContent>

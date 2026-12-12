@@ -1,0 +1,38 @@
+@inherits PageTemplate<Home>
+@inject NavigationManager Navigation
+
+<h1 @attributes="Edit(h => h.Heading)">@Entry.Heading</h1>
+<ComponentList Items="Entry.Sections" Field="@nameof(Home.Sections)" />
+@if (_stories is { } stories)
+{
+    <ul>
+        @foreach (var story in stories.Items)
+        {
+            <li><a href="@UrlOf(story)" @attributes="Edit(story, s => s.Heading)">@story.Entry.Heading</a></li>
+        }
+    </ul>
+    @if (stories.Next is { } next)
+    {
+        <a rel="next" href="?after=@Uri.EscapeDataString(next)">More</a>
+    }
+}
+
+@code {
+    private EntryPage<Story>? _stories;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var query = Request.HttpContext.Request.Query;
+        if (query.ContainsKey("fail"))
+        {
+            throw new InvalidOperationException("The template failed.");
+        }
+        if (query.ContainsKey("nothing"))
+        {
+            Navigation.NotFound();
+            return;
+        }
+        var stories = Site.Query<Story>().OrderBy(s => s.Rank).Take(2);
+        _stories = await (query["after"].FirstOrDefault() is { } cursor ? stories.After(cursor) : stories).ToPageAsync();
+    }
+}

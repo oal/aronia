@@ -348,6 +348,19 @@ importers:
         specifier: 21.0.4
         version: 21.0.4
 
+  packages/razor:
+    dependencies:
+      '@aronia-cms/preview':
+        specifier: workspace:*
+        version: link:../preview
+    devDependencies:
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+
   packages/react:
     dependencies:
       '@aronia-cms/client':

@@ -11,6 +11,16 @@
   <Import Project="$(RepoRoot)src/Aronia.Abstractions/build/Aronia.Abstractions.targets"
           Condition="'$(AroniaModelProject)' == 'true'" />
 
+  <!--
+    In-repo projects that render a site set AroniaRazorProject=true. They get what the Aronia.Razor package gives a
+    consumer: the reference, and its analyzer.
+  -->
+  <ItemGroup Condition="'$(AroniaRazorProject)' == 'true'">
+    <ProjectReference Include="$(RepoRoot)src/Aronia.Razor/Aronia.Razor.csproj" />
+    <ProjectReference Include="$(RepoRoot)src/Aronia.Razor.Analyzers/Aronia.Razor.Analyzers.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
   <!-- Package metadata shared by every packable project (IsPackable is set in the project, after the props). -->
   <PropertyGroup Condition="'$(IsPackable)' == 'true'">
     <PackageProjectUrl>https://github.com/oal/aronia</PackageProjectUrl>

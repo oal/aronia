@@ -1,0 +1,179 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Reflection.Metadata;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Aronia.Reading;
+using Aronia.Schema;
+using Aronia.Webhooks;
+
+[assembly: MetadataUpdateHandler(typeof(Aronia.Razor.TemplateReload))]
+
+namespace Aronia.Razor;
+
+/// <summary>Hot reload calls this after it changed the running code, so a template added under <c>dotnet watch</c> is found.</summary>
+internal static class TemplateReload
+{
+    private static int s_version;
+    private static readonly ConcurrentDictionary<Type, byte> s_updated = new();
+
+    public static int Version => Volatile.Read(ref s_version);
+
+    /// <summary>The types reloaded so far, which an assembly may not list.</summary>
+    public static IEnumerable<Type> Updated => s_updated.Keys;
+
+    internal static void UpdateApplication(Type[]? types)
+    {
+        foreach (var type in types ?? [])
+        {
+            s_updated[type] = 0;
+        }
+        Interlocked.Increment(ref s_version);
+    }
+}
+
+/// <summary>
+/// Which Razor component renders each page type and component type: the classes that inherit <see cref="PageTemplate{T}"/>
+/// and <see cref="ComponentView{T}"/>, found once and again after a hot reload.
+/// </summary>
+internal sealed partial class TemplateMap(RazorSiteOptions options, SchemaRegistry registry, ILogger<TemplateMap> logger)
+{
+    /// <summary>What the site's assemblies hold at one moment.</summary>
+    internal sealed record Found(int Version, IReadOnlyDictionary<Type, Type> Templates, IReadOnlyDictionary<Type, Type> Views, Type? NotFound, Type? Error, IReadOnlySet<Type> Without)
+    {
+        public required ReadIncludes Includes { get; init; }
+    }
+
+    private readonly ConcurrentDictionary<Type, byte> _warned = new();
+    private volatile Found? _found;
+
+    public Found Current
+    {
+        get
+        {
+            var version = TemplateReload.Version;
+            if (_found is not { } found || found.Version != version)
+            {
+                _found = found = Find(version);
+            }
+            return found;
+        }
+    }
+
+    /// <summary>The template for a page type, or null.</summary>
+    public Type? TemplateFor(Type page) => Current.Templates.GetValueOrDefault(page);
+
+    /// <summary>The view for a component type, or null with a warning (once per type) where the site hasn't said it needs none.</summary>
+    public Type? ViewFor(Type component)
+    {
+        var found = Current;
+        if (found.Views.TryGetValue(component, out var view))
+        {
+            return view;
+        }
+        if (!found.Without.Contains(component) && _warned.TryAdd(component, 0))
+        {
+            NoView(component.Name);
+        }
+        return null;
+    }
+
+    /// <summary>The model's types that nothing renders, for a warning at startup.</summary>
+    public (IReadOnlyList<Type> Pages, IReadOnlyList<Type> Components) Missing()
+    {
+        var found = Current;
+        return ([.. Model(typeof(IPage)).Where(t => !found.Templates.ContainsKey(t) && !found.Without.Contains(t))],
+            [.. Model(typeof(IComponent)).Where(t => !found.Views.ContainsKey(t) && !found.Without.Contains(t))]);
+    }
+
+    private IEnumerable<Type> Model(Type kind) =>
+        registry.Model.Types.Select(t => t.ClrType).Where(t => kind.IsAssignableFrom(t) && t.Assembly != typeof(IPage).Assembly);
+
+    private Found Find(int version)
+    {
+        var assemblies = options.Assemblies.Distinct().ToList();
+        var types = assemblies.SelectMany(a => a.GetTypes()).Concat(TemplateReload.Updated.Where(t => assemblies.Contains(t.Assembly)))
+            .Where(t => t is { IsAbstract: false, IsGenericTypeDefinition: false }).Distinct().ToList();
+        var templates = types.Select(t => (Model: ModelOf(t, typeof(PageTemplate<>)), Component: t)).Where(t => t.Model is not null).Select(t => (t.Model!, t.Component)).ToList();
+        var views = types.Select(t => (Model: ModelOf(t, typeof(ComponentView<>)), Component: t)).Where(t => t.Model is not null).Select(t => (t.Model!, t.Component)).ToList();
+        return new Found(version, Match(typeof(IPage), templates, "templates"), Match(typeof(IComponent), views, "component views"),
+            Only(types, typeof(NotFoundTemplate)), Only(types, typeof(ErrorTemplate)),
+            assemblies.SelectMany(a => a.GetCustomAttributes<WithoutViewAttribute>()).SelectMany(a => a.Types).ToHashSet())
+        {
+            Includes = ReadIncludes.From(templates.Concat(views)),
+        };
+    }
+
+    /// <summary>The model type a component renders, when it inherits <paramref name="renderer"/> of one.</summary>
+    private static Type? ModelOf(Type type, Type renderer)
+    {
+        for (var at = type.BaseType; at is not null; at = at.BaseType)
+        {
+            if (at.IsGenericType && at.GetGenericTypeDefinition() == renderer)
+            {
+                return at.GetGenericArguments()[0];
+            }
+        }
+        return null;
+    }
+
+    /// <summary>For each of the model's types, its own renderer, else the one for the nearest interface or base type it has.</summary>
+    private Dictionary<Type, Type> Match(Type kind, List<(Type Model, Type Component)> renderers, string what)
+    {
+        foreach (var twice in renderers.GroupBy(r => r.Model).Where(g => g.Count() > 1))
+        {
+            throw new InvalidOperationException($"Aronia: {string.Join(" and ", twice.Select(r => r.Component.FullName).Order(StringComparer.Ordinal))} are both {what} for {twice.Key.Name}. Keep one.");
+        }
+        var map = new Dictionary<Type, Type>();
+        foreach (var type in registry.Model.Types.Select(t => t.ClrType).Where(kind.IsAssignableFrom))
+        {
+            var fit = renderers.Where(r => r.Model.IsAssignableFrom(type)).ToList();
+            var nearest = fit.Where(r => !fit.Any(o => o.Model != r.Model && r.Model.IsAssignableFrom(o.Model))).ToList();
+            if (nearest.Count > 1)
+            {
+                throw new InvalidOperationException($"Aronia: {string.Join(" and ", nearest.Select(r => r.Component.FullName).Order(StringComparer.Ordinal))} could both render {type.Name}. Add one for {type.Name} itself.");
+            }
+            if (nearest.Count == 1)
+            {
+                map[type] = nearest[0].Component;
+            }
+        }
+        return map;
+    }
+
+    private static Type? Only(List<Type> types, Type kind) => types.Where(kind.IsAssignableFrom).ToList() switch
+    {
+        [] => null,
+        [var one] => one,
+        var many => throw new InvalidOperationException($"Aronia: {string.Join(" and ", many.Select(t => t.FullName).Order(StringComparer.Ordinal))} both inherit {kind.Name}. Keep one."),
+    };
+
+    [LoggerMessage(LogLevel.Warning, "No component view renders {Type}, so pages leave it out: add a Razor component with @inherits ComponentView<{Type}>, or name it in [assembly: WithoutView(typeof({Type}))].")]
+    private partial void NoView(string type);
+}
+
+/// <summary>
+/// Looks at the templates at startup: two for one type, and an include that names no reference, stop the host; a type
+/// nothing renders is a warning (its project's analyzer says it at build time).
+/// </summary>
+internal sealed partial class TemplateCheck(TemplateMap map, IServiceProvider services, ILogger<TemplateMap> logger) : IAroniaStartupTask
+{
+    public Task RunAsync(CancellationToken cancellationToken)
+    {
+        if (services.GetService<SiteReaders>() is not { } readers)
+        {
+            // Not a host: something that only sets up a database with its configuration (Aronia.Testing's templates).
+            return Task.CompletedTask;
+        }
+        readers.Check(map.Current.Includes);
+        var (pages, components) = map.Missing();
+        if (pages.Count + components.Count > 0)
+        {
+            Missing(string.Join(", ", pages.Select(t => $"PageTemplate<{t.Name}>").Concat(components.Select(t => $"ComponentView<{t.Name}>"))));
+        }
+        return Task.CompletedTask;
+    }
+
+    [LoggerMessage(LogLevel.Warning, "Nothing renders these types of the model: pages of them can't be shown, and components of them are left out. Add Razor components that inherit {Missing}, or name the types in [assembly: WithoutView(…)].")]
+    private partial void Missing(string missing);
+}

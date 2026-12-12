@@ -1,0 +1,26 @@
+@inherits PageTemplate<Story>
+@layout WideLayout
+@attribute [Include(nameof(Story.Author), nameof(Person.Editor))]
+
+<PageHead Description="@(Entry.Seo.Description ?? Entry.Intro)" NoIndex="Entry.Seo.Hidden" XDefault="en">
+    <meta property="og:title" content="@Entry.Heading" />
+</PageHead>
+<article class="@Entry.Heading">
+    <h1 @attributes="Edit(s => s.Heading)">@Entry.Heading</h1>
+    <p @attributes="Edit(s => s.Seo.Description)">@Entry.Intro</p>
+    <Picture Source="Entry.Hero" Preset="card" Sizes="50vw" Priority Class="hero" />
+    <RichTextView Value="Entry.Body" Field="@nameof(Story.Body)" Class="body" />
+    <ComponentItem Value="Entry.Fact" Field="@nameof(Story.Fact)" />
+    @if (Entry.Author?.Entry is { } author)
+    {
+        <address>@author.Name, edited by @author.Editor?.Entry?.Name</address>
+    }
+    @if (UrlOf(Entry.More) is { } more)
+    {
+        <a class="more" href="@more">@Entry.More!.Title</a>
+    }
+    @foreach (var crumb in Page!.Breadcrumbs)
+    {
+        <a class="crumb" href="@UrlOf(crumb)">@crumb.Title</a>
+    }
+</article>

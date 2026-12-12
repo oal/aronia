@@ -156,3 +156,13 @@ describe("adversarial Markdown", () => {
     expect(result!.unsupported).toEqual(fixture.unsupported);
   });
 });
+
+// Documents as the Query API returns them (links resolved, URLs the validator would refuse): the markup Aronia.Razor's
+// RichTextView writes too (RichTextFixtureTests in tests/Aronia.Razor.Tests, which also renders every valid document).
+const readCases = JSON.parse(readFileSync(join(root, "html", "read.json"), "utf8")) as {
+  cases: { description: string; doc: RichText; links?: { locale: string; origins: Record<string, string> }; html: string }[];
+};
+
+describe("rich text as read", () => {
+  it.each(readCases.cases)("$description", ({ doc, links, html }) => expect(toHtml(doc, links ? { links } : {})).toBe(html));
+});
