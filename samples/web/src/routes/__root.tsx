@@ -1,20 +1,33 @@
 import { createRootRoute, HeadContent, Scripts, useMatch, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { SiteChromeContext, SiteFooter, SiteHeader } from "../components/Chrome";
-import { isLocale, localeOfPath, wordsOf } from "../i18n";
-import { siteChrome } from "../server/site";
+import { isLocale, localeOfPath, wordsOf, type Locale } from "../i18n";
+import { siteChrome, type SiteChrome } from "../server/site";
 // The site's styles, inlined into the head (one small file: no extra request before the first paint).
 import styles from "../styles.css?raw";
+
+/**
+ * In the browser the menu is kept per locale once read: every link on the site is a full page load (which reads it
+ * again on the server), so the root loader runs in the browser only when the preview refreshes the page after an edit
+ * (`router.invalidate()`), and the edit is the page's, not the menu's. One request fewer per refresh.
+ */
+const chromes = new Map<Locale, SiteChrome>();
+const inBrowser = typeof window !== "undefined";
 
 export const Route = createRootRoute({
   // The header and footer's menu, from the site settings in the address's locale (the 404 page has them too).
   loader: async ({ location }) => {
     const locale = localeOfPath(location.pathname);
+    const known = inBrowser ? chromes.get(locale) : undefined;
+    if (known !== undefined) return { locale, chrome: known };
+    let chrome: SiteChrome | null = null;
     try {
-      return { locale, chrome: await siteChrome({ data: locale }) };
+      chrome = await siteChrome({ data: locale });
     } catch {
-      return { locale, chrome: null };
+      // A CMS that can't answer leaves the page without a menu; the page's own loader reports the outage.
     }
+    if (inBrowser && chrome !== null) chromes.set(locale, chrome);
+    return { locale, chrome };
   },
   head: () => ({
     meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1" }, { name: "color-scheme", content: "light dark" }],
@@ -32,6 +45,8 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
   const page = useMatch({ from: "/$", shouldThrow: false })?.loaderData?.page ?? null;
   const locale = page !== null && isLocale(page.entry.locale) ? page.entry.locale : (root?.locale ?? localeOfPath(path));
   const chrome = root?.chrome ?? null;
+  // The server's answer, hydrated, is the browser's first one.
+  if (inBrowser && root?.chrome && !chromes.has(root.locale)) chromes.set(root.locale, root.chrome);
   return (
     <html lang={locale}>
       <head>
