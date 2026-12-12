@@ -148,8 +148,9 @@ public sealed partial class RemoteMcpTests
         var link = (string)made["link"]!;
         Assert.Contains("/auth/recovery?token=", link, StringComparison.Ordinal);
         Assert.Equal(host.Clock.GetUtcNow().AddHours(24), (DateTimeOffset)made["expiresAt"]!, TimeSpan.FromMilliseconds(1));
+        // A link someone else made replaces Ola's other passkeys whatever the page is sent (never one beside hers, unnoticed).
         using var phone = new SignInBrowser();
-        await phone.RegisterPasskeyAsync(new Uri(link), revokeOthers: true, cancellationToken: Ct);
+        await phone.RegisterPasskeyAsync(new Uri(link), revokeOthers: false, cancellationToken: Ct);
         var ola = (await host.Authoring.GetJson("users/ola@example.com")).Json;
         Assert.Equal(1, (int)ola["signIn"]!["passkeys"]!);
         await Assert.ThrowsAsync<SignInBrowserException>(() => PasskeySignInAsync(setup, laptop));
@@ -157,6 +158,14 @@ public sealed partial class RemoteMcpTests
         var recovered = Assert.Single(await EventsAsync(setup, "user.recoveryLinkMade"));
         Assert.Equal("link", (string?)recovered["payload"]!["delivery"]);
         Assert.Single(await EventsAsync(setup, "user.recovered"));
+
+        // An invited user's pending invitation goes when a recovery link is made for them.
+        var nora = (string)(await host.Authoring.PostConfirmed("users", new JsonObject { ["email"] = "nora@example.com", ["delivery"] = "link" })).Expect(HttpStatusCode.Created).Json["link"]!;
+        (await host.Authoring.PostConfirmed("users/nora@example.com/recover", new JsonObject { ["delivery"] = "link" })).Expect(HttpStatusCode.OK);
+        using (var stale = new SignInBrowser())
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => stale.RegisterPasskeyAsync(new Uri(nora), cancellationToken: Ct));
+        }
 
         // Nobody else: an unknown address, a disabled user.
         Assert.Equal(HttpStatusCode.NotFound, (await host.Authoring.PostConfirmed("users/nobody@example.com/recover", new JsonObject { ["delivery"] = "link" })).Status);

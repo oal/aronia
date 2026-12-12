@@ -423,7 +423,7 @@ export function HandedLink({ shown }: { shown: ShownLink }) {
         </label>
         <div className="handed-link-row">
           <input ref={field} id={id} className="input handed-link-url" type="text" readOnly value={shown.link} onFocus={select} data-testid="handed-link-url" />
-          <Button icon={copied === "yes" ? "check" : "copy"} onPress={() => void copy()} aria-label={t("people.link.copyLabel")} data-testid="handed-link-copy">
+          <Button icon={copied === "yes" ? "check" : "copy"} onPress={() => void copy()} data-testid="handed-link-copy">
             {copied === "yes" ? t("people.link.copied") : t("people.link.copy")}
           </Button>
         </div>
@@ -468,9 +468,13 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
   const mayGrant = access === undefined || access.permissions.includes("roles.manage");
   const languages: Option<string>[] = config.languages.map((l) => ({ id: l, label: i18n.languageName(l) }));
   // Closing after a link was shown says what was done, as an email's sending does.
+  // The link is cleared as the dialog closes, so it never shows again when the dialog opens next.
   const close = () => {
+    const done = shown;
+    setShown(null);
+    setError(null);
     onClose();
-    if (shown !== null) onDone(t("people.inviteLinkDone", { name: shown.name }));
+    if (done !== null) onDone(t("people.inviteLinkDone", { name: done.name }));
   };
   const invite = () => {
     if (email.trim().length === 0 || shown !== null) return;
@@ -489,6 +493,8 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
           return;
         }
         onClose();
+        // A link asked for but not in the answer (a repeated request answers without it): say so, never "sent".
+        if (delivery === "link") return onDone(t("people.link.notShown"));
         onDone(t("people.invited", { email: result.sentTo ?? email.trim(), language: i18n.languageName(language, true) }));
       })
       .catch((err: unknown) => {
@@ -605,8 +611,11 @@ export function LinkDialog({ action, onClose, onDone }: { action: { kind: "resen
   const name = userName(user);
   const email = user.email ?? user.id;
   const close = () => {
+    const done = shown;
+    setShown(null);
+    setError(null);
     onClose();
-    if (shown !== null) onDone(t(kind === "resend" ? "people.inviteLinkDone" : "people.recoverLinkDone", { name }));
+    if (done !== null) onDone(t(kind === "resend" ? "people.inviteLinkDone" : "people.recoverLinkDone", { name }));
   };
   const run = (delivery: Delivery) => {
     setBusy(delivery);
@@ -627,6 +636,7 @@ export function LinkDialog({ action, onClose, onDone }: { action: { kind: "resen
           return;
         }
         onClose();
+        if (delivery === "link") return onDone(t("people.link.notShown"));
         onDone(t(kind === "resend" ? "people.resent" : "people.recovered", { email: result.sentTo ?? email }));
       })
       .catch((err: unknown) => {

@@ -241,7 +241,7 @@ public sealed record GetUser : IOperation<UserView>
 [HttpEndpoint("POST", "users", SuccessStatus = 201)]
 [OperationExample("Invite an editor", """{ "email": "ola@example.com", "name": "Ola Nordmann", "roles": ["editor"] }""")]
 [OperationExample("Get the link to pass on yourself", """{ "email": "ola@example.com", "roles": ["editor"], "delivery": "link" }""")]
-[OperationReasons(ConflictReason.UserExists, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails, RefusedReason.MissingPermission,
+[OperationReasons(ConflictReason.UserExists, ConflictReason.ConcurrentChange, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails, RefusedReason.MissingPermission,
     RefusedReason.PersonRequired, UsageReason.NotSupported)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation, IRequiresPermissions
@@ -355,12 +355,12 @@ public sealed record RevokeInvitation : IOperation<UserView>
 }
 
 [Operation("users.recover", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.UsersManage],
-    Summary = "Make a recovery link for a user who can't sign in (a lost passkey): opening it registers a new passkey, and the person may remove their other passkeys and sign out everywhere else. It goes to their email (valid for an hour), or with delivery=link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender; that is for a person only and needs confirming with the dry run's token. An address granted roles in configuration without a user yet gets one (the first administrator's way in). You need every permission the user has; a disabled user, or one an identity provider signs in (unless recovery is allowed for them), gets none.")]
+    Summary = "Make a recovery link for a user who can't sign in (a lost passkey): opening it registers a new passkey that replaces their other passkeys and password, and signs them out everywhere else (so a link someone else took can't impersonate them unnoticed). It goes to their email (valid for an hour), or with delivery=link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender; that is for a person only and needs confirming with the dry run's token. An address granted roles in configuration without a user yet gets one (the first administrator's way in). You need every permission the user has; a disabled user, or one an identity provider signs in (unless recovery is allowed for them), gets none.")]
 [HttpEndpoint("POST", "users/{user}/recover")]
 [OperationExample("Email a recovery link", """{ "user": "ola@example.com" }""")]
 [OperationExample("Get the link to pass on yourself", """{ "user": "ola@example.com", "delivery": "link" }""")]
-[OperationReasons(NotFoundReason.User, ConflictReason.UserExists, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails, RefusedReason.MissingPermission,
-    RefusedReason.PersonRequired, UsageReason.NotSupported)]
+[OperationReasons(NotFoundReason.User, ConflictReason.UserExists, ConflictReason.ConcurrentChange, UnavailableReason.EmailUnavailable, RateLimitedReason.TooManyEmails,
+    RefusedReason.MissingPermission, RefusedReason.PersonRequired, UsageReason.NotSupported)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RecoverUser : IOperation<UserRecoveryLink>, IValidatableOperation
 {
@@ -468,6 +468,11 @@ internal static class UserViews
     /// holds (from configuration and storage; a disabled user's too), the rule <see cref="CheckGrantable"/> applies to
     /// roles: so <c>users.manage</c> alone can't disable, re-enable or delete an administrator.
     /// </summary>
+    /// <summary>Every role a user id holds (configuration's and stored), sorted and joined: for a confirm token to pin.</summary>
+    public static async ValueTask<string> HeldRolesAsync(IIdentityStore store, AccessOptions access, string userId, CancellationToken ct) =>
+        string.Join(",", access.RolesOf(userId).Concat((await store.GetGrantsAsync(userId, ct).ConfigureAwait(false)).Select(g => g.Source + ":" + g.Role))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+
     public static async ValueTask CheckManageableAsync(OperationContext ctx, AccessOptions access, UserRow user, string action, CancellationToken ct)
     {
         var stored = await ctx.Session.Identity.GetGrantsAsync(user.Id, ct).ConfigureAwait(false);
@@ -593,9 +598,10 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
         }
         var roles = (op.Roles ?? []).Distinct(StringComparer.Ordinal).ToList();
         UserViews.CheckGrantable(ctx, access, roles);
-        ctx.Observe("user:" + email, "invite");
         var store = ctx.Session.Identity;
         var user = await store.LockUserAsync(email, ct).ConfigureAwait(false);
+        // What a confirm token pins: the address's state and the roles it holds now (a handed link signs in with them).
+        ctx.Observe("user:" + email, $"invite;{(user is null ? "none" : UserStates.Of(user))};{await UserViews.HeldRolesAsync(store, access, email, ct).ConfigureAwait(false)}");
         if (handed && user is null)
         {
             // A link handed back signs in as whoever the address is: configuration may already grant it roles (the first
@@ -628,7 +634,11 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
         if (user is null)
         {
             user = new UserRow(email, email, name, ctx.Now, null) { InvitedAt = ctx.Now, InvitedBy = ctx.Actor.ToRef(), Language = op.Language };
-            await store.InsertUserAsync(user, ct).ConfigureAwait(false);
+            if (!await store.InsertUserAsync(user, ct).ConfigureAwait(false))
+            {
+                // Someone else made the user meanwhile (with roles this check didn't see): nothing is decided on a stale view.
+                throw Fail.Conflict(ConflictReason.ConcurrentChange, $"'{email}' became a user while this invitation was made.", "Try again: it sees the user as they are now.");
+            }
         }
         else
         {
@@ -681,8 +691,8 @@ internal sealed class RecoverUserHandler(AccessOptions access, UserOptions users
         }
         var store = ctx.Session.Identity;
         var id = UserEmails.Normalize(op.User) ?? op.User;
-        ctx.Observe("user:" + id, "recover");
         var user = await store.LockUserAsync(id, ct).ConfigureAwait(false);
+        ctx.Observe("user:" + id, $"recover;{(user is null ? "none" : UserStates.Of(user))};{await UserViews.HeldRolesAsync(store, access, id, ct).ConfigureAwait(false)}");
         if (user is null)
         {
             // An address granted roles in configuration has no user until it first signs in: this is how it gets one (the
@@ -693,7 +703,10 @@ internal sealed class RecoverUserHandler(AccessOptions access, UserOptions users
             }
             user = new UserRow(id, id, null, ctx.Now, null) { InvitedAt = ctx.Now };
             await UserViews.CheckManageableAsync(ctx, access, user, "make a recovery link for them", ct).ConfigureAwait(false);
-            await store.InsertUserAsync(user, ct).ConfigureAwait(false);
+            if (!await store.InsertUserAsync(user, ct).ConfigureAwait(false))
+            {
+                throw Fail.Conflict(ConflictReason.ConcurrentChange, $"'{id}' became a user while this link was made.", "Try again: it sees the user as they are now.");
+            }
         }
         else
         {
@@ -715,7 +728,7 @@ internal sealed class RecoverUserHandler(AccessOptions access, UserOptions users
         if (handed && ctx.Actor.Kind != ActorKind.System)
         {
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Handing back a recovery link needs confirming",
-                $"This makes a recovery link for {user.Id}, shown once and valid for {InviteUserHandler.Hours(users.HandedLinkLifetime)}: whoever opens it first registers a passkey as {user.Id}, and may remove their other passkeys. No email goes out; pass it on yourself, over a channel you trust.");
+                $"This makes a recovery link for {user.Id}, shown once and valid for {InviteUserHandler.Hours(users.HandedLinkLifetime)}: whoever opens it first registers a passkey as {user.Id}, and their other passkeys, password, tokens and sessions are removed then. No email goes out; pass it on yourself, over a channel you trust.");
         }
         if (await store.HitThrottleAsync("recover-admin:" + user.Id, ctx.Now, TimeSpan.FromHours(1), ct).ConfigureAwait(false) > users.InvitationsPerAddress)
         {

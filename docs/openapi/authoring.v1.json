@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:6cb32ac207945d8e7a48ea765e776bfb82f81fcaffdbd78d10295b204fe8a1a5"
+    "x-aronia-catalog-hash": "sha256:5cd1cbc627ea2add5ffb2cfc79cd947146ef58ed392764f83b27cdf1402a78fd"
   },
   "servers": [
     {
@@ -8980,6 +8980,7 @@
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
           "conflict/userExists",
+          "conflict/concurrentChange",
           "unavailable/emailUnavailable",
           "rate_limited/tooManyEmails",
           "refused/missingPermission",
@@ -9664,7 +9665,7 @@
     "/users/{user}/recover": {
       "post": {
         "operationId": "users.recover",
-        "summary": "Make a recovery link for a user who can't sign in (a lost passkey): opening it registers a new passkey, and the person may remove their other passkeys and sign out everywhere else. It goes to their email (valid for an hour), or with delivery=link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender; that is for a person only and needs confirming with the dry run's token. An address granted roles in configuration without a user yet gets one (the first administrator's way in). You need every permission the user has; a disabled user, or one an identity provider signs in (unless recovery is allowed for them), gets none.",
+        "summary": "Make a recovery link for a user who can't sign in (a lost passkey): opening it registers a new passkey that replaces their other passkeys and password, and signs them out everywhere else (so a link someone else took can't impersonate them unnoticed). It goes to their email (valid for an hour), or with delivery=link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender; that is for a person only and needs confirming with the dry run's token. An address granted roles in configuration without a user yet gets one (the first administrator's way in). You need every permission the user has; a disabled user, or one an identity provider signs in (unless recovery is allowed for them), gets none.",
         "tags": [
           "users"
         ],
@@ -9761,6 +9762,7 @@
         "x-aronia-reasons": [
           "not_found/user",
           "conflict/userExists",
+          "conflict/concurrentChange",
           "unavailable/emailUnavailable",
           "rate_limited/tooManyEmails",
           "refused/missingPermission",

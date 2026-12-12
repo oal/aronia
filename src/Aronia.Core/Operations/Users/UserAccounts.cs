@@ -326,6 +326,8 @@ public sealed partial class UserAccounts(
     internal async ValueTask<(DateTimeOffset Expires, string? Link)> SendRecoveryAsync(OperationContext ctx, UserRow user, bool handed, CancellationToken ct)
     {
         var lifetime = handed ? options.HandedLinkLifetime : options.RecoveryLifetime;
+        // An invited user's pending invitation goes: the recovery link replaces it.
+        await ctx.Session.Identity.DeleteUnusedLinksAsync(user.Id, InvitationKind, ct).ConfigureAwait(false);
         var url = await InsertLinkAsync(ctx, user, RecoveryKind, lifetime, ct).ConfigureAwait(false);
         var expires = ctx.Now + lifetime;
         if (handed)
@@ -513,7 +515,7 @@ public sealed partial class UserAccounts(
     {
         if (link.LocalDeveloper && !access.LocalDeveloperAllowed)
         {
-            throw new UserAccountException("badLink", new HostMessage("Account.LocalDeveloperInvitation"));
+            throw new UserAccountException("badLink", new HostMessage(link.Kind == InvitationKind ? "Account.LocalDeveloperInvitation" : "Account.LocalDeveloperRecovery"));
         }
     }
 
@@ -657,6 +659,10 @@ public sealed partial class UserAccounts(
             throw new ArgumentException("A passkey or a password hash.", nameof(credential));
         }
         var recovery = flow.Link.Kind == RecoveryKind;
+        // A recovery link someone else made (an administrator's users.recover, the host's recovery-link command) never adds
+        // a passkey quietly beside the person's own: it replaces them, so a link taken by someone other than its person
+        // can't impersonate them unnoticed (docs/spec/09-security.md#identity).
+        revokeOthers |= recovery && flow.Link.CreatedBy is not null;
         RevokedAccess? revoked = null;
         if (recovery && revokeOthers)
         {

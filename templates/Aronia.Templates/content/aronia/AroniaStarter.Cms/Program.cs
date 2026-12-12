@@ -14,8 +14,9 @@ using AroniaStarter.Model;
 // the review and approval UI at /admin: the approval links the CLI and MCP give open there.
 
 // Without an email sender, the first administrator (an address granted roles in Aronia:Access:Grants) or anyone locked
-// out gets a passkey through a recovery link this command prints on the server (valid for 24 hours; outside
-// development the link starts with Aronia:Identity:Issuer). Whoever can run it there holds everything already:
+// out gets a passkey through a recovery link this command prints on the server (valid for 24 hours). The link starts
+// with Aronia:Identity:Issuer, which it needs in development too (there is no request to take the address from:
+// Aronia__Identity__Issuer=http://localhost:5180, say). Whoever can run it there holds everything already:
 //
 //   dotnet AroniaStarter.Cms.dll recovery-link you@example.com      (or: dotnet run --project AroniaStarter.Cms -- recovery-link …)
 //

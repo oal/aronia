@@ -76,9 +76,10 @@ internal sealed partial class IdentityEndpoints
         var basePath = context.Request.PathBase;
         var host = new Uri(IssuerOf(context)).Authority;
         var hidden = $"<input type=\"hidden\" name=\"flow\" value=\"{flow.Row.Id}\"><input type=\"hidden\" name=\"csrf\" value=\"{Encode(flow.Row.Csrf)}\">";
-        var revoke = recovery
-            ? $"<label><input type=\"checkbox\" name=\"revokeOthers\" value=\"on\"> {Encode(t["Link.RevokeOthers"])}</label>"
-            : "";
+        // A recovery link someone else made always replaces the person's other ways in (UserAccounts.CompleteFlowAsync): said, not offered.
+        var revoke = !recovery ? ""
+            : flow.Link.CreatedBy is { } maker ? $"<p class=\"warn\">{t.Html("Link.RevokeOthersMade", Encode(maker.Kind == Aronia.Operations.ActorKind.System ? host : maker.Id))}</p>"
+            : $"<label><input type=\"checkbox\" name=\"revokeOthers\" value=\"on\"> {Encode(t["Link.RevokeOthers"])}</label>";
         var html = new StringBuilder();
         html.Append($"<h1>{t.Html(recovery ? "Link.RecoveryTitle" : "Link.WelcomeTitle", Encode(host))}</h1>");
         html.Append("<p>").Append(t.Html("Link.YouAre", $"<strong>{Encode(flow.User.Email ?? flow.User.Id)}</strong>{(flow.User.Name is { } name ? $" ({Encode(name)})" : "")}")).Append(' ');

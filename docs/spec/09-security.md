@@ -115,15 +115,19 @@ below). The principles below hold in both.
     access, so the actor needs every permission the user holds (as for disabling them); a disabled user, a user without
     an email address, or one linked to an identity provider (unless `Recovery:AllowLinkedUsers`) gets none, and an
     address granted roles in configuration without a user yet gets one created, as recovery by email does. The link is a
-    recovery link, so the page offers to remove the other passkeys and the notice email goes out where a sender exists.
+    recovery link, but one someone else made: using it always replaces the person's other passkeys and password and
+    revokes their tokens, connections and sessions (the page says so instead of offering it), so a link an administrator
+    took for a peer can't add a passkey beside theirs and act as them unnoticed (approving under four-eyes, say); the
+    notice email goes out where a sender exists. A pending invitation goes when the recovery link is made.
     At most 5 an hour per user. A link the local developer made (an invitation or, since this, a recovery link) works on
     a development host only.
   - **The host's `recovery-link` command** (`AroniaBootstrap.IssueRecoveryLinkAsync`, exposed by the sample and the
     template as `recovery-link <email>`): runs startup, then `users.recover` with `delivery: link` as Aronia itself and
     prints the link. Whoever can run host code on the server holds everything already, so it needs no confirmation:
     it is how the first administrator of a host without an email sender gets a passkey (their address granted in
-    `Aronia:Access:Grants`), and how someone locked out gets back in. Outside development the link starts with
-    `Aronia:Identity:Issuer`.
+    `Aronia:Access:Grants`), and how someone locked out gets back in. The link starts with
+    `Aronia:Identity:Issuer`, which the command needs in development too (there is no request to take the address
+    from).
   - **Recovery** (`/auth/recover`): anyone can ask; the answer is the same whether the address is a user. The request
     only records it (`recovery_requests`, with the issuer the link will point at) and queues a run of the
     `users.recovery` job, the same work for every address; the job (the worker's scheduler, M8-A2) looks the address up,
@@ -827,6 +831,7 @@ so production can't be mistaken for anything else.
 | A user's runs or scheduled changesets act after the user is deleted or disabled, or as a later user with the same id (M8-B2) | Deletion and disabling take the user's access lock exclusively and cancel their runs; every run chunk, due changeset and counted approval re-checks its stored actor (`StoredActors`): the same user row, enabled, token not revoked, rights read again; run chunks and a run's publish are authorized again with them (M8-C) |
 | A phished password, or a provider session without its second factor, registers a passkey that then steps up (M9-A) | Adding a passkey from the account page needs a step-up (a passkey, or the provider's multi-factor sign-in within the window), never a fresh sign-in alone; a first passkey otherwise comes only from an invitation or recovery link |
 | An invitation or recovery link handed back (`delivery: link`) instead of emailed: someone with `users.manage` alone takes one for an address configuration makes an administrator, or the link lands in an agent's transcript or a stored result | The actor needs every permission the address will hold, configuration grants included; agents' and services' tokens are refused; a person confirms with the dry run's token; results are stored for retries without the link (`IShownOnceResult`), and events record only the delivery; the link lasts 24 hours |
+| An administrator takes a recovery link for a peer with the same rights (`users.recover`) and registers a passkey beside theirs, then acts or approves as them | A recovery link someone else made always replaces the user's other passkeys and password and revokes their tokens, connections and sessions when used, so the takeover locks the real person out visibly; `user.recoveryLinkMade` records who made it |
 | Signing out voids what a person approved in the session, or a revoked (possibly stolen) token's approval keeps counting (M9-A) | Sign-out expires the session's tokens; only a revoke voids approvals given with a token; the review view counts approvals with the publish gate's own function |
 | An agent (or a stolen token) approves its own changeset, or a script fakes a person's approval (M8-B2) | Approving needs a token bound to a first-party session with a recent step-up (a passkey with user verification, or the provider's multi-factor sign-in), checked in the domain core; the approval binds to the content hash and any edit drops it; four-eyes optional; the approver is checked again when the approval is used |
 | A token request or consent racing a user's deletion deadlocks or answers 500 (M8-B2) | One lock order (ADR 0022): the user's row before the connection and its grants; a deadlock is retried once, then `temporarily_unavailable` |

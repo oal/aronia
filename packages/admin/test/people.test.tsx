@@ -343,7 +343,7 @@ describe("People", () => {
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Recovery link…" }));
     let dialog = await screen.findByTestId("recover-dialog");
     expect(within(dialog).getByRole("heading").textContent).toBe("A recovery link for Per Hansen");
-    expect(dialog.textContent).toContain("register a new passkey");
+    expect(dialog.textContent).toContain("registers a new passkey");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("recover-confirm"));
     await waitFor(() => expect(fake.calls.find(recover)?.body).toEqual({}));
