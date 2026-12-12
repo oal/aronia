@@ -294,8 +294,9 @@ public interface IPlatformStore
     ValueTask<bool> RequeueDeliveryAsync(Guid id, DateTimeOffset now, CancellationToken ct);
 
     /// <summary>
-    /// Withholds the documents of deliveries read with another reader's rights (<c>document</c> null, <c>documentReason</c>
-    /// <c>documentWithheld</c>): a webhook's undelivered ones (<paramref name="delivery"/> null) or one delivery. Returns how many changed.
+    /// Withholds the documents of deliveries read with other rights than <paramref name="reader"/>'s (<c>document</c> null,
+    /// <c>documentReason</c> <c>documentWithheld</c>), a document without a recorded reader included: a webhook's undelivered
+    /// ones (<paramref name="delivery"/> null) or one delivery. Returns how many changed.
     /// </summary>
     ValueTask<int> WithholdDeliveryDocumentsAsync(Guid webhookId, Guid? delivery, string? reader, CancellationToken ct);
 

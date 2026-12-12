@@ -557,13 +557,17 @@ function inputOf(form: Form, webhook: Webhook | null, showsDocuments: boolean): 
   return { create, update, syntax };
 }
 
-/** The core's errors by the field they point at (`/where`, `/events`, …); the first per field. */
-function errorsByField(error: unknown): { [field: string]: string } {
+/**
+ * The core's errors by the field they point at (`/where`, `/events`, …); the first per field, each with its own message.
+ * A problem about one error says it best in its detail (the error's own message is terse there, `missing`).
+ */
+export function errorsByField(error: unknown): { [field: string]: string } {
   if (!isAroniaError(error)) return {};
   const found: { [field: string]: string } = {};
+  const one = error.errors.length === 1;
   for (const e of error.errors) {
     const field = e.pointer.split("/")[1] ?? "";
-    if (field && found[field] === undefined) found[field] = error.detail ?? (e.message || error.title);
+    if (field && found[field] === undefined) found[field] = (one ? error.detail : null) ?? (e.message || error.detail || error.title);
   }
   return found;
 }
