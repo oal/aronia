@@ -31,6 +31,14 @@ public enum Is
     StartingWith,
 }
 
+/// <summary>A page of a list.</summary>
+/// <param name="Items">The entries.</param>
+/// <param name="Next">
+/// What <see cref="SiteQuery{T}.After"/> takes to read the page that follows with the same query, or null on the last one.
+/// It is safe in a URL's query string (escaped), and only good for the same filters, sort, site and locale.
+/// </param>
+public sealed record EntryPage<T>(IReadOnlyList<EntryRead<T>> Items, string? Next) where T : class;
+
 /// <summary>
 /// A list of a site's entries. It says no more than the query engine can do: filters on <c>[Filterable]</c> fields, sorts
 /// on <c>[Sortable]</c> ones, each field with its kind's operators, and the engine's limits; anything else is refused with
@@ -46,6 +54,7 @@ public sealed class SiteQuery<T> where T : class
     private readonly List<(string Key, bool System, bool Descending)> _sort = [];
     private readonly List<IReadOnlyList<string>> _include = [];
     private int? _limit;
+    private string? _cursor;
 
     internal SiteQuery(SiteReader reader, IReadOnlyList<ContentTypeSchema> types)
     {
@@ -113,14 +122,29 @@ public sealed class SiteQuery<T> where T : class
         return this;
     }
 
+    /// <summary>
+    /// Reads from where an earlier page ended: its <see cref="EntryPage{T}.Next"/>; null or empty reads the first page. A
+    /// cursor of another query, or one that was changed, is refused with the engine's <c>badCursor</c> problem when the
+    /// list is read.
+    /// </summary>
+    public SiteQuery<T> After(string? cursor)
+    {
+        _cursor = string.IsNullOrEmpty(cursor) ? null : cursor;
+        return this;
+    }
+
     /// <summary>Reads the entries.</summary>
-    public async Task<IReadOnlyList<EntryRead<T>>> ToListAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<EntryRead<T>>> ToListAsync(CancellationToken cancellationToken = default) =>
+        (await ToPageAsync(cancellationToken).ConfigureAwait(false)).Items;
+
+    /// <summary>Reads the entries, and where the next page starts.</summary>
+    public async Task<EntryPage<T>> ToPageAsync(CancellationToken cancellationToken = default)
     {
         // A type a pending schema plan hasn't made yet has no entries to read.
         var types = _types.Select(t => (Type: t, Key: _reader.Model.ReadKey(t))).Where(t => t.Key is not null).ToList();
         if (types.Count == 0)
         {
-            return [];
+            return new EntryPage<T>([], null);
         }
         string Key(string key, bool system) => system ? key : _types.Select(t => t.FindField(key) is { } f ? _reader.Model.ReadKey(t, f) : null).FirstOrDefault(k => k is not null) ?? key;
         var where = _where.Select(w => new JsonObject { [Key(w.Key, w.System)] = new JsonObject { [w.Operator] = w.Operand?.DeepClone() } }).ToList();
@@ -130,6 +154,7 @@ public sealed class SiteQuery<T> where T : class
             Where = where.Count switch { 0 => null, 1 => where[0], _ => new JsonObject { ["and"] = new JsonArray([.. where]) } },
             Sort = _sort.Count == 0 ? null : string.Join(",", _sort.Select(s => (s.Descending ? "-" : "") + Key(s.Key, s.System))),
             Limit = _limit,
+            Cursor = _cursor,
         };
         return await _reader.ListAsync<T>(request, _types, _include, cancellationToken).ConfigureAwait(false);
     }

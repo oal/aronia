@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using Aronia.Content;
 using Aronia.Query;
 using Aronia.Schema;
@@ -13,7 +14,7 @@ namespace Aronia.Reading;
 /// <see cref="SchemaRegistry.ReadSchema"/>, which differs while a schema plan is pending, so keys are translated on the
 /// way in and documents upgraded on the way out.
 /// </summary>
-internal sealed class ReadModel(SchemaRegistry registry)
+internal sealed partial class ReadModel(SchemaRegistry registry, ILogger logger)
 {
     private static readonly IReadOnlyDictionary<string, FieldSelection> NoFields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
     private static readonly IReadOnlyDictionary<string, Selection> NoFragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
@@ -59,31 +60,44 @@ internal sealed class ReadModel(SchemaRegistry registry)
     // Includes as selections
     // ---------------------------------------------------------------------------------------------------------------
 
-    private sealed record Compiled(ContentSchema Schema, ConcurrentDictionary<(Type Clr, bool Template), Selection> Entries);
+    /// <summary>What a front end's declared includes come to under one applied schema.</summary>
+    private sealed record Compiled(ContentSchema Schema)
+    {
+        /// <summary>Selections by what they depend on: the site (it decides which types there are), the type read, whether a template renders it, and the read's own includes.</summary>
+        public ConcurrentDictionary<(string Site, Type Clr, bool Template, string Own), Selection> Entries { get; } = new();
+
+        /// <summary>The includes inside a component type, by how deep it sits: the same object wherever the type is allowed.</summary>
+        public ConcurrentDictionary<(string Component, int Nesting), Selection?> Components { get; } = new();
+    }
+
+    /// <summary>How many selections are kept per set of includes. Reads name their includes in code, so there are few; this bounds one that makes them up.</summary>
+    private const int MaxCompiled = 1000;
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ReadIncludes, Compiled> _compiled = new();
 
     /// <summary>
     /// What a read of entries of type <paramref name="clr"/> selects: every field, with the declared includes of its
-    /// components, and of the entry itself when <paramref name="template"/> (a template renders it).
+    /// components, of the entry itself when <paramref name="template"/> (a template renders it), and the read's own.
+    /// Worked out, and checked by the engine, once per schema: requests share it.
     /// </summary>
-    public Selection Select(Type clr, IReadOnlyList<ContentTypeSchema> types, ReadIncludes includes, bool template, IReadOnlyList<IReadOnlyList<string>> own)
+    public Selection Select(SiteDefinition site, Type clr, IReadOnlyList<ContentTypeSchema> types, ReadIncludes includes, bool template, IReadOnlyList<IReadOnlyList<string>> own)
     {
-        if (own.Count > 0)
-        {
-            return Build(types, includes, template, own);
-        }
-        // What templates and component views declare is the same for every request: worked out once per schema.
         var read = registry.ReadSchema;
         if (!_compiled.TryGetValue(includes, out var compiled) || compiled.Schema != read)
         {
-            compiled = new Compiled(read, new());
+            compiled = new Compiled(read);
             _compiled.AddOrUpdate(includes, compiled);
         }
-        return compiled.Entries.GetOrAdd((clr, template), _ => Build(types, includes, template, own));
+        var key = (site.Id, clr, template, string.Join('|', own.Select(p => string.Join('.', p))));
+        if (compiled.Entries.TryGetValue(key, out var selection))
+        {
+            return selection;
+        }
+        selection = Build(types, includes, template, own, compiled).Reusable();
+        return compiled.Entries.Count < MaxCompiled ? compiled.Entries.GetOrAdd(key, selection) : selection;
     }
 
-    private Selection Build(IReadOnlyList<ContentTypeSchema> types, ReadIncludes includes, bool template, IReadOnlyList<IReadOnlyList<string>> own)
+    private Selection Build(IReadOnlyList<ContentTypeSchema> types, ReadIncludes includes, bool template, IReadOnlyList<IReadOnlyList<string>> own, Compiled compiled)
     {
         foreach (var path in own)
         {
@@ -100,7 +114,7 @@ internal sealed class ReadModel(SchemaRegistry registry)
             {
                 continue;
             }
-            var selection = InsideComponents(type, read, includes, 0);
+            var selection = InsideComponents(type, read, includes, 0, compiled);
             foreach (var path in (template ? includes.For(_byKey[type.Key].ClrType) : []).Concat(own.Where(p => Starts(type, p))))
             {
                 selection = Merge(selection, Follow(type, read, path, 0, 0, type.Manifest.Name));
@@ -123,7 +137,7 @@ internal sealed class ReadModel(SchemaRegistry registry)
         new(true, false, new Dictionary<string, FieldSelection>(StringComparer.Ordinal) { [key] = new(inner, inner, []) }, NoFragments);
 
     /// <summary>The includes component views declare, for every component the type can hold (null when there are none).</summary>
-    private Selection? InsideComponents(IFieldSet code, IFieldSet read, ReadIncludes includes, int nesting)
+    private Selection? InsideComponents(IFieldSet code, IFieldSet read, ReadIncludes includes, int nesting, Compiled compiled)
     {
         if (includes.Declared.Count == 0)
         {
@@ -139,21 +153,25 @@ internal sealed class ReadModel(SchemaRegistry registry)
             switch (field.Kind)
             {
                 case FieldKind.Object or FieldKind.Objects when field.Object is { } inner && readField.Object is { } readInner:
-                    if (InsideComponents(inner, readInner, includes, nesting) is { } inside)
+                    if (InsideComponents(inner, readInner, includes, nesting, compiled) is { } inside)
                     {
                         result = Merge(result, With(readField.Key, inside));
                     }
                     break;
-                case FieldKind.Component or FieldKind.Components when nesting < ValueNormalizer.MaxComponentDepth:
+                case FieldKind.Component or FieldKind.Components or FieldKind.RichText when field.Components.Count > 0 && nesting < ValueNormalizer.MaxComponentDepth:
                 {
                     var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
                     foreach (var (component, readComponent) in Allowed(field, readField))
                     {
-                        var selection = InsideComponents(component, readComponent, includes, nesting + 1);
-                        foreach (var path in includes.For(_byKey[component.Key].ClrType))
+                        var selection = compiled.Components.GetOrAdd((component.Key, nesting + 1), _ =>
                         {
-                            selection = Merge(selection, Follow(component, readComponent, path, 0, 0, component.Manifest.Name));
-                        }
+                            var inside = InsideComponents(component, readComponent, includes, nesting + 1, compiled);
+                            foreach (var path in includes.For(_byKey[component.Key].ClrType))
+                            {
+                                inside = Merge(inside, Follow(component, readComponent, path, 0, 0, component.Manifest.Name));
+                            }
+                            return inside;
+                        });
                         if (selection is not null)
                         {
                             fragments[readComponent.Key] = selection;
@@ -221,6 +239,7 @@ internal sealed class ReadModel(SchemaRegistry registry)
                 }
                 return Follow(inner, readField?.Object ?? (IFieldSet)inner, path, at + 1, references, owner) is { } inside && readField is not null ? With(readField.Key, inside) : null;
             case FieldKind.Component or FieldKind.Components:
+            case FieldKind.RichText when field.Components.Count > 0:
             {
                 if (last)
                 {
@@ -289,16 +308,34 @@ internal sealed class ReadModel(SchemaRegistry registry)
     // Documents as instances
     // ---------------------------------------------------------------------------------------------------------------
 
-    /// <summary>An entry as the engine shaped it, as an instance of its C# type, with what the read resolved on its references.</summary>
-    public object ReadEntry(JsonObject document, Selection selection, bool query)
+    /// <summary>
+    /// An entry as the engine shaped it, as an instance of its C# type, with what the read resolved on its references; null
+    /// when the code's model no longer has its type (a schema plan that removes it is pending).
+    /// </summary>
+    public object? ReadEntry(JsonObject document, Selection selection, bool query)
     {
         var key = (string)document["type"]!;
         if (Code.FindTypeOrAlias(key) is not { } type)
         {
-            throw new InvalidOperationException($"The entry '{(string?)document["id"]}' is a '{key}', which this host's model doesn't have.");
+            Skipped("entry type", key, "entries");
+            return null;
         }
         return Read(type, document["fields"] as JsonObject ?? [], new Level(this, type, selection.ForEntryType(key), type.Manifest.Name, [], query ? Declaration.Query : Declaration.Template));
     }
+
+    private readonly ConcurrentDictionary<(string What, string Name, string Where), bool> _skipped = new();
+
+    /// <summary>Content names something the model no longer has: the read goes on without it, and the log says so once.</summary>
+    private void Skipped(string what, string name, string where)
+    {
+        if (_skipped.Count < MaxCompiled && _skipped.TryAdd((what, name, where), true))
+        {
+            LogSkipped(what, name, where);
+        }
+    }
+
+    [LoggerMessage(LogLevel.Warning, "Content holds the {What} '{Name}' in {Where}, which this host's model doesn't have: reads as C# types leave it out. Migrate the content (aronia schema plan), or bring the {What} back.")]
+    private partial void LogSkipped(string what, string name, string where);
 
     private object Read(ContentTypeSchema type, JsonObject fields, ReadLevel level)
     {
@@ -344,6 +381,41 @@ internal sealed class ReadModel(SchemaRegistry registry)
             return Included
                 ? new Level(model, type, own, owner, at, declared) { Included = true }
                 : new Level(model, type, own, type?.Manifest.Name ?? component, [], Declaration.ComponentView);
+        }
+
+        private string Where(string field) => $"{(set is null ? owner : NameOf(set))}.{field}";
+
+        public override bool AllowsComponent(string field, string type, bool shared)
+        {
+            var allowed = set?.FindField(field) is not { } at || (at.Components.Contains(type) && (!shared || model.Code.FindType(type) is { Standalone: true }));
+            if (!allowed)
+            {
+                model.Skipped(shared ? "shared component type" : "component type", type, Where(field));
+            }
+            return allowed;
+        }
+
+        public override bool HasMember(string field, string member)
+        {
+            var has = set?.FindField(field) is not { EnumValues.Count: > 0 } at || at.EnumValues.Contains(member);
+            if (!has)
+            {
+                model.Skipped("enum member", member, Where(field));
+            }
+            return has;
+        }
+
+        public override object? ReadComponent(string field, string type, JsonObject fields) =>
+            AllowsComponent(field, type, shared: false) && model.Code.FindType(type) is { } component ? model.Read(component, fields, Inside(field, type)) : null;
+
+        public override JsonObject Authored(string field, JsonObject document)
+        {
+            var value = (JsonObject)document.DeepClone();
+            if (set is not null)
+            {
+                ReferenceExpander.Collapse(model.Code, set, new JsonObject { [field] = value });
+            }
+            return value;
         }
 
         public override object? ReadEntry(string field, string type, JsonObject fields) =>

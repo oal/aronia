@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Aronia.Problems;
 using Aronia.Schema;
 
@@ -78,8 +79,19 @@ public sealed class Selection
     }
 
     /// <summary>How deep references are expanded below this selection (0 when every reference stays a stub).</summary>
-    public int Depth => Math.Max(Fields.Values.Select(f => f.Expand is { } e ? 1 + e.Depth : f.Nested?.Depth ?? 0).DefaultIfEmpty(0).Max(),
+    public int Depth => _depth ??= Math.Max(Fields.Values.Select(f => f.Expand is { } e ? 1 + e.Depth : f.Nested?.Depth ?? 0).DefaultIfEmpty(0).Max(),
         Fragments.Values.Select(f => f.Depth).DefaultIfEmpty(0).Max());
+
+    private int? _depth;
+
+    /// <summary>
+    /// What checking this selection came to, for one that is read with again and again (the includes a front end's
+    /// templates declare); null for a request's own, which is checked once.
+    /// </summary>
+    internal ConcurrentDictionary<(ContentSchema Schema, string Types), Selection>? Checked { get; private init; }
+
+    /// <summary>This selection, remembering what checking it came to.</summary>
+    internal Selection Reusable() => Checked is not null ? this : new(IncludesAll, Sys, Fields, Fragments) { Checked = new() };
 
     /// <summary>The canonical text of the selection: equal selections print equally (sorted), for cache keys and cursors.</summary>
     public override string ToString()
@@ -259,7 +271,7 @@ public static class SelectParser
     /// </summary>
     public static Selection Check(Selection selection, ContentSchema schema, IFieldSet set, IReadOnlyCollection<string> presets, string path = "")
     {
-        var resolved = CheckSet(selection, schema, set, presets, path, 0);
+        var resolved = CheckSet(selection, new Context(schema, presets, []), set, path, 0);
         if (resolved.Depth > MaxDepth)
         {
             throw Fail.Usage(UsageReason.BadSelect, $"The select expands references {resolved.Depth} levels deep; at most {MaxDepth} are allowed.",
@@ -268,7 +280,22 @@ public static class SelectParser
         return resolved;
     }
 
-    private static Selection CheckSet(Selection selection, ContentSchema schema, IFieldSet set, IReadOnlyCollection<string> presets, string path, int depth)
+    /// <summary>
+    /// One check. A component type's fragment is checked once per type and depth however often the selection repeats it: a
+    /// template's includes name the same one wherever the type can nest (which is exponential in the model otherwise).
+    /// </summary>
+    private sealed record Context(ContentSchema Schema, IReadOnlyCollection<string> Presets, Dictionary<(Selection Fragment, IFieldSet Type, int Depth), Selection> Fragments);
+
+    private static Selection CheckFragment(Selection fragment, Context context, IFieldSet type, string path, int depth)
+    {
+        if (!context.Fragments.TryGetValue((fragment, type, depth), out var resolved))
+        {
+            context.Fragments[(fragment, type, depth)] = resolved = CheckSet(fragment, context, type, path, depth);
+        }
+        return resolved;
+    }
+
+    private static Selection CheckSet(Selection selection, Context context, IFieldSet set, string path, int depth)
     {
         if (selection.Fragments.Count > 0)
         {
@@ -279,13 +306,14 @@ public static class SelectParser
         {
             var schemaField = set.FindField(name) ?? (set as ContentTypeSchema)?.FindByAlias(name)
                 ?? throw Error(path, $"{Describe(path)} has no field '{name}'", set.Fields.Select(f => f.Key));
-            fields[name] = CheckField(field, schema, schemaField, presets, Join(path, name), depth);
+            fields[name] = CheckField(field, context, schemaField, Join(path, name), depth);
         }
         return new Selection(selection.IncludesAll, selection.Sys, fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
     }
 
-    private static FieldSelection CheckField(FieldSelection field, ContentSchema schema, FieldSchema schemaField, IReadOnlyCollection<string> presets, string path, int depth)
+    private static FieldSelection CheckField(FieldSelection field, Context context, FieldSchema schemaField, string path, int depth)
     {
+        var (schema, presets, _) = context;
         if (field.Presets.Count > 0)
         {
             if (schemaField.Kind != FieldKind.Asset)
@@ -307,12 +335,13 @@ public static class SelectParser
             case FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link:
             {
                 var targets = schemaField.Targets.Select(schema.FindType).OfType<ContentTypeSchema>().ToList();
-                var expanded = CheckTargets(inner, schema, targets, presets, path, depth + 1);
+                var expanded = CheckTargets(inner, context, targets, path, depth + 1);
                 return field with { Expand = expanded, Nested = null };
             }
             case FieldKind.Object or FieldKind.Objects when schemaField.Object is { } objectType:
-                return field with { Expand = null, Nested = CheckSet(inner, schema, objectType, presets, path, depth) };
+                return field with { Expand = null, Nested = CheckSet(inner, context, objectType, path, depth) };
             case FieldKind.Component or FieldKind.Components:
+            case FieldKind.RichText when schemaField.Components.Count > 0:
             {
                 var allowed = schemaField.Components.Select(schema.FindType).OfType<ContentTypeSchema>().ToList();
                 var fragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
@@ -320,7 +349,7 @@ public static class SelectParser
                 {
                     var componentType = allowed.FirstOrDefault(t => t.Key == type)
                         ?? throw Error(path, $"'{path}' doesn't allow components of type '{type}'", allowed.Select(t => t.Key));
-                    fragments[type] = CheckSet(fragment, schema, componentType, presets, path + "{..." + type + "}", depth);
+                    fragments[type] = CheckFragment(fragment, context, componentType, path + "{..." + type + "}", depth);
                 }
                 var common = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
                 foreach (var (name, sub) in inner.Fields)
@@ -330,7 +359,7 @@ public static class SelectParser
                     {
                         throw Error(path, $"no component type '{path}' allows has a field '{name}'", allowed.SelectMany(t => t.Fields.Select(f => f.Key)).Distinct());
                     }
-                    common[name] = CheckField(sub, schema, owners[0].FindField(name)!, presets, Join(path, name), depth);
+                    common[name] = CheckField(sub, context, owners[0].FindField(name)!, Join(path, name), depth);
                 }
                 return field with { Expand = null, Nested = new Selection(inner.IncludesAll, inner.Sys, common, fragments) };
             }
@@ -340,8 +369,9 @@ public static class SelectParser
     }
 
     /// <summary>A referenced entry's selection: checked against every type the field may point to (a field another target lacks is allowed if one has it).</summary>
-    private static Selection CheckTargets(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> targets, IReadOnlyCollection<string> presets, string path, int depth)
+    private static Selection CheckTargets(Selection selection, Context context, IReadOnlyList<ContentTypeSchema> targets, string path, int depth)
     {
+        var schema = context.Schema;
         if (depth > MaxDepth + 1)
         {
             return selection;
@@ -354,7 +384,7 @@ public static class SelectParser
             var target = (targets.Count == 0 ? schema.FindType(type) is { CanBeEntry: true } any ? any : null : targets.FirstOrDefault(t => t.Key == type))
                 ?? throw Error(path, $"'{path}' can't point to an entry of type '{type}'", targets.Count == 0 ? schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key) : targets.Select(t => t.Key));
             var shared = new Selection(selection.IncludesAll, selection.Sys, selection.Fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
-            checkedFragments[type] = CheckTargets(Selection.Merge(shared, fragment), schema, [target], presets, path, depth);
+            checkedFragments[type] = CheckTargets(Selection.Merge(shared, fragment), context, [target], path, depth);
         }
         if (targets.Count == 0)
         {
@@ -367,7 +397,7 @@ public static class SelectParser
             var owner = targets.FirstOrDefault(t => t.FindByAlias(name) is not null)
                 ?? throw Error(path, $"{(targets.Count == 1 ? $"'{targets[0].Key}'" : "none of " + string.Join(", ", targets.Select(t => $"'{t.Key}'")))} has a field '{name}'",
                     targets.SelectMany(t => t.Fields.Select(f => f.Key)).Distinct());
-            fields[name] = CheckField(field, schema, owner.FindByAlias(name)!, presets, Join(path, name), depth);
+            fields[name] = CheckField(field, context, owner.FindByAlias(name)!, Join(path, name), depth);
         }
         return new Selection(selection.IncludesAll, selection.Sys, fields, checkedFragments);
     }

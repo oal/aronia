@@ -338,13 +338,20 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                         WalkComponent(component, chosen?.Nested, locale, pending, depth);
                     }
                     break;
+                case FieldKind.RichText when value is JsonObject doc && chosen?.Nested is { } embedded:
+                    foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                    {
+                        WalkComponent(attrs, embedded, locale, pending, depth);
+                    }
+                    break;
             }
         }
     }
 
+    /// <summary>A component in a field (its type in <c>type</c>), or the attrs of one in rich text (<c>componentType</c>).</summary>
     private void WalkComponent(JsonObject component, Selection? selection, string locale, List<Pending> pending, int depth)
     {
-        if (selection is null || (string?)component["type"] is not { } typeKey || Schema.FindType(typeKey) is not { } type || component["fields"] is not JsonObject fields)
+        if (selection is null || (string?)(component["componentType"] ?? component["type"]) is not { } typeKey || Schema.FindType(typeKey) is not { } type || component["fields"] is not JsonObject fields)
         {
             return;
         }

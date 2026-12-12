@@ -856,6 +856,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
                     read = $"{Json}.ToLink(fields, {key})";
                     break;
                 case "object":
+                    if (!field.ClrNullable && field.Required)
+                    {
+                        return $"{Json}.ToRequiredObject<{field.ObjectName}>(fields, {key}, {names[field.ObjectName!]}FromFields)";
+                    }
                     read = $"{Json}.ToObject<{field.ObjectName}>(fields, {key}, {names[field.ObjectName!]}FromFields)";
                     break;
                 case "component":
@@ -893,7 +897,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
                 return field.Accessor switch
                 {
                     "string" => $"{Json}.ToRequiredString(fields, {key})",
-                    "richText" or "ref" or "asset" or "link" or "object" or "component" or "blob" => $"{Json}.RequiredReference({read}, {key})",
+                    "richText" or "ref" or "asset" or "link" or "component" or "blob" => $"{Json}.RequiredReference({read}, {key})",
                     "decimal" or "slug" or "geo" or "json" or "enum" => $"{Json}.Required({read}, {key})",
                     _ => $"{Json}.Required({read}, {key})",
                 };

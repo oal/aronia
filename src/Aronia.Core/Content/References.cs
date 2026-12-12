@@ -313,6 +313,75 @@ public static class ReferenceExpander
         return changed;
     }
 
+    /// <summary>
+    /// The inverse, in place: values as a read returned them, as they were written. References, links and rich-text links
+    /// keep the target's id (and what the link itself says), a shared component its reference.
+    /// </summary>
+    public static void Collapse(ContentSchema schema, IFieldSet set, JsonObject values)
+    {
+        foreach (var site in ValueWalker.Fields(schema, set, values).ToList())
+        {
+            switch (site.Field.Kind)
+            {
+                case FieldKind.Ref or FieldKind.Asset:
+                    ToId(site.Value);
+                    break;
+                case FieldKind.Refs when site.Value is JsonArray items:
+                    foreach (var item in items)
+                    {
+                        ToId(item);
+                    }
+                    break;
+                case FieldKind.Link when site.Value is JsonObject link:
+                    ToId(link["ref"]);
+                    link.Remove("url");
+                    link.Remove("locale");
+                    break;
+                case FieldKind.RichText when site.Value is JsonObject doc:
+                    foreach (var (target, _) in ValueWalker.RichTextLinks(doc, ""))
+                    {
+                        ToId(target);
+                    }
+                    foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                    {
+                        ToStored(attrs);
+                    }
+                    break;
+                case FieldKind.Component when site.Value is JsonObject component:
+                    ToStored(component);
+                    break;
+                case FieldKind.Components when site.Value is JsonArray components:
+                    foreach (var component in components.OfType<JsonObject>())
+                    {
+                        ToStored(component);
+                    }
+                    break;
+            }
+        }
+
+        static void ToId(JsonNode? node)
+        {
+            if (node is JsonObject target)
+            {
+                foreach (var key in target.Select(p => p.Key).Where(k => k != "id").ToList())
+                {
+                    target.Remove(key);
+                }
+            }
+        }
+
+        static void ToStored(JsonObject component)
+        {
+            var shared = component["ref"] ?? component["sys"]?["ref"];
+            component.Remove("sys");
+            if (shared is JsonValue id)
+            {
+                component.Remove("fields");
+                component["ref"] = id.DeepClone();
+            }
+        }
+    }
+
     private static bool NeedsExpansion(JsonObject item) => !item.ContainsKey("sys");
 
     /// <summary>An embedded component with <c>sys.ref: null</c>, or a shared one resolved to its entry's fields.</summary>

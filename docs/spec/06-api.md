@@ -985,7 +985,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 - **`select`.** Entries always carry `id`, `type`, `locale` and `sys`; `select=sys` returns no fields. A field selected
   with a sub-selection is expanded: a reference, reference list, internal link or asset becomes the full entry (shaped
   the same way), a plain object or component list is projected (`sections{...hero{headline},...faq{items}}`, or fields
-  common to the allowed component types). Expansion goes at most three levels deep (`badSelect` beyond) and costs one
+  common to the allowed component types), and so is rich text that embeds components (`body{...factBox{*,source{name}}}`, M19-B:
+  the document itself always comes whole, and a component type that isn't named comes back without fields; the typed
+  client's `select` doesn't offer it yet, and GraphQL returns rich text whole). Expansion goes at most three levels deep (`badSelect` beyond) and costs one
   batched lookup per level. `hero:card:wide` adds `presets: { card, wide }` to an asset stub; preset names come from
   the manifest (`[ImagePreset]` on the model class, 04), and their URLs are the file's URL with `&preset=` (M6-A). Unknown fields,
   presets and component types are `badSelect`, naming what is allowed.
