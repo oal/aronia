@@ -171,6 +171,8 @@ public sealed class SiteReader
         }
         if (Model.ReadKey(type) is not { } typeKey)
         {
+            // A pending schema plan hasn't made the type yet: what shows none is purged with the site, as when one is published.
+            Track([$"s:{Scope.Site.Id}"]);
             return null;
         }
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));
@@ -217,17 +219,31 @@ public sealed class SiteReader
     private static IReadOnlyList<IReadOnlyList<string>> Paths(IReadOnlyCollection<string>? include) =>
         include is null ? [] : [.. include.Select(p => p.Split('.'))];
 
-    private QueryResult Track(QueryResult result)
+    /// <summary>
+    /// The tags of a list of these types, by the names the code gives them: also when the list can't be read, and while a
+    /// pending schema plan hasn't made a type yet, or has it under another name. Publishing one of them purges what showed the list.
+    /// </summary>
+    internal void TrackList(IEnumerable<ContentTypeSchema> types) => Track(types.Select(t => $"l:{Scope.Site.Id}:{t.Key}:{Locale ?? Scope.Site.DefaultLocale}"));
+
+    private void Track(IEnumerable<string> tags)
     {
         lock (_lock)
         {
-            foreach (var tag in result.CacheTags)
+            foreach (var tag in tags)
             {
                 if (_seen.Add(tag))
                 {
                     _tags.Add(tag);
                 }
             }
+        }
+    }
+
+    private QueryResult Track(QueryResult result)
+    {
+        Track(result.CacheTags);
+        lock (_lock)
+        {
             _restricted |= result.Restricted;
         }
         return result;

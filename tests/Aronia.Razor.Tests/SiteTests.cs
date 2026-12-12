@@ -147,6 +147,90 @@ public sealed class SiteTests
     }
 
     [Fact]
+    public async Task What_is_not_found_is_cached_as_the_page_said_or_not_at_all()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        // The template said who may keep it before it found nothing; a page of the app's own is kept by nobody unless it says so.
+        foreach (var (path, expected) in new[]
+        {
+            ("/en?nothing&cache=no-store", "no-store"), ("/en?nothing&cache=private,%20max-age=60", "private, max-age=60"), ("/en?after=made-up&cache=no-store", "no-store"),
+            ("/en/search?q=nothing", "no-store"), ("/en/search?after=made-up", "no-store"), ("/en?nothing", Shared),
+        })
+        {
+            var gone = await host.GetAsync(path);
+            Assert.Equal((path, HttpStatusCode.NotFound, expected), (path, gone.Status, gone.Header("Cache-Control")));
+            Assert.Contains("<h1>No such page</h1>", gone.Text, StringComparison.Ordinal);
+        }
+        // What can be purged names what it was made from, the list that couldn't be read too.
+        Assert.Contains("l:main:story:en", (await host.GetAsync("/en?after=made-up")).Tags);
+    }
+
+    [Fact]
+    public async Task An_address_of_the_apps_that_takes_other_methods_says_which()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        foreach (var (method, path, allow) in new[] { (HttpMethod.Head, "/own/x", "GET"), (HttpMethod.Get, "/send/1", "POST, PUT"), (HttpMethod.Get, "/api/authoring/v1/plans/apply", "POST") })
+        {
+            var refused = await host.GetAsync(path, method);
+            Assert.Equal((path, HttpStatusCode.MethodNotAllowed, allow), (path, refused.Status, refused.Header("Allow")));
+            Assert.DoesNotContain("public", refused.Header("Cache-Control") ?? "", StringComparison.Ordinal);
+            Assert.DoesNotContain("No such page", refused.Text, StringComparison.Ordinal);
+        }
+        // Neither the app's nor the site's: no such page. A page at an address the app only posts to is the page.
+        Assert.Equal(HttpStatusCode.NotFound, (await host.GetAsync("/send/one")).Status);
+        Assert.Contains("<title>Relish</title>", (await host.GetAsync("/en/relish")).Text, StringComparison.Ordinal);
+        Assert.Equal("posted", (await host.GetAsync("/en/relish", HttpMethod.Post)).Text);
+    }
+
+    [Fact]
+    public async Task A_redirect_from_a_template_is_a_path_of_the_site()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        foreach (var (to, location, cache) in new[]
+        {
+            ("/en/jam?a=1%23x", "/en/jam?a=1#x", Shared), ("https://www.example.org/x", "https://www.example.org/x", Shared),
+            // Two slashes would be another host's address to a browser.
+            ("https://anything.example.net//evil.example", "https://anything.example.net//evil.example", "no-store"),
+        })
+        {
+            var redirect = await host.GetAsync("https://anything.example.net/en?to=" + Uri.EscapeDataString(Uri.UnescapeDataString(to)));
+            Assert.Equal((to, HttpStatusCode.Redirect, location, cache), (to, redirect.Status, redirect.Header("Location"), redirect.Header("Cache-Control")));
+        }
+    }
+
+    [Fact]
+    public async Task What_fails_beside_the_pages_says_so_and_nothing_keeps_it()
+    {
+        await using var seeded = await SiteHost.StartAsync().SeededAsync();
+        await using var host = await seeded.RestartAsync(new Dictionary<string, string?>(Public) { ["Aronia:Environment"] = "test", ["Aronia:Authoring:DevelopmentToken"] = null });
+        // A 404 page that fails is the error page, however the page wasn't found.
+        foreach (var path in new[] { "/en/nothing?broken", "/en?nothing&broken", "/en?after=made-up&broken", "/en/search?after=made-up&broken" })
+        {
+            var error = await host.GetAsync(path);
+            Assert.Equal((path, HttpStatusCode.InternalServerError, "no-store"), (path, error.Status, error.Header("Cache-Control")));
+            Assert.Contains("<h1>Something broke</h1>", error.Text, StringComparison.Ordinal);
+        }
+        await host.SqlAsync("ALTER TABLE aronia.routes RENAME TO routes_gone");
+        await host.SqlAsync("ALTER TABLE aronia.api_tokens RENAME TO api_tokens_gone");
+        using var enter = new FormUrlEncodedContent([new("token", "arp_" + new string('a', 43)), new("path", "/en")]);
+        foreach (var (reply, name) in new[]
+        {
+            (await host.GetAsync("/sitemap.xml"), "sitemap"),
+            (await host.GetAsync("/robots.txt", headers: ("Cookie", Cookie)), "robots"),
+            (await host.GetAsync("/__aronia/preview", HttpMethod.Post, enter, ("Origin", "https://www.example.com")), "enter"),
+            (await host.GetAsync("/__aronia/preview/stream", headers: ("Cookie", Cookie)), "stream"),
+        })
+        {
+            Assert.Equal((name, HttpStatusCode.InternalServerError), (name, reply.Status));
+            Assert.Contains("no-store", reply.Header("Cache-Control"), StringComparison.Ordinal);
+            Assert.DoesNotContain("api_tokens", reply.Text, StringComparison.Ordinal);
+            Assert.Contains("Something went wrong", reply.Text, StringComparison.Ordinal);
+        }
+    }
+
+    private static readonly string Cookie = "aronia_preview=arp_" + new string('a', 43);
+
+    [Fact]
     public async Task What_an_editor_writes_is_never_markup()
     {
         const string Hostile = "\"><script>alert('1')</script> & <b>x</b>";

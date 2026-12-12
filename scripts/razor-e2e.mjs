@@ -428,6 +428,14 @@ async function down() {
     expect(/noindex/.test(page.head.robots ?? ''), `the error page's robots: ${page.head.robots}`);
     expect(!/Npgsql|Exception|127\.0\.0\.1/.test(response.body), 'the error page tells visitors what went wrong inside');
   }
+  // Beside the pages: the same status and headers, in a line of text.
+  const enter = await fetch(`${SITE}/__aronia/preview`, { method: 'POST', headers: { origin: new URL(SITE).origin }, body: new URLSearchParams({ token: `arp_${'a'.repeat(43)}`, path: '/' }) });
+  for (const [path, response] of [['/sitemap.xml', await fetch(`${SITE}/sitemap.xml`)], ['entering a preview', enter]]) {
+    const text = await response.text();
+    expect(response.status === 503 && response.headers.get('retry-after') !== null && /no-store/.test(response.headers.get('cache-control')),
+      `${path} answers ${response.status} (${response.headers.get('cache-control')}) without its database`);
+    expect(text === 'Something went wrong', `${path} says ${text}`);
+  }
   const tab = await open();
   await tab.page.goto(`${SITE}/about`, { waitUntil: 'networkidle' });
   await axe(tab.page, 'the error page');

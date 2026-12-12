@@ -476,7 +476,8 @@ builder.AddAronia(cms => cms
 var app = builder.Build();
 app.MapStaticAssets();
 app.MapAronia();
-app.MapGet("/search", (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
+// HEAD too: MapGet alone answers it with 405, as in any ASP.NET Core app.
+app.MapMethods("/search", ["GET", "HEAD"], (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
 app.Run();
 ```
 
@@ -630,8 +631,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 **As built (M19-B).**
 
 - **Order.** The site's endpoints come after every other endpoint of the app, whichever was mapped first: `sitemap.xml` and
-  `robots.txt`, then every other path. An app that maps its own `/sitemap.xml` gets its own. Pages answer `GET` and `HEAD`. A
-  path below `/api/authoring`, `/api/query` or `/__aronia` that nothing answers is the API's 404, never a page. The site's
+  `robots.txt`, then every other path. An app that maps its own `/sitemap.xml` gets its own. Pages answer `GET` and `HEAD`. Where
+  the site has no page and the app has an endpoint for other methods, the answer is ASP.NET Core's 405 with `Allow`; a page and the
+  endpoint its form posts to can share an address. A path below `/api/authoring`, `/api/query` or `/__aronia` that nothing answers is the API's 404, never a page. The site's
   endpoints count against the `query` rate-limit policy.
 - **Which site and locale.** The rules are [`resolveOfRequest`](#per-framework)'s. A host that serves several sites renders the
   one in `options.Site`, else a preview token's, else the one whose host name the request came to. An alias gets a permanent
@@ -645,15 +647,17 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the 404 page, and so does a list's cursor that no longer works. In development an exception goes to ASP.NET Core's exception
   page; elsewhere the error page is a 500 with `no-store`, or a 503 with `Retry-After` while the database is out of reach. It is in
   the locale the path names, and its layout should read nothing, as reading may be what failed. When it fails too, or there is
-  none, the visitor gets a line of text.
+  none, the visitor gets a line of text. `sitemap.xml`, `robots.txt` and the preview routes fail with the same statuses and headers, in plain text.
 - **A page of the app's own** (search, a form's answer) is an endpoint that returns `SitePageResult<TComponent>`: the component
-  in the site's document, able to read the site as a template does. It is `no-store` unless the endpoint sets `Cache-Control`.
+  in the site's document, able to read the site as a template does. It is `no-store` unless the endpoint sets `Cache-Control`, and so is
+  the 404 or redirect it may turn into.
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
 - **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
   `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects
   and 404s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
-  and host names that aren't the site's. What a template sets as `private` or `no-store` stays. `Vary` has `Host` with a host per
+  and host names that aren't the site's. What a template sets as `private` or `no-store` stays, also when it then finds nothing. Only an answer
+  with a cache tag is kept, since nothing else would purge it. `NavigateTo` on the site's own host is sent as a path. `Vary` has `Host` with a host per
   locale and `Cookie` when the visitor hook is set.
 - **Visitors.** `options.VisitorGroups` is a function of the `HttpContext`: the groups of the signed-in user, an empty list for
   one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.

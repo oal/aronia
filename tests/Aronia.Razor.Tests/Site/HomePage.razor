@@ -35,6 +35,15 @@
         {
             throw new Npgsql.NpgsqlException("Failed to connect", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
         }
+        if (query["cache"].FirstOrDefault() is { } policy)
+        {
+            Request.HttpContext.Response.Headers.CacheControl = policy;
+        }
+        if (query["to"].FirstOrDefault() is { } to)
+        {
+            Navigation.NavigateTo(to);
+            return;
+        }
         if (query.ContainsKey("nothing"))
         {
             Navigation.NotFound();

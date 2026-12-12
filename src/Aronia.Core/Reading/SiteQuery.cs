@@ -144,6 +144,7 @@ public sealed class SiteQuery<T> where T : class
         var types = _types.Select(t => (Type: t, Key: _reader.Model.ReadKey(t))).Where(t => t.Key is not null).ToList();
         if (types.Count == 0)
         {
+            _reader.TrackList(_types);
             return new EntryPage<T>([], null);
         }
         string Key(string key, bool system) => system ? key : _types.Select(t => t.FindField(key) is { } f ? _reader.Model.ReadKey(t, f) : null).FirstOrDefault(k => k is not null) ?? key;
@@ -156,7 +157,14 @@ public sealed class SiteQuery<T> where T : class
             Limit = _limit,
             Cursor = _cursor,
         };
-        return await _reader.ListAsync<T>(request, _types, _include, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await _reader.ListAsync<T>(request, _types, _include, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _reader.TrackList(_types);
+        }
     }
 
     private SiteQuery<T> Add(string key, bool system, Is comparison, object? value)

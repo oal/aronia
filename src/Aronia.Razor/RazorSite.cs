@@ -100,6 +100,7 @@ public static class RazorSiteExtensions
         services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
         services.AddSingleton<TemplateMap>();
         services.AddSingleton<SiteAssets>();
+        services.AddSingleton<OtherMethods>();
         services.AddSingleton<SitePages>();
         services.AddScoped<SiteRequest>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, TemplateCheck>());

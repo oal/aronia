@@ -29,18 +29,21 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : IAr
         var site = endpoints.MapGroup("");
         site.RequireRateLimit(RateLimitPolicies.Query);
         site.ExcludeFromDescription();
-        site.Map(PreviewRules.Path, PreviewRoutes.RouteAsync);
+        site.Map(PreviewRules.Path, Guarded(PreviewRoutes.RouteAsync));
         site.Map(PreviewRules.Path + "/exit", (HttpContext context) =>
         {
             PreviewRoutes.Exit(context);
             return Task.CompletedTask;
         });
-        site.MapMethods(PreviewRules.Path + "/stream", [HttpMethods.Get], PreviewRoutes.StreamAsync);
+        site.MapMethods(PreviewRules.Path + "/stream", [HttpMethods.Get], Guarded(PreviewRoutes.StreamAsync));
         site.MapMethods(PreviewRules.Path + "/overlay.js", Read, OverlayScript.WriteAsync);
-        site.MapMethods("/sitemap.xml", Read, SitemapAsync).WithOrder(int.MaxValue - 1);
-        site.MapMethods("/robots.txt", Read, RobotsAsync).WithOrder(int.MaxValue - 1);
+        site.MapMethods("/sitemap.xml", Read, Guarded(SitemapAsync)).WithOrder(int.MaxValue - 1);
+        site.MapMethods("/robots.txt", Read, Guarded(RobotsAsync)).WithOrder(int.MaxValue - 1);
         site.MapMethods("{**path}", Read, PageAsync).WithOrder(int.MaxValue).WithDisplayName("Aronia site pages");
     }
+
+    private static RequestDelegate Guarded(RequestDelegate answer) =>
+        context => context.RequestServices.GetRequiredService<SitePages>().GuardAsync(context, next => answer(next));
 
     private static Task PageAsync(HttpContext context)
     {
@@ -48,7 +51,9 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : IAr
             context.Request.Path.StartsWithSegments("/__aronia", StringComparison.OrdinalIgnoreCase))
         {
             // An address of the CMS that it doesn't have: the API's own problem (ApiFallbackProblems), not the site's 404 page.
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            var allowed = context.RequestServices.GetRequiredService<OtherMethods>().Allowed(context);
+            context.Response.StatusCode = allowed is null ? StatusCodes.Status404NotFound : StatusCodes.Status405MethodNotAllowed;
+            context.Response.Headers.Allow = allowed;
             return Task.CompletedTask;
         }
         return context.RequestServices.GetRequiredService<SitePages>().PageAsync(context);

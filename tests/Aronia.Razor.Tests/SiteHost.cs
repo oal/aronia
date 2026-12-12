@@ -40,6 +40,9 @@ internal static class SiteHost
         {
             endpoints.MapGet("/en/search", (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
             endpoints.MapGet("/own/{**rest}", () => "the app's own");
+            endpoints.MapPost("/en/relish", () => "posted");
+            endpoints.MapPost("/send/{number:int}", (int number) => number);
+            endpoints.MapPut("/send/{number:int}", (int number) => number);
             // A file as MapStaticAssets maps it, by its fingerprinted name and compressed beside it.
             endpoints.MapGet("/site.abc123.css", () => "").WithMetadata(new StaticAssetDescriptor
             {

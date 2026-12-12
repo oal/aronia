@@ -22,7 +22,7 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, SiteAssets assets, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, OtherMethods methods, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
 {
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
@@ -59,6 +59,12 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                     request.Body = (TemplateFor(page), new Dictionary<string, object?> { ["Entry"] = page.Page.Entry });
                     await RenderAsync(context, request, StatusCodes.Status200OK).ConfigureAwait(false);
                     break;
+                case ResolvedNothing when methods.Allowed(context) is { } allowed:
+                    // The app has something here for other methods: what ASP.NET Core answers without a site behind it.
+                    context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+                    context.Response.Headers.Allow = allowed;
+                    context.Response.Headers.CacheControl = "no-store";
+                    break;
                 case ResolvedNothing nothing:
                     await NotFoundAsync(context, request, nothing.Gone).ConfigureAwait(false);
                     break;
@@ -74,6 +80,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     public async Task ComponentAsync(HttpContext context, Type component, IReadOnlyDictionary<string, object?> parameters, int status)
     {
         var request = context.RequestServices.GetRequiredService<SiteRequest>();
+        // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders.
+        request.CacheControl = "no-store";
         try
         {
             var target = await OpenAsync(context, request, named: true).ConfigureAwait(false);
@@ -83,8 +91,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 return;
             }
             request.Body = (component, parameters);
-            // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders.
-            await RenderAsync(context, request, status, "no-store").ConfigureAwait(false);
+            await RenderAsync(context, request, status).ConfigureAwait(false);
         }
         catch (Exception exception) when (Handles(context, exception))
         {
@@ -190,7 +197,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         context.Response.Headers.Location = PreviewRules.Ascii(location);
     }
 
-    private async Task RenderAsync(HttpContext context, SiteRequest request, int status, string? cacheControl = null)
+    private async Task RenderAsync(HttpContext context, SiteRequest request, int status)
     {
         var response = context.Response;
         response.StatusCode = status;
@@ -217,8 +224,13 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             await AgainAsync(context, request, next => NotFoundAsync(context, next, gone: false)).ConfigureAwait(false);
             return;
         }
-        Finish(context, request, response.StatusCode, cacheControl);
+        if (response.Headers.Location is [{ } location])
+        {
+            // NavigateTo in a template: Blazor makes the address absolute with the request's host name, which may be anyone's.
+            response.Headers.Location = PreviewRules.Ascii(PathOf(location, context.Request));
+        }
         var html = Markup.WithStructuredData(page.GetBuffer().AsMemory(0, (int)page.Length), StructuredData(request));
+        Finish(context, request, response.StatusCode);
         html = request.Site.Scope.Stega ? Markup.WithMarksInTextOnly(html) : html;
         response.ContentType ??= "text/html; charset=utf-8";
         response.ContentLength = html.Length;
@@ -228,6 +240,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
     }
 
+    /// <summary>An absolute address on the request's own host as a path, and any other as it is.</summary>
+    private static string PathOf(string location, HttpRequest request) =>
+        Uri.TryCreate(location, UriKind.Absolute, out var url) && UrlOf(request) is { } here && url.Scheme == here.Scheme && url.Authority == here.Authority && !url.AbsolutePath.StartsWith("//", StringComparison.Ordinal)
+            ? url.PathAndQuery + url.Fragment : location;
+
     /// <summary>The page's structured data as a script for its head (docs/spec/07-frontend.md#structured-data); nothing on a page that isn't an entry's.</summary>
     private string StructuredData(SiteRequest request) =>
         options.StructuredData && request.Page is { } page && JsonLdGraph.Build(page, request.CanonicalUrl, request.Address, new JsonLdOptions
@@ -236,7 +253,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }) is { } graph ? $"<script type=\"application/ld+json\">{JsonLdGraph.Text(graph)}</script>" : "";
 
     /// <summary>The headers every answer has: how it may be cached, what it was made from, and where it may be framed.</summary>
-    private void Finish(HttpContext context, SiteRequest request, int status, string? cacheControl = null)
+    private void Finish(HttpContext context, SiteRequest request, int status)
     {
         var response = context.Response;
         response.StatusCode = status;
@@ -267,17 +284,33 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             response.Headers.AppendCommaSeparatedValues("Vary", "Cookie");
         }
+        response.Headers.CacheControl = CacheControlOf(response, request, status, tags.Count > 0);
+    }
+
+    /// <summary>
+    /// How an answer may be kept. A page, a redirect and a not-found are until a tag purges them, so only with one; an error and
+    /// what a made-up host name got never are. What the app or the template set as <c>private</c> or <c>no-store</c> stays.
+    /// </summary>
+    private string CacheControlOf(HttpResponse response, SiteRequest request, int status, bool tagged)
+    {
         var own = response.Headers.CacheControl.ToString();
-        if (own.Contains("private", StringComparison.OrdinalIgnoreCase) || own.Contains("no-store", StringComparison.OrdinalIgnoreCase) || (cacheControl is not null && own.Length > 0))
+        if (request.OffOrigin || status is not (200 or (>= 300 and <= 308) or 404 or 410))
         {
-            return;
+            return status < 500 && KeptFromOthers(own) ? own : "no-store";
         }
-        // An error is never kept for a year, nor is what a made-up host name got; a page, a redirect and a not-found are, by tag.
-        response.Headers.CacheControl = cacheControl is not null ? cacheControl
-            : request.OffOrigin || status is not (200 or (>= 300 and <= 308) or 404 or 410) ? "no-store"
+        return own.Length > 0 && (KeptFromOthers(own) || request.CacheControl is not null) ? own
+            : request.CacheControl is { } policy ? policy
             : request.Site.Personal ? "private, max-age=0"
+            : !tagged || LeavesTheSite(response) ? "no-store"
             : options.CacheControl;
     }
+
+    private static bool KeptFromOthers(string cacheControl) =>
+        cacheControl.Contains("private", StringComparison.OrdinalIgnoreCase) || cacheControl.Contains("no-store", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether an answer names the host name it was asked on, which may be made up: a redirect that couldn't be a path.</summary>
+    private static bool LeavesTheSite(HttpResponse response) =>
+        response.Headers.Location is [{ } location] && Uri.TryCreate(location, UriKind.Absolute, out var url) && string.Equals(url.Authority, response.HttpContext.Request.Host.Value, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether an exception gets the site's answer: not one of a visitor who left, nor one too late to answer.</summary>
     private static bool Handles(HttpContext context, Exception exception) =>
@@ -288,8 +321,16 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         if (exception is ProblemException { Problem: { Code: ProblemCode.Usage, Reason: "badCursor" } })
         {
             // The next page's cursor came back from the address bar, made up or from before a change: there is no such page.
-            await AgainAsync(context, request, next => NotFoundAsync(context, next, gone: false)).ConfigureAwait(false);
-            return;
+            try
+            {
+                await AgainAsync(context, request, next => NotFoundAsync(context, next, gone: false)).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception second) when (Handles(context, second))
+            {
+                // The 404 page failed: that is what went wrong now.
+                exception = second;
+            }
         }
         if (Development)
         {
@@ -300,12 +341,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             Failed(exception, context.Request.Path, context.TraceIdentifier);
         }
-        // The database is restarting or out of reach: crawlers and caches come back later.
-        var status = storage.IsUnavailable(exception) || exception is ProblemException { Problem.Code: ProblemCode.Unavailable } ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status500InternalServerError;
-        if (status == StatusCodes.Status503ServiceUnavailable)
-        {
-            context.Response.Headers.RetryAfter = "1";
-        }
+        var status = StatusOf(context, exception);
         if (map.Current.Error is { } template && request.Opened)
         {
             try
@@ -328,6 +364,38 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         await PlainAsync(context, "Something went wrong").ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Runs what the site answers beside its pages (the sitemap, robots.txt, preview's routes): a failure is the same status and
+    /// headers a page's is, in a line of text.
+    /// </summary>
+    public async Task GuardAsync(HttpContext context, Func<HttpContext, Task> answer)
+    {
+        try
+        {
+            await answer(context).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!Development && Handles(context, exception))
+        {
+            Failed(exception, context.Request.Path, context.TraceIdentifier);
+            Clear(context);
+            context.Response.StatusCode = StatusOf(context, exception);
+            context.Response.Headers.CacheControl = "no-store";
+            context.Response.ContentType = "text/plain; charset=utf-8";
+            await context.Response.WriteAsync("Something went wrong", context.RequestAborted).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>500, or 503 while the database is restarting or out of reach: crawlers and caches come back later.</summary>
+    private int StatusOf(HttpContext context, Exception exception)
+    {
+        if (!storage.IsUnavailable(exception) && exception is not ProblemException { Problem.Code: ProblemCode.Unavailable })
+        {
+            return StatusCodes.Status500InternalServerError;
+        }
+        context.Response.Headers.RetryAfter = "1";
+        return StatusCodes.Status503ServiceUnavailable;
+    }
+
     /// <summary>Renders another page for the request, with services of its own: a render that stopped halfway leaves its state behind.</summary>
     private async Task AgainAsync(HttpContext context, SiteRequest request, Func<SiteRequest, Task> render)
     {
@@ -347,12 +415,18 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
     }
 
-    /// <summary>Drops what a render that isn't sent wrote about itself; headers the app's middleware set stay.</summary>
+    /// <summary>
+    /// Drops what a render that isn't sent wrote about itself; headers the app's middleware set stay, and so does that nobody else
+    /// may keep the answer.
+    /// </summary>
     private static void Clear(HttpContext context)
     {
         context.Response.Headers.ContentLength = null;
         context.Response.Headers.ContentType = default;
-        context.Response.Headers.CacheControl = default;
+        if (!KeptFromOthers(context.Response.Headers.CacheControl.ToString()))
+        {
+            context.Response.Headers.CacheControl = default;
+        }
         context.Response.Headers.Location = default;
     }
 

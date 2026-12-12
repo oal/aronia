@@ -110,6 +110,12 @@ public sealed class SiteRequest
     /// <summary>Whether the page said there is nothing to show (<c>NavigationManager.NotFound()</c>).</summary>
     internal bool NothingFound { get; set; }
 
+    /// <summary>
+    /// How an answer that names no <c>Cache-Control</c> of its own is cached; null for a page of the site, which its tags purge. A page
+    /// of the app's own is <c>no-store</c>, and so is what is shown in its place.
+    /// </summary>
+    internal string? CacheControl { get; set; }
+
     internal bool Opened => _site is not null;
 
     internal void Open(HttpContext context, SiteReader site, SiteAddress address, PreviewSession? preview, bool offOrigin)
@@ -126,6 +132,7 @@ public sealed class SiteRequest
     internal void Continue(SiteRequest earlier)
     {
         Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin);
+        CacheControl = earlier.CacheControl;
     }
 
     private static SeoRules.PageUrls Urls(ResolvedPage page) => new(page.Page.Locale, page.Page.Url, page.Page.UrlLocale, page.Page.Alternates);

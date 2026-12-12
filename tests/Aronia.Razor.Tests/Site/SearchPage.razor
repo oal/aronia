@@ -1,4 +1,5 @@
 @inherits SiteComponent
+@inject NavigationManager Navigation
 <PageTitle>Search</PageTitle>
 <h1>Results for @Query in @Request.Locale: @_count</h1>
 
@@ -8,5 +9,13 @@
     [Parameter]
     public string? Query { get; set; }
 
-    protected override async Task OnInitializedAsync() => _count = (await Site.Query<Story>().ToListAsync()).Count;
+    protected override async Task OnInitializedAsync()
+    {
+        if (Query == "nothing")
+        {
+            Navigation.NotFound();
+            return;
+        }
+        _count = (await Site.Query<Story>().After(Request.HttpContext.Request.Query["after"]).ToListAsync()).Count;
+    }
 }

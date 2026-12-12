@@ -491,4 +491,45 @@ public sealed class TypedReadTests : IDisposable
             await host.DisposeAsync();
         }
     }
+
+    [Fact]
+    public async Task What_a_pending_plan_hasnt_made_yet_has_its_cache_tags_all_the_same()
+    {
+        var host = await StartAsync();
+        try
+        {
+            // The database applied a manifest without two types; a field the code no longer has keeps the plan waiting.
+            var manifest = JsonNode.Parse(ReadingModel.ManifestJson)!.AsObject();
+            var types = manifest["types"]!.AsArray();
+            foreach (var added in new[] { "topic", "readingSettings" })
+            {
+                types.Remove(types.Single(t => (string?)t!["key"] == added));
+            }
+            var essay = types.Single(t => (string?)t!["key"] == "essay")!["fields"]!.AsArray();
+            essay.Remove(essay.Single(f => (string?)f!["key"] == "topics"));
+            types.Single(t => (string?)t!["key"] == "company")!["fields"]!.AsArray()
+                .Add(JsonNode.Parse("""{ "key": "motto", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false }"""));
+            manifest["hash"] = "sha256:older";
+            await Database.ExecuteAsync(host, "UPDATE aronia.versions SET data = data || '{\"motto\":\"Up\"}' WHERE entry_id = $1::uuid", Id("press").ToString());
+            await Database.ExecuteAsync(host, "UPDATE aronia.schema_revisions SET hash = 'sha256:older', manifest = $1::jsonb", manifest.ToJsonString());
+            host = await host.RestartAsync();
+            Assert.True(host.Services.GetRequiredService<Aronia.Schema.SchemaRegistry>().IsPending);
+
+            // Publishing one, once the plan is applied, purges what showed none: a list of it, a list of every entry, the singleton.
+            var site = await OpenAsync(host);
+            Assert.Empty(await site.Query<Topic>().ToListAsync(Ct));
+            Assert.Equal(["l:main:topic:en"], site.CacheTags);
+            site = await OpenAsync(host);
+            Assert.NotEmpty(await site.Query<IEntry>().ToListAsync(Ct));
+            Assert.Contains("l:main:topic:en", site.CacheTags);
+            Assert.Contains("l:main:essay:en", site.CacheTags);
+            site = await OpenAsync(host);
+            Assert.Null(await site.SingletonAsync<ReadingSettings>(cancellationToken: Ct));
+            Assert.Equal(["s:main"], site.CacheTags);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
 }
