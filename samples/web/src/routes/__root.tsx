@@ -7,26 +7,27 @@ import { siteChrome, type SiteChrome } from "../server/site";
 import styles from "../styles.css?raw";
 
 /**
- * In the browser the menu is kept per locale once read: every link on the site is a full page load (which reads it
- * again on the server), so the root loader runs in the browser only when the preview refreshes the page after an edit
- * (`router.invalidate()`), and the edit is the page's, not the menu's. One request fewer per refresh.
+ * The last menu the browser saw per locale. The root loader runs again in the browser when the preview refreshes the
+ * page after an edit (`router.invalidate()`, for any entry in the preview stack, the site settings included), so it reads
+ * the menu again each time; a read that fails there (a refresh cut short by a full-page navigation, say) keeps the menu
+ * the page already shows instead of dropping it.
  */
-const chromes = new Map<Locale, SiteChrome>();
+const lastChromes = new Map<Locale, SiteChrome>();
 const inBrowser = typeof window !== "undefined";
 
 export const Route = createRootRoute({
   // The header and footer's menu, from the site settings in the address's locale (the 404 page has them too).
   loader: async ({ location }) => {
     const locale = localeOfPath(location.pathname);
-    const known = inBrowser ? chromes.get(locale) : undefined;
-    if (known !== undefined) return { locale, chrome: known };
     let chrome: SiteChrome | null = null;
     try {
       chrome = await siteChrome({ data: locale });
     } catch {
-      // A CMS that can't answer leaves the page without a menu; the page's own loader reports the outage.
+      // A CMS that can't answer leaves the page without a menu (the page's own loader reports the outage), unless the
+      // browser already shows one.
+      chrome = inBrowser ? (lastChromes.get(locale) ?? null) : null;
     }
-    if (inBrowser && chrome !== null) chromes.set(locale, chrome);
+    if (inBrowser && chrome !== null) lastChromes.set(locale, chrome);
     return { locale, chrome };
   },
   head: () => ({
@@ -46,7 +47,7 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
   const locale = page !== null && isLocale(page.entry.locale) ? page.entry.locale : (root?.locale ?? localeOfPath(path));
   const chrome = root?.chrome ?? null;
   // The server's answer, hydrated, is the browser's first one.
-  if (inBrowser && root?.chrome && !chromes.has(root.locale)) chromes.set(root.locale, root.chrome);
+  if (inBrowser && root?.chrome && !lastChromes.has(root.locale)) lastChromes.set(root.locale, root.chrome);
   return (
     <html lang={locale}>
       <head>

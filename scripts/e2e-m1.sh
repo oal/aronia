@@ -276,6 +276,7 @@ expect_contains "$page" "Frost in the shade, sun on the summit and rain on the w
 expect_contains "$page" '<time dateTime="2026-10-14">14 October 2026</time>' "publishedOn renders"
 expect_contains "$page" '<h2 id="three-layers">Three layers, three jobs</h2>' "the rich-text heading renders"
 expect_contains "$page" '<li><p><strong>The base layer</strong> moves moisture away from your skin.' "rich-text lists and marks render"
+expect_contains "$page" "Wool &amp; synthetics work; cotton does not." "rich-text text is escaped"
 expect_contains "$page" '<a href="https://help.example.com/packing">packing lists</a>' "rich-text links render"
 expect_contains "$page" '<blockquote class="pull-quote"><p>Take a layer off before you start to sweat, not after.</p><footer>Ingrid Haugland</footer></blockquote>' "a component embedded in rich text renders"
 expect_contains "$page" '<p class="eyebrow kind kind-guide">Guide</p>' "the enum field renders"

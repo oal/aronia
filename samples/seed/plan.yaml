@@ -170,7 +170,7 @@ steps:
                   - type: paragraph
                     content:
                       - { type: text, text: The base layer, marks: [{ type: bold }] }
-                      - { type: text, text: " moves moisture away from your skin. Choose wool or synthetics, never cotton." }
+                      - { type: text, text: " moves moisture away from your skin. Wool & synthetics work; cotton does not." }
               - type: listItem
                 content:
                   - type: paragraph

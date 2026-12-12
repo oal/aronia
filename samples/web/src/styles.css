@@ -150,6 +150,8 @@ pre { overflow-x: auto; padding: 1rem; background: var(--surface); border: 1px s
 .hero p { margin: 0 0 1.25rem; max-width: 34rem; }
 .hero .button { background: var(--on-accent); color: var(--accent); }
 .hero .button:hover { color: var(--accent-strong); }
+/* The page's focus ring would vanish on the banner's accent: draw it in the banner's text colour. */
+.hero :focus-visible { outline-color: var(--on-accent); }
 .button { display: inline-block; padding: 0.6rem 1.15rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
 .button:hover { color: var(--on-accent); text-decoration: underline; }
 .article-footer { max-width: var(--text); margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
