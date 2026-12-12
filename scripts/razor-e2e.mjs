@@ -4,9 +4,12 @@
 //   node scripts/razor-e2e.mjs compare        every page of both sites, in both locales, compared
 //   node scripts/razor-e2e.mjs look           the pages in a browser: axe, errors, and pictures of both sites (E2E_SHOTS)
 //   node scripts/razor-e2e.mjs preview        the admin's preview pane on the Razor site (E2E_ADMIN and E2E_SITE may differ)
+//   node scripts/razor-e2e.mjs refused        a page at /admin, where the site and the CMS share a host name
+//   node scripts/razor-e2e.mjs siteonly       a host that serves the site alone, beside the one with the CMS (E2E_ADMIN)
 //   node scripts/razor-e2e.mjs production     the Razor site outside development: what it says, and what it doesn't
 //   node scripts/razor-e2e.mjs down           the same with its database gone
 import { mkdirSync } from 'node:fs';
+import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -35,6 +38,22 @@ async function get(base, path) {
   const response = await fetch(base + path, { redirect: 'manual' });
   return { status: response.status, headers: response.headers, body: await response.text() };
 }
+
+/** The host with the CMS, asked for the site's pages by the site's own host name, as a proxy in front of both would. */
+const getByName = (base, name, path) =>
+  new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(base);
+    request({ hostname, port, path, headers: { host: new URL(name).host } }, async (response) => {
+      let body = '';
+      for await (const chunk of response.setEncoding('utf8')) body += chunk;
+      resolve({ status: response.statusCode, headers: new Headers(Object.entries(response.headers).map(([k, v]) => [k, String(v)])), body });
+    })
+      .on('error', reject)
+      .end();
+  });
+
+/** The Razor site takes the images from its own address, the TanStack one from the CMS's: the rest of the URL is the same. */
+const imagesAside = (value) => (value === undefined ? value : JSON.parse(JSON.stringify(value).replaceAll('/__aronia/api/query/v1/assets/', '/api/query/v1/assets/')));
 
 /** What a page says, read from its HTML by the browser's own parser. Runs in the browser. */
 function readPage({ html, base }) {
@@ -95,7 +114,7 @@ async function compare() {
   const parser = await browser.newPage();
   const problems = [];
   const differ = (path, what, razor, web) => problems.push(`${path}: ${what}\n      razor: ${JSON.stringify(razor)}\n      web:   ${JSON.stringify(web)}`);
-  const same = (path, what, razor, web) => isDeepStrictEqual(razor, web) || differ(path, what, razor, web);
+  const same = (path, what, razor, web) => isDeepStrictEqual(imagesAside(razor), imagesAside(web)) || differ(path, what, razor, web);
 
   // The sitemaps are the same, and list the pages to compare.
   const [sitemap, webSitemap] = await Promise.all([get(SITE, '/sitemap.xml'), get(WEB, '/sitemap.xml')]);
@@ -159,6 +178,7 @@ async function compare() {
   }
   if (problems.length > 0) fail(`the sites differ:\n    ${problems.join('\n    ')}`);
   ok(`${paths.length + edges.length} addresses say the same on both sites`);
+  expect([...images].every((i) => i.startsWith('/__aronia/api/query/v1/assets/')), `an image isn't at the site's own address: ${[...images][0]}`);
   for (const image of images) {
     const response = await fetch(SITE + image);
     await response.arrayBuffer();
@@ -187,7 +207,7 @@ const TOKEN = env('E2E_TOKEN', 'aru_dev_local_example_token');
 
 /** Calls the Authoring API as the local developer. */
 async function author(method, path, body) {
-  const response = await fetch(`${SITE}/api/authoring/v1/${path}`, {
+  const response = await fetch(`${ADMIN}/api/authoring/v1/${path}`, {
     method,
     headers: { authorization: `Bearer ${TOKEN}`, ...(body ? { 'content-type': 'application/json' } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -234,9 +254,9 @@ const MARKS = /[\u200b-\u200d\u2060-\u2064\ufeff]/g;
 const textOf = async (locator) => ((await locator.textContent()) ?? '').replace(MARKS, '').replace(/\s+/g, ' ').trim();
 
 async function preview() {
-  const where = new URL(ADMIN).origin === new URL(SITE).origin ? 'same-origin' : 'cross-origin';
+  const where = env('E2E_LABEL', new URL(ADMIN).origin === new URL(SITE).origin ? 'same-origin' : 'cross-origin');
   const path = '/journal/2026/layering-for-autumn-hikes';
-  const entry = (await (await fetch(`${SITE}/api/query/v1/sites/main/resolve?path=${path}`)).json()).entry.id;
+  const entry = (await (await fetch(`${ADMIN}/api/query/v1/sites/main/resolve?path=${path}`)).json()).entry.id;
   const draft = async () => (await author('GET', `entries/${entry}?locale=en`)).fields;
   const live = async () => (await get(SITE, path)).body;
   const original = await draft();
@@ -393,6 +413,84 @@ async function look() {
   ok(`${paths.length} pages on a desktop and a phone, light and dark: axe, no errors, no sideways scroll`);
 }
 
+// ---------------------------------------------------------------- the CMS's addresses, and a host that serves the site alone
+
+/** Makes an unpublished page at /admin, or finds the one an earlier flow made. */
+async function adminPage() {
+  const routes = await (await fetch(`${ADMIN}/api/query/v1/sites/main/resolve?path=/`)).json();
+  const found = await author('GET', 'entries?type=landingPage&site=main&q=An%20admin%20page');
+  if (found.items.length > 0) return found.items[0].id;
+  const created = await author('POST', 'entries', { type: 'landingPage', site: 'main', locale: 'en', parent: routes.entry.id, fields: { slug: 'admin', heading: 'An admin page' } });
+  return created.entry.id;
+}
+
+const publish = (entry) =>
+  fetch(`${ADMIN}/api/authoring/v1/entries/${entry}/publish`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: '{}' });
+
+async function refused() {
+  const entry = await adminPage();
+  const response = await publish(entry);
+  const problem = await response.json();
+  expect(response.status === 422 && problem.reason === 'addressReserved' && problem.path === '/admin', `publishing a page at /admin answers ${response.status}: ${JSON.stringify(problem)}`);
+  // The admin says so too, in its own words.
+  const { context, page, errors } = await open();
+  await page.goto(`${ADMIN}/admin/entries/${entry}?locale=en`);
+  await page.getByRole('button', { name: 'Continue as the local developer' }).click();
+  await page.getByTestId('editor-publish').click();
+  const problems = page.getByTestId('publish-problems');
+  await problems.waitFor({ timeout: 15_000 });
+  expect(/This address belongs to the CMS or to the site itself/.test(await problems.textContent()), `the dialog says ${await problems.textContent()}`);
+  await page.screenshot({ path: `${SHOTS}/address-reserved.png` });
+  const logged = errors.filter((e) => !/status of 422/.test(e));
+  expect(logged.length === 0, `the admin logged ${logged.join(' | ')}`);
+  await context.close();
+  ok('a page at /admin is refused where the site and the CMS share a host name, and the admin says why');
+}
+
+async function siteonly() {
+  const listed = [...(await get(SITE, '/sitemap.xml')).body.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
+  expect(listed.length > 15, `the sitemap lists ${listed.join(', ')}`);
+  const images = new Set();
+  for (const path of [...listed, '/nope', '/nb/nope', '/about-us', '/blog', '/robots.txt', '/sitemap.xml']) {
+    const [alone, cms] = await Promise.all([get(SITE, path), getByName(ADMIN, SITE, path)]);
+    for (const header of ['location', 'cache-control', 'cache-tag', 'content-type']) {
+      // Tags are in the order the page's reads finished.
+      const value = (response) => response.headers.get(header)?.split(',').sort().join();
+      expect(value(alone) === value(cms), `${path}: ${header} is ${value(alone)} here and ${value(cms)} from the host with the CMS`);
+    }
+    expect(alone.status === cms.status && alone.body === cms.body, `${path} isn't the page the host with the CMS serves (${alone.status}, ${cms.status})`);
+    for (const [, set] of alone.body.matchAll(/srcset="([^"]+)"/g)) set.split(', ').forEach((c) => images.add(c.split(' ')[0].replaceAll('&amp;', '&')));
+  }
+  ok(`${listed.length + 6} addresses answer the same as from the host with the CMS`);
+  expect(images.size > 10 && [...images].every((i) => i.startsWith('/__aronia/')), `images are at ${[...images].slice(0, 3).join(', ')}`);
+  for (const image of images) {
+    const response = await fetch(SITE + image);
+    await response.arrayBuffer();
+    expect(response.status === 200 && response.headers.get('content-type').startsWith('image/'), `${image} answers ${response.status}`);
+  }
+  ok(`images from /__aronia (${images.size})`);
+
+  // Nothing of the CMS's is here: each address is the site's own 404 page.
+  for (const path of ['/admin', '/api/authoring/v1/operations', '/api/query/v1/sites', '/auth/signin', '/oauth/token', '/mcp', '/health/ready', '/.well-known/oauth-authorization-server', '/llms.txt']) {
+    const response = await get(SITE, path);
+    expect(response.status === 404 && /<main/.test(response.body), `${path} answers ${response.status} on the site-only host`);
+  }
+  for (const path of ['/__aronia/health/live', '/__aronia/health/ready', '/__aronia/api/query/v1/sites']) expect((await get(SITE, path)).status === 200, `${path} isn't there`);
+  // And nothing of the site's is where the CMS is.
+  for (const path of ['/', '/about', '/__aronia/preview?path=/']) expect((await get(ADMIN, path)).status === 404, `${path} answers on the CMS's host name`);
+  ok('no admin, sign-in, MCP server or Authoring API here, and no pages on the CMS\'s host name');
+
+  // The page at /admin is the site's now.
+  const entry = await adminPage();
+  expect((await publish(entry)).status === 200, 'a page at /admin is refused on a host name the CMS doesn\'t have');
+  await until('the page at /admin doesn\'t show', async () => /<h1[^>]*>An admin page/.test((await get(SITE, '/admin')).body));
+  const admin = await get(ADMIN, '/admin/');
+  expect(/aronia-config/.test(admin.body), `the admin isn't at its own address any more: ${admin.status} ${admin.headers.get('location')} ${admin.body.slice(0, 300)}`);
+  await author('POST', `entries/${entry}/unpublish`, {});
+  await until('the page at /admin is still there', async () => (await get(SITE, '/admin')).status === 404);
+  ok('a page at /admin publishes and shows, published and taken down by the other host');
+}
+
 // ---------------------------------------------------------------- outside development, and without a database
 
 async function production() {
@@ -445,7 +543,7 @@ async function down() {
 }
 
 try {
-  const flow = { compare, look, preview, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
+  const flow = { compare, look, preview, refused, siteonly, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
   await flow();
 } catch (error) {
   console.error(`FAIL: ${error.stack ?? error}`);

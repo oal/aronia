@@ -14,13 +14,17 @@
 #   4. preview: the admin frames the page; typing shows there and the host renders the draft; a click opens the field, also of a
 #      component in a list and inside rich text; editing in place; publishing from the editor changes the live page; a preview
 #      link's badge, and Exit. Once with the admin on the site's origin, once on another (http://localhost and http://127.0.0.1).
-#   5. The site in Production, then without its database (the site's own error page, 503) and with it again.
+#   5. site-only: a second host over the same database that serves the site alone (Aronia:Roles=site) on an origin of its own,
+#      beside the host with the CMS: the same pages, images from /__aronia, nothing of the CMS's, the preview pane of the CMS's
+#      admin on it, and what is published shows there. A page at /admin is refused while the site and the CMS share a host name
+#      and allowed on the site's own.
+#   6. The site in Production, then without its database (the site's own error page, 503) and with it again.
 #
 # Needs: podman (or docker), dotnet, node, npm, pnpm, curl. Ports: ARONIA_E2E_RAZOR_PG_PORT, ARONIA_E2E_RAZOR_PORT (the host and
-# its site) and ARONIA_E2E_RAZOR_WEB_PORT (TanStack Start); ARONIA_E2E_RAZOR_CONTAINER names the container, and
+# its site), ARONIA_E2E_RAZOR_SITE_PORT (the site-only host) and ARONIA_E2E_RAZOR_WEB_PORT (TanStack Start); ARONIA_E2E_RAZOR_CONTAINER names the container, and
 # ARONIA_E2E_RAZOR_PLAYWRIGHT the folder playwright-core and headless Chromium are installed into once (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright, shared with scripts/e2e-admin.sh). ARONIA_E2E_RAZOR_ONLY=compare (or look,
-# preview, production) runs one part while iterating. Everything it starts is stopped and removed on exit (by PID, and the
+# preview, siteonly, production) runs one part while iterating. Everything it starts is stopped and removed on exit (by PID, and the
 # container by its name); it changes no tracked file. Logs and pictures are in artifacts/e2e-razor.
 set -euo pipefail
 
@@ -28,17 +32,20 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PG_PORT="${ARONIA_E2E_RAZOR_PG_PORT:-55447}"
 PORT="${ARONIA_E2E_RAZOR_PORT:-5197}"
 WEB_PORT="${ARONIA_E2E_RAZOR_WEB_PORT:-3197}"
+SITE_PORT="${ARONIA_E2E_RAZOR_SITE_PORT:-5198}"
 CONTAINER="${ARONIA_E2E_RAZOR_CONTAINER:-aronia-e2e-razor-pg-$$}"
 PLAYWRIGHT="${ARONIA_E2E_RAZOR_PLAYWRIGHT:-${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright}"
 PLAYWRIGHT_VERSION="1.65.0"
 WORK="$ROOT/artifacts/e2e-razor"
 SITE="http://localhost:$PORT"
 OTHER="http://127.0.0.1:$PORT"
+ALONE="http://127.0.0.1:$SITE_PORT"
 WEB="http://127.0.0.1:$WEB_PORT"
 CONTAINER_CLI="$(command -v podman || command -v docker)"
 export MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 DOTNET_NOLOGO=1
 
 HOST_PID=""
+ALONE_PID=""
 WEB_PID=""
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -52,9 +59,16 @@ stop_host() {
   return 0
 }
 
+stop_alone() {
+  [[ -n "$ALONE_PID" ]] && kill "$ALONE_PID" 2>/dev/null && wait "$ALONE_PID" 2>/dev/null
+  ALONE_PID=""
+  return 0
+}
+
 cleanup() {
   local status=$?
   set +e
+  stop_alone
   [[ -n "$WEB_PID" ]] && kill "$WEB_PID" 2>/dev/null && wait "$WEB_PID" 2>/dev/null
   stop_host
   "$CONTAINER_CLI" rm -f -v "$CONTAINER" >/dev/null 2>&1
@@ -63,7 +77,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-for port in "$PG_PORT" "$PORT" "$WEB_PORT"; do
+for port in "$PG_PORT" "$PORT" "$SITE_PORT" "$WEB_PORT"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use (see ARONIA_E2E_RAZOR_*PORT)"; fi
 done
 rm -rf "$WORK"
@@ -99,6 +113,25 @@ start_host() {
   fail "the host didn't become ready"
 }
 
+# Starts the site-only host over the same database and files: the same app, with one setting more.
+start_alone() {
+  stop_alone
+  (
+    cd "$WORK/site"
+    exec env ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$ALONE" Aronia__Roles=site \
+      "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e" \
+      "Blobs__Root=$WORK/blobs" "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE" \
+      Aronia__Sites__main__Indexable=true dotnet Example.Razor.dll
+  ) >"$WORK/host-site-only.log" 2>&1 &
+  ALONE_PID=$!
+  for _ in $(seq 1 120); do
+    curl -fsS -o /dev/null "$ALONE/__aronia/health/ready" 2>/dev/null && return
+    kill -0 "$ALONE_PID" 2>/dev/null || { tail -30 "$WORK/host-site-only.log" >&2; fail "the site-only host exited"; }
+    sleep 0.5
+  done
+  fail "the site-only host didn't become ready"
+}
+
 # Runs one flow of the checks against the site.
 check() { E2E_PLAYWRIGHT="$PLAYWRIGHT" E2E_SITE="${E2E_SITE:-$SITE}" E2E_ADMIN="$SITE" E2E_WEB="$WEB" E2E_SHOTS="$WORK/shots" node scripts/razor-e2e.mjs "$1" || fail "$1"; }
 
@@ -123,7 +156,7 @@ ok "playwright-core $PLAYWRIGHT_VERSION with headless Chromium"
 step "Postgres, the Razor site with its admin, the seed, the TanStack site"
 "$CONTAINER_CLI" run -d --name "$CONTAINER" --memory "${ARONIA_E2E_RAZOR_PG_MEMORY:-2g}" -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_e2e -p "127.0.0.1:$PG_PORT:5432" postgres:18 >/dev/null
 database_ready
-start_host same-origin Development "Aronia__Admin__PreviewUrl=$SITE/__aronia/preview?path=/#token={token}"
+start_host same-origin Development
 aronia() { (cd "$ROOT/samples" && ARONIA_CONFIG_DIR="$WORK/aronia-config" ARONIA_AGENT=0 dotnet run --no-build --project ../src/Aronia.Cli -- "$@"); }
 aronia login --env "$SITE" --json >"$WORK/login.json" || { cat "$WORK/login.json" >&2; fail "aronia login failed"; }
 aronia seed --env "$SITE" --json >"$WORK/seed.json" || { cat "$WORK/seed.json" >&2; fail "aronia seed failed"; }
@@ -151,9 +184,20 @@ if runs preview; then
   step "The preview pane, the admin on the site's own origin"
   check preview
   step "The preview pane, the admin on another origin"
-  # The admin's origin is what the host vouches for: without an issuer (development) it would be the one a request came to.
-  start_host cross-origin Development "Aronia__Admin__PreviewUrl=$OTHER/__aronia/preview?path=/#token={token}" "Aronia__Admin__Origin=$SITE"
+  start_host cross-origin Development "Aronia__Sites__main__Origin=$OTHER" "Aronia__Admin__Origin=$SITE"
   E2E_SITE="$OTHER" check preview
+fi
+
+if runs siteonly; then
+  step "An address of the CMS, on a shared host name"
+  start_host shared Development
+  check refused
+  step "The site in a host of its own, beside the one with the CMS"
+  start_host with-cms Development "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE"
+  start_alone
+  E2E_SITE="$ALONE" check siteonly
+  E2E_SITE="$ALONE" E2E_LABEL=site-only check preview
+  stop_alone
 fi
 
 if runs production; then
