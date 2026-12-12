@@ -30,7 +30,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     (`tokensRevoked`, `connectionsRevoked`, `sessionsEnded`, `clientSecretsCleared`) adopting quieted; all zeros on a
     production host) and `sync.applied` (a page
     of another environment's changes written into a sync changeset, entries set aside before it publishes (`setAside`,
-    M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor).
+    M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor). As built
+    (audit class): `content.reset`, the first event of the log `system.reset` leaves (how many entries went, how many
+    sources' sync state and unsent webhook deliveries it cleared), tagged `s:{site}` and `r:{site}:{locale}` for every
+    site and locale, so revalidate webhooks purge every site.
 
   Payloads are typed records in C# and appear in the OpenAPI document as webhook schemas.
 
@@ -394,7 +397,7 @@ public sealed class NotifySlack : IEventHandler
   - **The indexer** (`VectorIndexer`, consumer `search.vector`, the worker role's `VectorIndexService` every
     `IndexInterval`, 5 s, or when events are committed) works like the full-text one: it claims the events after its
     cursor, re-embeds every entry they name (and removes what is no longer published), rebuilds everything after
-    `schema.applied` or when the index was made anew, and acknowledges. A chunk's embedding is first looked up by the
+    `schema.applied` or `content.reset` (which removes the deleted entries' chunks) or when the index was made anew, and acknowledges. A chunk's embedding is first looked up by the
     SHA-256 of the model and its text among the stored chunks, so unchanged text (a republish, a rebuild) costs no
     provider call; the provider gets batches of `BatchSize` (64) texts at most `MaxRequestsPerMinute` (300) a minute. A
     failing provider fails the pass before the batch is acknowledged, so the next pass tries again; indexing is

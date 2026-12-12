@@ -337,6 +337,49 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task After_a_reset_the_next_pull_reads_the_source_from_the_start()
+    {
+        // #27: the cursor said the target was caught up, so a reset target pulled nothing again.
+        await using var source = await SourceAsync();
+        var authors = new List<string>();
+        for (var i = 0; i < 3; i++)
+        {
+            authors.Add(await Entries.CreateAndPublishAsync(source, Entries.Author($"Author {i}")));
+        }
+        await WaitForFeedAsync(source, items => authors.All(a => Shows(items, a)));
+        await using var target = await TargetAsync(source, new Dictionary<string, string?> { ["Aronia:Sync:PageSize"] = "2" });
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        Assert.Equal(3, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_entries"));
+
+        // A change on the source, pulled into a sync changeset that isn't published yet.
+        (await source.Authoring.PatchJson($"entries/{authors[0]}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari" } })).Expect(HttpStatusCode.OK);
+        (await source.Authoring.PostJson($"entries/{authors[0]}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, authors[0], i => Name(i) == "Kari"), await CursorAsync(target));
+        var step = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("pulled", (string?)step["step"]);
+        Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_sources WHERE pending_changeset IS NOT NULL AND cursor IS NOT NULL"));
+
+        // The reset forgets every sync: cursor, pending changeset, bases. The source's configuration stays.
+        (await target.Authoring.PostJson("system/reset", null)).Expect(HttpStatusCode.OK);
+        foreach (var table in new[] { "sync_sources", "sync_entries", "sync_pending_bases", "entries" })
+        {
+            Assert.Equal(0, await Database.ScalarAsync(target, $"SELECT count(*) FROM aronia.{table}"));
+        }
+        Assert.Empty((await target.Authoring.GetJson("sync/sources")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+
+        // The next pull is a first one: everything the source publishes comes down again, as it is now.
+        var again = await PullAsync(target);
+        Assert.Equal("published", (string?)again[^1]["step"]);
+        Assert.Empty(Conflicts(again));
+        foreach (var author in authors)
+        {
+            (await target.Query.GetJson($"entries/{author}?site=docs")).Expect(HttpStatusCode.OK);
+        }
+        Assert.Equal("Kari", Field((await target.Query.GetJson($"entries/{authors[0]}?site=docs")).Expect(HttpStatusCode.OK).Json, "name"));
+        Assert.Equal(3, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_entries"));
+    }
+
+    [Fact]
     public async Task A_push_waits_for_approval_on_a_production_like_target_and_applies_directly_in_development()
     {
         await using var local = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>());

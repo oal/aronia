@@ -8233,7 +8233,7 @@
     "/system/reset": {
       "post": {
         "operationId": "system.reset",
-        "summary": "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites, users and tokens: aronia reset, before the seed is applied again. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run.",
+        "summary": "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run.",
         "tags": [
           "system"
         ],

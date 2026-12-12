@@ -227,6 +227,22 @@ public sealed class VectorSearchTests
     }
 
     [Fact]
+    public async Task A_reset_removes_every_chunk_without_calling_the_provider()
+    {
+        // #27: the chunks of deleted entries stayed (harmless for reads, which join documents, but stale).
+        var (host, provider) = await StartAsync();
+        await using var _ = host;
+        await SeedAsync(host);
+        var texts = provider.Texts;
+        (await host.Authoring.PostJson("system/reset", null)).Expect(HttpStatusCode.OK);
+        // The log starts with content.reset, on which the indexer builds again: nothing is published, so nothing stays.
+        await IndexUntilAsync(host, async () => await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks") == 0);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks"));
+        Assert.Equal(texts, provider.Texts);
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=automobile&mode=semantic")).Expect(HttpStatusCode.OK).Json));
+    }
+
+    [Fact]
     public async Task The_indexer_chunks_long_text_reuses_embeddings_follows_publishing_and_retries_a_failing_provider()
     {
         var (host, provider) = await StartAsync(chunkCharacters: 200);
