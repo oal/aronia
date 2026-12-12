@@ -77,6 +77,15 @@ app.Run();
 - The sites a host serves are declared in the model assembly (`[Site("main", "en")]`, so the manifest lists them)
   and added with `AddSite<MainSite>()`.
 
+### Site-only hosts (M19)
+
+Planned, not built. A site with a Razor front end can run in the host that serves the admin, or in a second host on the
+same database. The second one is the same packages with one setting. It serves the site's pages, the preview routes, static
+files, the Query API and images. It serves no Authoring API, no `/admin`, no sign-in and no MCP: those addresses are 404
+there. It renders previews for the admin of the other host, whose origin it is configured with (`Aronia:Admin:Origin`).
+Both hosts run the same model assembly. This keeps the admin off the public network, or on another host name
+([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
+
 ## Packages
 
 ### .NET (NuGet)
@@ -96,6 +105,7 @@ app.Run();
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores (the file system store is built in): S3 and S3-compatible stores on `AWSSDK.S3`, Azure Blob on `Azure.Storage.Blobs` with `Azure.Identity` ([10](10-platform.md#media); the v0 gap phase) | Core |
 | `Aronia.Search.Vector` | pgvector embeddings, hybrid search, embedding-provider interface. As built (M10-A): `AddVectorSearch()`; embeddings from a Microsoft.Extensions.AI `IEmbeddingGenerator` (an OpenAI-compatible endpoint and Ollama built in over HTTP), chunked per entry and locale by an event consumer, `mode=semantic` and `mode=hybrid` on the Query API's search ([10](10-platform.md#search)); packed | Core, Postgres, Microsoft.Extensions.AI.Abstractions |
 | `Aronia.EntityFrameworkCore` | EF Core beside Aronia (2026-12-08, [10](10-platform.md#ef-core-beside-aronia)): `UseAronia()` on the host's own DbContext, `Ref<T>` as a `uuid` column, `db.Published<T>(MainSite.Definition, locale)` (or a site id known at runtime) with typed `Field` reads on the read model's indexes, and `Entry` through the generated reader; reads only | Core, Postgres, Npgsql.EntityFrameworkCore.PostgreSQL |
+| `Aronia.Razor` | *M19, planned*: the Razor front end ([07](07-frontend.md#the-razor-front-end-m19)): `PageTemplate<T>` and `ComponentView<T>`, the catch-all endpoint, the typed query, the page head, image and rich text components, the preview routes and the overlay's script. Not in the `Aronia` metapackage | Core, AspNetCore |
 | `Aronia.Testing` | Testcontainers Postgres, template-database cloning, plan seeding, fake clock, an in-memory host; since M10-A a second shared server with pgvector (`AroniaPostgres.GetVectorAsync()`, `StartAsync(…, server:)`) for vector search tests | all |
 | `Aronia.Aspire.Hosting` | Aspire resource for an Aronia host and its front end | – |
 | `Aronia.Templates` | `dotnet new aronia` (host + content model + front-end starter) | – |

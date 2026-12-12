@@ -658,6 +658,10 @@ so production can't be mistaken for anything else.
   preview frame has its own token cookie (a slot), `HttpOnly`; only the selector naming the slot is readable by script
   ([07](07-frontend.md#the-admin-preview-pane)).
 
+- *Planned (M19)*: in a Razor front end the app signs visitors in with ASP.NET Core, and one hook maps the request's user to the
+  visibility groups they may read ([07](07-frontend.md#requests)). The query engine enforces them as it does a read token's, and
+  a page read with them is `private`.
+
 ## Content and upload safety
 
 - **Rich text is structural** (an AST with no raw HTML), so it can't carry script ([07 Frontend](07-frontend.md#rich-text)).
@@ -764,6 +768,23 @@ so production can't be mistaken for anything else.
   they rank by full text.
 - Problem responses never contain stack traces. `WWW-Authenticate` survives custom error pages.
 
+### A site and the admin on one host name
+
+Planned with the Razor front end (M19, [07](07-frontend.md#the-razor-front-end-m19)), which can serve a public site from the
+host that serves `/admin`. They may share a host name, in production too. It is simpler to run and fine for many smaller
+sites, and it is each developer's choice.
+
+The risk to know: the browser then treats the site and the admin as one origin. Script that gets into a public page
+(a third-party tag, an injection bug in a template) runs with the session of an editor who visits it and can call the
+Authoring API as that person, within their rights. `HttpOnly` cookies and the admin's own CSP don't stop it. Approving and
+other actions that need a step-up still need the person, unless they stepped up a moment ago. What lowers the risk:
+
+- give the admin its own host name, from the same process;
+- run the site in a [site-only host](02-architecture.md#site-only-hosts-m19);
+- send a strict `Content-Security-Policy` on the site's pages and load no third-party script there.
+
+`aronia doctor` mentions a shared host name as a note (`info`), never as a warning or an error.
+
 ## Audit
 
 - **The event log is the audit trail** ([10 Platform](10-platform.md#event-log)). Every operation that changes
@@ -811,6 +832,7 @@ so production can't be mistaken for anything else.
 | An agent works around a refusal (other ref spelling, env, token) | Refusals are checked on the server against the actor and the resource, not the spelling. Attempts are audited. |
 | Draft content leaks to the public | Separate Query API, preview tokens only, `private, no-store` for previews |
 | Stored XSS through content or uploads | AST rich text, upload sniffing and sanitizing, sandbox CSP, a separate asset host |
+| Script on a public page acts as an editor, when the site and the admin share a host name (M19, planned) | Documented, not prevented: another host name or a site-only host separates them ([above](#a-site-and-the-admin-on-one-host-name)); step-up for approvals |
 | SSRF through webhooks, imports or CIMD | Connect-time address checks, pinning, no private redirects |
 | Token theft | Short-lived reference tokens, rotation with reuse detection, prefixes for secret scanning, connection revocation |
 | A malicious OAuth client or a client id that points inward (as built, M7) | CIMD fetched through the SSRF guard, exact redirect matching, the client's host and loopback warnings on the consent page, tokens bound to one resource, a code or refresh token reused revokes the connection |

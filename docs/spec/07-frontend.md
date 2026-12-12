@@ -2,7 +2,7 @@
 
 The goal: a front-end developer picks TanStack Start, Astro, Nuxt, SvelteKit or Next.js. They get full SSR, precise
 generated types, preview and visual editing, and exact cache invalidation, with very little framework-specific
-code in the SDK.
+code in the SDK. A .NET developer can also stay in C#: [the Razor front end](#the-razor-front-end-m19) (M19, planned).
 
 ## Layers
 
@@ -310,7 +310,8 @@ breadcrumbs, SEO fields and cache tags.
 
 ### Per framework
 
-**v0 ships the TanStack Start adapter. v1 adds Astro (built in M10-C1).** Nuxt, SvelteKit and Next.js follow after v1. The framework-free
+**v0 ships the TanStack Start adapter. v1 adds Astro (built in M10-C1).** M19 adds [Razor](#the-razor-front-end-m19)
+(planned), which reads in process instead of through the client. Nuxt, SvelteKit and Next.js follow after it. The framework-free
 packages already work with them, so the adapters are mostly wiring.
 
 | Framework | Catch-all | Data | Cache tags | Preview refresh |
@@ -405,6 +406,98 @@ loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, bui
 `<AroniaPreview session={preview}><PageTemplate templates={templates} page={page} /></AroniaPreview>`. Templates use
 `RichText`, `Image` and `useEditable` from the adapter. `ARONIA_URL` configures the client (default
 `http://localhost:5180`); a production build is served with `srvx`.
+
+## The Razor front end (M19)
+
+Planned, not built ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19)).
+A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
+host. It is supported like the TanStack Start and Astro adapters and proved by the same sample site. Headless use doesn't
+change, and Razor can do nothing the Query API can't. Names in the examples may change while it is built.
+
+```razor
+@* Templates/ArticlePage.razor *@
+@inherits PageTemplate<Article>
+@attribute [Include(nameof(Article.Author))]
+
+<PageTitle>@Entry.Heading</PageTitle>
+<article>
+    <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
+    @if (Entry.Hero is not null)
+    {
+        <Picture Source="Entry.Hero" Preset="card" Sizes="100vw" />
+    }
+    <RichTextView Value="Entry.Body" />
+    <ComponentList T="ISection" Items="Entry.Sections" Field="sections" />
+    @if (Entry.Author?.Entry is { } author)
+    {
+        <AuthorCard Author="author" />
+    }
+</article>
+```
+
+### Templates and component views
+
+- **A template inherits `PageTemplate<T>`, a component view `ComponentView<T>`.** That is the whole registration: one per
+  routable content type and one per component type. An analyzer warns about a type without one, and a page whose
+  type has no template is an error in development that names the type.
+- Templates are found again on hot reload, so a template added under `dotnet watch` shows without a restart.
+- **The site owns its document** (`App.razor`) and layouts. Aronia supplies the parts: the page head (title,
+  description, canonical URL, `hreflang`, `noindex`), `Picture`, `RichTextView`, `ComponentList` and the preview
+  scripts. Scoped CSS, slots (`RenderFragment`) and injected services are Razor's own.
+- `Picture` takes its formats and widths from the model's image presets, so it never asks for a transform the
+  policy refuses.
+- **Rendering is static.** Interactive parts are custom elements, the documented way to make an island. Nothing blocks
+  Blazor's interactive modes, and nothing promises that they work with preview.
+
+### Reading
+
+Reads go through the query engine in process, under the request's site, locale, visitor and preview stack. There is no
+HTTP client for .NET.
+
+- **References carry what was read** ([04](04-schema.md#what-references-carry-when-read-m19)): `Entry.Author.Title` and
+  `.Url` are always there for a live reference, `Entry.Author.Entry` when the template includes it.
+- **`[Include]`** on a template or component view names the references to read whole. `[Include("Author", "Company")]` goes
+  a level deeper. The analyzer reports a name the type doesn't have. Reading an `Entry` that wasn't included
+  throws, naming the include to add; a reference that was included and isn't live is `null`.
+- **A small typed query** reads lists:
+
+  ```csharp
+  var guides = await Site.Query<Article>()
+      .Where(a => a.Kind, ArticleKind.Guide)
+      .OrderByDescending(a => a.PublishedOn)
+      .Take(3)
+      .ToListAsync();
+  ```
+
+  It offers only what the engine supports (`[Filterable]` and `[Sortable]` fields, the operators in
+  [06](06-api.md), the engine's limits), works in a preview and adds its cache tags to the page. The EF Core bridge
+  ([10](10-platform.md#ef-core-beside-aronia)) reads published content only, so it isn't the way a template reads.
+
+### Requests
+
+- One catch-all endpoint resolves the path and renders the template, the redirect, or the site's 404 and error pages.
+  The host's and the app's own endpoints go first. `sitemap.xml` and `robots.txt` come with it, and a host per locale
+  works as in the other adapters.
+- **Preview** uses the same handshake, slots, stega marks and overlay as the other front ends (`/__aronia/*`), so the
+  admin's preview pane and editing on the page work unchanged, on the same origin or another.
+- **Caching:** pages send the cache tags and `Cache-Control` the other adapters send, so a CDN is purged by the same
+  webhooks. There is no page cache in memory. One can be added later without changing a template.
+- **Visitors:** one hook maps the request's ASP.NET Core user to the visibility groups they may read. A page read for a
+  visitor with groups is `private` and never cached publicly. Signing visitors in is the app's own ASP.NET Core code.
+- **Forms** are ordinary ASP.NET Core endpoints in the app, with a documented example.
+
+### Where it runs
+
+- **In the host that serves the admin:** one process to run and deploy, what `dotnet new aronia --frontend razor` writes.
+  The site and `/admin` may share a host name or have one each ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
+- **In a host of its own** on the same database: a [site-only host](02-architecture.md#site-only-hosts-m19).
+
+Either way the host's own addresses can't be pages ([03](03-content-model.md#reserved-addresses-m19)).
+
+### Not included
+
+A page cache in memory, Blazor's interactive modes, form and membership features, static export, and a .NET client over
+HTTP.
 
 ## Navigation
 

@@ -4,7 +4,7 @@
 
 ```sh
 dotnet new install Aronia.Templates
-dotnet new aronia -n Example --frontend tanstack   # or astro, or none; nuxt, sveltekit, next after v1
+dotnet new aronia -n Example --frontend tanstack   # or astro, or none; razor in M19; nuxt, sveltekit, next later
 cd Example && aspire run                           # or: aronia dev
 ```
 
@@ -72,6 +72,10 @@ Example/
   profile says, and the front end `aronia.WebPort`), so moving a port later means `aronia.json`, plus the launch
   profile for a plain `dotnet run`, `.mcp.json` and the `cms.ts` fallback. The Aspire dashboard's ports stay in the
   AppHost's launch profile.
+
+- Planned (M19): `--frontend razor` writes no `web/`. The templates, layouts and styles are in the host project
+  ([07](07-frontend.md#the-razor-front-end-m19)), so there is one project to run and deploy and no Node. `tanstack` stays
+  the default.
 
 ### `aronia.json`
 
@@ -257,6 +261,10 @@ host (front ends can't build absolute URLs for sitemaps and canonical links) and
 with a host per locale with a locale missing from its `origins` (the finding names
 `Aronia:Sites:{site}:Locales:{locale}:Origin`); otherwise it lists each site's origin and whether it may be indexed. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
 exit code is 5 when one is an error.
+
+Planned (M19), for a site with a Razor front end: a warning for each published page at a
+[reserved address](03-content-model.md#reserved-addresses-m19), and a note (`info`) when the site and the admin share a host
+name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 
 ## Testing
 
@@ -485,6 +493,10 @@ exit code is 5 when one is an error.
   route invariants. `ARONIA_PROPERTY_ITERATIONS` lengthens a run; a failure prints its CsCheck seed, which
   `ARONIA_PROPERTY_SEED` replays.
 
+Planned (M19): the sample site is rendered twice, by TanStack Start and by Razor, from the same model and content. An
+end-to-end script compares the two page by page. Rules written in both C# and TypeScript for it (rich text, image URLs,
+the preview handshake) run the same fixtures in both test suites, as Markdown and stega do.
+
 ### Front end: `@aronia-cms/testing`
 
 These fixtures come in v1 (built in M10-C1; as built below).
@@ -698,6 +710,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   until it is adopted.
 
 ## Docs as tested artifacts
+
+M19 drops `/llms.txt` ([08](08-agents.md#skills-and-agent-documentation)) and the checks on it named here.
 
 Documentation stays right only when tests enforce it. Aronia's tests check
 that:

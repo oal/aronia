@@ -39,6 +39,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `handlers` verbs and the starter's example handler (`AroniaStarter.Cms/Reactions`); M18-B documents in webhook
   deliveries (`include: document`, `where`, `select`, `events.types`); M18-C the admin's System section (webhooks,
   jobs with the JSON input editor and step-up for destructive runs, event handlers; [13](docs/spec/13-admin.md#system)).
+- **Next (M19, [12](docs/spec/12-roadmap.md#the-razor-front-end-m19), ADR 0031):** the Razor front end (`Aronia.Razor`),
+  decided and not built. What the spec marks "M19, planned" has no code yet.
 
 ## Build and test
 

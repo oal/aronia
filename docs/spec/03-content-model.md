@@ -753,6 +753,8 @@ their anchor ([Routes](#routes)).
   - A published change of path keeps the old route as a **redirect** (301) for a retention period.
   - Each layer keeps its own draft routes, written with its draft documents. Preview resolves paths through the
     stack's layers first.
+- **Some addresses belong to the host.** A site whose pages the host renders can't publish a page there
+  ([Reserved addresses](#reserved-addresses-m19)).
 - **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,
   and every `Link` and reference stub is resolved on the server. Front ends never rebuild URLs.
 - **Manual redirects** are entries of the built-in `Redirect` type (a from-path or pattern, a `Link` target and a
@@ -760,6 +762,28 @@ their anchor ([Routes](#routes)).
 - **Singletons** (`[Singleton]`) have exactly one entry per site, such as site settings, a menu, the header or the
   footer.
   They are created on demand and can't be deleted (keyed ones, such as menus, can).
+
+### Reserved addresses (M19)
+
+Planned, not built. A site with a Razor front end shares its URL space with the host
+([07](07-frontend.md#where-it-runs)): a page at `/admin` would publish and never be seen. Such a site says so in its
+declaration, and publishing there is refused:
+
+```csharp
+[Site("main", "en", FrontEnd = FrontEnd.Razor)]
+public sealed partial class MainSite : ISite;
+```
+
+- **The reserved addresses** are `/admin`, `/api`, `/auth`, `/oauth`, `/mcp`, `/health`, `/.well-known` and `/__aronia`, and
+  everything below them. The path is compared as it is served, so `/nb/admin` is free.
+- A publish that would put a page or a manual redirect at one of them is `validation`/`addressReserved`, with the path and the
+  entry. It is checked with route uniqueness when a publish is validated, so the admin, the CLI, MCP, plans and
+  scheduled changesets all get it.
+- The declaration is in the model assembly, so a site-only host and the host with the admin always agree.
+- Headless sites aren't affected: their front end has a URL space of its own.
+- A page already at such an address when a site adopts Razor stays published, and `aronia doctor` lists it. Its next publish
+  is refused until it has another address.
+- Not covered: the app's own endpoints and static files. They go before pages, as in any ASP.NET Core app.
 
 ### Fallback and routes
 

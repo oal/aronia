@@ -761,7 +761,10 @@ To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see AGENTS.m
   - The installed copy records its version and hash, and is never overwritten with local edits without `--force`.
   - `aronia doctor` warns when it is stale.
   - `aronia skill print` covers agents without skill support.
-- The host serves `/llms.txt` and `/llms-full.txt`: the APIs, the refs, the error contract and the model.
+- The host serves `/llms.txt` and `/llms-full.txt`: the APIs, the refs, the error contract and the model. **M19 drops both**
+  (planned): they describe the CMS's API at an address that belongs to the site once a Razor front end serves it, and
+  the skill, MCP, OpenAPI and `aronia ops` already say the same. A site can then serve a `/llms.txt` of its own,
+  from an endpoint in the app (a slug can't contain a dot, so it isn't a page), with its text in a field if editors write it.
 - Documentation is tested against the catalog ([11 DX](11-dx-testing.md#docs-as-tested-artifacts)).
 - **As built (M5-B):** `aronia skill install` writes `SKILL.md` (the rules below, how to work, the output contract and
   every command) and `reference.md` (this project's content types and fields, and every operation) to

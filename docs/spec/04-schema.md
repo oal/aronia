@@ -178,6 +178,23 @@ Custom field types can be added by modules ([10 Platform](10-platform.md#modules
 JSON shape, a TS type, a validator and, from v2, an editor in the admin's editor registry ([13](13-admin.md#field-editors)). Not built
 yet ([12](12-roadmap.md#after-v1)): today a field has one of the kinds above, and any other type is `ARN0001`.
 
+### What references carry when read (M19)
+
+Planned, not built ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md)). The value types a C# template reads are the
+ones the model declares. When the query engine reads an entry, they carry what it resolved:
+
+| Type | Carries |
+|---|---|
+| `Ref<T>`, and each item of `Refs<T>` | `Title` and `Url` of a live target, and `Entry`, the target itself, when the read included it |
+| `Asset<T>` | The file: URL, dimensions, focal point, `alt`, placeholder |
+| `Link` | `Url`, and `Title` for a link to an entry |
+
+- On a value being authored (a typed plan, a migration, a test) they are empty. They are never written back and don't take part
+  in equality, which stays by id.
+- `Entry` is `null` when the target was included and isn't live. When it wasn't included, reading it throws an error that names
+  the missing `[Include]`. The two are never confused, so the reader knows the selection.
+- A component read as a shared reference (`Components<T>` with a standalone component) keeps its fields.
+
 ### Built-in content types
 
 Common editorial structures are ordinary entry types that ship with Aronia, not separate subsystems with their own
@@ -260,7 +277,7 @@ These attributes don't change the data shape:
   - TS types and the query builder (`aronia codegen`);
   - the GraphQL SDL (*M9-B1*: committed as `aronia.graphql` by the build);
   - the MCP schema resources;
-  - the `llms.txt` model section.
+  - the `llms.txt` model section (until M19 drops it, [08](08-agents.md#skills-and-agent-documentation)).
 - **Front ends in other repositories** don't need the C# code. `aronia schema pull` fetches the manifest from a
   running environment, or they take it from a package or artifact. Codegen never needs a running server when the
   manifest is at hand. Typegen that needs a live server is fragile.
@@ -655,6 +672,10 @@ The generator reports model errors at compile time. Examples:
 | `ARN0030` | *M11-A*: an editor attribute doesn't apply: `[MultiLine]` on a field that isn't text, `[Format]` on one that isn't text (or a list of text) or with a format Aronia doesn't know, `[Display]` with `Group` or `Order` on a type, with more than `Name` on an enum member, on a site, a plain object class or a computed property (any editor attribute there), or with an empty text |
 | `ARN0031` | *M11-A*: a label translation is invalid: a `Labels.{language}.resx` key the model doesn't have, a key twice, an empty text, a non-string resource, a file that isn't valid XML or whose name isn't a language code, or two files for one language |
 | `ARN0032` | *M11-A*: a labels file doesn't translate every `[Display]` text (a warning, one per file; the default text shows instead) |
+
+The Razor front end brings two more (M19, planned): a warning for a routable or component type without a template or
+component view in a project that renders the model, and an error for an `[Include]` that names no reference of the type. They run in the
+site's project, not the model's.
 
 A component type deriving from another allowed one (`[Component] BigPromo : Promo` in `Components<Promo>`) is
 allowed: the generated serializers test the most derived type first.
