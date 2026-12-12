@@ -676,6 +676,11 @@ Startup migrates the system schema and applies the model's schema plan. Uploads 
 `Authorization: Bearer aru_dev_local_example_token` (from `appsettings.Development.json`); the Query API needs no
 token. Remove the container afterwards (`podman rm -f aronia-pg`).
 
+`deploy/kitchensink/` runs the sample as the public demo (Docker Compose behind Dokploy's Traefik, a test environment;
+its README has the steps). `cms.Dockerfile` pins the SDK image whose runtime the lock files follow: move its tag when they
+move. A new project the host references outside `src/`, or a file a build reads from elsewhere in the repository, needs a
+`COPY` there.
+
 The front end (`samples/web`, TanStack Start) reads the host from `ARONIA_URL` (default `http://localhost:5180`):
 
 ```sh
