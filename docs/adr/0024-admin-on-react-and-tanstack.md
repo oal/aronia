@@ -40,6 +40,7 @@ outside MCP sessions), weigh against it for a panel that should load fast and sc
 The review UI is `packages/admin` (private; Vite, React, TanStack Router and Query) on `@aronia-cms/client/authoring`,
 whose types and routes are generated from the committed OpenAPI document, so the catalog stays the one definition of
 every operation. `Aronia.Admin` embeds the build as resources (not static web assets: one `AddAdmin()` works in any
-host without a `wwwroot` or middleware ordering) and serves it at `/admin`. The built bundle is committed in
-`src/Aronia.Admin/bundle`, so the .NET build and pack need no Node; `pnpm test` fails while it differs from a fresh
-build. Rich text is rendered by `@aronia-cms/react`'s `RichText`.
+host without a `wwwroot` or middleware ordering) and serves it at `/admin`. `Aronia.Admin`'s
+build runs `packages/admin`'s (so building from source needs Node and pnpm) and embeds its output. Until December 2026
+the bundle was committed instead, to keep Node out of the .NET build; it was dropped because each change added about
+0.6 MB to the history, conflicted on every merge and couldn't be reviewed. Rich text is rendered by `@aronia-cms/react`'s `RichText`.
