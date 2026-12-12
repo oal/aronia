@@ -163,6 +163,11 @@ public static class QueryOpenApi
         item["properties"]!["hasChildren"] = Described(Type("boolean"), "Whether the page has a child live in the locale that the reader sees (exact, whatever the depth asked for).");
         item["required"]!.AsArray().Add("depth");
         item["required"]!.AsArray().Add("hasChildren");
+        var site = Object(("id", Type("string")), ("locales", Array(Type("string"))), ("defaultLocale", Type("string")),
+            ("urlStrategy", new JsonObject { ["enum"] = new JsonArray("localePrefix", "localePrefixExceptDefault", "singleLocale") }),
+            ("origin", Described(Type("string", true), "Where the site is public in this environment (scheme, host and optional port, no trailing slash): Aronia:Sites:{site}:Origin. Null when none is configured.")),
+            ("origins", Described(new JsonObject { ["type"] = "object", ["additionalProperties"] = Type("string") }, "The origin per locale (each locale's is the origin for now); empty when the site has no origin. Build a locale's absolute URLs from origins[locale].")),
+            ("indexable", Described(Type("boolean"), "Whether search engines may index the site: Aronia:Sites:{site}:Indexable, by default true only in a production environment.")));
         var redirect = Object(("kind", new JsonObject { ["const"] = "redirect" }), ("location", Type("string")), ("status", Type("integer")));
         var resolvedEntry = Object(("kind", new JsonObject { ["const"] = "entry" }), ("entry", Ref("EntryItem")),
             ("route", Object(("site", Type("string")), ("locale", Type("string")), ("path", Type("string")))),
@@ -189,6 +194,8 @@ public static class QueryOpenApi
             ["Stub"] = Object(("id", Type("string")), ("type", Type("string")), ("sys", Object(("title", Type("string", true)), ("url", Type("string", true))))),
             ["TreeItem"] = item,
             ["Resolved"] = new JsonObject { ["oneOf"] = new JsonArray(withMeta(resolvedEntry), withMeta(redirect)), ["discriminator"] = new JsonObject { ["propertyName"] = "kind" } },
+            ["Site"] = withMeta(site.DeepClone().AsObject()),
+            ["SiteList"] = withMeta(Object(("items", Array(site)))),
             ["EntryList"] = withMeta(Object(("items", Array(Ref("EntryItem"))), ("next", Type("string", true)))),
             ["SearchHit"] = hit,
             ["SearchList"] = withMeta(Object(("items", Array(Ref("SearchHit"))), ("next", Type("string", true)))),

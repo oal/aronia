@@ -211,8 +211,15 @@ _Avoid_: Obsolete, hidden
 ## Sites and routing
 
 **Site**:
-A website served from the installation, with its host names, locales, tree and settings.
+A website served from the installation, with its locales, tree and settings, and per environment its origin.
 _Avoid_: Application, channel, tenant
+
+**Origin** (site origin):
+Where a site is public in one environment: a scheme, a host and an optional port (`https://www.example.com`), from the
+environment's configuration (`Aronia:Sites:{site}:Origin`), never from the database. Front ends build absolute URLs
+(canonical links, sitemaps) from it. A site's **aliases** are other host names it answers on; a URL on one redirects
+to the origin.
+_Avoid_: Domain, base URL, site URL, hostname (for the whole origin)
 
 **Page**:
 An entry of a routable content type, so it has URLs in a site.

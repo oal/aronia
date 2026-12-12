@@ -110,17 +110,28 @@ public sealed class AdminFoundationTests : IDisposable
     // sites.list
 
     [Fact]
-    public async Task Sites_list_shows_each_served_sites_locales_strategy_and_configured_hosts()
+    public async Task Sites_list_shows_each_served_sites_locales_strategy_origin_aliases_and_indexable()
     {
-        await using var host = await StartAsync(new Dictionary<string, string?> { ["Aronia:Sites:docs:Hosts:0"] = "docs.example.org", ["Aronia:Sites:docs:Hosts:1"] = "localhost:3000" });
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:docs:Origin"] = "https://docs.example.org/", ["Aronia:Sites:docs:Aliases:0"] = "docs.example.com", ["Aronia:Sites:docs:Aliases:1"] = "localhost:3000",
+            ["Aronia:Sites:docs:Indexable"] = "true",
+        });
         var sites = (await host.Authoring.GetJson("sites")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
         Assert.Equal(["main", "docs"], sites.Select(s => (string?)s!["id"]));
         var docs = sites[1]!;
         Assert.Equal(["en", "nb"], JsonAssert.Strings(docs["locales"]));
         Assert.Equal("en", (string?)docs["defaultLocale"]);
-        Assert.Equal(["docs.example.org", "localhost:3000"], JsonAssert.Strings(docs["hosts"]));
-        JsonAssert.Empty(sites[0]!["hosts"]);
+        // The origin as front ends get it (no trailing slash), the aliases as configured.
+        Assert.Equal("https://docs.example.org", (string?)docs["origin"]);
+        Assert.Equal(["docs.example.com", "localhost:3000"], JsonAssert.Strings(docs["aliases"]));
+        Assert.True((bool)docs["indexable"]!);
         Assert.NotNull((string?)docs["urlStrategy"]);
+        // A site with nothing configured: no origin, no aliases, and not indexable outside production.
+        Assert.Null((string?)sites[0]!["origin"]);
+        JsonAssert.Empty(sites[0]!["aliases"]);
+        Assert.False((bool)sites[0]!["indexable"]!);
+        Assert.Null(sites[0]!["hosts"]);
     }
 
     // users.setPreferences and the invitation's language

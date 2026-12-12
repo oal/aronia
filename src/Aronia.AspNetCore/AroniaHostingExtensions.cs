@@ -154,8 +154,8 @@ public static class AroniaHostingExtensions
             sp.GetRequiredService<Aronia.GraphQL.GraphQLOptions>(), sp.GetRequiredService<Aronia.Storage.IStorage>()));
         // graphql.registerDocuments checks documents with the executor, as a request's are checked.
         services.TryAddSingleton<Aronia.Operations.GraphQL.IGraphQLDocumentChecker>(sp => sp.GetRequiredService<Aronia.GraphQL.GraphQLExecutor>());
-        services.TryAddSingleton<SiteHosts>();
-        services.TryAddSingleton<Aronia.Content.IUrlSites>(sp => sp.GetRequiredService<SiteHosts>());
+        services.TryAddSingleton<SiteOrigins>();
+        services.TryAddSingleton<Aronia.Content.IUrlSites>(sp => sp.GetRequiredService<SiteOrigins>());
         services.TryAddSingleton(sp =>
         {
             // Aronia:RateLimits (docs/spec/06-api.md#rate-limits): on outside development unless configured.

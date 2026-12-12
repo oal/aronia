@@ -47,7 +47,8 @@ public sealed class AroniaHostOptions
     public Aronia.Plans.PlanOptions Plans { get; set; } = new();
 
     /// <summary>
-    /// Per served site (<c>Aronia:Sites:{site}</c>): its host names, which <c>GET /resolve?url=</c> picks the site by.
+    /// Per served site (<c>Aronia:Sites:{site}</c>): where it is public in this environment, its origin and aliases, and
+    /// whether it may be indexed (docs/adr/0029-site-host-names-in-configuration.md).
     /// </summary>
     public Dictionary<string, AroniaSiteOptions> Sites { get; set; } = new(StringComparer.Ordinal);
 
@@ -118,13 +119,7 @@ internal sealed class AroniaHostOptionsValidator : IValidateOptions<AroniaHostOp
         {
             failures.Add("Aronia:Plans:DryRunStepLimit and Aronia:Plans:ChunkSize must be at least 1.");
         }
-        foreach (var (site, siteOptions) in options.Sites)
-        {
-            foreach (var host in siteOptions.Hosts.Where(h => SiteHosts.Parse(h) is null))
-            {
-                failures.Add($"Aronia:Sites:{site}:Hosts has '{host}', which isn't a host name (with an optional port), such as www.example.com or localhost:3000.");
-            }
-        }
+        failures.AddRange(SiteOrigins.Problems(options.Sites));
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

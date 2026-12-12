@@ -7,21 +7,30 @@ using Aronia.Storage;
 
 namespace Aronia.Content;
 
-/// <summary>Which served site a URL belongs to, by its host (the host's <c>Aronia:Sites:{site}:Hosts</c>).</summary>
+/// <summary>
+/// Which served site a URL belongs to, by its host: the site's origin or one of its aliases (the host's
+/// <c>Aronia:Sites:{site}:Origin</c> and <c>:Aliases</c>, docs/adr/0029-site-host-names-in-configuration.md).
+/// </summary>
 public interface IUrlSites
 {
-    /// <summary>The served site whose host names match the URL, or null.</summary>
+    /// <summary>The served site whose origin or aliases match the URL, or null.</summary>
     SiteDefinition? Find(Uri url);
 
-    /// <summary>The host names configured for a site, as configured (<c>sites.list</c>); empty when it has none.</summary>
-    IReadOnlyList<string> HostsOf(string siteId) => [];
+    /// <summary>A site's address as this environment configures it (<c>sites.list</c>): no origin and no aliases when none are configured.</summary>
+    SiteAddress AddressOf(string siteId) => new(null, [], false);
 }
+
+/// <summary>
+/// Where a site is public in this environment: its origin (<c>https://www.example.com</c>, or null), the other host names
+/// it answers on (which redirect to the origin), and whether search engines may index it.
+/// </summary>
+public sealed record SiteAddress(string? Origin, IReadOnlyList<string> Aliases, bool Indexable);
 
 /// <summary>
 /// Paths and URLs where operation input names an entry (docs/spec/06-api.md): <c>/docs/routes</c>,
 /// <c>docs:/en/routes</c> or <c>https://example.com/docs/routes</c> become the id of the page published there, before
 /// the input is bound, so every surface (HTTP, MCP, the CLI) takes them. A bare path is looked up in each served site
-/// (it must match in exactly one); a site's path in that site; a URL in the site its host names. Only published routes
+/// (it must match in exactly one); a site's path in that site; a URL in the site whose origin or aliases name its host. Only published routes
 /// count.
 /// </summary>
 public static class EntryAliases
@@ -73,7 +82,7 @@ public static class EntryAliases
             }
             var site = hosts?.Find(url) ?? (sites.Count == 1 ? sites[0] : null)
                 ?? throw Fail.Usage(UsageReason.BadRef, $"No site of this host answers on '{url.Authority}', so '{text}' names no entry.",
-                    "Use the entry's id or path, or configure the site's host names (Aronia:Sites:{site}:Hosts).");
+                    "Use the entry's id or path, or configure the site's origin (Aronia:Sites:{site}:Origin) or aliases.");
             sites = [site];
             path = Uri.UnescapeDataString(url.AbsolutePath);
         }

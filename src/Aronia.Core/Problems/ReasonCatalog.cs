@@ -135,7 +135,7 @@ public static class ReasonCatalog
         Info(NotFoundReason.Client, "There is no registered OAuth client with the id.", "List the registered clients with clients.list (aronia clients ls)."),
         Info(NotFoundReason.SyncSource, "No sync source of the name is configured.", "Add it under Aronia:Sync:Sources:{name} (Url and Token, a read-only token of the source) on this environment's host."),
         Info(NotFoundReason.TrustedDocument, "No trusted GraphQL document is registered with the id (the SHA-256 of its text).", "Register the front end's documents (aronia graphql register, graphql.registerDocuments) before deploying it."),
-        Info(NotFoundReason.Host, "No site served here is configured for the URL's host.", "Use a host in Aronia:Sites:{site}:Hosts, or resolve by path with /sites/{site}/resolve."),
+        Info(NotFoundReason.Host, "No site served here is configured for the URL's host.", "Use the host of a site's origin or one of its aliases (Aronia:Sites:{site}:Origin, :Aliases), or resolve by path with /sites/{site}/resolve."),
 
         Info(ConflictReason.RevisionMismatch, "The draft or changeset moved on since the revision or version sent.", "Read it again and retry with the current revision (sys.revision, or the ETag)."),
         Info(ConflictReason.FieldConflict, "A field the patch changes was changed since the base revision.", "fields[] has both values: merge them and patch again with the current revision."),

@@ -49,7 +49,7 @@ public sealed class VisibilitySweepTests : IDisposable
 
     private async Task<AroniaTestHost> StartAsync() =>
         await AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms => cms.AddSite<Example.Model.MainSite>().UseFileSystemBlobs(_blobs).UseNetVips(),
-            configuration: new Dictionary<string, string?> { ["Aronia:Sites:main:Hosts:0"] = "www.example.com" });
+            configuration: new Dictionary<string, string?> { ["Aronia:Sites:main:Origin"] = "https://www.example.com" });
 
     private static string Key(string key) => Aronia.Plans.DeterministicId.Create(Ns, key).ToString();
 
