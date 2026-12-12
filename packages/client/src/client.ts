@@ -32,6 +32,8 @@ import type {
   SchemaInfo,
   SchemaShape,
   SearchList,
+  Site,
+  SiteList,
   SiteOf,
   Tree,
   TreePage,
@@ -76,14 +78,18 @@ export interface QueryArgs {
   routes: { site: string; locale?: string; limit?: number; cursor?: string };
   search: { site: string; q: string; type?: string; locale?: string; mode?: "fts"; select?: string; limit?: number; cursor?: string; snippet?: boolean };
   feed: { site: string; since?: string; limit?: number };
+  /** One served site: its locales, URL strategy, origin and whether it may be indexed. */
+  site: { site: string };
+  /** The served sites the request may read. */
+  sites: Record<never, never>;
   /** Sub-queries by name, each `{ kind: args }`. */
   batch: { queries: { readonly [name: string]: BatchEntry } };
 }
 
 export type QueryKind = keyof QueryArgs;
 
-/** The kinds a batch can hold (the feed moves on by itself, so it isn't one; a batch resolves by site and path). */
-export type BatchableKind = Exclude<QueryKind, "feed" | "batch" | "resolveUrl">;
+/** The kinds a batch can hold (the feed moves on by itself, so it isn't one; a batch resolves by site and path; sites are configuration). */
+export type BatchableKind = Exclude<QueryKind, "feed" | "batch" | "resolveUrl" | "site" | "sites">;
 
 /** One sub-query of a batch on the wire: `{ "resolve": { "site": …, "path": … } }`. */
 export type BatchEntry = { [K in BatchableKind]?: QueryArgs[K] };
@@ -103,7 +109,7 @@ export type Query<TResult, K extends QueryKind = QueryKind> = {
 
 /** A query as one entry of a batch: `{ "resolve": { "site": …, "path": … } }`. */
 export function toBatchEntry(query: Query<unknown>): BatchEntry {
-  if (query.kind === "feed" || query.kind === "batch" || query.kind === "resolveUrl") {
+  if (query.kind === "feed" || query.kind === "batch" || query.kind === "resolveUrl" || query.kind === "site" || query.kind === "sites") {
     throw new TypeError(`A batch can't hold a ${query.kind} query.`);
   }
   return { [query.kind]: { ...query.args } } as BatchEntry;
@@ -195,6 +201,10 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       set(params, "limit", limit);
       return { path: "/feed", params };
     }
+    case "site":
+      return { path: `/sites/${enc(query.args.site)}`, params };
+    case "sites":
+      return { path: "/sites", params };
     case "batch":
       return { path: "/batch", params: { q: canonicalJson(query.args.queries) } };
   }
@@ -448,6 +458,10 @@ export interface QueryBuilder<S extends SchemaShape> {
   ): Query<SearchList<Selected<S, K, X>>, "search">;
   /** The change feed since a cursor (not batchable; never cached). */
   feed(options?: FeedOptions<S>): Query<Feed, "feed">;
+  /** A served site: its locales, URL strategy, origin and whether it may be indexed (not batchable). Default: the client's site. */
+  site(id?: SiteOf<S>): Query<Site, "site">;
+  /** The served sites the request may read (not batchable). */
+  sites(): Query<SiteList, "sites">;
   /** Several queries in one round trip (up to 10, named; not `meta`). */
   batch<const Q extends Record<string, Query<unknown, BatchableKind>>>(queries: Q & { meta?: never }): Query<BatchResult<Q>, "batch">;
 }
@@ -500,6 +514,15 @@ export interface AroniaClient<S extends SchemaShape> {
     options?: SearchOptions<S, K, X> & RequestOptions,
   ): Promise<SearchList<Selected<S, K, X>>>;
   feed(options?: FeedOptions<S> & RequestOptions): Promise<Feed>;
+  /**
+   * A served site as the host is configured in this environment (`GET /sites/{site}`; default: the client's site): its
+   * locales, URL strategy, `origin` (and `origins` per locale) and whether search engines may `indexable` it. Pass it
+   * to the SEO helpers (`sitemap`, `canonicalUrl`, `alternateLinks`, `robots`) for absolute URLs without hard-coding a
+   * domain. It changes only when the host restarts.
+   */
+  site(id?: SiteOf<S>, options?: RequestOptions): Promise<Site>;
+  /** The served sites the request may read (`GET /sites`; a private site only with a token for it). */
+  sites(options?: RequestOptions): Promise<SiteList>;
   /**
    * Several queries in one round trip: `GET /batch` with the canonical encoding (CDN-cacheable), or a POST when the
    * URL would be longer than `batchGetLimit`. Each name holds its query's result or its problem (`isProblem`,
@@ -684,6 +707,12 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     },
     feed(options) {
       return { kind: "feed", args: args<QueryArgs["feed"]>({ site: siteFor(options?.site) }, options) };
+    },
+    site(id) {
+      return { kind: "site", args: { site: siteFor(id) } };
+    },
+    sites() {
+      return { kind: "sites", args: {} };
     },
     batch(queries) {
       const names = Object.keys(queries);
@@ -894,6 +923,12 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     },
     feed(options) {
       return run(q.feed(options), options);
+    },
+    site(id, options) {
+      return run(q.site(id), options);
+    },
+    sites(options) {
+      return run(q.sites(), options);
     },
     batch(queries, options) {
       return run(q.batch(queries), options);

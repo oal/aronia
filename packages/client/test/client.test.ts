@@ -147,6 +147,23 @@ describe("resolve", () => {
     expect(() => toBatchEntry(cms.q.resolveUrl("https://example.com/"))).toThrow(/batch/);
   });
 
+  it("reads a site and the sites, and never batches them", async () => {
+    const site = { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com",
+      origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } };
+    const { impl, calls } = fakeFetch([() => json(site), () => json({ items: [site], meta: { cacheTags: [] } })]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+
+    const one = await cms.site();
+    expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/sites/main");
+    expect(one.origin).toBe("https://www.example.com");
+    expectTypeOf(one.indexable).toEqualTypeOf<boolean>();
+    const all = await cms.sites();
+    expect(calls[1]!.url).toBe("http://cms.example.com/api/query/v1/sites");
+    expect(all.items[0]!.id).toBe("main");
+    expect(() => toBatchEntry(cms.q.site())).toThrow(/batch/);
+    expect(() => toBatchEntry(cms.q.sites())).toThrow(/batch/);
+  });
+
   it("throws a typed not_found error with the problem's details", async () => {
     const problem = { title: "Not found", status: 404, code: "not_found", reason: "route", detail: "Nothing is published at '/nope'.", hint: null, fix: null, errors: [], traceId: "00-1" };
     const { impl } = fakeFetch([() => json(problem, { status: 404, headers: { "content-type": "application/problem+json" } })]);

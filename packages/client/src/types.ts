@@ -235,6 +235,29 @@ export interface Tree<E> {
   truncated: boolean;
 }
 
+/**
+ * A served site as `GET /sites` returns it: its locales, URL strategy and, from the host's configuration in this
+ * environment (`Aronia:Sites:{site}`), where it is public and whether search engines may index it. Build absolute URLs
+ * from `origins[locale]` (each locale's origin; today every locale's is `origin`), or pass the site to the SEO helpers.
+ */
+export interface Site {
+  id: string;
+  locales: string[];
+  defaultLocale: string;
+  urlStrategy: "localePrefix" | "localePrefixExceptDefault" | "singleLocale";
+  /** The site's origin (`https://www.example.com`, no trailing slash), or null when the host has none configured. */
+  origin: string | null;
+  /** The origin per locale; empty when the site has no origin. */
+  origins: Record<string, string>;
+  /** Whether search engines may index the site (by default only in a production environment). */
+  indexable: boolean;
+}
+
+/** `sites`: the served sites the request may read (a private site only with a token for it). */
+export interface SiteList {
+  items: Site[];
+}
+
 /** A canonical route, for sitemaps and static builds. */
 export interface RouteItem {
   path: string;

@@ -1,7 +1,33 @@
 // SEO and i18n helpers (docs/spec/07-frontend.md#seo-and-i18n-helpers): framework-free, from what the Query API
-// returns (an entry's `sys.url` and `sys.alternates`, `resolve`'s route, the `routes` listing).
+// returns (an entry's `sys.url` and `sys.alternates`, `resolve`'s route, the `routes` listing, the site from `sites`).
 
 import type { RouteItem } from "./types.js";
+
+/**
+ * The parts of a site (`cms.site()`, `GET /sites/{site}`) the helpers read: its origin, per locale where it has them.
+ * A helper's explicit `baseUrl` wins over it.
+ */
+export interface SiteOrigin {
+  readonly origin: string | null;
+  readonly origins?: Readonly<Record<string, string>>;
+}
+
+/** Where the helpers make URLs absolute: an explicit `baseUrl` (it wins), else the site's origin for the locale. */
+export interface BaseOptions {
+  /** The origin to put in front of paths, such as `https://www.example.com`. Wins over `site`. */
+  baseUrl?: string;
+  /** The site (`cms.site()`): its origin for each URL's locale. */
+  site?: SiteOrigin;
+}
+
+/** A locale's origin on a site: `origins[locale]`, else the site's `origin`; null when the site has none. */
+export function siteOrigin(site: SiteOrigin, locale?: string): string | null {
+  return (locale !== undefined ? site.origins?.[locale] : undefined) ?? site.origin;
+}
+
+function baseFor(options: BaseOptions, locale: string | undefined): string | undefined {
+  return options.baseUrl ?? (options.site ? (siteOrigin(options.site, locale) ?? undefined) : undefined);
+}
 
 /** An alternate-language link for the page head: `<link rel="alternate" hreflang={hreflang} href={href}>`. */
 export interface AlternateLink {
@@ -24,34 +50,42 @@ function absolute(path: string, baseUrl: string | undefined): string {
  * The page's `hreflang` links: its own locale and every locale it has a path in (`sys.alternates`), sorted by locale,
  * plus `x-default` when `xDefault` names one of them. Empty when the page has no path.
  */
-export function alternateLinks(entry: PageLike, options: { baseUrl?: string; xDefault?: string } = {}): AlternateLink[] {
+export function alternateLinks(entry: PageLike, options: BaseOptions & { xDefault?: string } = {}): AlternateLink[] {
   if (entry.sys.url === null) return [];
   const paths: Record<string, string> = { ...(entry.sys.alternates ?? {}), [entry.locale]: entry.sys.url };
   const links = Object.keys(paths)
     .sort()
-    .map((locale) => ({ hreflang: locale, href: absolute(paths[locale]!, options.baseUrl) }));
+    .map((locale) => ({ hreflang: locale, href: absolute(paths[locale]!, baseFor(options, locale)) }));
   const fallback = options.xDefault !== undefined ? paths[options.xDefault] : undefined;
-  if (fallback !== undefined) links.push({ hreflang: "x-default", href: absolute(fallback, options.baseUrl) });
+  if (fallback !== undefined) links.push({ hreflang: "x-default", href: absolute(fallback, baseFor(options, options.xDefault)) });
   return links;
 }
 
 /**
  * The canonical URL of a resolved page: the route's `canonical` (a locale served from its fallback's content points
- * there), else the page's own URL. Null when the page has no path.
+ * there), else the page's own URL. Null when the page has no path. Absolute with `baseUrl` or a `site` with an origin.
  */
 export function canonicalUrl(
   page: PageLike | { entry: PageLike; route: { path: string; canonical?: string } },
-  options: { baseUrl?: string } = {},
+  options: BaseOptions = {},
 ): string | null {
   if ("entry" in page) {
-    return absolute(page.route.canonical ?? page.entry.sys.url ?? page.route.path, options.baseUrl);
+    return absolute(page.route.canonical ?? page.entry.sys.url ?? page.route.path, baseFor(options, page.entry.locale));
   }
-  return page.sys.url === null ? null : absolute(page.sys.url, options.baseUrl);
+  return page.sys.url === null ? null : absolute(page.sys.url, baseFor(options, page.locale));
 }
 
-export interface SitemapOptions {
-  /** The site's public origin, such as `https://www.example.com`. Sitemaps need absolute URLs. */
-  baseUrl: string;
+/** `sitemap`'s options: the site (its origin per locale) or an explicit `baseUrl`; sitemaps need absolute URLs. */
+export type SitemapOptions = BaseOptions;
+
+function requireBase(options: BaseOptions, locale: string | undefined, what: string): string {
+  const base = baseFor(options, locale);
+  if (base === undefined) {
+    throw new TypeError(
+      `${what} needs absolute URLs: pass the site (cms.site()) with an origin, configured as Aronia:Sites:{site}:Origin on the host, or pass baseUrl.`,
+    );
+  }
+  return base;
 }
 
 const escapeXml = (value: string): string =>
@@ -68,18 +102,33 @@ export function sitemap(routes: readonly RouteItem[], options: SitemapOptions): 
   ];
   for (const route of routes) {
     lines.push("  <url>");
-    lines.push(`    <loc>${escapeXml(absolute(route.path, options.baseUrl))}</loc>`);
+    lines.push(`    <loc>${escapeXml(absolute(route.path, requireBase(options, route.locale, "A sitemap")))}</loc>`);
     lines.push(`    <lastmod>${escapeXml(route.lastModified)}</lastmod>`);
     const alternates = Object.keys(route.alternates);
     if (alternates.length > 0) {
       const all: Record<string, string> = { ...route.alternates, [route.locale]: route.path };
       for (const locale of Object.keys(all).sort()) {
-        lines.push(`    <xhtml:link rel="alternate" hreflang="${escapeXml(locale)}" href="${escapeXml(absolute(all[locale]!, options.baseUrl))}"/>`);
+        lines.push(`    <xhtml:link rel="alternate" hreflang="${escapeXml(locale)}" href="${escapeXml(absolute(all[locale]!, requireBase(options, locale, "A sitemap")))}"/>`);
       }
     }
     lines.push("  </url>");
   }
   lines.push("</urlset>");
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * A `robots.txt` for a site (`cms.site()`): everything disallowed when the site isn't indexable (by default every
+ * environment but production, so a staging copy never gets indexed), else everything allowed, with a `Sitemap:` line
+ * when `sitemap` names one (a path is made absolute on the site's origin, or on `baseUrl`).
+ */
+export function robots(site: SiteOrigin & { readonly indexable: boolean; readonly defaultLocale?: string }, options: { sitemap?: string; baseUrl?: string } = {}): string {
+  if (!site.indexable) return "User-agent: *\nDisallow: /\n";
+  const lines = ["User-agent: *", "Allow: /"];
+  if (options.sitemap !== undefined) {
+    const base = /^[a-z][a-z0-9+.-]*:/i.test(options.sitemap) ? undefined : requireBase({ ...options, site }, site.defaultLocale, "robots.txt's Sitemap line");
+    lines.push(`Sitemap: ${absolute(options.sitemap, base)}`);
+  }
   return lines.join("\n") + "\n";
 }
 

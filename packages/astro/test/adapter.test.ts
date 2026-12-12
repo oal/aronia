@@ -198,6 +198,15 @@ describe("templates, the head and rich text", () => {
     });
   });
 
+  it("takes absolute URLs from the site's origin and marks a site that isn't indexable noindex", () => {
+    const site = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: false };
+    const head = seoHead(home, { site });
+    expect(head.noIndex).toBe(true);
+    expect(head.canonical).toBe("https://www.example.com/");
+    expect(head.alternates[1]).toEqual({ hreflang: "nb", href: "https://www.example.com/nb" });
+    expect(seoHead(home, { site: { ...site, indexable: true } }).noIndex).toBe(false);
+  });
+
   it("cuts rich text into toHtml's markup around embedded components", () => {
     type Hero = { type: "hero"; fields: { headline: string } };
     const doc: RichText<Hero> = {
@@ -244,7 +253,8 @@ describe("stega marks in the admin's pane (M17-A)", () => {
       if (request.headers.get("authorization") !== `Bearer ${token}`) return cms(input, init);
       return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: admin });
     }
-    asked.push(request.headers.get("aronia-stega"));
+    // The site beside each page (the head's origin) isn't content: only content reads count here.
+    if (!/^\/api\/query\/v1\/sites\/[^/]+$/.test(new URL(request.url).pathname)) asked.push(request.headers.get("aronia-stega"));
     return cms(input, init);
   };
   const stegaClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: stegaCms });

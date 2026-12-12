@@ -9,6 +9,8 @@ import {
   isProblem,
   localeFromPath,
   nestTree,
+  robots,
+  siteOrigin,
   sitemap,
   unwrap,
   type AssetStub,
@@ -385,6 +387,42 @@ describe("SEO and i18n helpers", () => {
     expect(xml).toContain('<xhtml:link rel="alternate" hreflang="nb" href="https://www.example.com/nb/nyheter/hei"/>');
     expect(xml).toContain("<loc>https://www.example.com/about?x=1&amp;y=2</loc>");
     expect(xml).toContain("<lastmod>2027-03-02T09:00:00Z</lastmod>");
+  });
+
+  it("takes absolute URLs from the site's origin per locale, an explicit baseUrl winning", () => {
+    const site = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" } };
+    expect(siteOrigin(site, "nb")).toBe("https://www.example.no");
+    expect(siteOrigin(site, "de")).toBe("https://www.example.com");
+    expect(siteOrigin({ origin: null }, "en")).toBeNull();
+    expect(alternateLinks(entry, { site, xDefault: "nb" })).toEqual([
+      { hreflang: "en", href: "https://www.example.com/news/hello" },
+      { hreflang: "nb", href: "https://www.example.no/nb/nyheter/hei" },
+      { hreflang: "x-default", href: "https://www.example.no/nb/nyheter/hei" },
+    ]);
+    expect(canonicalUrl(entry, { site })).toBe("https://www.example.com/news/hello");
+    expect(canonicalUrl({ entry: { ...entry, locale: "nb" }, route: { path: "/nb/x" } }, { site })).toBe("https://www.example.no/news/hello");
+    expect(canonicalUrl(entry, { site, baseUrl: "http://localhost:3000" })).toBe("http://localhost:3000/news/hello");
+    // A site without an origin leaves paths as they are.
+    expect(canonicalUrl(entry, { site: { origin: null, origins: {} } })).toBe("/news/hello");
+  });
+
+  it("writes a sitemap from the site's origin, and refuses one without any", () => {
+    const routes = [{ path: "/news/hello", locale: "en", id: "1", type: "article", lastModified: "2027-03-01T09:00:00Z", alternates: { nb: "/nb/nyheter/hei" } }];
+    const xml = sitemap(routes, { site: { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" } } });
+    expect(xml).toContain("<loc>https://www.example.com/news/hello</loc>");
+    expect(xml).toContain('<xhtml:link rel="alternate" hreflang="nb" href="https://www.example.no/nb/nyheter/hei"/>');
+    expect(sitemap(routes, { site: { origin: null }, baseUrl: "https://example.org" })).toContain("<loc>https://example.org/news/hello</loc>");
+    expect(() => sitemap(routes, { site: { origin: null, origins: {} } })).toThrow(/Aronia:Sites:\{site\}:Origin/);
+    expect(sitemap([], { site: { origin: null } })).toContain("<urlset");
+  });
+
+  it("writes robots.txt by whether the site may be indexed", () => {
+    const site = { origin: "https://www.example.com", origins: {}, indexable: true, defaultLocale: "en" };
+    expect(robots(site, { sitemap: "/sitemap.xml" })).toBe("User-agent: *\nAllow: /\nSitemap: https://www.example.com/sitemap.xml\n");
+    expect(robots(site)).toBe("User-agent: *\nAllow: /\n");
+    expect(robots({ ...site, origin: null }, { sitemap: "https://cdn.example.com/sitemap.xml" })).toContain("Sitemap: https://cdn.example.com/sitemap.xml");
+    expect(() => robots({ ...site, origin: null }, { sitemap: "/sitemap.xml" })).toThrow(/absolute/);
+    expect(robots({ ...site, indexable: false }, { sitemap: "/sitemap.xml" })).toBe("User-agent: *\nDisallow: /\n");
   });
 
   it("reads the locale from a path under the site's URL strategy", () => {

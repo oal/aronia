@@ -53,9 +53,9 @@ export type {
   VariablesArgument,
 } from "./graphql.js";
 export type * from "./query.js";
-export { alternateLinks, canonicalUrl, localeFromPath, sitemap } from "./seo.js";
+export { alternateLinks, canonicalUrl, localeFromPath, robots, siteOrigin, sitemap } from "./seo.js";
 export { nestTree } from "./navigation.js";
-export type { AlternateLink, SitemapOptions } from "./seo.js";
+export type { AlternateLink, BaseOptions, SiteOrigin, SitemapOptions } from "./seo.js";
 export { AroniaError, isAroniaError, toProblem, codeForStatus } from "./errors.js";
 export type { JsonValue, ProblemCode, ProblemDetails, ProblemError, ProblemFix } from "./errors.js";
 export type * from "./types.js";

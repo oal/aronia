@@ -16,16 +16,16 @@ import { LatestArticles } from "../templates/NewsPage";
  */
 export const Route = createFileRoute("/$")({
   loader: async ({ location }) => {
-    const { page, preview } = await resolvePage({ data: location.pathname });
+    const { page, preview, site } = await resolvePage({ data: location.pathname });
     const latest = page.entry.type === "newsPage" ? (await latestArticles({ data: page.entry.locale })).items : [];
     // The article page's author and tags come through GraphQL (a trusted document in production).
     const details = page.entry.type === "article" ? await articleDetails({ data: { id: page.entry.id, locale: page.entry.locale } }) : null;
-    return { page, preview, latest, details };
+    return { page, preview, site, latest, details };
   },
   head: ({ loaderData }) => {
     if (!loaderData) return {};
     const { title, description } = pageHead<Schema>(templates, loaderData.page);
-    return seoHead(loaderData.page, { title, description, noIndex: loaderData.preview !== null });
+    return seoHead(loaderData.page, { title, description, site: loaderData.site, noIndex: loaderData.preview !== null });
   },
   component: CatchAll,
 });

@@ -3,7 +3,7 @@
 
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, type ReactNode } from "react";
-import { alternateLinks, canonicalUrl, type AnyEntry, type ResolvedEntry } from "@aronia-cms/client";
+import { alternateLinks, canonicalUrl, type AnyEntry, type BaseOptions, type ResolvedEntry, type SiteOrigin } from "@aronia-cms/client";
 import { PreviewBridge, PreviewProvider } from "@aronia-cms/react";
 import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
 
@@ -35,21 +35,34 @@ export interface AroniaHead {
 
 /**
  * The page head for a resolved page (docs/spec/07-frontend.md#seo-and-i18n-helpers): the title and description, the
- * canonical URL, and `hreflang` alternates for every locale the page has a path in. Pages in preview are `noindex`.
+ * canonical URL, and `hreflang` alternates for every locale the page has a path in, absolute on the site's origin
+ * (`site`, from `cms.site()`) or an explicit `baseUrl`. Pages in preview, and every page of a site that isn't
+ * indexable (by default every environment but production), are `noindex`.
  * The head carries no stega marks (docs/spec/07-frontend.md#stega).
  */
 export function seoHead(
   page: ResolvedEntry<AnyEntry>,
-  options: { title?: string | null; description?: string | null; baseUrl?: string; xDefault?: string; noIndex?: boolean } = {},
+  options: {
+    title?: string | null;
+    description?: string | null;
+    baseUrl?: string;
+    /** The site (`cms.site()`): absolute URLs from its origin, and `noindex` when it isn't indexable. */
+    site?: (SiteOrigin & { readonly indexable?: boolean }) | null;
+    xDefault?: string;
+    noIndex?: boolean;
+  } = {},
 ): AroniaHead {
   const meta: AroniaHead["meta"] = [];
   const title = stegaClean(options.title ?? page.entry.sys.title);
   const description = stegaClean(options.description);
   if (title) meta.push({ title });
   if (description) meta.push({ name: "description", content: description });
-  if (options.noIndex) meta.push({ name: "robots", content: "noindex" });
+  if ((options.noIndex ?? false) || options.site?.indexable === false) meta.push({ name: "robots", content: "noindex" });
   const links: AroniaHead["links"] = [];
-  const baseOptions = options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {};
+  const baseOptions: BaseOptions = {
+    ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
+    ...(options.site ? { site: options.site } : {}),
+  };
   const canonical = canonicalUrl(page, baseOptions);
   if (canonical) links.push({ rel: "canonical", href: canonical });
   for (const alternate of alternateLinks(page.entry, { ...baseOptions, ...(options.xDefault !== undefined ? { xDefault: options.xDefault } : {}) })) {

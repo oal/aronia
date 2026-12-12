@@ -201,6 +201,22 @@ describe("seoHead", () => {
       ],
     });
   });
+
+  it("takes absolute URLs from the site's origin and marks a site that isn't indexable noindex", () => {
+    const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+    const site = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: false };
+    const head = seoHead(page, { site });
+    expect(head.meta).toContainEqual({ name: "robots", content: "noindex" });
+    expect(head.links[0]).toEqual({ rel: "canonical", href: "https://www.example.com/" });
+    expect(seoHead(page, { site: { ...site, indexable: true }, baseUrl: "http://localhost:3000" })).toEqual({
+      meta: [{ title: "Home" }],
+      links: [
+        { rel: "canonical", href: "http://localhost:3000/" },
+        { rel: "alternate", hrefLang: "en", href: "http://localhost:3000/" },
+        { rel: "alternate", hrefLang: "nb", href: "http://localhost:3000/nb" },
+      ],
+    });
+  });
 });
 
 describe("stega marks in the admin's pane (M17-A)", () => {
@@ -213,7 +229,8 @@ describe("stega marks in the admin's pane (M17-A)", () => {
       if (request.headers.get("authorization") !== `Bearer ${token}`) return cms(input, init);
       return Response.json({ kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null, adminOrigin: admin });
     }
-    asked.push(request.headers.get("aronia-stega"));
+    // The site beside each page (the head's origin) isn't content: only content reads count here.
+    if (!/^\/api\/query\/v1\/sites\/[^/]+$/.test(new URL(request.url).pathname)) asked.push(request.headers.get("aronia-stega"));
     return cms(input, init);
   };
   const stegaClient = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: stegaCms });

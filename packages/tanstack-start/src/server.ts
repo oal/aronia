@@ -13,6 +13,7 @@ import {
   type AroniaClient,
   type ResolvedEntry,
   type SchemaShape,
+  type Site,
   type TagCache,
 } from "@aronia-cms/client";
 import {
@@ -105,27 +106,33 @@ export async function withRequest<S extends SchemaShape, T>(
   }
 }
 
-/** What the catch-all route's loader gets: the page, and the preview session (null outside preview). */
+/**
+ * What the catch-all route's loader gets: the page, the preview session (null outside preview), and the site as the
+ * host configures it in this environment (`cms.site()`: its origin and whether it may be indexed, for `seoHead`; null
+ * when it couldn't be read).
+ */
 export interface LoadedPage<E extends AnyEntry> {
   page: ResolvedEntry<E>;
   preview: PreviewSession | null;
+  site: Site | null;
 }
 
 /**
  * Resolves the path for the catch-all route (docs/spec/07-frontend.md#routing-one-catch-all-route), in a server
- * function: a page comes back typed with the preview session; a redirect is thrown as the router's redirect and a
- * missing route as its not-found, so the response gets the right status.
+ * function: a page comes back typed with the preview session and the site (read beside it); a redirect is thrown as the
+ * router's redirect (an absolute location too) and a missing route as its not-found, so the response gets the right status.
  */
 export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path: string, options: RequestOptions = {}) {
   return withRequest(
     cms,
     async (client, preview) => {
       try {
-        const result = await client.resolve(path);
+        // The site is only for the head: a host that can't say leaves the page without absolute URLs, not broken.
+        const [result, site] = await Promise.all([client.resolve(path), Promise.resolve().then(() => client.site()).catch((): Site | null => null)]);
         if (result.kind === "redirect") {
           throw redirect({ href: result.location, statusCode: result.status });
         }
-        return { page: result, preview };
+        return { page: result, preview, site };
       } catch (error) {
         if (isAroniaError(error, "not_found")) throw notFound();
         throw error;
