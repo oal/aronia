@@ -84,6 +84,7 @@ public static class EventCatalog
         ["graphql.documentsRegistered"] = (DocumentSource.None, false, "GraphQL documents registered", "GraphQL-dokumenter registrert"),
         ["environment.adopted"] = (DocumentSource.None, false, "Environment adopted", "Miljø tatt i bruk"),
         ["sync.applied"] = (DocumentSource.None, false, "Environment sync applied", "Miljøsynkronisering tatt i bruk"),
+        ["content.reset"] = (DocumentSource.None, false, "Content reset", "Innhold nullstilt"),
     };
 
     /// <summary>Every event type Aronia writes, described, in <see cref="EventTypes.All"/>'s order.</summary>
