@@ -14,8 +14,8 @@ const article: Article = {
     site: "main",
     version: "0195f3b0-0000-7000-8000-000000000001",
     status: "published",
-    title: "Hello <world>",
-    url: "/hello-world",
+    title: "Layers <and> shells",
+    url: "/journal/2027/layers-and-shells",
     alternates: {},
     createdAt: "2027-03-01T09:00:00Z",
     updatedAt: "2027-03-01T09:00:00Z",
@@ -25,8 +25,8 @@ const article: Article = {
     requestedLocale: "en",
   },
   fields: {
-    slug: "hello-world",
-    heading: "Hello <world>",
+    slug: "layers-and-shells",
+    heading: "Layers <and> shells",
     summary: null,
     body: {
       type: "doc",
@@ -38,23 +38,33 @@ const article: Article = {
     },
     publishedOn: "2027-03-02",
     kind: "guide",
-    author: { id: "0195f3a2-0000-7000-8000-000000000003", type: "author", sys: { title: "Kari", url: null } },
+    author: { id: "0195f3a2-0000-7000-8000-000000000003", type: "author", sys: { title: "Ingrid", url: null } },
     hero: null,
-    tags: [{ id: "0195f3a2-0000-7000-8000-000000000004", type: "tag", sys: { title: "Guides", url: null } }],
+    tags: [{ id: "0195f3a2-0000-7000-8000-000000000004", type: "tag", sys: { title: "Hiking", url: null } }],
     sections: [
       {
         key: "7Hq2",
         type: "hero",
         sys: { ref: null },
         fields: {
-          headline: "Welcome",
+          headline: "Built in layers",
           text: null,
-          callToAction: { kind: "external", href: "https://docs.example.org/start", url: "https://docs.example.org/start" },
+          callToAction: { kind: "external", href: "https://help.example.com/layering", url: "https://help.example.com/layering" },
         },
       },
-      { key: "Mx91", type: "quote", sys: { ref: null }, fields: { text: "Fewer surprises.", attribution: "An editor" } },
+      { key: "Mx91", type: "quote", sys: { ref: null }, fields: { text: "Dry all day.", attribution: "A tester" } },
     ],
-    factBox: null,
+    factBox: {
+      key: "facts",
+      type: "factBox",
+      sys: { ref: null },
+      fields: {
+        title: "At a glance",
+        facts: [{ key: "f1", fields: { text: "Three layers" } }],
+        source: { name: "The test team", link: null },
+        note: { type: "doc", attrs: { schemaVersion: 1 }, content: [] },
+      },
+    },
     seo: { title: null, description: null, noIndex: false },
   },
 };
@@ -62,28 +72,38 @@ const article: Article = {
 const page: ResolvedEntry<Article> = {
   kind: "entry",
   entry: article,
-  route: { site: "main", locale: "en", path: "/hello-world" },
+  route: { site: "main", locale: "en", path: "/journal/2027/layers-and-shells" },
   breadcrumbs: [{ id: "0195f3a2-0000-7000-8000-000000000001", type: "article", sys: { title: "Home", url: "/" } }],
 };
 
 describe("the template registry", () => {
   it("renders the article template for an article, escaping its content", () => {
     const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={page} />);
-    expect(html).toContain("<h1>Hello &lt;world&gt;</h1>");
+    expect(html).toContain("<h1>Layers &lt;and&gt; shells</h1>");
     expect(html).toContain('<time dateTime="2027-03-02">2 March 2027</time>');
-    expect(html).toContain('<div class="body"><p><em>Body &amp; soul</em></p><blockquote class="pull-quote"><p>Said &lt;so&gt;</p></blockquote></div>');
-    expect(html).toContain('<p class="kind kind-guide">guide</p>');
+    expect(html).toContain('<div class="body prose"><p><em>Body &amp; soul</em></p><blockquote class="pull-quote"><p>Said &lt;so&gt;</p></blockquote></div>');
+    expect(html).toContain('<p class="eyebrow kind kind-guide">Guide</p>');
     expect(html).toContain('<a href="/">Home</a>');
     // A null summary renders nothing.
     expect(html).not.toContain('class="summary"');
-    expect(html).toContain('<span class="author"> by Kari</span>');
-    expect(html).toContain('<section class="hero"><h2>Welcome</h2><a href="https://docs.example.org/start">https://docs.example.org/start</a></section>');
-    expect(html).toContain('<blockquote class="quote"><p>Fewer surprises.</p><footer>An editor</footer></blockquote>');
-    expect(html).toContain("<li>Guides</li>");
+    expect(html).toContain('<span class="author">by Ingrid</span>');
+    expect(html).toContain('<aside class="fact-box" aria-labelledby="facts-facts"><h2 id="facts-facts">At a glance</h2><ul><li>Three layers</li></ul><p class="fact-source">Source: The test team</p></aside>');
+    expect(html).toContain('<section class="hero"><h2>Built in layers</h2><a class="button" href="https://help.example.com/layering">https://help.example.com/layering</a></section>');
+    expect(html).toContain('<blockquote class="quote"><p>Dry all day.</p><footer>A tester</footer></blockquote>');
+    expect(html).toContain("<li>Hiking</li>");
+  });
+
+  it("writes the front end's own words in the page's locale", () => {
+    const nb = { ...page, entry: { ...article, locale: "nb" } };
+    const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={nb} />);
+    expect(html).toContain('<p class="eyebrow kind kind-guide">Veiledning</p>');
+    expect(html).toContain('<span class="author">av Ingrid</span>');
+    expect(html).toContain('<time dateTime="2027-03-02">2. mars 2027</time>');
+    expect(html).toContain('<p class="fact-source">Kilde: The test team</p>');
   });
 
   it("derives head data from the template, over the entry's title", () => {
-    expect(pageHead<Schema>(templates, page)).toEqual({ title: "Hello <world>", description: "Body & soul" });
+    expect(pageHead<Schema>(templates, page)).toEqual({ title: "Layers <and> shells", description: "Body & soul" });
     const withSeo = { ...page, entry: { ...article, fields: { ...article.fields, seo: { title: "Search", description: "Meta", noIndex: false } } } };
     expect(pageHead<Schema>(templates, withSeo)).toEqual({ title: "Search", description: "Meta" });
     const withSummary = { ...page, entry: { ...article, fields: { ...article.fields, summary: "Short" } } };
@@ -92,5 +112,6 @@ describe("the template registry", () => {
 
   it("formats dates without shifting them across time zones", () => {
     expect(formatDate("2027-01-01")).toBe("1 January 2027");
+    expect(formatDate("2027-01-01", "nb")).toBe("1. januar 2027");
   });
 });
