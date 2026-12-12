@@ -836,7 +836,7 @@ export function SystemDialog({
 }) {
   return (
     <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(o) => (o ? undefined : onClose())} isDismissable={!busy}>
-      <Modal className={`modal${wide ? " modal-wide" : ""}`}>
+      <Modal className={`modal modal-system${wide ? " modal-wide" : ""}`}>
         <Dialog role={alert ? "alertdialog" : "dialog"} className="dialog" data-testid={testId}>
           <Heading slot="title" className="dialog-title">
             {title}

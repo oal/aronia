@@ -4058,15 +4058,17 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     // 2. A webhook made in the form: entry events only offer the document; the dry run refuses an unknown field.
     await a.page.getByTestId("webhook-new").click();
     const form = a.page.getByTestId("webhook-dialog");
+    // A checkbox is its label (the input is drawn over by its box).
+    const tick = (name) => form.locator(".checkbox", { hasText: name }).first().click();
     await form.getByRole("textbox", { name: "Name" }).fill("search-index");
     await form.getByRole("textbox", { name: "Address" }).fill(hookUrl);
-    await form.getByRole("checkbox", { name: /Changeset created/ }).check();
+    await tick(/Changeset created/);
     if ((await form.getByTestId("webhook-documents").count()) !== 0) fail("the form offers documents for a changeset event");
-    await form.getByRole("checkbox", { name: /Changeset created/ }).uncheck();
-    await form.getByRole("checkbox", { name: /Entry published/ }).check();
+    await tick(/Changeset created/);
+    await tick(/Entry published/);
     await form.getByText("Filters").click();
     await form.getByRole("textbox", { name: "Content types" }).fill("article");
-    await form.getByRole("checkbox", { name: /Send each entry/ }).check();
+    await tick(/Send each entry/);
     const where = form.getByRole("textbox", { name: /where/ });
     await where.fill('{"rating": {"gte": 3}}');
     await form.locator(".field-error").filter({ hasText: /rating/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dry run didn't refuse an unknown field under the filter: ${await form.innerText()}`));

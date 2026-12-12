@@ -3473,7 +3473,9 @@ select.input {
   color: var(--accent);
   border-bottom-color: var(--accent);
 }
-.tab[data-focus-visible] {
+/* A tab that is a link (Settings, System) shows focus as React Aria's tabs do. */
+.tab[data-focus-visible],
+a.tab:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
@@ -6810,4 +6812,22 @@ table.list tbody tr:hover th {
   flex-wrap: wrap;
   align-items: center;
   margin-bottom: 0;
+}
+/* A System dialog taller than the window (the webhook form, a job's input and schema): its body scrolls between the
+   title and the actions. */
+.modal-system {
+  display: flex;
+  max-height: calc(100dvh - 2 * var(--space-4));
+}
+.modal-system .dialog {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  width: 100%;
+}
+.modal-system .dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+  /* Room for the focus rings of what is at its edges. */
+  margin: 0 calc(-1 * var(--space-1));
+  padding: var(--space-1);
 }
