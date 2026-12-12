@@ -12,9 +12,53 @@
     <ProjectReference Include="../Aronia.Identity/Aronia.Identity.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The committed build of packages/admin (pnpm build, then pnpm bundle): dotnet build needs no Node. -->
-    <EmbeddedResource Include="bundle/**" LogicalName="Aronia.Admin.bundle/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- The bundle carries Figtree (SIL OFL 1.1): its licence goes with the package. -->
     <None Include="../../packages/admin/src/fonts/OFL.txt" Pack="true" PackagePath="licenses/Figtree-OFL.txt" Visible="false" />
   </ItemGroup>
+
+  <!--
+    The admin's front end (packages/admin) is built here and embedded, so the build needs Node and pnpm. It runs when
+    the output is missing or older than the sources; a `pnpm build` counts too. BuildAdminUi=false embeds a build made
+    elsewhere (the kitchen-sink image makes it in a Node stage).
+  -->
+  <PropertyGroup>
+    <BuildAdminUi Condition="'$(BuildAdminUi)' == ''">true</BuildAdminUi>
+    <AdminUiPackage>$(RepoRoot)packages/admin/</AdminUiPackage>
+    <AdminUiIndex>$(AdminUiPackage)dist/index.html</AdminUiIndex>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Every package's sources, so a package the admin starts to use is already covered. -->
+    <AdminUiInput Include="$(RepoRoot)packages/*/src/**" Exclude="$(RepoRoot)packages/*/src/**/*.stories.tsx;$(RepoRoot)packages/*/src/**/*.mdx" />
+    <AdminUiInput Include="$(RepoRoot)packages/*/package.json;$(RepoRoot)packages/*/tsconfig*.json" />
+    <AdminUiInput Include="$(AdminUiPackage)index.html;$(AdminUiPackage)vite.config.ts" />
+    <AdminUiInput Include="$(RepoRoot)tsconfig.base.json;$(RepoRoot)pnpm-lock.yaml;$(RepoRoot)pnpm-workspace.yaml" />
+  </ItemGroup>
+  <Target Name="BuildAdminUi" Inputs="@(AdminUiInput)" Outputs="$(AdminUiIndex)"
+          Condition="'$(BuildAdminUi)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(NoBuild)' != 'true'">
+    <Exec Command="node --version &amp;&amp; pnpm --version" WorkingDirectory="$(RepoRoot)" StandardOutputImportance="low"
+          StandardErrorImportance="low" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="AdminUiToolsExitCode" />
+    </Exec>
+    <Error Condition="'$(AdminUiToolsExitCode)' != '0'"
+           Text="Building Aronia.Admin needs Node.js 22 or later and pnpm on the PATH, to build the admin in packages/admin. Install them: https://nodejs.org and https://pnpm.io/installation" />
+    <Message Importance="high" Text="Building the admin (packages/admin)" />
+    <!-- Quiet when it works; a failure shows everything pnpm, tsc and Vite wrote. -->
+    <Exec Command="pnpm install --frozen-lockfile --filter &quot;@aronia-cms/admin...&quot; &amp;&amp; pnpm --filter &quot;@aronia-cms/admin...&quot; build"
+          WorkingDirectory="$(RepoRoot)" StandardOutputImportance="low" StandardErrorImportance="low" ConsoleToMSBuild="true"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="AdminUiExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="AdminUiOutput" />
+    </Exec>
+    <Message Condition="'$(AdminUiExitCode)' != '0'" Importance="high" Text="@(AdminUiOutput, '%0A')" />
+    <Error Condition="'$(AdminUiExitCode)' != '0'" Text="Building the admin (packages/admin) failed: see pnpm's output above." />
+  </Target>
+  <Target Name="EmbedAdminUi" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildAdminUi"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(NoBuild)' != 'true'">
+    <Error Condition="!Exists('$(AdminUiIndex)')" Text="The admin isn't built: $(AdminUiIndex) is missing." />
+    <!-- Listed here, after the build: the files' names carry their hashes. -->
+    <ItemGroup>
+      <AdminUiFile Include="$(AdminUiPackage)dist/**" />
+      <EmbeddedResource Include="@(AdminUiFile)" LogicalName="Aronia.Admin.bundle/%(AdminUiFile.RecursiveDir)%(AdminUiFile.Filename)%(AdminUiFile.Extension)" WithCulture="false" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -1421,7 +1421,7 @@ the browser in both themes and at phone width, with no sideways scroll on a phon
 
 ## Build and test
 
-- `packages/admin` stays private, built into `src/Aronia.Admin/bundle` and committed ([AGENTS.md](../../AGENTS.md)).
+- `packages/admin` stays private, built by `Aronia.Admin`'s own build and embedded, never committed ([AGENTS.md](../../AGENTS.md)).
   Heavy parts (the rich-text editor, the media library, People) load when first opened. The page is configured through
   the `aronia-config` meta tag (`previewUrl` and the shipped languages; the admin's origin in a preview link is the
   page's own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer).

@@ -128,7 +128,7 @@ internal sealed class AdminBundle
         }
         return new AdminBundle
         {
-            Index = index ?? throw new InvalidOperationException("Aronia.Admin has no embedded bundle: build packages/admin and run its bundle script (see AGENTS.md)."),
+            Index = index ?? throw new InvalidOperationException("Aronia.Admin has no embedded bundle: its build embeds packages/admin/dist (see AGENTS.md)."),
             Assets = assets,
         };
     }

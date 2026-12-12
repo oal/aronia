@@ -133,9 +133,9 @@ package-manager manifests into a draft GitHub release ([08](08-agents.md#install
 As built (M8-C): `Aronia.Admin` (`AddAdmin()`, which adds identity) serves the review UI at `/admin` from embedded
 resources, not static web assets: one call works in any host (no `wwwroot`, no static-files middleware ordering, no
 Razor SDK in the package), the files ship inside the DLL, and the bundle is small (about 120 KB gzipped). The bundle is
-committed in `src/Aronia.Admin/bundle` so `dotnet build` and `dotnet pack` need no Node; `pnpm test` fails while it
-differs from `packages/admin`'s build (regenerate with `pnpm --filter @aronia-cms/admin build && pnpm --filter
-@aronia-cms/admin bundle`). `AddIdentity()` is idempotent, so `AddMcp()` and `AddAdmin()` both add it. The host's own
+never committed: building or packing `Aronia.Admin` builds `packages/admin` with pnpm when its output is missing or older
+than its sources, and embeds `packages/admin/dist`. Building Aronia from source therefore needs Node and pnpm; a project
+that uses the package doesn't. `AddIdentity()` is idempotent, so `AddMcp()` and `AddAdmin()` both add it. The host's own
 pages (`/admin`, `/auth/*`, `/oauth/*`) and the paths problems and tools give (`approvalPath`, `stepUp`) assume the host
 at the root of its origin: a `PathBase` (the host mounted under a sub-path behind a proxy) isn't supported for them (the
 bundle's asset URLs, its router's base and its calls are root-relative). Serve the host on its own origin, or a
