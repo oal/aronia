@@ -17,14 +17,16 @@ public sealed class PlanCommandTests
         Assert.Contains(first.Data["steps"]!.AsArray(), s => (string?)s!["outcome"] == "created");
 
         async Task<JsonNode> Resolve(string path) => JsonNode.Parse(await host.Query.GetStringAsync($"sites/main/resolve?path={Uri.EscapeDataString(path)}", TestContext.Current.CancellationToken))!;
-        Assert.Equal("Hello world", (string?)(await Resolve("/news/2027/hello-world"))["entry"]!["fields"]!["heading"]);
-        Assert.Equal("Hei verden", (string?)(await Resolve("/nb/nyheter/2027/hei-verden"))["entry"]!["fields"]!["heading"]);
+        Assert.Equal("Layering for autumn hikes", (string?)(await Resolve("/journal/2026/layering-for-autumn-hikes"))["entry"]!["fields"]!["heading"]);
+        Assert.Equal("Lag på lag for høstturer", (string?)(await Resolve("/nb/journalen/2026/lag-pa-lag-for-hostturer"))["entry"]!["fields"]!["heading"]);
         var about = (await Resolve("/about"))["entry"]!["fields"]!["body"]!;
-        Assert.Equal("About this site", (string?)about["content"]![0]!["content"]![0]!["text"]);
-        var guide = (await Resolve("/news/2027/a-guide-to-plans"))["entry"]!;
-        Assert.Equal("Ola Nordmann", (string?)guide["fields"]!["author"]!["sys"]!["title"]);
+        Assert.Equal("Made for long days outside", (string?)about["content"]![0]!["content"]![0]!["text"]);
+        var ridge = (await Resolve("/journal/2026/a-long-day-on-the-ridge"))["entry"]!;
+        Assert.Equal("Tor Eide", (string?)ridge["fields"]!["author"]!["sys"]!["title"]);
+        // A Markdown directive in @texts became the body's quote component.
+        Assert.Contains(ridge["fields"]!["body"]!["content"]!.AsArray(), n => (string?)n!["attrs"]?["componentType"] == "quote");
         var settings = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/singletons/siteSettings", TestContext.Current.CancellationToken))!;
-        Assert.Equal(["Home", "News", "About", "Docs"], (settings["entry"] ?? settings)["fields"]!["menu"]!.AsArray().Select(m => (string?)m!["fields"]!["label"]));
+        Assert.Equal(["Journal", "About", "Help"], (settings["entry"] ?? settings)["fields"]!["menu"]!.AsArray().Select(m => (string?)m!["fields"]!["label"]));
 
         // Idempotent: every step finds its entry by id and changes nothing, and an empty changeset isn't published.
         var second = (await cli.RunAsync("seed")).Ok();
@@ -66,13 +68,14 @@ public sealed class PlanCommandTests
         using var from = new CliSession(source, Repo.PathOf("samples"));
         await from.LoginAsync();
         (await from.RunAsync("seed")).Ok();
-        var article = (string)(await from.RunAsync("find", "article", "--q", "Hello world")).Ok().Data!["items"]![0]!["id"]!;
+        var article = (string)(await from.RunAsync("find", "article", "--q", "Layering for autumn hikes")).Ok().Data!["items"]![0]!["id"]!;
         var folder = Path.Combine(from.Home, "export");
-        // The article with what it references (its author and tags, its hero image, the page its hero section links to)...
+        // The article with what it references (its author and tags, its lead image, the page its banner links to and that
+        // page's parent), each with its nb variant...
         var closure = (await from.RunAsync("export", article, "--with-refs", "-o", Path.Combine(from.Home, "closure"))).Ok();
-        Assert.Equal(9, (int)closure.Data!["steps"]!);
+        Assert.Equal(11, (int)closure.Data!["steps"]!);
         // ...the image's file beside the plan, named with $blob...
-        Assert.Single(Directory.GetFiles(Path.Combine(from.Home, "closure", "files"), "*-hero.jpg"));
+        Assert.Single(Directory.GetFiles(Path.Combine(from.Home, "closure", "files"), "*-autumn-fjord.jpg"));
         Assert.Contains("$blob: \"@files/", File.ReadAllText(Path.Combine(from.Home, "closure", "plan.yaml")), StringComparison.Ordinal);
         // ...and the whole site, which a fresh environment can publish (articles need their mount page and the settings).
         var exported = (await from.RunAsync("export", "-o", folder)).Ok();
@@ -92,8 +95,8 @@ public sealed class PlanCommandTests
         var copy = (await to.RunAsync("get", article, "--full")).Ok().Data!["fields"]!;
         Assert.Equal(original.ToJsonString(), copy.ToJsonString());
         var nb = (await to.RunAsync("get", article, "--locale", "nb")).Ok().Data!["fields"]!;
-        Assert.Equal("Hei verden", (string?)nb["heading"]);
-        var page = JsonNode.Parse(await target.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Lag på lag for høstturer", (string?)nb["heading"]);
+        var page = JsonNode.Parse(await target.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
         Assert.Equal(article, (string?)page["entry"]!["id"]);
     }
 
@@ -431,8 +434,8 @@ public sealed class PlanCommandTests
         var reset = (await cli.RunAsync("reset", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
         Assert.True((long)reset.Data!["reset"]!["entries"]! > 10);
         Assert.Equal(2, (await cli.RunAsync("get", extra)).Exit);
-        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken))!;
-        Assert.Equal("Hello world", (string?)page["entry"]!["fields"]!["heading"]);
+        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Layering for autumn hikes", (string?)page["entry"]!["fields"]!["heading"]);
 
         await using var staging = await SampleHost.StartAsync(new Dictionary<string, string?>
         {
@@ -468,7 +471,7 @@ public sealed class PlanCommandTests
         var reset = (await cli.RunAsync("reset", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
         Assert.True((long)reset.Data!["reset"]!["entries"]! > 10);
         Assert.Equal(2, (await cli.RunAsync("get", extra)).Exit);
-        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken))!;
-        Assert.Equal("Hello world", (string?)page["entry"]!["fields"]!["heading"]);
+        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Layering for autumn hikes", (string?)page["entry"]!["fields"]!["heading"]);
     }
 }

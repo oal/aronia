@@ -59,12 +59,12 @@ public sealed class CliCommandTests
         await cli.LoginAsync();
         (await cli.RunAsync("seed")).Ok();
 
-        var found = (await cli.RunAsync("find", "article", "--q", "hello")).Ok();
+        var found = (await cli.RunAsync("find", "article", "--q", "layering")).Ok();
         var article = (string)found.Data!["items"]![0]!["id"]!;
-        Assert.Equal("Hello world", (string?)found.Data["items"]![0]!["title"]);
+        Assert.Equal("Layering for autumn hikes", (string?)found.Data["items"]![0]!["title"]);
         var read = (await cli.RunAsync("get", article)).Ok();
         Assert.Equal("guide", (string?)read.Data!["fields"]!["kind"]);
-        Assert.Equal("Why Aronia", (string?)(await cli.RunAsync("get", article, "--path", "body")).Data!["content"]![0]!["content"]![0]!["text"]);
+        Assert.Equal("Three layers, three jobs", (string?)(await cli.RunAsync("get", article, "--path", "body")).Data!["content"]![1]!["content"]![0]!["text"]);
         var selected = (await cli.RunAsync("get", article, "--select", "heading,summary")).Ok().Data!["fields"]!.AsObject();
         Assert.Equal(["heading", "summary"], selected.Select(p => p.Key));
         (await cli.RunAsync("types")).Ok().Data!["types"]!.AsArray().Let(types => Assert.Contains(types, t => (string?)t!["key"] == "article"));
@@ -96,10 +96,10 @@ public sealed class CliCommandTests
         Assert.NotNull(unconfirmed.Problem["details"]!["dryRun"]);
         var fix = (string)unconfirmed.Problem["fix"]!["command"]!;
         Assert.StartsWith($"aronia cs publish {changeset} --confirm ", fix);
-        var resolved = await host.Query.GetAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken);
-        Assert.Contains("Hello world", await resolved.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        var resolved = await host.Query.GetAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken);
+        Assert.Contains("Layering for autumn hikes", await resolved.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         (await cli.RunAsync([.. fix.Split(' ').Skip(1)])).Ok();
-        var published = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/news/2027/hello-world", TestContext.Current.CancellationToken))!;
+        var published = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
         Assert.Equal("Hello from an agent", (string?)published["entry"]!["fields"]!["heading"]);
         Assert.Equal("Changed from the CLI", (string?)published["entry"]!["fields"]!["summary"]);
     }
@@ -142,9 +142,9 @@ public sealed class CliCommandTests
         (await cli.RunAsync("seed")).Ok();
         await host.Services.GetRequiredService<Aronia.Search.SearchIndexer>().RunAsync(TestContext.Current.CancellationToken);
 
-        var hits = (await cli.RunAsync("search", "hello")).Ok();
+        var hits = (await cli.RunAsync("search", "layering", "--type", "article")).Ok();
         var article = (string)hits.Data!["items"]![0]!["entry"]!["id"]!;
-        Assert.Contains("Hello", (await cli.RunAsync("search", "hello", "--text")).Out, StringComparison.Ordinal);
+        Assert.Contains("Layering", (await cli.RunAsync("search", "layering", "--text")).Out, StringComparison.Ordinal);
 
         // The tree: the seeded pages; a duplicate is a draft, so only --drafts shows it.
         var tree = (await cli.RunAsync("tree")).Ok().Data!["items"]!.AsArray();
@@ -246,36 +246,36 @@ public sealed class CliCommandTests
         await cli.LoginAsync();
         (await cli.RunAsync("seed")).Ok();
         string First(CliRun found) => (string)found.Ok().Data!["items"]![0]!["id"]!;
-        var article = First(await cli.RunAsync("find", "article", "--q", "hello"));
-        var ola = First(await cli.RunAsync("find", "author", "--q", "ola"));
+        var article = First(await cli.RunAsync("find", "article", "--q", "layering"));
+        var tor = First(await cli.RunAsync("find", "author", "--q", "tor"));
         var about = First(await cli.RunAsync("find", "landingPage", "--q", "about"));
-        var news = First(await cli.RunAsync("find", "newsPage"));
-        var tag = First(await cli.RunAsync("find", "tag", "--q", "releases"));
+        var journal = First(await cli.RunAsync("find", "newsPage"));
+        var tag = First(await cli.RunAsync("find", "tag", "--q", "field"));
         var seed = First(await cli.RunAsync("cs", "ls", "--state", "published"));
 
         var cs = (string)(await cli.RunAsync("cs", "new", "Spring", "--use")).Ok().Data!["id"]!;
-        (await cli.RunAsync("set", article, "heading=Hello, world", $"author={ola}", "body=New text.")).Ok();
-        (await cli.RunAsync("set", article, "heading=Hei, verden", "--locale", "nb")).Ok();
+        (await cli.RunAsync("set", article, "heading=Layering, revised", $"author={tor}", "body=New text.")).Ok();
+        (await cli.RunAsync("set", article, "heading=Lag på lag, revidert", "--locale", "nb")).Ok();
         var per = (string)(await cli.RunAsync("create", "author", "name=Per")).Ok().Data!["entry"]!["id"]!;
-        (await cli.RunAsync("move", about, "--parent", news)).Ok();
+        (await cli.RunAsync("move", about, "--parent", journal)).Ok();
         (await cli.RunAsync("delete", tag)).Ok();
 
         var text = (await cli.RunAsync("cs", "diff", "--text")).Ok().Out;
         Assert.Contains($"changeset {cs}  [open]  4 entries", text, StringComparison.Ordinal);
         Assert.Contains($"author \"Per\"  {per}  created\n  name: \"Per\"\n", text, StringComparison.Ordinal);
-        Assert.Contains("  moved: parent Home → News\n", text, StringComparison.Ordinal);
+        Assert.Contains("  moved: parent Halvard Outdoor → Journal\n", text, StringComparison.Ordinal);
         // References by title, fields per locale, rich text summarised.
-        Assert.Contains("  author: Kari Nordmann → Ola Nordmann\n", text, StringComparison.Ordinal);
-        Assert.Contains("  [en] heading: \"Hello world\" → \"Hello, world\"\n", text, StringComparison.Ordinal);
+        Assert.Contains("  author: Ingrid Haugland → Tor Eide\n", text, StringComparison.Ordinal);
+        Assert.Contains("  [en] heading: \"Layering for autumn hikes\" → \"Layering, revised\"\n", text, StringComparison.Ordinal);
         Assert.Contains("  [en] body: rich text changed (", text, StringComparison.Ordinal);
-        Assert.Contains("  [nb] heading: \"Hei verden\" → \"Hei, verden\"\n", text, StringComparison.Ordinal);
-        Assert.Contains($"tag \"Releases\"  {tag}  deleted", text, StringComparison.Ordinal);
+        Assert.Contains("  [nb] heading: \"Lag på lag for høstturer\" → \"Lag på lag, revidert\"\n", text, StringComparison.Ordinal);
+        Assert.Contains($"tag \"Field tests\"  {tag}  deleted", text, StringComparison.Ordinal);
         // JSON is the API's result, unchanged.
         var json = (await cli.RunAsync("cs", "diff")).Ok().Data!;
         var heading = json["entries"]!.AsArray().Single(e => (string?)e!["entry"] == article)!["parts"]!.AsArray()
             .Single(p => (string?)p!["locale"] == "en")!["changes"]!.AsArray().Single(c => (string?)c!["path"] == "heading")!;
-        Assert.Equal("Hello world", (string?)heading["before"]);
-        Assert.Equal("Hello, world", (string?)heading["after"]);
+        Assert.Equal("Layering for autumn hikes", (string?)heading["before"]);
+        Assert.Equal("Layering, revised", (string?)heading["after"]);
 
         // cs ls: the changesets under way; the published seed only with --all (or --state).
         var listed = (await cli.RunAsync("cs", "ls")).Ok().Data!["items"]!.AsArray().Select(c => (string?)c!["id"]).ToList();
@@ -338,11 +338,11 @@ public sealed class CliCommandTests
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host);
         await cli.LoginAsync();
-        var uploaded = (await cli.RunAsync("upload", Repo.PathOf("samples", "seed", "files", "hero.jpg"))).Ok();
+        var uploaded = (await cli.RunAsync("upload", Repo.PathOf("samples", "seed", "files", "autumn-fjord.jpg"))).Ok();
         Assert.Equal("image/jpeg", (string?)uploaded.Data!["mediaType"]);
         Assert.Equal(1600, (int)uploaded.Data["width"]!);
         // The same file again: already there, nothing is sent.
-        Assert.Equal((string?)uploaded.Data["sha256"], (string?)(await cli.RunAsync("upload", Repo.PathOf("samples", "seed", "files", "hero.jpg"))).Ok().Data!["sha256"]);
+        Assert.Equal((string?)uploaded.Data["sha256"], (string?)(await cli.RunAsync("upload", Repo.PathOf("samples", "seed", "files", "autumn-fjord.jpg"))).Ok().Data!["sha256"]);
 
         var jobs = (await cli.RunAsync("jobs", "ls")).Ok();
         Assert.Contains(jobs.Data!["items"]!.AsArray(), j => (string?)j!["name"] == "blobs.collect" && (bool)j["destructive"]!);

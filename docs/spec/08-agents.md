@@ -234,13 +234,13 @@ the page as published:
 
 ```sh aronia-test
 aronia cs new "About page rewrite" --use                              # => CS=$.data.id
-aronia set 5d4d1f01-2ed0-5323-bf20-4df46f54f831 heading="About this site"   # expect "changeset"
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect "About"
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading --changeset $CS   # expect About this site
+aronia set 5d4d1f01-2ed0-5323-bf20-4df46f54f831 heading="About the workshop"   # expect "changeset"
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect "About Halvard"
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading --changeset $CS   # expect About the workshop
 aronia cs publish --dry-run                                           # => CONFIRM=$.meta.confirmToken
 aronia cs publish $CS --confirm $CONFIRM
 aronia cs use shared
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect About this site
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect About the workshop
 aronia get 0195d3a0-0000-7000-8000-00000000dead                       # exit 2; expect not_found
 ```
 
@@ -311,27 +311,27 @@ publish: false
 ```
 
 A plan the test suite applies to the sample site (`aronia-test`, [11](11-dx-testing.md#docs-as-tested-artifacts)): a
-tag, and an article in the news collection that refers to the seeded author by id (`aronia apply plan.yaml`):
+tag, and an article in the journal (`aronia apply plan.yaml`):
 
 ```yaml aronia-test
 version: 1
 namespace: 6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c
-changeset: { title: "Docs: a release note" }
+changeset: { title: "Docs: a trail report" }
 steps:
   - create: tag
-    key: notes
+    key: trail-reports
     locale: en
-    fields: { label: Release notes }
+    fields: { label: Trail reports }
   - create: article
-    key: release-note
+    key: coast-path-report
     site: main
     locale: en
     fields:
-      slug: release-note
-      heading: A release note
-      publishedOn: 2027-04-01
-      body: { $markdown: "What changed, in **one** paragraph." }
-      tags: [ { $key: notes } ]
+      slug: the-coast-path-in-november
+      heading: The coast path in November
+      publishedOn: 2026-11-02
+      body: { $markdown: "Wet, windy and **worth it**: the path is open all the way to the lighthouse." }
+      tags: [ { $key: trail-reports } ]
 publish: true
 ```
 
