@@ -2,7 +2,7 @@
 
 The goal: a front-end developer picks TanStack Start, Astro, Nuxt, SvelteKit or Next.js. They get full SSR, precise
 generated types, preview and visual editing, and exact cache invalidation, with very little framework-specific
-code in the SDK. A .NET developer can also stay in C#: [the Razor front end](#the-razor-front-end-m19) (M19, planned).
+code in the SDK. A .NET developer can also stay in C#: [the Razor front end](#the-razor-front-end-m19) (M19).
 
 ## Layers
 
@@ -409,25 +409,25 @@ loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, bui
 
 ## The Razor front end (M19)
 
-Planned ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19)). Only
-[reading](#reading) is built (M19-A). A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
+[ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19). Reading (M19-A) and
+rendering (M19-B) are built; the site-only host and the starter are M19-C's. A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
 host. It is supported like the TanStack Start and Astro adapters and proved by the same sample site. Headless use doesn't
-change, and Razor can do nothing the Query API can't. Names in the examples may change while it is built.
+change, and Razor can do nothing the Query API can't.
 
 ```razor
 @* Templates/ArticlePage.razor *@
 @inherits PageTemplate<Article>
 @attribute [Include(nameof(Article.Author))]
 
-<PageTitle>@Entry.Heading</PageTitle>
+<PageHead Title="@Entry.Heading" Description="@Entry.Summary" />
 <article>
     <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
     @if (Entry.Hero is not null)
     {
         <Picture Source="Entry.Hero" Preset="card" Sizes="100vw" />
     }
-    <RichTextView Value="Entry.Body" />
-    <ComponentList T="ISection" Items="Entry.Sections" Field="sections" />
+    <RichTextView Value="Entry.Body" Field="body" />
+    <ComponentList Items="Entry.Sections" Field="sections" />
     @if (Entry.Author?.Entry is { } author)
     {
         <AuthorCard Author="author" />
@@ -448,6 +448,73 @@ change, and Razor can do nothing the Query API can't. Names in the examples may 
   policy refuses.
 - **Rendering is static.** Interactive parts are custom elements, the documented way to make an island. Nothing blocks
   Blazor's interactive modes, and nothing promises that they work with preview.
+
+**As built (M19-B).** The package is `Aronia.Razor`, which a host installs beside `Aronia`. One call sets it up, and
+`MapAronia()` maps the site with everything else:
+
+```csharp
+builder.AddAronia(cms => cms
+    .UsePostgres(connectionString)
+    .AddContentModel<ExampleModel>()
+    .AddSite<MainSite>()
+    .AddRazorSite<App>());
+
+var app = builder.Build();
+app.MapStaticAssets();
+app.MapAronia();
+app.MapGet("/search", (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
+app.Run();
+```
+
+```razor
+@* App.razor: the site's document *@
+@inject SiteRequest Request
+<!DOCTYPE html>
+<html lang="@Request.Locale">
+<head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <SiteHead />
+</head>
+<body>
+    <PageView DefaultLayout="typeof(MainLayout)" />
+</body>
+</html>
+```
+
+```razor
+@* Components/QuoteView.razor *@
+@inherits ComponentView<Quote>
+<blockquote id="@Key" @attributes="Edit(q => q.Text)">@Value.Text</blockquote>
+```
+
+- **The document** is the component named in `AddRazorSite<App>()`. `SiteHead` shows the page's head and, in a preview, the
+  overlay's script; it stands where Blazor's `HeadOutlet` would. `PageView` shows the page in its layout: the template's
+  own `@layout`, else `DefaultLayout`. A host has one `App`.
+- **Discovery.** `AddRazorSite` looks in `App`'s assembly and those added to `options.Assemblies`. `T` may be an interface
+  (`PageTemplate<IPage>` takes every page type without a template of its own); the nearest one wins. Two for one type,
+  two equally near, and an include that names no reference stop the host at startup; types nothing renders are one warning. A
+  component without a view is left out of its page and logged once. `[assembly: WithoutView(typeof(Fact))]` says that a type
+  needs none. The analyzer is in the package ([04](04-schema.md#analyzers), `ARN0034` and `ARN0035`).
+- **The request** is `SiteRequest`, which any component can inject: the site's reader, the page, its locale, the canonical
+  URL, its alternates (a language menu), the preview session and `UrlOf`. A template, a component view and any component with
+  `@inherits SiteComponent` have `Site`, `Page`, `UrlOf` and `Edit` as members. Write links with `UrlOf(...)`: with a host per
+  locale it makes a link to another locale absolute.
+- **The head.** `PageHead` takes a title, a description, `NoIndex`, `XDefault` and, as its content, any other tags (Open
+  Graph, JSON-LD). It adds the canonical URL, `hreflang`, and `noindex` where [`seoHead`](#seo-and-i18n-helpers) does. Every
+  page has one with the entry's title; the last one rendered counts, whole.
+- **`Picture`** writes the markup the other adapters' `Image` does (a `<source>` per format, `srcset`, `sizes`, the size, the
+  focal point as `object-position`, the asset's text alternative unless `Alt` says another, `Priority`). A preset the model
+  doesn't have throws and lists those it has. There is no placeholder: no host makes one and no adapter shows one.
+- **`RichTextView`** writes what `toHtml` does. `<Node>` and `<Mark>` render a kind of block or mark another way, with
+  `Default` for the rest. Components in the text are rendered by their views; `Field` names the rich-text field, so that their
+  fields can be edited on the page. There is no raw HTML: all text and attributes are encoded, and a link with an unsafe URL is its text.
+- **Encoding.** Letters outside ASCII are written as they are (å, not a character reference). Characters outside Unicode's
+  first plane, emoji among them, are written as references, which browsers show the same.
+- **Missing templates.** A page whose type has no template is an exception that names the type and the class to add, in
+  development. Elsewhere it is the site's error page, logged once per type.
+- **Static files.** Use `MapStaticAssets()`. `UseStaticFiles()` skips a request an endpoint matched, and the site's endpoint
+  matches every path, so it has to come before an explicit `UseRouting()`.
 
 ### Reading
 
@@ -536,6 +603,48 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **Visitors:** one hook maps the request's ASP.NET Core user to the visibility groups they may read. A page read for a
   visitor with groups is `private` and never cached publicly. Signing visitors in is the app's own ASP.NET Core code.
 - **Forms** are ordinary ASP.NET Core endpoints in the app, with a documented example.
+
+**As built (M19-B).**
+
+- **Order.** The site's endpoints come after every other endpoint of the app, whichever was mapped first: `sitemap.xml` and
+  `robots.txt`, then every other path. An app that maps its own `/sitemap.xml` gets its own. Pages answer `GET` and `HEAD`. A
+  path below `/api/authoring`, `/api/query` or `/__aronia` that nothing answers is the API's 404, never a page. The site's
+  endpoints count against the `query` rate-limit policy.
+- **Which site and locale.** The rules are [`resolveOfRequest`](#per-framework)'s. A host that serves several sites renders the
+  one in `options.Site`, else a preview token's, else the one whose host name the request came to. An alias gets a permanent
+  redirect to the origin. A host name that isn't the site's is a 404 where the site is indexable and has a host per locale, and
+  a page with `noindex` and `no-store` otherwise; an IP address or `localhost` always gets a page, for health checks. A path that
+  isn't found is still in its path's locale, so the 404 page speaks it.
+- **404 and error pages** are components with `@inherits NotFoundTemplate` (`Gone` says something was there once) and
+  `@inherits ErrorTemplate` (`TraceId`), in the site's document and layout. `NavigationManager.NotFound()` in a template gives
+  the 404 page, and so does a list's cursor that no longer works. In development an exception goes to ASP.NET Core's exception
+  page; elsewhere the error page is a 500 with `no-store`. When it fails too, or there is none, the visitor gets a line of text.
+- **A page of the app's own** (search, a form's answer) is an endpoint that returns `SitePageResult<TComponent>`: the component
+  in the site's document, able to read the site as a template does. It is `no-store` unless the endpoint sets `Cache-Control`.
+- **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
+  failure halfway is an error page.
+- **Caching.** `Cache-Tag` holds the tags of every read, trimmed as the Query API trims them. `Cache-Control` is
+  `options.CacheControl`, by default `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, for pages, redirects
+  and 404s; `private, max-age=0` for a page read with a visitor's groups; `private, no-store` in a preview; `no-store` for errors
+  and host names that aren't the site's. What a template sets as `private` or `no-store` stays. `Vary` has `Host` with a host per
+  locale and `Cookie` when the visitor hook is set.
+- **Visitors.** `options.VisitorGroups` is a function of the `HttpContext`: the groups of the signed-in user, an empty list for
+  one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.
+- **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
+  per locale. `options.HiddenFromSearch` names the entries an editor hid. It holds 50 000 URLs, the format's limit, and logs a
+  warning over that. **`robots.txt`** refuses everything where the site isn't indexable.
+- **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
+  `handlePreviewRequest`; the token is checked in process. Values carry [stega marks](#stega) only in the admin's pane, and only
+  in the page's text: they are taken out of the head, attributes, scripts and styles as the page is sent. A value a template
+  compares is marked all the same there, so compare ids and enums, or use `[Stega(false)]`. `Edit(a => a.Heading)` gives an element its
+  address outright, `Edit(item, a => a.Heading)` for an entry from a list or a singleton. After a draft change the overlay loads the
+  page again in the same slot, as with Astro. In the pane the response allows the admin's origin in `frame-ancestors` and drops
+  `X-Frame-Options`, unless the app sends a `Content-Security-Policy` of its own, which must then name `SiteRequest.Preview.AdminOrigin`.
+- **The overlay's script** is `@aronia-cms/preview`'s, built by `packages/razor` into `src/Aronia.Razor/bundle/overlay.js`. The
+  file is committed, so a .NET build needs no Node, and `pnpm test` fails while it is stale.
+
+Two small differences from the other adapters: a redirect within a site whose locales share an origin is sent as a path, not an
+absolute URL, and there is no `Aronia-Origin` header, which is for the adapters' own page cache.
 
 ### Where it runs
 

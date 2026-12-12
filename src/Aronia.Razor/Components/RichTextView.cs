@@ -36,7 +36,7 @@ public sealed class RichTextView : ComponentBase
     public string? Class { get; set; }
 
     /// <summary>
-    /// Renders every block, nested ones too: <c>&lt;Node Context="node"&gt;@if (node.Type == "codeBlock") { &lt;Code Text="@node.Text" /&gt; } else { @node.Default }&lt;/Node&gt;</c>.
+    /// Renders every block, nested ones too: <c>&lt;Node Context="node"&gt;@if (node.Type == "codeBlock") { &lt;Code Text="@node.PlainText" /&gt; } else { @node.Default }&lt;/Node&gt;</c>.
     /// Embedded components aren't blocks; their views render them.
     /// </summary>
     [Parameter]

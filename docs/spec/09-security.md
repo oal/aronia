@@ -659,9 +659,9 @@ so production can't be mistaken for anything else.
   preview frame has its own token cookie (a slot), `HttpOnly`; only the selector naming the slot is readable by script
   ([07](07-frontend.md#the-admin-preview-pane)).
 
-- *Planned (M19)*: in a Razor front end the app signs visitors in with ASP.NET Core, and one hook maps the request's user to the
+- In a Razor front end (M19-B) the app signs visitors in with ASP.NET Core, and one hook (`options.VisitorGroups`) maps the request's user to the
   visibility groups they may read ([07](07-frontend.md#requests)). The query engine enforces them as it does a read token's, and
-  a page read with them is `private`. The reading side is built (M19-A): `ReadRequest.VisitorGroups` is trusted as given, so
+  a page read with them is `private`. `ReadRequest.VisitorGroups` is trusted as given, so
   only code that has authenticated the visitor may set it, while `ReadRequest.PreviewToken` is always checked.
 
 ## Content and upload safety

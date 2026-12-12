@@ -712,10 +712,11 @@ The generator reports model errors at compile time. Examples:
 | `ARN0030` | *M11-A*: an editor attribute doesn't apply: `[MultiLine]` on a field that isn't text, `[Format]` on one that isn't text (or a list of text) or with a format Aronia doesn't know, `[Display]` with `Group` or `Order` on a type, with more than `Name` on an enum member, on a site, a plain object class or a computed property (any editor attribute there), or with an empty text |
 | `ARN0031` | *M11-A*: a label translation is invalid: a `Labels.{language}.resx` key the model doesn't have, a key twice, an empty text, a non-string resource, a file that isn't valid XML or whose name isn't a language code, or two files for one language |
 | `ARN0032` | *M11-A*: a labels file doesn't translate every `[Display]` text (a warning, one per file; the default text shows instead) |
+| `ARN0034` | *M19-B*: nothing renders a type of the model (a warning, in a project that has page templates): a page type without a `PageTemplate<T>`, or a component type without a `ComponentView<T>`, its own or an interface's. `[assembly: WithoutView(typeof(T))]` silences one |
+| `ARN0035` | *M19-B*: a path in an `[Include]` on a template or component view names no reference of the type, or goes more than three references deep |
 
-The Razor front end brings two more (M19, planned): a warning for a routable or component type without a template or
-component view in a project that renders the model, and an error for an `[Include]` that names no reference of the type. They run in the
-site's project, not the model's.
+`ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
+see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)).
 
 A component type deriving from another allowed one (`[Component] BigPromo : Promo` in `Components<Promo>`) is
 allowed: the generated serializers test the most derived type first.

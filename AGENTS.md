@@ -40,7 +40,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   deliveries (`include: document`, `where`, `select`, `events.types`); M18-C the admin's System section (webhooks,
   jobs with the JSON input editor and step-up for destructive runs, event handlers; [13](docs/spec/13-admin.md#system)).
 - **Next (M19, [12](docs/spec/12-roadmap.md#the-razor-front-end-m19), ADR 0031):** the Razor front end (`Aronia.Razor`),
-  built in phases. M19-A (reading) is done and has no project of its own; what the spec marks "M19, planned" has no code yet.
+  built in phases. M19-A (reading) and the package of M19-B (rendering) are done; what the spec marks "M19, planned" has no code yet.
 
 ## Build and test
 
@@ -508,6 +508,20 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   starts `astro dev` in the background when it detects a coding agent (`CLAUDECODE` and friends), which looks like a
   crash to Aspire and `aronia dev`: the starter's `dev` script is `astro dev --ignore-lock`, which stays in the
   foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the script retries those.
+- The Razor front end (`src/Aronia.Razor`, M19-B, [07](docs/spec/07-frontend.md#the-razor-front-end-m19)): a site in static
+  Razor components in the host. It only renders: reading is `Aronia.Reading` in the core, and what a template needs and the
+  engine can't do is added to the engine for every API. `TemplateMap` finds templates and views by what they inherit,
+  `SitePages` answers requests, `SiteEndpoints` maps them after every other endpoint. Its tests are `tests/Aronia.Razor.Tests`,
+  with a site of their own (`Site/`); a project in this repository with Razor templates sets `AroniaRazorProject=true`, which
+  references the package and its analyzer (`src/Aronia.Razor.Analyzers`, `ARN0034` and `ARN0035`, packed into `Aronia.Razor`; its
+  tests are `SiteAnalyzerTests` in the generator tests).
+- Four rules of the Razor front end exist twice, on purpose: `PreviewRules` (with `HostRules`) and `@aronia-cms/preview`'s routes,
+  `ImageRules` and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
+  change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run
+  (`FixtureTests` and `RichTextFixtureTests`; `server-fixtures.test.ts`, `page-fixtures.test.ts` and `fixtures.test.ts`).
+- The overlay's script in `src/Aronia.Razor/bundle` is the build of `packages/razor` (private) over `@aronia-cms/preview`, and
+  committed like the admin's. After changing either: `pnpm build && pnpm --filter @aronia-cms/razor bundle` and commit it;
+  `pnpm test` fails while it differs from the build.
 - `@aronia-cms/astro` (`packages/astro`): TS in `src/` (built to `dist/`), the `.astro` components in `components/`
   (shipped as source; they import `../dist/…`, so build before testing). Its tests run a static Astro build of
   `test/fixture` over `test/fake-cms.ts` in a child process (`test/build-fixture.mjs`; spawn it asynchronously, the

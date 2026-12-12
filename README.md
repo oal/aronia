@@ -43,7 +43,8 @@ site yet, and APIs may change without notice before a first release. The package
   own changeset for a person to review.
 - **Front end.** Generated TypeScript types, a typed client, rich text as ProseMirror-shaped JSON with renderers,
   `@aronia-cms/react`, `@aronia-cms/tanstack-start`, `@aronia-cms/astro`, live preview and revalidation webhooks,
-  Playwright fixtures in `@aronia-cms/testing`.
+  Playwright fixtures in `@aronia-cms/testing`. Or stay in .NET: the host renders the site with static Razor components
+  (`Aronia.Razor`).
 - **Admin.** An entry editor with autosave, history and restore, rich text on TipTap, a preview pane, the page tree,
   a media library, changesets, people and roles, in English and Norwegian, checked against WCAG 2.2 AA.
 - **Identity.** Built-in users with passkeys and email invitations, OIDC providers with role mapping, tokens per actor.

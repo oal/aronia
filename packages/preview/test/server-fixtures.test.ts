@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { exitPreview, enterPreview, bootstrapScript, isSameOriginPost, normalizeOrigin, previewSlotFrom, previewTokenOfRequest, readsPreviewSelector, redirectOfRequest, requestedPreviewLocale, requestedPreviewSlot, safeRedirectPath } from "../src/server.js";
 
 // The rules of preview's server half, which Aronia.Razor has in C# too: both run tests/fixtures/preview/cases.json
-// (PreviewFixtureTests in tests/Aronia.Razor.Tests).
+// (FixtureTests in tests/Aronia.Razor.Tests).
 interface Cases {
   bootstrapScript: { secure: string; insecure: string };
   origins: { value: string; origin: string | null }[];

@@ -3,7 +3,7 @@
 Aronia is headless, and stays so. Teams that work only in .NET still need a Node process to render a site. The **Razor
 front end** (`Aronia.Razor`, [07](../spec/07-frontend.md#the-razor-front-end-m19)) is a third supported front end beside
 TanStack Start and Astro: static Razor components, one template per page type, in an ASP.NET Core app. It is
-built in phases (M19, [12](../spec/12-roadmap.md#the-razor-front-end-m19)); reading is done. A throwaway spike rendered the sample
+built in phases (M19, [12](../spec/12-roadmap.md#the-razor-front-end-m19)); reading and rendering are done. A throwaway spike rendered the sample
 content this way, with the admin's preview pane and its unchanged overlay. Three parts are hard to reverse once sites
 depend on them.
 

@@ -493,9 +493,15 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   route invariants. `ARONIA_PROPERTY_ITERATIONS` lengthens a run; a failure prints its CsCheck seed, which
   `ARONIA_PROPERTY_SEED` replays.
 
+### The Razor front end
+
+`tests/Aronia.Razor.Tests` (M19-B) has a small site of its own, a model with its templates, and asks it for pages over HTTP on
+`AroniaTestHost`. Rules written in both C# and TypeScript run the same fixtures in both test suites, as Markdown and stega do:
+`tests/fixtures/preview` (the handshake, slots and cookies), `images` (URLs and `srcset`), `seo` (the head's links, the sitemap,
+robots) and `richtext` (the HTML). The TypeScript tests are beside the packages the rules come from.
+
 Planned (M19): the sample site is rendered twice, by TanStack Start and by Razor, from the same model and content. An
-end-to-end script compares the two page by page. Rules written in both C# and TypeScript for it (rich text, image URLs,
-the preview handshake) run the same fixtures in both test suites, as Markdown and stega do.
+end-to-end script compares the two page by page.
 
 ### Front end: `@aronia-cms/testing`
 

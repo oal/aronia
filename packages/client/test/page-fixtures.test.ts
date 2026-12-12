@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { alternateLinks, canonicalUrl, pictureOf, robots, sitemap, urlOf, type NamedPreset, type RouteItem } from "../src/index.js";
 
 // Image URLs and the head's URLs, which Aronia.Razor has in C# too: both run tests/fixtures/images/cases.json and
-// tests/fixtures/seo/cases.json (PageFixtureTests in tests/Aronia.Razor.Tests).
+// tests/fixtures/seo/cases.json (FixtureTests in tests/Aronia.Razor.Tests).
 const read = <T>(path: string) => JSON.parse(readFileSync(new URL(`../../../tests/fixtures/${path}/cases.json`, import.meta.url), "utf8")) as T;
 
 interface ImageCase {
