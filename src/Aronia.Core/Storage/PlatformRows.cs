@@ -92,7 +92,31 @@ public sealed record WebhookRow(
     string? DisabledReason,
     DateTimeOffset CreatedAt,
     ActorRef? CreatedBy,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt)
+{
+    /// <summary><c>document</c>: deliveries carry the document the event is about (an events webhook on entry events); null: ids only.</summary>
+    public string? Include { get; init; }
+
+    /// <summary>The Query API's <c>where</c> (JSON form) a document must match for the event to be delivered.</summary>
+    public JsonObject? Where { get; init; }
+
+    /// <summary>The Query API's <c>select</c> that shapes the document's body.</summary>
+    public string? Select { get; init; }
+
+    /// <summary>
+    /// Whose rights read documents: the actor who last saved the webhook's settings through the API, checked again at
+    /// dispatch (<c>StoredActors.RecheckAsync</c>). Null for a webhook from configuration (code: it reads as the system).
+    /// </summary>
+    public Actor? Reader { get; init; }
+
+    /// <summary>Why the last delivery went out without its document (<c>documentWithheld</c>), until one is read again.</summary>
+    public string? DocumentWarning { get; init; }
+
+    public DateTimeOffset? DocumentWarningAt { get; init; }
+
+    /// <summary>When its current run of failed attempts began (null while its last attempt succeeded); read only, the store keeps it.</summary>
+    public DateTimeOffset? FailingSince { get; init; }
+}
 
 /// <summary>One delivery of one message to one webhook (<c>webhook_deliveries</c>).</summary>
 public sealed record DeliveryRow(
@@ -110,7 +134,11 @@ public sealed record DeliveryRow(
     string? LastResponse,
     string? LastError,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? DeliveredAt);
+    DateTimeOffset? DeliveredAt)
+{
+    /// <summary>The key of whose rights read the document the delivery carries (<c>WebhookDocuments.ReaderKey</c>); null for none.</summary>
+    public string? Reader { get; init; }
+}
 
 public static class DeliveryStates
 {
@@ -239,6 +267,9 @@ public interface IPlatformStore
 
     ValueTask UpdateWebhookAsync(WebhookRow webhook, CancellationToken ct);
 
+    /// <summary>Sets (or, with null, clears) each webhook's document warning, writing only those that change.</summary>
+    ValueTask SetWebhookDocumentWarningsAsync(IReadOnlyDictionary<Guid, string?> warnings, DateTimeOffset at, CancellationToken ct);
+
     ValueTask<bool> DeleteWebhookAsync(Guid id, CancellationToken ct);
 
     ValueTask<WebhookRow?> GetWebhookAsync(Guid id, CancellationToken ct);
@@ -261,6 +292,13 @@ public interface IPlatformStore
 
     /// <summary>Sends a delivery again: pending now, its attempts kept (redelivery is a new attempt of the same message).</summary>
     ValueTask<bool> RequeueDeliveryAsync(Guid id, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>
+    /// Withholds the documents of deliveries read with other rights than <paramref name="reader"/>'s (<c>document</c> null,
+    /// <c>documentReason</c> <c>documentWithheld</c>), a document without a recorded reader included: a webhook's undelivered
+    /// ones (<paramref name="delivery"/> null) or one delivery. Returns how many changed.
+    /// </summary>
+    ValueTask<int> WithholdDeliveryDocumentsAsync(Guid webhookId, Guid? delivery, string? reader, CancellationToken ct);
 
     /// <summary>
     /// Counts a webhook's consecutive failures (or resets them on success); disables it when they reach
@@ -319,6 +357,12 @@ public interface IPlatformStore
     /// </summary>
     ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, IReadOnlyList<string> outboundConsumers, DateTimeOffset now, CancellationToken ct);
 
+    /// <summary>
+    /// Drops the webhook deliveries not yet sent (pending, or sending under a lease): they end as dead with
+    /// <paramref name="reason"/> as their last error, and are never sent. Returns how many.
+    /// </summary>
+    ValueTask<int> DropUnsentDeliveriesAsync(string reason, CancellationToken ct);
+
     // Environment sync (M10-B)
 
     /// <summary>Serialises syncs of one source (a transaction-scoped advisory lock: it assigns no transaction id, so entry locks may follow).</summary>
@@ -329,6 +373,14 @@ public interface IPlatformStore
     ValueTask<IReadOnlyList<SyncSourceRow>> ListSyncSourcesAsync(CancellationToken ct);
 
     ValueTask UpsertSyncSourceAsync(SyncSourceRow source, CancellationToken ct);
+
+    /// <summary>
+    /// Forgets every sync this environment applied (<c>system.reset</c>): each source's cursor, sync changeset and
+    /// identity, the bases and conflicts kept per entry and the hashes recorded for review, so the next sync reads its
+    /// source from the start as a first one does. The sources' configuration isn't stored here. Returns how many sources
+    /// had state.
+    /// </summary>
+    ValueTask<int> ResetSyncStateAsync(CancellationToken ct);
 
     /// <summary>The published-state hash the last sync from <paramref name="source"/> left on each of these entries.</summary>
     ValueTask<IReadOnlyDictionary<Guid, string>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct);

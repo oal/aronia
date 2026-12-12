@@ -37,7 +37,9 @@ reverse once sites depend on them.
   event commits in its own transaction, a handler that runs longer than 5 s logs a warning, and its timeout (default
   30 s) fails it. The rule "a handler decides, a job does" is in the docs, `AgentRules` and the starter's example.
 - The claim's session is exposed to handler code. The executor stays the way to change content: handlers change it
-  only through operations, as `system:{name}`, under the grants configuration gives that actor.
+  only through operations, as `system:{name}`, under the grants configuration gives that actor. A job queued through
+  the handler's context acts with the handler as its origin, so the handler's loop guard covers what its jobs do too;
+  a handler and a job therefore never share a name.
 - Parked events are a new kind of state: operators need to see and replay them (`handlers.failures`,
   `handlers.replay`, the admin's System section), and doctor reports them.
 - Ordering is per handler. Within one handler it holds except across a parked event, which is replayed out of order.

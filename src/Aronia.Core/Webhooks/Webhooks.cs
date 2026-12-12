@@ -60,6 +60,22 @@ public sealed class ConfiguredWebhook
 
     /// <summary>Event types for an <c>events</c> webhook (<c>entry.*</c> and <c>*</c> match by prefix); ignored for <c>revalidate</c>.</summary>
     public List<string> Events { get; set; } = [];
+
+    /// <summary>Only events about these sites, entry types and locales (empty: all).</summary>
+    public List<string> Sites { get; set; } = [];
+
+    public List<string> Types { get; set; } = [];
+
+    public List<string> Locales { get; set; } = [];
+
+    /// <summary><c>document</c>: deliveries carry the document each event is about, read as the system (docs/spec/10-platform.md#documents-in-deliveries-m18-b).</summary>
+    public string? Include { get; set; }
+
+    /// <summary>The Query API's where in its JSON form, as text (configuration has no JSON values): <c>{"category":{"eq":"news"}}</c>.</summary>
+    public string? Where { get; set; }
+
+    /// <summary>The Query API's select for the document's body.</summary>
+    public string? Select { get; set; }
 }
 
 public static class WebhookKinds
@@ -147,8 +163,11 @@ public static class WebhookPayloads
 /// event into deliveries for the webhooks it matches (created no later than the event), with a message id per event, so
 /// a batch processed again after a crash adds nothing twice. Deliveries are then sent by <see cref="WebhookSender"/>.
 /// </summary>
-public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null)
+public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, TimeProvider clock, Hosting.EnvironmentState? environment = null,
+    Query.QueryEngine? engine = null, Operations.Access.AccessOptions? access = null)
 {
+    private readonly WebhookDocumentReader? _documents = engine is null ? null : new WebhookDocumentReader(storage, engine, access ?? new Operations.Access.AccessOptions());
+
     public const string Consumer = "webhooks";
 
     public const int BatchSize = 200;
@@ -182,7 +201,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
                 {
                     WorkerTelemetry.CacheTagFanOut.Record(logged.Event.CacheTags.Count, new KeyValuePair<string, object?>("type", logged.Event.Type));
                 }
-                foreach (var webhook in webhooks.Where(w => w.CreatedAt <= logged.Event.At))
+                foreach (var webhook in webhooks.Where(w => w.CreatedAt <= logged.Event.At && w.Include is null))
                 {
                     if (webhook.Kind == WebhookKinds.Revalidate)
                     {
@@ -198,10 +217,30 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
                     }
                 }
             }
-            if (deliveries.Count > 0)
+            // Webhooks that carry documents: read in bulk for the batch, at dispatch (docs/spec/10-platform.md#documents-in-deliveries-m18-b).
+            var documentWebhooks = webhooks.Where(w => w.Include is not null).ToList();
+            IReadOnlyDictionary<Guid, string?> warnings = new Dictionary<Guid, string?>();
+            if (documentWebhooks.Count > 0)
+            {
+                var documents = _documents ?? throw new InvalidOperationException("Aronia: webhooks that carry documents need the query engine.");
+                var (more, found) = await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken).ConfigureAwait(false);
+                deliveries.AddRange(more);
+                warnings = found;
+                // Inserted in the order of the events, whichever kind of webhook a delivery is for.
+                var order = batch.Events.Select((e, i) => (e.Event.Id, i)).ToDictionary(x => x.Id, x => x.i);
+                deliveries = [.. deliveries.OrderBy(d => d.EventId is { } id && order.TryGetValue(id, out var i) ? i : int.MaxValue)];
+            }
+            if (deliveries.Count > 0 || warnings.Count > 0)
             {
                 await using var write = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-                await write.Platform.InsertDeliveriesAsync(deliveries, cancellationToken).ConfigureAwait(false);
+                if (deliveries.Count > 0)
+                {
+                    await write.Platform.InsertDeliveriesAsync(deliveries, cancellationToken).ConfigureAwait(false);
+                }
+                if (warnings.Count > 0)
+                {
+                    await write.Platform.SetWebhookDocumentWarningsAsync(warnings, now, cancellationToken).ConfigureAwait(false);
+                }
                 await write.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             await batch.AcknowledgeAsync(batch.Events[^1].Cursor, cancellationToken).ConfigureAwait(false);
@@ -263,6 +302,27 @@ public sealed partial class WebhookSender : IDisposable
                 var now = _clock.GetUtcNow();
                 claimed = await session.Platform.ClaimDeliveriesAsync(now, now + _options.Timeout + TimeSpan.FromSeconds(30), 20, cancellationToken).ConfigureAwait(false);
                 webhooks = (await session.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).ToDictionary(w => w.Id);
+                // A document read with other rights than the webhook's reader's now goes without it: a delivery the
+                // dispatcher inserted after a settings save withheld the queued ones (it read the webhook before the save).
+                // The claimed rows are locked here, so a save's own withholding waits for this transaction.
+                var withheld = new HashSet<Guid>();
+                foreach (var delivery in claimed)
+                {
+                    if (webhooks.TryGetValue(delivery.WebhookId, out var webhook) && WebhookDocuments.ReadByAnother(delivery, webhook)
+                        && await session.Platform.WithholdDeliveryDocumentsAsync(webhook.Id, delivery.Id, WebhookDocuments.CurrentReaderKey(webhook), cancellationToken).ConfigureAwait(false) > 0)
+                    {
+                        withheld.Add(delivery.Id);
+                    }
+                }
+                if (withheld.Count > 0)
+                {
+                    var sent = new List<DeliveryRow>(claimed.Count);
+                    foreach (var delivery in claimed)
+                    {
+                        sent.Add(withheld.Contains(delivery.Id) ? await session.Platform.GetDeliveryAsync(delivery.Id, cancellationToken).ConfigureAwait(false) ?? delivery : delivery);
+                    }
+                    claimed = sent;
+                }
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             if (claimed.Count == 0)
@@ -370,7 +430,8 @@ public sealed partial class WebhookSender : IDisposable
 }
 
 /// <summary>Keeps the webhooks from configuration (<c>Aronia:Webhooks:Endpoints</c>) in step with the table at startup.</summary>
-public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions options, TimeProvider clock, Operations.HostInfo? host = null) : IAroniaStartupTask
+public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions options, TimeProvider clock, Operations.HostInfo? host = null, Query.QueryEngine? engine = null)
+    : IAroniaStartupTask
 {
     public async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -387,9 +448,41 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
             var kind = configured.Kind is WebhookKinds.Revalidate ? WebhookKinds.Revalidate : configured.Kind is WebhookKinds.Events ? WebhookKinds.Events
                 : throw new InvalidOperationException($"Aronia: Aronia:Webhooks:Endpoints:{name}:Kind is '{configured.Kind}'; use events or revalidate.");
             var events = kind == WebhookKinds.Revalidate ? (IReadOnlyList<string>)["*"] : configured.Events.Count > 0 ? configured.Events : ["*"];
+            JsonObject? where;
+            try
+            {
+                where = configured.Where is { Length: > 0 } text ? JsonNode.Parse(text) as JsonObject ?? throw new JsonException("not an object") : null;
+            }
+            catch (JsonException e)
+            {
+                throw new InvalidOperationException($"Aronia: Aronia:Webhooks:Endpoints:{name}:Where isn't a JSON object ({e.Message}).", e);
+            }
+            var select = configured.Select is { Length: > 0 } s ? s : null;
+            try
+            {
+                WebhookDocuments.Check(engine, kind, events, configured.Types, configured.Include, where, select);
+            }
+            catch (Problems.ProblemException problem)
+            {
+                throw new InvalidOperationException($"Aronia: Aronia:Webhooks:Endpoints:{name}: {problem.Message}", problem);
+            }
             if (existing.Remove(name, out var row))
             {
-                await session.Platform.UpdateWebhookAsync(row with { Kind = kind, Url = url, Events = events, Secret = configured.Secret, UpdatedAt = now }, cancellationToken).ConfigureAwait(false);
+                await session.Platform.UpdateWebhookAsync(row with
+                {
+                    Kind = kind,
+                    Url = url,
+                    Events = events,
+                    Sites = configured.Sites,
+                    Types = configured.Types,
+                    Locales = configured.Locales,
+                    Secret = configured.Secret,
+                    UpdatedAt = now,
+                    Include = configured.Include,
+                    Where = where,
+                    Select = select,
+                    Reader = null,
+                }, cancellationToken).ConfigureAwait(false);
             }
             else if (await session.Platform.GetWebhookByNameAsync(name, cancellationToken).ConfigureAwait(false) is not null)
             {
@@ -397,8 +490,13 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
             }
             else
             {
-                await session.Platform.InsertWebhookAsync(new WebhookRow(Guid.CreateVersion7(now), name, kind, "config", url, events, [], [], [], [], configured.Secret,
-                    true, 0, null, now, null, now), cancellationToken).ConfigureAwait(false);
+                await session.Platform.InsertWebhookAsync(new WebhookRow(Guid.CreateVersion7(now), name, kind, "config", url, events, configured.Sites, configured.Types,
+                    configured.Locales, [], configured.Secret, true, 0, null, now, null, now)
+                {
+                    Include = configured.Include,
+                    Where = where,
+                    Select = select,
+                }, cancellationToken).ConfigureAwait(false);
             }
         }
         foreach (var gone in existing.Values)

@@ -147,6 +147,10 @@ internal sealed class PostgresEventStore(NpgsqlConnection connection, NpgsqlTran
             WHERE handler = $1 AND state = 'parked' AND ($2::uuid IS NULL OR event_id = $2)
             """, ct, Sql.Text(handler), Sql.Uuid(eventId), Sql.Time(now)).ConfigureAwait(false);
 
+    public async ValueTask<int> DeleteRetryingHandlerFailuresAsync(string handler, EventCursor cursor, CancellationToken ct) =>
+        await ExecuteAsync("DELETE FROM handler_failures WHERE handler = $1 AND state = 'retrying' AND (tx_id, position) <= ($2::xid8, $3::bigint)",
+            ct, Sql.Text(handler), Sql.Xid8(cursor.TxId), Sql.Long(cursor.Position)).ConfigureAwait(false);
+
     public async ValueTask<int> DeleteHandlerFailuresAsync(string handler, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM handler_failures WHERE handler = $1", ct, Sql.Text(handler)).ConfigureAwait(false);
 }

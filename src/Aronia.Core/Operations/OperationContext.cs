@@ -57,6 +57,18 @@ public sealed class OperationContext
     /// <summary>How draft history is kept: the autosave bucket (<c>Aronia:History</c>).</summary>
     public Entries.HistoryOptions History { get; init; } = new();
 
+    /// <summary>The host's job queue (the executor sets it), which <see cref="Jobs"/> joins to the operation's transaction.</summary>
+    internal Jobs.JobQueue? JobQueue { get; init; }
+
+    private Jobs.IJobQueue? _jobs;
+
+    /// <summary>
+    /// Queues job runs in the operation's transaction: they are queued when it commits, and not at all when it rolls back
+    /// or is a dry run (which rolls back, so it queues nothing).
+    /// </summary>
+    public Jobs.IJobQueue Jobs => _jobs ??= (JobQueue ?? throw new InvalidOperationException("This operation runs without a job queue."))
+        .In(Session, callback => { if (!DryRun) { OnCommitted(callback); } }, Actor.ToRef());
+
     /// <summary>How edit leases behave (<c>Aronia:Leases</c>).</summary>
     public Entries.LeaseOptions Leases { get; init; } = new();
 

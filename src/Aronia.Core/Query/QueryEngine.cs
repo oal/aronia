@@ -462,8 +462,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <c>remove</c> per site locale where it isn't. An event names its entry, the descendants whose URLs moved with it,
     /// a changeset's entries, and every page below an anchor it moved. A response names at most <c>limit</c> entries: an
     /// event naming more is reported over several responses (the cursor resumes inside it, after the last entry named,
-    /// in id order). <c>next</c> is where to continue; <c>more</c> says whether there is more already. A preview stack has
-    /// no feed (it lists published changes).
+    /// in id order). <c>next</c> is where to continue; <c>more</c> says whether there is more already. A cursor read
+    /// before a <c>content.reset</c> (<c>system.reset</c>) is refused with <c>badCursor</c>: the reader starts over. A
+    /// preview stack has no feed (it lists published changes).
     /// </summary>
     public async ValueTask<QueryResult> FeedAsync(ReadScope scope, string? since, int? limit, CancellationToken ct)
     {
@@ -495,6 +496,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         for (var e = 0; e < events.Count && !stopped; e++)
         {
             var logged = events[e];
+            if (logged.Event.Type == EventTypes.ContentReset.Name && cursor != EventCursor.Start)
+            {
+                // system.reset deleted the content this cursor was read over, and names none of it: a reader going on
+                // would keep what went. It reads everything again instead (the refusal is its signal).
+                throw Fail.Usage(UsageReason.BadCursor, "The content was reset (system.reset) after this cursor, so the feed can't go on from it: it doesn't name what the reset deleted.",
+                    "Read every route again (GET /sites/{site}/routes) and then the feed from the start (leave since out).", [new ProblemError("/since", "badCursor", "content reset")]);
+            }
             var after = e == 0 ? resume : null;
             if (FeedEvents.Contains(logged.Event.Type))
             {
@@ -1138,6 +1146,69 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         : Guid.TryParse(text, out var id) ? id : throw Fail.Usage(UsageReason.BadRef, $"'{text}' isn't an entry id.", null, [new ProblemError("/" + name, "badRef", text)]);
 
     // ---------------------------------------------------------------------------------------------------------------
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Documents in webhook deliveries (docs/spec/10-platform.md#documents-in-deliveries-m18-b)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The entry types a webhook's <c>where</c> and <c>select</c> are checked against, as a listing's <c>type</c>: its type
+    /// filter's types (each must be an entry type: <c>unknownType</c> otherwise), none when it has no filter (then, as in a
+    /// listing without a type, <c>where</c> takes system fields only).
+    /// </summary>
+    public IReadOnlyList<ContentTypeSchema> DeliveryTypes(IReadOnlyList<string> types)
+    {
+        ArgumentNullException.ThrowIfNull(types);
+        var schema = Schema;
+        return [.. types.Select(key => schema.FindTypeOrAlias(key) is { CanBeEntry: true } type ? type
+            : throw Fail.Usage(UsageReason.UnknownType, $"There is no content type '{key}'.",
+                $"Types: {string.Join(", ", schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key))}.", [new ProblemError("/types", "unknownType", key)]))];
+    }
+
+    /// <summary>A webhook's <c>where</c>, parsed (and refused with the Query API's typed reasons) against <paramref name="types"/>.</summary>
+    public Predicate? DeliveryWhere(JsonObject? where, IReadOnlyList<ContentTypeSchema> types) => QueryParser.ParseWhere(where, types, Options.MaxWhereTerms);
+
+    /// <summary>A webhook's <c>select</c>, parsed and checked (refused as <c>badSelect</c> as the Query API refuses it) against <paramref name="types"/>.</summary>
+    public Selection DeliverySelection(string? select, IReadOnlyList<ContentTypeSchema> types) => CheckSelection(SelectParser.Parse(select), Schema, types);
+
+    /// <summary>
+    /// The documents webhook deliveries carry: these entries' documents in one locale of the scope's site (or shared),
+    /// from its source (published, or one draft layer as a preview reads it). <c>Existing</c> holds the entries that have a
+    /// document there; <c>Matching</c> the shaped documents (and their <c>sys.version</c>) of those that also match
+    /// <paramref name="where"/>. One query per call (two with a <c>where</c>), however many entries.
+    /// </summary>
+    public async ValueTask<(IReadOnlySet<Guid> Existing, IReadOnlyDictionary<Guid, (JsonObject Body, string? Version)> Matching)> DeliveryDocumentsAsync(ReadScope scope,
+        IReadOnlyCollection<Guid> ids, string locale, IReadOnlyList<string>? types, Predicate? where, Selection selection, bool shape, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(ids);
+        scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
+        var site = scope.Site;
+        var query = new DocumentQuery(scope.Source, site.Id, [locale], types is { Count: > 0 } ? types : null, null, [], scope.Reader.Filter, Math.Max(1, ids.Count)) { EntryIds = ids };
+        var hits = (await Store.QueryDocumentsAsync(query, ct).ConfigureAwait(false)).Items;
+        var existing = hits.Select(h => h.EntryId).ToHashSet();
+        var matching = where is null || hits.Count == 0
+            ? existing
+            : (await Store.QueryDocumentsAsync(query with { Where = where, EntryIds = existing }, ct).ConfigureAwait(false)).Items.Select(h => h.EntryId).ToHashSet();
+        var result = new Dictionary<Guid, (JsonObject, string?)>();
+        if (!shape)
+        {
+            foreach (var id in matching)
+            {
+                result[id] = ([], null);
+            }
+            return (existing, result);
+        }
+        var chosen = hits.Where(h => matching.Contains(h.EntryId)).ToList();
+        var shaper = new DocumentShaper(this, scope, ct);
+        var shaped = await shaper.ShapeAsync([.. chosen.Select(h => new ShapeRequest(h, selection, locale))]).ConfigureAwait(false);
+        for (var i = 0; i < chosen.Count; i++)
+        {
+            var version = JsonNode.Parse(chosen[i].DocumentJson)?["sys"]?["version"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+            result[chosen[i].EntryId] = (shaped[i], version);
+        }
+        return (existing, result);
+    }
 
     private static List<ContentTypeSchema> ResolveTypes(ContentSchema schema, string? types, SiteDefinition site)
     {

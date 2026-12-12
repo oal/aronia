@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:091c592265b1cfce4be9dbe96f545b5e36f9d42e8963484af079e7f4af9e2365"
+    "x-aronia-catalog-hash": "sha256:d30e16945e656346a5aa8e5ceda0ef640f62f314badaa4b2acce6ae3952aafe6"
   },
   "servers": [
     {
@@ -1793,7 +1793,8 @@
         "x-aronia-reasons": [
           "refused/missingPermission",
           "refused/missingScope",
-          "refused/serviceClient"
+          "refused/serviceClient",
+          "refused/stepUpRequired"
         ]
       },
       "get": {
@@ -2080,7 +2081,8 @@
         "x-aronia-reasons": [
           "not_found/client",
           "refused/missingPermission",
-          "refused/serviceClient"
+          "refused/serviceClient",
+          "refused/stepUpRequired"
         ]
       }
     },
@@ -5782,6 +5784,56 @@
         ]
       }
     },
+    "/events/types": {
+      "get": {
+        "operationId": "events.types",
+        "summary": "List every event type: its retention class, the document a webhook delivery of it carries with include: document (published, draft or none), whether it is about an entry (where and select are allowed only on webhooks whose events all are), and its label in English and Norwegian.",
+        "tags": [
+          "events"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsTypesResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "admin",
+        "x-aronia-permissions": [
+          "webhooks.manage"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "refused/missingPermission"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "Every event type",
+            "value": {}
+          }
+        ]
+      }
+    },
     "/graphql/documents": {
       "get": {
         "operationId": "graphql.listDocuments",
@@ -6607,7 +6659,7 @@
     "/jobs/{job}/run": {
       "post": {
         "operationId": "jobs.run",
-        "summary": "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies.",
+        "summary": "Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies, and from a person's session on the host's pages (the admin) a recent step-up as approving does.",
         "tags": [
           "jobs"
         ],
@@ -6698,6 +6750,7 @@
         "x-aronia-reasons": [
           "not_found/job",
           "refused/destructiveNotAllowed",
+          "refused/stepUpRequired",
           "usage/badInput"
         ]
       }
@@ -8402,7 +8455,8 @@
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
-          "usage/badInput"
+          "usage/badInput",
+          "usage/badCursor"
         ],
         "x-aronia-examples": [
           {
@@ -8684,7 +8738,7 @@
     "/system/reset": {
       "post": {
         "operationId": "system.reset",
-        "summary": "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites and tokens: aronia reset, before the seed is applied again. Refused in every environment that isn't development.",
+        "summary": "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys, content migrations' records, the sync state, so the next sync pull reads its source from the start, and webhook deliveries not yet sent) and keep the schema, sites, users, tokens, webhooks, sync sources and files: aronia reset, before the seed is applied again. The new event log starts with content.reset, which purges every site's cache. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run.",
         "tags": [
           "system"
         ],
@@ -8766,7 +8820,8 @@
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
-          "refused/environmentPolicy"
+          "refused/environmentPolicy",
+          "needs_confirmation/confirmTokenRequired"
         ]
       }
     },
@@ -8871,7 +8926,8 @@
         "x-aronia-reasons": [
           "refused/missingPermission",
           "refused/missingScope",
-          "refused/serviceClient"
+          "refused/serviceClient",
+          "refused/stepUpRequired"
         ]
       },
       "get": {
@@ -10391,6 +10447,26 @@
                       "article"
                     ]
                   }
+                },
+                "example3": {
+                  "summary": "Published articles with their documents",
+                  "value": {
+                    "name": "article-feed",
+                    "url": "https://search.example.com/hooks/articles",
+                    "events": [
+                      "entry.published"
+                    ],
+                    "types": [
+                      "article"
+                    ],
+                    "include": "document",
+                    "where": {
+                      "title": {
+                        "neq": ""
+                      }
+                    },
+                    "select": "title,summary"
+                  }
                 }
               }
             }
@@ -10430,7 +10506,12 @@
         "x-aronia-reasons": [
           "usage/unsafeUrl",
           "usage/badInput",
-          "conflict/concurrentChange"
+          "conflict/concurrentChange",
+          "usage/unknownType",
+          "usage/notFilterable",
+          "usage/tooComplex",
+          "usage/notSupported",
+          "usage/badSelect"
         ]
       },
       "get": {
@@ -10695,6 +10776,19 @@
                   "value": {
                     "enabled": true
                   }
+                },
+                "example2": {
+                  "summary": "Carry drafts of one type",
+                  "value": {
+                    "events": [
+                      "entry.draftSaved"
+                    ],
+                    "types": [
+                      "article"
+                    ],
+                    "include": "document",
+                    "select": "title"
+                  }
                 }
               }
             }
@@ -10734,7 +10828,13 @@
         "x-aronia-reasons": [
           "not_found/webhook",
           "refused/configuredInCode",
-          "usage/unsafeUrl"
+          "usage/unsafeUrl",
+          "usage/badInput",
+          "usage/unknownType",
+          "usage/notFilterable",
+          "usage/tooComplex",
+          "usage/notSupported",
+          "usage/badSelect"
         ]
       }
     },
@@ -19591,6 +19691,12 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "origin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 }
                               },
                               "required": [
@@ -19699,6 +19805,12 @@
                             "type": "string"
                           },
                           "client": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "origin": {
                             "type": [
                               "string",
                               "null"
@@ -20224,6 +20336,12 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "origin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
                                 }
                               },
                               "required": [
@@ -20332,6 +20450,12 @@
                             "type": "string"
                           },
                           "client": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "origin": {
                             "type": [
                               "string",
                               "null"
@@ -20965,6 +21089,12 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "origin": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -21213,6 +21343,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -21539,6 +21675,12 @@
                     "type": "string"
                   },
                   "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "origin": {
                     "type": [
                       "string",
                       "null"
@@ -22082,6 +22224,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -22190,6 +22338,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -22728,6 +22882,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -22836,6 +22996,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -23406,6 +23572,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -23514,6 +23686,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -23987,6 +24165,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -24095,6 +24279,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -24714,6 +24904,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -24822,6 +25018,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -25537,6 +25739,12 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "origin": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -25839,6 +26047,12 @@
                           "type": "string"
                         },
                         "client": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "origin": {
                           "type": [
                             "string",
                             "null"
@@ -26281,6 +26495,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -26389,6 +26609,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -26931,6 +27157,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -27039,6 +27271,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -27545,6 +27783,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -27653,6 +27897,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -28155,6 +28405,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -28263,6 +28519,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -28775,6 +29037,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -28883,6 +29151,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -29463,6 +29737,12 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "origin": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               }
                             },
                             "required": [
@@ -29821,6 +30101,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "origin": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -30066,6 +30352,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -30174,6 +30466,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -30760,6 +31058,12 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -30868,6 +31172,12 @@
                         "type": "string"
                       },
                       "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
                         "type": [
                           "string",
                           "null"
@@ -31783,6 +32093,12 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "origin": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               }
                             },
                             "required": [
@@ -32054,6 +32370,67 @@
           "outboundOn"
         ]
       },
+      "EventsTypesInput": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "EventsTypesResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "retention": {
+                  "enum": [
+                    "draft",
+                    "audit"
+                  ]
+                },
+                "document": {
+                  "enum": [
+                    "none",
+                    "published",
+                    "draft"
+                  ]
+                },
+                "entry": {
+                  "type": "boolean"
+                },
+                "label": {
+                  "type": "object",
+                  "properties": {
+                    "en": {
+                      "type": "string"
+                    },
+                    "nb": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "en",
+                    "nb"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "retention",
+                "document",
+                "entry",
+                "label"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
       "GraphqlListDocumentsInput": {
         "type": "object",
         "properties": {
@@ -32115,6 +32492,12 @@
                       "type": "string"
                     },
                     "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "origin": {
                       "type": [
                         "string",
                         "null"
@@ -32784,6 +33167,12 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "origin": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -33009,6 +33398,12 @@
                   "string",
                   "null"
                 ]
+              },
+              "origin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -33155,6 +33550,12 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "origin": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -33241,11 +33642,15 @@
           },
           "schedulerOn": {
             "type": "boolean"
+          },
+          "restored": {
+            "type": "boolean"
           }
         },
         "required": [
           "items",
-          "schedulerOn"
+          "schedulerOn",
+          "restored"
         ]
       },
       "JobsRunInput": {
@@ -33300,6 +33705,12 @@
                 "type": "string"
               },
               "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "origin": {
                 "type": [
                   "string",
                   "null"
@@ -35576,6 +35987,12 @@
                             "type": "string"
                           },
                           "client": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "origin": {
                             "type": [
                               "string",
                               "null"
@@ -38821,6 +39238,24 @@
               "string",
               "null"
             ]
+          },
+          "include": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "select": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -38899,6 +39334,79 @@
               },
               "updatedAt": {
                 "type": "string",
+                "format": "date-time"
+              },
+              "include": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "where": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "select": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reader": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "service",
+                      "system"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "origin": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "client"
+                ]
+              },
+              "documentWarning": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "documentWarningAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "failingSince": {
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "format": "date-time"
               }
             },
@@ -39166,6 +39674,79 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "include": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "select": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reader": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "origin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client"
+            ]
+          },
+          "documentWarning": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "documentWarningAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -39262,6 +39843,79 @@
                 },
                 "updatedAt": {
                   "type": "string",
+                  "format": "date-time"
+                },
+                "include": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "where": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "select": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reader": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "user",
+                        "service",
+                        "system"
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "origin": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "id",
+                    "client"
+                  ]
+                },
+                "documentWarning": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "documentWarningAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "failingSince": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "date-time"
                 }
               },
@@ -39568,6 +40222,24 @@
               "boolean",
               "null"
             ]
+          },
+          "include": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "select": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -39642,6 +40314,79 @@
           },
           "updatedAt": {
             "type": "string",
+            "format": "date-time"
+          },
+          "include": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "select": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reader": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "user",
+                  "service",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "client": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "origin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "client"
+            ]
+          },
+          "documentWarning": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "documentWarningAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failingSince": {
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         },
@@ -39726,6 +40471,24 @@
           "enabled": {
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "include": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "select": {
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -40176,8 +40939,8 @@
           {
             "code": "refused",
             "reason": "stepUpRequired",
-            "description": "Approving needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
-            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then approve again."
+            "description": "Approving, changing passkeys, a destructive job run or minting a token or a client secret from a session needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
+            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then try again."
           },
           {
             "code": "refused",

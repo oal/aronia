@@ -3,11 +3,11 @@ using Aronia;
 namespace Example.Model;
 
 /// <summary>
-/// An article: a collection mounted under the news page the site settings point to, by year ("/news/2027/hello-world"),
-/// rather than a child in the tree. Moving or renaming the news page moves every article with one row and one prefix
-/// redirect. Its text is per locale; its date, author and tags are shared by every locale.
+/// An article: a collection mounted under the journal the site settings point to, by year
+/// ("/journal/2026/layering-for-autumn-hikes"), rather than a child in the tree. Moving or renaming the journal moves
+/// every article with one row and one prefix redirect. Its text is per locale; its date, author and tags are shared by every locale.
 /// </summary>
-[Page("article"), Localized, Display("Article", Description = "A news story, listed under the news page by year.")]
+[Page("article"), Localized, Display("Article", Description = "A journal story, listed under the journal by year.")]
 public sealed partial record Article : IPage<Article>
 {
     public static RoutePattern<Article> Route { get; } = RoutePattern.For<Article>()
@@ -66,8 +66,8 @@ public sealed partial record LandingPage : IPage<LandingPage>
     public RichText Body { get; init; } = RichText.Empty;
 }
 
-/// <summary>The page articles are mounted under (chosen in the site settings). In the tree, it takes landing pages as children.</summary>
-[Page("newsPage"), Localized, ChildTypes<LandingPage>, Display("News page", Description = "Where articles are listed, by year.")]
+/// <summary>The page articles are mounted under (chosen in the site settings): the journal. In the tree, it takes landing pages as children.</summary>
+[Page("newsPage"), Localized, ChildTypes<LandingPage>, Display("Journal", Description = "Where articles are listed, by year.")]
 public sealed partial record NewsPage : IPage<NewsPage>
 {
     [Title, MaxLength(120), Display("Heading")]
@@ -82,7 +82,7 @@ public sealed partial record NewsPage : IPage<NewsPage>
 public sealed partial record SiteSettings : IEntry
 {
     /// <summary>Where articles are mounted.</summary>
-    [Display("News page", Description = "Articles are listed under this page.")]
+    [Display("Journal", Description = "Articles are listed under this page.")]
     public required Ref<NewsPage> NewsPage { get; init; }
 
     /// <summary>The site's main menu, in order.</summary>

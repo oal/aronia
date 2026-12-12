@@ -18,7 +18,7 @@ namespace Aronia.Search.Vector;
 /// Keeps <c>vector_chunks</c> in line with the published documents (docs/spec/10-platform.md#search), as the full-text
 /// indexer keeps <c>search_documents</c>: an event consumer (<see cref="Consumer"/>) in the worker role that claims the
 /// events after its cursor (in transaction order), embeds every entry they name (a changeset's publish names its
-/// entries) and acknowledges. After <c>schema.applied</c>, and when the index was made for another model or dimensions
+/// entries) and acknowledges. After <c>schema.applied</c> or <c>content.reset</c>, and when the index was made for another model or dimensions
 /// (or never built), it builds everything. A chunk's embedding is looked up by its text's hash first, so text that didn't
 /// change (a republish, a rebuild) costs no provider call; the provider gets batches of
 /// <see cref="VectorSearchOptions.BatchSize"/> texts, at most <see cref="VectorSearchOptions.MaxRequestsPerMinute"/> a
@@ -63,8 +63,10 @@ public sealed partial class VectorIndexer(IStorage storage, SchemaRegistry regis
             {
                 return processed;
             }
-            else if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name))
+            else if (batch.Events.Any(e => e.Event.Type == EventTypes.SchemaApplied.Name || e.Event.Type == EventTypes.ContentReset.Name))
             {
+                // A schema change reshapes documents; a reset (system.reset) deleted every entry, whose chunks the rebuild's
+                // sweep removes (their embeddings serve a reseeded document with the same text until then).
                 await RebuildAsync(cancellationToken).ConfigureAwait(false);
             }
             else

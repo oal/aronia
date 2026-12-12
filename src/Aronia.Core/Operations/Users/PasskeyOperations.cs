@@ -121,23 +121,16 @@ internal static class PasskeyRules
                 "Only a person in a session on the host's pages can change their passkeys; a token with API scopes alone can't.",
                 $"Open the account page in a browser ({AccountPath}).", null, new JsonObject { ["accountPath"] = AccountPath });
         }
-        var store = ctx.Session.Identity;
-        var session = await store.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
-        var user = await store.GetUserAsync(actor.Id, ct).ConfigureAwait(false);
-        if (session is null || session.UserId != actor.Id || session.RevokedAt is not null || session.ExpiresAt <= ctx.Now || user is null || user.DisabledAt is not null)
+        var user = await ctx.Session.Identity.GetUserAsync(actor.Id, ct).ConfigureAwait(false);
+        if (user is null || user.DisabledAt is not null)
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.TokenRevoked, "The session this token belongs to has ended.", "Sign in again on the host's pages.");
         }
-        var window = ctx.Approvals.Options.StepUpWindow;
-        if (session.SteppedUpAt is not { } at || at + window < ctx.Now || session.StepUpMethod is null)
-        {
-            var stepUp = Changesets.ChangesetReviews.StepUpPath(AccountPath);
-            throw Fail.Refused(RefusedReason.StepUpRequired,
-                $"Changing your passkeys needs a step-up within the last {window.TotalMinutes:0} minutes: confirm it's you with a passkey you have (or your identity provider's multi-factor sign-in). A password sign-in never steps up.",
-                passkeys == 0
-                    ? $"You have no passkey yet: get your first one through an invitation or recovery link by email, or, if you sign in through an identity provider, confirm it's you with its multi-factor sign-in ({stepUp})."
-                    : $"Confirm it's you ({stepUp}), then try again.", null, new JsonObject { ["stepUp"] = stepUp });
-        }
+        var session = await StepUps.RequireAsync(ctx, sessionId, AccountPath,
+            window => $"Changing your passkeys needs a step-up within the last {window.TotalMinutes:0} minutes: confirm it's you with a passkey you have (or your identity provider's multi-factor sign-in). A password sign-in never steps up.",
+            stepUp => passkeys == 0
+                ? $"You have no passkey yet: get your first one through an invitation or recovery link by email, or, if you sign in through an identity provider, confirm it's you with its multi-factor sign-in ({stepUp})."
+                : $"Confirm it's you ({stepUp}), then try again.", ct).ConfigureAwait(false);
         return (session, user);
     }
 

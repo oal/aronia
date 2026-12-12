@@ -89,6 +89,7 @@ public static class EventTypes
     public static readonly EventType SyncApplied = new("sync.applied", EventRetention.Audit);
     public static readonly EventType EntryDraftDiscarded = new("entry.draftDiscarded", EventRetention.Draft);
     public static readonly EventType DraftLeaseTakenOver = new("draft.leaseTakenOver", EventRetention.Draft);
+    public static readonly EventType ContentReset = new("content.reset", EventRetention.Audit);
 
     public static IReadOnlyList<EventType> All { get; } =
     [
@@ -98,6 +99,6 @@ public static class EventTypes
         SchemaApplied, SchemaPlanApproved, OperationRefused, TokenCreated, TokenRevoked,
         AuthorizationCreated, AuthorizationRevoked, UserInvited, UserJoined, UserProvisioned, UserRolesChanged, UserPreferencesChanged, UserDisabled, UserEnabled, UserDeleted,
         UserInvitationRevoked, UserRecovered, UserRecoveryLinkMade, UserPasskeyAdded, UserPasskeyRemoved, ClientRegistered, ClientSecretRotated, ClientDeleted, GraphQLDocumentsRegistered,
-        EnvironmentAdopted, SyncApplied, EntryDraftDiscarded, DraftLeaseTakenOver,
+        EnvironmentAdopted, SyncApplied, EntryDraftDiscarded, DraftLeaseTakenOver, ContentReset,
     ];
 }

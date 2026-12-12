@@ -86,6 +86,12 @@
 #      in the pane and typed into there while the form's Heading row is marked and follows; Enter commits and the
 #      draft, the refreshed page and the form agree; the summary is edited and committed with Ctrl+Enter; Escape cancels;
 #      again in Norwegian and dark. Screenshots in artifacts/admin-shots/m17-c/. E2E_ONLY=m17c skips the other flows.
+#  15. Since M18-C (scripts/admin-shots.mjs m18cFlow): the System section. A webhook made in the form for entry events with its documents filtered by where and
+#      narrowed by select (an unknown field refused by the dry run under the filter), the secret shown once, an article's
+#      publish delivered to a receiver on loopback and redelivered from the list, a job with input refused and then run,
+#      a destructive job (versions.prune) run after stepping up and coming back, the sample's demonstration handler's
+#      parked event replayed (the host runs with Example__Reactions__Enabled; the handler fails while a flag file
+#      exists); Norwegian and dark, phone width and 320 px. Screenshots in artifacts/admin-shots/m18-c/. E2E_ONLY=m18c.
 #
 # Playwright (playwright-core) and its headless Chromium are installed once into ARONIA_E2E_ADMIN_PLAYWRIGHT (default
 # ${XDG_CACHE_HOME:-~/.cache}/aronia/playwright), never into the repository or globally. Everything the script starts is
@@ -169,6 +175,8 @@ HOST_ENV=(
   "Aronia__Admin__PreviewUrl=$WEB/__aronia/preview?path=/#token={token}"
   # Asset URLs point at the host (the sample front end doesn't proxy /api), so the preview's images load from it.
   "Aronia__Media__BaseUrl=$CMS"
+  # M18-C: the sample's demonstration handler (it fails while the flag file exists) and job with input.
+  Example__Reactions__Enabled=true "Example__Reactions__FailWhile=$WORK/demo-fail.flag"
 )
 # Kari (an editor by configuration) writes a changeset and asks Ola to review it: her token from the host's bootstrap.
 KARI_TOKEN="$(cd samples/Example.Cms && env "${HOST_ENV[@]}" dotnet run --no-build --no-launch-profile -- bootstrap-token kari@example.com "Kari's laptop" content:read content:write 2>"$WORK/bootstrap.log" | tail -1)"
@@ -214,7 +222,7 @@ ok "Claude asked for a review: $APPROVAL"
 step "Ola reviews and approves in the browser"
 USER_TOKEN="$(curl -fsS -X POST "$CMS/api/authoring/v1/auth/local" -H 'Content-Type: application/json' --data '{"client":"e2e-admin"}' | json '$.secret')"
 E2E_HOST="$CMS" E2E_INVITATION="$INVITATION" E2E_APPROVAL="$APPROVAL" E2E_CHANGESET="$CHANGESET" E2E_DEV_TOKEN="$DEV_TOKEN" E2E_USER_TOKEN="$USER_TOKEN" \
-  E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser.log" >&2) || fail "the browser run failed"
+  E2E_KARI_TOKEN="$KARI_TOKEN" E2E_STEP_UP_SECONDS="$STEP_UP_SECONDS" E2E_PREVIEW_SITE="$WEB" E2E_DEMO_FLAG="$WORK/demo-fail.flag" node scripts/admin-e2e.mjs "$PLAYWRIGHT" "$WORK" 2> >(tee "$WORK/browser.log" >&2) || fail "the browser run failed"
 
 if phase_runs m14a; then
 step "The preview on another site: 127.0.0.1 framed by localhost"

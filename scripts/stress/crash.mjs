@@ -867,11 +867,11 @@ async function caseReadonly(c) {
   const db = "crash_readonly";
   createDatabase(db);
   const host = await new Host("readonly", PORT_A, db).start();
-  const hero = readFileSync(join(ROOT, "samples/seed/files/hero.jpg"));
+  const hero = readFileSync(join(ROOT, "samples/seed/files/autumn-fjord.jpg"));
   const up = await upload(host, hero, {});
   c.check(up.status === 201, `the first upload answered ${up.status}: ${up.text?.slice(0, 300)}`);
   const sha = up.json.blob.sha256;
-  const asset = await api(host, "POST", "/entries", { type: "image", locale: "en", fields: { blob: { sha256: sha, name: "hero.jpg" }, alt: "A gradient" } });
+  const asset = await api(host, "POST", "/entries", { type: "image", locale: "en", fields: { blob: { sha256: sha, name: "autumn-fjord.jpg" }, alt: "A fjord in autumn" } });
   const assetId = asset.entry.id;
   await api(host, "POST", `/entries/${assetId}/publish`, {});
   const read = await call(host, "GET", `/entries/${assetId}`, undefined, { query: true });

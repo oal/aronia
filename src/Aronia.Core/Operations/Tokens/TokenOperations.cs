@@ -50,7 +50,7 @@ public static class TokenAudiences
 [HttpEndpoint("POST", "tokens", SuccessStatus = 201)]
 [OperationExample("A personal access token for a script", """{ "name": "Import script", "scopes": ["content:read", "content:write"], "expiresAt": "2027-06-01T00:00:00Z" }""")]
 [OperationExample("A read token for a front end's server", """{ "kind": "read", "name": "Site server", "site": "main" }""")]
-[OperationReasons(RefusedReason.MissingPermission, RefusedReason.MissingScope, RefusedReason.ServiceClient)]
+[OperationReasons(RefusedReason.MissingPermission, RefusedReason.MissingScope, RefusedReason.ServiceClient, RefusedReason.StepUpRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateToken : IOperation<CreatedToken>, IValidatableOperation
 {
@@ -274,6 +274,7 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
             }
             expires = expires is { } e && e < cap ? e : cap;
         }
+        await Users.StepUps.RequireToMintAsync(ctx, "Creating a token", ct).ConfigureAwait(false);
         var details = new JsonObject();
         if (signIn is not null)
         {

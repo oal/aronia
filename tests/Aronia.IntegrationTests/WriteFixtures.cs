@@ -91,8 +91,11 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         return id;
     }
 
-    private async Task<string> WebhookAsync() =>
-        (string)(await host.Authoring.PostJson("webhooks", new JsonObject { ["name"] = Next("hook"), ["url"] = "https://hooks.example.com/aronia", ["kind"] = "revalidate" }))
+    private async Task<string> WebhookAsync(string kind = "revalidate") =>
+        (string)(await host.Authoring.PostJson("webhooks", new JsonObject
+        {
+            ["name"] = Next("hook"), ["url"] = "https://hooks.example.com/aronia", ["kind"] = kind, ["events"] = kind == "events" ? new JsonArray("entry.*") : null,
+        }))
             .Expect(HttpStatusCode.Created).Json["webhook"]!["id"]!;
 
     private async Task<string> InviteeAsync()
@@ -283,8 +286,14 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
         {
             ["name"] = Next("hook"), ["url"] = "https://hooks.example.com/aronia", ["events"] = new JsonArray("entry.*"),
             ["secret"] = "whsec_" + Convert.ToBase64String(new byte[32]),
+            ["types"] = new JsonArray("article"), ["include"] = "document", ["where"] = new JsonObject { ["publishedOn"] = new JsonObject { ["gte"] = "2027-01-01" } },
+            ["select"] = "heading",
         }))),
-        ("webhooks.update", async () => ($"webhooks/{await WebhookAsync()}", new JsonObject { ["events"] = new JsonArray("entry.published"), ["enabled"] = false })),
+        ("webhooks.update", async () => ($"webhooks/{await WebhookAsync("events")}", new JsonObject
+        {
+            ["events"] = new JsonArray("entry.published"), ["enabled"] = false, ["types"] = new JsonArray("article"), ["include"] = "document",
+            ["where"] = new JsonObject { ["publishedOn"] = new JsonObject { ["gte"] = "2027-01-01" } }, ["select"] = "heading",
+        })),
         ("webhooks.delete", async () => ($"webhooks/{await WebhookAsync()}/delete", null)),
         ("webhooks.test", () => Task.FromResult(($"webhooks/{Guid.NewGuid()}/test", (JsonObject?)null))),
         ("webhooks.redeliver", () => Task.FromResult(($"webhooks/deliveries/{Guid.NewGuid()}/redeliver", (JsonObject?)null))),

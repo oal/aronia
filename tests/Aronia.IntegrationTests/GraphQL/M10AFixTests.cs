@@ -85,7 +85,7 @@ public sealed class M10AFixTests
             ["extensions"] = new JsonObject { ["persistedQuery"] = new JsonObject { ["version"] = 1, ["sha256Hash"] = id.ToUpperInvariant() } },
         }.ToJsonString());
         Assert.True(same == HttpStatusCode.OK, sameBody.ToJsonString());
-        Assert.Equal("Kari Nordmann", (string?)sameBody["data"]!["authors"]!["nodes"]![0]!["name"]);
+        Assert.Equal("Ingrid Haugland", (string?)sameBody["data"]!["authors"]!["nodes"]![0]!["name"]);
     }
 
     [Fact]

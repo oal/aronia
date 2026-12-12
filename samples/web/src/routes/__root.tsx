@@ -1,28 +1,37 @@
-import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Scripts, useMatch, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { SiteChromeContext, SiteFooter, SiteHeader } from "../components/Chrome";
+import { isLocale, localeOfPath, wordsOf, type Locale } from "../i18n";
+import { siteChrome, type SiteChrome } from "../server/site";
+// The site's styles, inlined into the head (one small file: no extra request before the first paint).
+import styles from "../styles.css?raw";
 
-const styles = `
-  :root { color-scheme: light dark; --fg: #1d1d1f; --muted: #5f6368; --bg: #fdfdfc; --accent: #1f5fbf; }
-  @media (prefers-color-scheme: dark) { :root { --fg: #e8e8e6; --muted: #a0a4a8; --bg: #161617; --accent: #8ab4f8; } }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 18px/1.6 system-ui, sans-serif; }
-  main { max-width: 42rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
-  a { color: var(--accent); }
-  nav.breadcrumbs ol { display: flex; gap: .5rem; list-style: none; padding: 0; margin: 0 0 1.5rem; font-size: .9rem; }
-  nav.breadcrumbs li + li::before { content: "/"; margin-right: .5rem; color: var(--muted); }
-  .summary { font-size: 1.15rem; color: var(--muted); }
-  .byline, time { color: var(--muted); font-size: .95rem; }
-  .hero { padding: 1.5rem; margin: 2rem 0; border-radius: .5rem; background: color-mix(in srgb, var(--accent) 10%, transparent); }
-  .hero h2 { margin-top: 0; }
-  .quote { margin: 2rem 0; padding-left: 1rem; border-left: 3px solid var(--accent); font-style: italic; }
-  .quote footer { font-style: normal; color: var(--muted); }
-  .tags { display: flex; gap: .5rem; list-style: none; padding: 0; font-size: .9rem; }
-  .tags li { padding: .1rem .6rem; border-radius: 1rem; background: color-mix(in srgb, var(--fg) 8%, transparent); }
-  pre { overflow-x: auto; padding: 1rem; background: color-mix(in srgb, var(--fg) 6%, transparent); }
-`;
+/**
+ * The last menu the browser saw per locale. The root loader runs again in the browser when the preview refreshes the
+ * page after an edit (`router.invalidate()`, for any entry in the preview stack, the site settings included), so it reads
+ * the menu again each time; a read that fails there (a refresh cut short by a full-page navigation, say) keeps the menu
+ * the page already shows instead of dropping it.
+ */
+const lastChromes = new Map<Locale, SiteChrome>();
+const inBrowser = typeof window !== "undefined";
 
 export const Route = createRootRoute({
+  // The header and footer's menu, from the site settings in the address's locale (the 404 page has them too).
+  loader: async ({ location }) => {
+    const locale = localeOfPath(location.pathname);
+    let chrome: SiteChrome | null = null;
+    try {
+      chrome = await siteChrome({ data: locale });
+    } catch {
+      // A CMS that can't answer leaves the page without a menu (the page's own loader reports the outage), unless the
+      // browser already shows one.
+      chrome = inBrowser ? (lastChromes.get(locale) ?? null) : null;
+    }
+    if (inBrowser && chrome !== null) lastChromes.set(locale, chrome);
+    return { locale, chrome };
+  },
   head: () => ({
-    meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1" }],
+    meta: [{ charSet: "utf-8" }, { name: "viewport", content: "width=device-width, initial-scale=1" }, { name: "color-scheme", content: "light dark" }],
     styles: [{ children: styles }],
   }),
   // The shell wraps every page, the not-found and error pages included; the matched route renders inside it.
@@ -30,13 +39,31 @@ export const Route = createRootRoute({
 });
 
 function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
+  const root = Route.useLoaderData();
+  const path = useRouterState({ select: (state) => state.location.pathname });
+  // The page, when the catch-all route resolved one: its locale is the document's, and its alternates feed the
+  // language switcher.
+  const page = useMatch({ from: "/$", shouldThrow: false })?.loaderData?.page ?? null;
+  const locale = page !== null && isLocale(page.entry.locale) ? page.entry.locale : (root?.locale ?? localeOfPath(path));
+  const chrome = root?.chrome ?? null;
+  // The server's answer, hydrated, is the browser's first one.
+  if (inBrowser && root?.chrome && !lastChromes.has(root.locale)) lastChromes.set(root.locale, root.chrome);
   return (
-    <html lang="en">
+    <html lang={locale}>
       <head>
         <HeadContent />
       </head>
       <body>
-        <main>{children}</main>
+        <a className="skip-link" href="#content">
+          {wordsOf(locale).skipToContent}
+        </a>
+        <SiteHeader chrome={chrome} locale={locale} path={path} alternates={page?.entry.sys.alternates ?? {}} />
+        <SiteChromeContext.Provider value={chrome}>
+          <main id="content" tabIndex={-1}>
+            {children}
+          </main>
+        </SiteChromeContext.Provider>
+        <SiteFooter chrome={chrome} locale={locale} />
         <Scripts />
       </body>
     </html>

@@ -81,6 +81,22 @@ export function showsPeople(access: Access | undefined): boolean {
   return access !== undefined && access.permissions.includes("users.manage");
 }
 
+/** The System section's tabs, each for whoever holds its permission (docs/spec/13-admin.md#system). */
+export const SYSTEM_PERMISSIONS = { webhooks: "webhooks.manage", jobs: "jobs.run", handlers: "handlers.manage" } as const;
+
+export type SystemTab = keyof typeof SYSTEM_PERMISSIONS;
+
+/** The System tabs the actor may use, in order (a hint from access.mine; the core decides). */
+export function systemTabs(access: Access | undefined): SystemTab[] {
+  if (access === undefined) return [];
+  return (Object.keys(SYSTEM_PERMISSIONS) as SystemTab[]).filter((tab) => access.permissions.includes(SYSTEM_PERMISSIONS[tab]));
+}
+
+/** Whether the System section is for the actor: whoever holds webhooks.manage, jobs.run or handlers.manage. */
+export function showsSystem(access: Access | undefined): boolean {
+  return systemTabs(access).length > 0;
+}
+
 /** The UI language: the person's preference, else the browser's languages among the shipped ones, else English. */
 export function useUiLanguage(): UiLanguage {
   const { config, browserLanguages } = useApp();

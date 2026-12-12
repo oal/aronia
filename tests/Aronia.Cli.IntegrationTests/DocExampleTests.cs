@@ -105,7 +105,7 @@ public sealed partial class DocExampleTests
         // A misspelt directive would otherwise assert nothing.
         foreach (var block in new[]
         {
-            new DocBlock("test.md", 1, "sh", ["aronia find article   # expcet Hello world"]),
+            new DocBlock("test.md", 1, "sh", ["aronia find article   # expcet Layering for autumn hikes"]),
             new DocBlock("test.md", 1, "http", ["GET /api/query/v1/sites/main/resolve?path=/about", "# =>200"]),
             new DocBlock("test.md", 1, "graphql", ["query { __typename }", "# expect $.data.__typename = \"Query\""]),
         })
@@ -115,7 +115,7 @@ public sealed partial class DocExampleTests
         }
         // Prose in parentheses, and the directives, pass.
         await RunAsync([
-            new DocBlock("test.md", 1, "sh", ["aronia find article   # (the sample's articles); expect Hello world"]),
+            new DocBlock("test.md", 1, "sh", ["aronia find article   # (the sample's articles); expect Layering for autumn hikes"]),
             new DocBlock("test.md", 1, "graphql", ["query { __typename }", "# (the root type)", "# => $.data.__typename = \"Query\""]),
         ]);
     }

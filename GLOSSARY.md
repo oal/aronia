@@ -431,6 +431,11 @@ own place (a consumer's cursor) in the event log. It never runs before a write a
 into a job it queues. The core's search indexer and webhook dispatch are consumers, not event handlers.
 _Avoid_: Hook, subscriber, listener, notification
 
+**Document source**:
+Which document a webhook delivery of an event type carries with `include: document`: the published document, the
+draft in the event's layer, or none. The webhook's reader (who last saved its settings) is whose rights read it.
+_Avoid_: Snapshot, embed
+
 **Parked event**:
 An event an event handler failed on after its last attempt, set aside for that handler (with the error) so it can move
 on; replayed or left by a person.

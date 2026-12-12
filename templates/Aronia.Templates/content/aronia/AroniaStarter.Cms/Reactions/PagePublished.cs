@@ -26,9 +26,10 @@ public sealed class OnPagePublished : IEventHandler
     {
         var published = e.Payload<EntryPublishedPayload>();
         var paths = published.Routes.Select(route => route.Path).ToList();
-        // Key: publishing the same page again before the run starts queues nothing new.
+        // Each publish queues its own run with the paths it published; the concurrency key runs one page's announcements
+        // one at a time, in order. (A Key would instead return a run still waiting, with the paths of an earlier publish.)
         await context.Jobs.QueueAsync<AnnouncePage, AnnouncePageInput>(new(e.Event.EntryId!.Value, paths),
-            new() { Key = $"page:{e.Event.EntryId}" }, cancellationToken);
+            new() { ConcurrencyKey = $"page:{e.Event.EntryId}" }, cancellationToken);
     }
 }
 

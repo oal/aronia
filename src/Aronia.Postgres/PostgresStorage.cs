@@ -202,7 +202,7 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
                 await using var command = new NpgsqlCommand("SET TRANSACTION READ ONLY", connection, transaction);
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            return new PostgresSession(connection, transaction, Options.Schema);
+            return new PostgresSession(connection, transaction, Options.Schema, source ?? _dataSource);
         }
         catch
         {
@@ -218,9 +218,41 @@ public sealed class PostgresStorage : IStorage, IAsyncDisposable
     }
 }
 
-internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema) : IStorageSession
+internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, NpgsqlDataSource? dataSource = null) : IStorageSession
 {
     private bool _completed;
+
+    private bool _aborted;
+
+    public async ValueTask LimitStatementsAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var ms = (long)Math.Clamp(timeout.TotalMilliseconds, 1, int.MaxValue);
+        await using var command = new NpgsqlCommand($"SET LOCAL statement_timeout = {ms.ToString(System.Globalization.CultureInfo.InvariantCulture)}", connection, transaction);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Ending a connection that is already gone is the outcome wanted.")]
+    public async ValueTask AbortAsync()
+    {
+        _completed = true;
+        _aborted = true;
+        if (dataSource is null)
+        {
+            return;
+        }
+        try
+        {
+            // From a connection of its own: this one is busy. The backend's end releases its transaction and locks.
+            var pid = connection.ProcessID;
+            await using var other = await dataSource.OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
+            await using var command = new NpgsqlCommand("SELECT pg_terminate_backend($1)", other) { Parameters = { new() { Value = pid } } };
+            await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The connection is gone already.
+        }
+    }
 
     private readonly PendingWrites _writes = new(connection, transaction);
 
@@ -285,8 +317,22 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
         }
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "An aborted connection's disposal may fail; it is broken either way.")]
     public async ValueTask DisposeAsync()
     {
+        if (_aborted)
+        {
+            try
+            {
+                await transaction.DisposeAsync().ConfigureAwait(false);
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Terminated under a running statement: the pool drops the broken connection.
+            }
+            return;
+        }
         await transaction.DisposeAsync().ConfigureAwait(false);
         await connection.DisposeAsync().ConfigureAwait(false);
     }

@@ -74,6 +74,18 @@ public interface IStorageSession : IAsyncDisposable
     ValueTask CommitAsync(CancellationToken cancellationToken);
 
     ValueTask RollbackAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Limits how long any one statement of this transaction may run, server side (an event handler's timeout: a
+    /// statement stuck in a lock wait or a sleep is cancelled by the database, not left holding the transaction).
+    /// </summary>
+    ValueTask LimitStatementsAsync(TimeSpan timeout, CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+    /// <summary>
+    /// Ends the session's connection server side when it can't be rolled back (a statement still runs on it): the
+    /// transaction and its locks go with it. Disposing afterwards is still safe.
+    /// </summary>
+    ValueTask AbortAsync() => ValueTask.CompletedTask;
 }
 
 public interface ISchemaStore
@@ -331,11 +343,19 @@ public interface IContentStore
     ValueTask DeletePlacementAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes all content in the session's transaction (<c>system.reset</c>, development only): entries and everything of
-    /// theirs, changesets, routes, documents, the event log, runs and content migrations. The schema, sites, tokens and
-    /// consumers stay. Returns how many entries there were.
+    /// Deletes all content in the session's transaction (<c>system.reset</c>, development and test environments): entries
+    /// and everything of theirs, changesets, routes, documents, the event log and consumers' cursors, runs and content
+    /// migrations. The schema, sites, users and tokens stay. Returns how many entries there were.
     /// </summary>
     ValueTask<long> ResetContentAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What a reset would delete: how many entries there are, the event log's last position (0 when empty) and how many
+    /// events it holds, so a confirm token can bind to them (the count moves with every write, even one that commits
+    /// after a later position). A dry run reads without locks; with <paramref name="lockForReset"/> the content and the
+    /// event log are locked first, so nothing can be written between the confirmed state and the reset.
+    /// </summary>
+    ValueTask<(long Entries, long LastEvent, long Events)> GetResetStateAsync(bool lockForReset, CancellationToken cancellationToken);
 
     /// <summary>
     /// A page of entries for <c>entries.find</c>, in one statement: filtered and sorted as <paramref name="query"/> says
@@ -861,6 +881,9 @@ public interface IEventStore
 
     /// <summary>Marks a handler's parked events (one, or all when <paramref name="eventId"/> is null) for replay. Returns how many.</summary>
     ValueTask<int> MarkHandlerReplayAsync(string handler, Guid? eventId, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Removes a handler's retrying failures at or before <paramref name="cursor"/> (events its cursor passed). Returns how many.</summary>
+    ValueTask<int> DeleteRetryingHandlerFailuresAsync(string handler, EventCursor cursor, CancellationToken cancellationToken);
 
     /// <summary>Removes every failure of a handler. Returns how many.</summary>
     ValueTask<int> DeleteHandlerFailuresAsync(string handler, CancellationToken cancellationToken);

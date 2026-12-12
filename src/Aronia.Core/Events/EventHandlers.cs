@@ -81,7 +81,10 @@ public sealed record EventHandlerDefinition(string Name, IReadOnlyList<string> E
     /// <summary>Whether it runs on a restored database before adoption (it is outbound by default, so it doesn't).</summary>
     public bool RunsWhenRestored { get; init; }
 
-    /// <summary>Whether it gets events its own actor (<c>system:{name}</c>) caused; off, so a handler that edits on publish can't feed itself.</summary>
+    /// <summary>
+    /// Whether it gets events its own actor (<c>system:{name}</c>) or the jobs it queued through its context caused; off, so
+    /// a handler that edits on publish (or queues a job that does) can't feed itself.
+    /// </summary>
     public bool IncludeOwnEvents { get; init; }
 
     public string Description { get; init; } = "";
@@ -345,6 +348,7 @@ public sealed partial class EventHandlers(
         LoggedEvent? target = null;
         EventCursor? before = null;
         HandlerFailureRow? failure = null;
+        Exception? failed = null;
         EventCursor from;
         await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -354,6 +358,9 @@ public sealed partial class EventHandlers(
                 await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
                 return Step.Stop;
             }
+            // The database cancels any one statement running past the handler's timeout (a lock wait, a sleep): a handler
+            // that ignores its token can't keep the transaction, and so the claim and the horizon, past it.
+            await session.LimitStatementsAsync(definition.Timeout, cancellationToken).ConfigureAwait(false);
             from = await session.Events.GetConsumerCursorAsync(consumer, cancellationToken).ConfigureAwait(false)
                 ?? await session.Events.EnsureConsumerAsync(consumer, definition.StartAt == HandlerStart.End, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
             var events = await session.Events.ReadEventsAsync(from, Math.Clamp(options.BatchSize, 1, 1000), cancellationToken).ConfigureAwait(false);
@@ -370,7 +377,7 @@ public sealed partial class EventHandlers(
             {
                 if (before is { } passed)
                 {
-                    await session.Events.MoveConsumerAsync(consumer, passed, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+                    await PassAsync(session, definition, passed, cancellationToken).ConfigureAwait(false);
                     await session.CommitAsync(cancellationToken).ConfigureAwait(false);
                     return Step.Moved;
                 }
@@ -383,7 +390,7 @@ public sealed partial class EventHandlers(
                 // Waiting to retry: the cursor stays before the event (but passes what came before it).
                 if (before is { } passed)
                 {
-                    await session.Events.MoveConsumerAsync(consumer, passed, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+                    await PassAsync(session, definition, passed, cancellationToken).ConfigureAwait(false);
                     await session.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
                 return Step.Stop;
@@ -401,10 +408,12 @@ public sealed partial class EventHandlers(
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OutOfMemoryException)
             {
-                await RollbackQuietlyAsync(session).ConfigureAwait(false);
-                return await FailAsync(handler, from, before, target, failure, ex, cancellationToken).ConfigureAwait(false);
+                failed = ex;
+                await EndFailedAsync(session).ConfigureAwait(false);
             }
         }
+        // Recorded after the attempt's session is gone: its claim (and anything a stuck statement held) is released.
+        return await FailAsync(handler, from, before, target, failure, failed!, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -438,7 +447,7 @@ public sealed partial class EventHandlers(
         }
         else if (before is { } passed)
         {
-            await session.Events.MoveConsumerAsync(definition.Consumer, passed, now, cancellationToken).ConfigureAwait(false);
+            await PassAsync(session, definition, passed, cancellationToken).ConfigureAwait(false);
         }
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         if (park)
@@ -448,6 +457,16 @@ public sealed partial class EventHandlers(
         }
         LogFailed(logger, ex, definition.Name, target.Event.Type, target.Event.Id, attempts, now + backoff);
         return Step.Stop;
+    }
+
+    /// <summary>
+    /// Moves the cursor past events the handler doesn't want (now): a retrying failure among them (an event it stopped
+    /// matching after a deploy) is dropped, since nothing would ever retry it.
+    /// </summary>
+    private async Task PassAsync(IStorageSession session, EventHandlerDefinition definition, EventCursor passed, CancellationToken cancellationToken)
+    {
+        await session.Events.MoveConsumerAsync(definition.Consumer, passed, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        await session.Events.DeleteRetryingHandlerFailuresAsync(definition.Name, passed, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Handles the parked events a person asked to replay, oldest first, each in its own transaction with its row's removal.</summary>
@@ -463,55 +482,75 @@ public sealed partial class EventHandlers(
         }
         foreach (var replay in replays)
         {
-            await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-            if (!await session.Events.TryClaimConsumerAsync(definition.Consumer, cancellationToken).ConfigureAwait(false))
+            HandlerFailureRow? row;
+            LoggedEvent? e;
+            Exception? failed = null;
+            await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
             {
-                await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                break;
-            }
-            var row = await session.Events.GetHandlerFailureAsync(definition.Name, replay.EventId, cancellationToken).ConfigureAwait(false);
-            if (row is not { State: HandlerFailureStates.Replay })
-            {
-                await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                continue;
-            }
-            var e = await session.Events.GetEventAsync(row.EventId, cancellationToken).ConfigureAwait(false);
-            if (e is null)
-            {
-                await session.Events.SaveHandlerFailureAsync(row with
+                if (!await session.Events.TryClaimConsumerAsync(definition.Consumer, cancellationToken).ConfigureAwait(false))
                 {
-                    State = HandlerFailureStates.Parked, Error = "The event is no longer in the log (retention removed it), so it can't be replayed.", LastFailedAt = clock.GetUtcNow(),
-                }, cancellationToken).ConfigureAwait(false);
-                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+                await session.LimitStatementsAsync(definition.Timeout, cancellationToken).ConfigureAwait(false);
+                row = await session.Events.GetHandlerFailureAsync(definition.Name, replay.EventId, cancellationToken).ConfigureAwait(false);
+                if (row is not { State: HandlerFailureStates.Replay })
+                {
+                    await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+                e = await session.Events.GetEventAsync(row.EventId, cancellationToken).ConfigureAwait(false);
+                if (e is null)
+                {
+                    await session.Events.SaveHandlerFailureAsync(row with
+                    {
+                        State = HandlerFailureStates.Parked, Error = "The event is no longer in the log (retention removed it), so it can't be replayed.", LastFailedAt = clock.GetUtcNow(),
+                    }, cancellationToken).ConfigureAwait(false);
+                    await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+                try
+                {
+                    await HandleAsync(handler, session, e, row.Attempts + 1, cancellationToken).ConfigureAwait(false);
+                    await session.Events.DeleteHandlerFailureAsync(definition.Name, row.EventId, cancellationToken).ConfigureAwait(false);
+                    await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+                    handled++;
+                    continue;
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OutOfMemoryException)
+                {
+                    failed = ex;
+                    await EndFailedAsync(session).ConfigureAwait(false);
+                }
+            }
+            // A replay that fails is parked again, with the new error; replaying it is a person's call again. Recorded as
+            // FailAsync records: under the claim again, and only while the row is still the replay this attempt took.
+            await using var record = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
+            if (!await record.Events.TryClaimConsumerAsync(definition.Consumer, cancellationToken).ConfigureAwait(false)
+                || await record.Events.GetHandlerFailureAsync(definition.Name, row.EventId, cancellationToken).ConfigureAwait(false) is not { State: HandlerFailureStates.Replay } current
+                || current.Attempts != row.Attempts)
+            {
+                await record.RollbackAsync(cancellationToken).ConfigureAwait(false);
                 continue;
             }
-            try
-            {
-                await HandleAsync(handler, session, e, row.Attempts + 1, cancellationToken).ConfigureAwait(false);
-                await session.Events.DeleteHandlerFailureAsync(definition.Name, row.EventId, cancellationToken).ConfigureAwait(false);
-                await session.CommitAsync(cancellationToken).ConfigureAwait(false);
-                handled++;
-            }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is not OutOfMemoryException)
-            {
-                await RollbackQuietlyAsync(session).ConfigureAwait(false);
-                // A replay that fails is parked again, with the new error; replaying it is a person's call again.
-                await using var record = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-                await record.Events.SaveHandlerFailureAsync(row with { State = HandlerFailureStates.Parked, Attempts = row.Attempts + 1, Error = Describe(ex), LastFailedAt = clock.GetUtcNow() },
-                    cancellationToken).ConfigureAwait(false);
-                await record.CommitAsync(cancellationToken).ConfigureAwait(false);
-                LogParked(logger, ex, definition.Name, e.Event.Type, e.Event.Id, row.Attempts + 1);
-            }
+            await record.Events.SaveHandlerFailureAsync(row with { State = HandlerFailureStates.Parked, Attempts = row.Attempts + 1, Error = Describe(failed!), LastFailedAt = clock.GetUtcNow() },
+                cancellationToken).ConfigureAwait(false);
+            await record.CommitAsync(cancellationToken).ConfigureAwait(false);
+            LogParked(logger, failed!, definition.Name, e.Event.Type, e.Event.Id, row.Attempts + 1);
         }
         return handled;
     }
 
-    /// <summary>Whether the handler gets an event: its filters match, and (unless it asks for them) its own actor didn't cause it.</summary>
+    /// <summary>
+    /// Whether the handler gets an event: its filters match, and (unless it asks for them) neither its own actor nor a job
+    /// it queued (an actor whose <see cref="ActorRef.Origin"/> is the handler) caused it.
+    /// </summary>
     public static bool Wants(EventHandlerDefinition definition, LoggedEvent e)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(e);
-        if (!definition.IncludeOwnEvents && e.Event.Actor.Kind == ActorKind.System && e.Event.Actor.Id == Actor.CodePrefix + definition.Name)
+        if (!definition.IncludeOwnEvents && e.Event.Actor.Kind == ActorKind.System
+            && (e.Event.Actor.Id == Actor.CodePrefix + definition.Name || e.Event.Actor.Origin == definition.Name))
         {
             return false;
         }
@@ -527,7 +566,8 @@ public sealed partial class EventHandlers(
         activity?.SetTag("aronia.event.type", e.Event.Type);
         await using var scope = services.CreateAsyncScope();
         var instance = (IEventHandler)scope.ServiceProvider.GetRequiredService(handler.Type);
-        var context = new EventHandlerContext(definition, e, session, jobs.In(session), scope.ServiceProvider, clock, attempt);
+        var context = new EventHandlerContext(definition, e, session, jobs.In(session, queuedBy: new ActorRef(ActorKind.System, Actor.CodePrefix + definition.Name, null)),
+            scope.ServiceProvider, clock, attempt);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // Real time, not the host's clock: a handler's duration is the database's concern (its transaction is open).
         timeout.CancelAfter(definition.Timeout);
@@ -571,8 +611,12 @@ public sealed partial class EventHandlers(
 
     private static string Describe(Exception ex) => ex is EventHandlerTimeoutException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "The handler's own failure is what is reported; a broken connection's rollback adds nothing.")]
-    private static async Task RollbackQuietlyAsync(IStorageSession session)
+    /// <summary>
+    /// Ends a failed attempt's session: rolled back, or (when it can't be, a timed-out handler's statement still running
+    /// on it) its connection ended server side, so the claim and whatever the statement held are released either way.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "The handler's own failure is what is reported; a rollback that fails ends the connection instead.")]
+    private static async Task EndFailedAsync(IStorageSession session)
     {
         try
         {
@@ -580,7 +624,7 @@ public sealed partial class EventHandlers(
         }
         catch (Exception)
         {
-            // Disposing the session releases the connection either way.
+            await session.AbortAsync().ConfigureAwait(false);
         }
     }
 

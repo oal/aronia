@@ -21,7 +21,7 @@
     <value>Artikkel</value>
   </data>
   <data name="article:description" xml:space="preserve">
-    <value>En nyhetssak, listet under nyhetssiden etter år.</value>
+    <value>En journalartikkel, listet under journalen etter år.</value>
   </data>
   <data name="article.slug" xml:space="preserve">
     <value>Adresse</value>
@@ -81,7 +81,7 @@
     <value>Tekst</value>
   </data>
   <data name="newsPage" xml:space="preserve">
-    <value>Nyhetsside</value>
+    <value>Journal</value>
   </data>
   <data name="newsPage:description" xml:space="preserve">
     <value>Der artiklene listes, etter år.</value>
@@ -99,7 +99,7 @@
     <value>Innstillinger for nettstedet</value>
   </data>
   <data name="siteSettings.newsPage" xml:space="preserve">
-    <value>Nyhetsside</value>
+    <value>Journal</value>
   </data>
   <data name="siteSettings.newsPage:description" xml:space="preserve">
     <value>Artiklene listes under denne siden.</value>
