@@ -45,7 +45,7 @@ public sealed class GraphQLTrustedDocumentTests
         var admin = host.CreateAuthoringClient(token);
         var plan = JsonNode.Parse("""
             { "version": 1, "namespace": "3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6", "changeset": { "title": "Seed" }, "publish": true,
-              "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ] }
+              "steps": [ { "create": "author", "key": "ingrid", "fields": { "name": "Ingrid Haugland" } } ] }
             """)!;
         (await admin.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK);
         return (host, admin);
@@ -92,26 +92,26 @@ public sealed class GraphQLTrustedDocumentTests
         Assert.Null(listed["document"]);
 
         // By id: the same data as the document itself, with REST's caching (public, ETag, 304, the cache tags).
-        var variables = Uri.EscapeDataString("{\"path\":\"/news/2027/hello-world\"}");
+        var variables = Uri.EscapeDataString("{\"path\":\"/journal/2027/layering-for-autumn-hikes\"}");
         var (byId, byIdBody) = await GetAsync(host, $"graphql?id={id}&variables={variables}");
         Assert.Equal(HttpStatusCode.OK, byId.StatusCode);
         Assert.True(byIdBody["errors"] is null, byIdBody.ToJsonString());
-        Assert.Equal("Hello world", (string?)byIdBody["data"]!["resolve"]!["entry"]!["heading"]);
+        Assert.Equal("Layering for autumn hikes", (string?)byIdBody["data"]!["resolve"]!["entry"]!["heading"]);
         var (adHoc, adHocBody) = await GetAsync(host, $"graphql?query={Uri.EscapeDataString(ArticlePage)}&variables={variables}");
         Assert.True(JsonNode.DeepEquals(adHocBody["data"], byIdBody["data"]));
         Assert.True(byId.Headers.CacheControl!.Public);
-        Assert.Contains($"e:{SampleContent.Id("hello-world")}", string.Join(",", byId.Headers.GetValues("Cache-Tag")).Split(','));
+        Assert.Contains($"e:{SampleContent.Id("autumn-layering")}", string.Join(",", byId.Headers.GetValues("Cache-Tag")).Split(','));
         var (notModified, _) = await GetAsync(host, $"graphql?id=sha256:{id.ToUpperInvariant()}&variables={variables}",
             r => r.Headers.TryAddWithoutValidation("If-None-Match", byId.Headers.ETag!.Tag));
         Assert.Equal(HttpStatusCode.NotModified, notModified.StatusCode);
         // POST with documentId (GraphQL over HTTP's persisted documents) and with Apollo's persistedQuery extension.
-        var (posted, postedBody) = await PostAsync(host, new JsonObject { ["documentId"] = "sha256:" + id, ["variables"] = new JsonObject { ["path"] = "/news/2027/hello-world" } });
+        var (posted, postedBody) = await PostAsync(host, new JsonObject { ["documentId"] = "sha256:" + id, ["variables"] = new JsonObject { ["path"] = "/journal/2027/layering-for-autumn-hikes" } });
         Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
         Assert.True(JsonNode.DeepEquals(byIdBody["data"], postedBody["data"]));
         var (apollo, apolloBody) = await PostAsync(host, new JsonObject
         {
             ["extensions"] = new JsonObject { ["persistedQuery"] = new JsonObject { ["version"] = 1, ["sha256Hash"] = id } },
-            ["variables"] = new JsonObject { ["path"] = "/news/2027/hello-world" },
+            ["variables"] = new JsonObject { ["path"] = "/journal/2027/layering-for-autumn-hikes" },
         });
         Assert.True(JsonNode.DeepEquals(byIdBody["data"], apolloBody["data"]), apolloBody.ToJsonString());
 
@@ -139,7 +139,7 @@ public sealed class GraphQLTrustedDocumentTests
 
         var (trusted, trustedBody) = await GetAsync(host, $"graphql?id={GraphQLDocumentIds.Of(authors)}");
         Assert.Equal(HttpStatusCode.OK, trusted.StatusCode);
-        Assert.Equal(["Kari Nordmann"], trustedBody["data"]!["authors"]!["nodes"]!.AsArray().Select(n => (string?)n!["name"]));
+        Assert.Equal(["Ingrid Haugland"], trustedBody["data"]!["authors"]!["nodes"]!.AsArray().Select(n => (string?)n!["name"]));
         Assert.True(trusted.Headers.CacheControl!.Public);
 
         var (adHoc, adHocBody) = await GetAsync(host, $"graphql?query={Uri.EscapeDataString(authors)}");

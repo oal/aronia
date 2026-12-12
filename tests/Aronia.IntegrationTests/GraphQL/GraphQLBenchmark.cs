@@ -26,7 +26,7 @@ public sealed class GraphQLBenchmark(ITestOutputHelper output)
         await using var host = await SampleContent.StartAsync();
         var gql = new GraphQLHarness(host);
         var executor = gql.Executor;
-        var variables = new JsonObject { ["path"] = "/news/2027/hello-world" };
+        var variables = new JsonObject { ["path"] = "/journal/2027/layering-for-autumn-hikes" };
         var request = new GraphQLRequest(GraphQLSpikeTests.ArticlePage, null, variables);
         var now = host.Clock.GetUtcNow();
 
@@ -47,7 +47,7 @@ public sealed class GraphQLBenchmark(ITestOutputHelper output)
             return times;
         }
 
-        var rest = await MeasureAsync(async () => await gql.Engine.ResolveAsync(gql.Scope(), "/news/2027/hello-world", GraphQLSpikeTests.ArticlePageSelect, now, ct));
+        var rest = await MeasureAsync(async () => await gql.Engine.ResolveAsync(gql.Scope(), "/journal/2027/layering-for-autumn-hikes", GraphQLSpikeTests.ArticlePageSelect, now, ct));
         var graphql = await MeasureAsync(async () => await executor.ExecuteAsync(request, _ => ValueTask.FromResult(gql.Scope()), ct));
         var validate = await MeasureAsync(() => { executor.ParseAndValidate(GraphQLSpikeTests.ArticlePage); return Task.CompletedTask; });
         var compile = await MeasureAsync(() => { executor.Compile(request); return Task.CompletedTask; });
