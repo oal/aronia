@@ -35,7 +35,7 @@ The header holds the **site switcher** (the sites the actor can see), the **work
 | **Assets** | The media library ([Assets](#assets)) |
 | **Changesets** | Every changeset the actor can see; creating, working in, scheduling, publishing; the review pages ([Changesets](#changesets)) |
 | **People** | Users, invitations and roles, for administrators ([People](#people)) |
-| **Settings** | The person's own language, passkeys and connections ([Settings](#settings)) |
+| **Settings** | The person's own language, passkeys and connections, and the sites as configured ([Settings](#settings)) |
 
 Sections, actions and fields the actor may not use are hidden or disabled, from `access.mine`
 ([Permissions in the admin](#permissions-in-the-admin)). Signing in lands on Home; `/admin/changesets/{id}` and
@@ -64,7 +64,7 @@ the page). The palette has a visible close button (a phone has no Escape key).
 *As built (M11-B)*: the shell (`components/Shell.tsx`) has a skip link, the header (the mark, the site switcher, the
 person's menu with their name, Settings and Sign out) and the sections' navigation, Home, Changesets and Settings so far
 (the rest come with their milestones; the working-in switch and global search come with M12). Below 760 px the sidebar
-becomes a menu behind a button in the header. The site switcher lists `sites.list` (named by its first configured host),
+becomes a menu behind a button in the header. The site switcher lists `sites.list` (named by its origin's host, else its id),
 keeps the choice per tab (`sessionStorage`) and is hidden when the host serves one site; nothing reads the chosen site
 yet (Home's panels aren't per site; Content will be). Each page sets the document title ("Changesets · Aronia").
 **Home** (`pages/Home.tsx`) has five panels, each with up to five rows, a count and a link to the filtered list:
@@ -97,7 +97,7 @@ switcher with two sites, else its first link; Escape or a press outside closes i
 Since M16-C (the M16-B review's carry-overs) Tab and Shift+Tab go from More into the sheet and from its last or first
 control back to More, so focus never reaches the page behind it, and More is marked `aria-current="page"` on People
 and Settings, which only the sheet holds. Left out for want of data the admin has: the site's display name
-(the host has none; the first host shows), the person's role under their name (the email shows), and a count beside
+(the host has none; the origin's host shows), the person's role under their name (the email shows), and a count beside
 Changesets.
 
 ## Where edits go
@@ -1106,6 +1106,13 @@ offers "Everyone's connections" only with `tokens.manage`.
 *As built (M16-D)*: Settings is at most 960 px wide; passkeys and connections are one hairline panel each (a passkey's
 icon neutral, not tinted). Stories: General (the browser's language, no user, a phone), Passkeys (none, one, several)
 and Connections (each kind, none), on `settingsHost`.
+
+*Sites*: `/admin/settings/sites` shows each served site from `sites.list`, read only: its id, its locales (the
+default marked), how its addresses carry the locale, its origin, its aliases and whether search engines may index it,
+headed by the origin's host. A note says these come from the host's configuration in this environment, not from
+content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
+without an origin gets a warning naming the key to set. The slug field's prefix shows the origin's host. Stories: two
+sites, a site without an origin, one site, a phone.
 
 ## Permissions in the admin
 

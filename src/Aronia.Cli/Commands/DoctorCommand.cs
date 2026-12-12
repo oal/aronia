@@ -255,6 +255,29 @@ internal static class DoctorCommand
                 add("outbox", "warning", e.Problem.Message, null, name);
             }
 
+            try
+            {
+                // Where each site is public comes from the host's configuration per environment (Aronia:Sites:{site}:Origin);
+                // a production site without one has no absolute URLs for sitemaps and canonical links.
+                var sites = (await Exec.RunAsync(connection, "sites.list", [], new ExecOptions(), ct).ConfigureAwait(false)).Data?["items"]?.AsArray() ?? [];
+                var production = meta.Environment == "production";
+                var missing = sites.Where(s => s?["origin"] is null).Select(s => (string?)s!["id"]).OfType<string>().ToList();
+                if (missing.Count > 0)
+                {
+                    add("siteOrigin", production ? "warning" : "info",
+                        $"No origin for {string.Join(", ", missing.Select(m => $"'{m}'"))}{(production ? " on this production host" : "")}: front ends can't build absolute URLs (sitemaps, canonical links) from GET /sites.",
+                        $"set Aronia:Sites:{missing[0]}:Origin (such as https://www.example.com) in the host's configuration", name);
+                }
+                else
+                {
+                    add("siteOrigin", "ok", $"Origins: {string.Join(", ", sites.Select(s => $"{(string?)s!["id"]} {(string?)s["origin"]}{((bool?)s["indexable"] == true ? "" : " (not indexable)")}"))}.", null, name);
+                }
+            }
+            catch (CliProblemException e)
+            {
+                add("siteOrigin", "warning", e.Problem.Message, null, name);
+            }
+
             add("cors", "info", "Aronia sets no CORS policy: the Query API is read server-side by the front end, or through the host's own CORS configuration.", null, name);
             add("preview", config?.PreviewUrl is null ? "info" : "ok",
                 config?.PreviewUrl is null ? $"No preview URL for the front end (preview.url in aronia.json): {Invocation.Prefix} cs preview gives a token only." : $"Preview links go to {config.PreviewUrl}.",

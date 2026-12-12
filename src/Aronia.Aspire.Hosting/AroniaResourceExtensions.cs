@@ -172,9 +172,11 @@ public static class AroniaResourceExtensions
     /// for its server-side reads, and the revalidate webhook from the host to the front end's endpoint
     /// (<c>Aronia:Webhooks:Endpoints:{name}</c> with <c>Kind=revalidate</c>, posting to <c>/__aronia/revalidate</c>,
     /// signed with the secret the front end gets as <c>ARONIA_REVALIDATE_SECRET</c>). It starts once the host is ready.
+    /// With <paramref name="site"/>, the front end serves that site: its origin (<c>Aronia:Sites:{site}:Origin</c>) is the
+    /// front end's endpoint, so <c>GET /sites</c> gives the front end its absolute URLs.
     /// </summary>
     public static IResourceBuilder<T> WithAronia<T>(this IResourceBuilder<T> frontEnd, AroniaResources aronia, string endpointName = "http",
-        IResourceBuilder<ParameterResource>? readToken = null, string revalidatePath = "/__aronia/revalidate")
+        IResourceBuilder<ParameterResource>? readToken = null, string revalidatePath = "/__aronia/revalidate", string? site = null)
         where T : IResourceWithEnvironment, IResourceWithEndpoints, IResourceWithWaitSupport
     {
         ArgumentNullException.ThrowIfNull(frontEnd);
@@ -187,6 +189,10 @@ public static class AroniaResourceExtensions
             .WithEnvironment($"Aronia__Webhooks__Endpoints__{key}__Kind", "revalidate")
             // The remote MCP server's preview_link points at this front end's preview route.
             .WithEnvironment("Aronia__Mcp__PreviewUrl", ReferenceExpression.Create($"{endpoint}/__aronia/preview?path=/#token={{token}}"));
+        if (site is not null)
+        {
+            aronia.Host.WithEnvironment($"Aronia__Sites__{site}__Origin", ReferenceExpression.Create($"{endpoint}"));
+        }
         frontEnd
             .WithEnvironment("ARONIA_URL", aronia.Endpoint)
             .WithEnvironment("ARONIA_REVALIDATE_SECRET", aronia.RevalidateSecretValue)

@@ -38,4 +38,13 @@ public sealed class DevEnvironmentTests
         };
         Assert.Equal(expected, environment);
     }
+
+    [Fact]
+    public void With_a_front_end_and_a_model_with_one_site_the_sites_origin_is_the_front_ends_url()
+    {
+        var environment = DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", "http://localhost:5181", "secret", "main");
+
+        Assert.Equal("http://localhost:5181", environment["Aronia__Sites__main__Origin"]);
+        Assert.DoesNotContain("Aronia__Sites__main__Origin", DevCommand.HostEnvironment(55432, "aru_dev_token", "http://localhost:5180", null, "secret", "main").Keys);
+    }
 }

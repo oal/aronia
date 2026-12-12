@@ -631,18 +631,31 @@ A site is declared in code, with:
 - fallback chains;
 - a URL strategy:
   - a locale prefix (`/en/…`, optionally with no prefix for the default locale);
-  - a host per locale;
+  - a host per locale (not built yet, below);
   - or one locale only;
 - a fallback-routing mode (below).
 
-Host names come from configuration per environment, each with a kind:
+Where a site is public comes from the environment's configuration, never from the database or the site's code
+([ADR 0029](../adr/0029-site-host-names-in-configuration.md)): a production database restored into staging, or pulled
+by environment sync, keeps the environment's own addresses.
 
-| Kind | Used for |
+| Setting | Used for |
 |---|---|
-| `primary` | The canonical host for a locale (or for all locales) |
-| `alias` | Other hosts that redirect to the primary |
-| `preview` | Where preview links point. This lets a preview deployment differ from the live site. |
-| `media` | A separate host for assets, recommended so uploads never run on the site's origin ([09 Security](09-security.md#content-and-upload-safety)) |
+| `Aronia:Sites:{site}:Origin` | The site's **origin**: a scheme, a host and an optional port, no path (`https://www.example.com`). Front ends build absolute URLs from it (canonical links, `hreflang`, sitemaps, `robots.txt`) through `GET /sites` ([06](06-api.md#sites)); `GET /resolve?url=` picks the site by its host. |
+| `Aronia:Sites:{site}:Aliases` | Other host names the site answers on (`example.com`, `www.example.org:8443`): a URL on one resolves to a redirect (308) to the same path and query on the origin. Aliases need an origin. |
+| `Aronia:Sites:{site}:Indexable` | Whether search engines may index the site (front ends write `robots.txt` and `noindex` from it). Unset, it is true only when `Aronia:Environment` is `production`, so a staging copy is never indexed. |
+
+A host name without a port matches its host on any port; one with a port only that port (the scheme's default when
+the URL has none); a name with a port wins over the same name without one. Startup stops with a clear message on an
+origin that isn't one (or has a path, a query or a user), an alias that isn't a host name, aliases without an origin,
+an alias that is the origin's host, a host given to two sites, or a site the host doesn't serve.
+
+Not built yet: an origin per locale (the "host per locale" URL strategy: `Aronia:Sites:{site}:Origins:{locale}`
+beside `Origin`; `GET /sites` already answers with `origins` per locale, each the site's origin for now, so adding it
+changes no front end), a separate **preview** origin per site (today the front end's preview route is
+`Aronia:Admin:PreviewUrl` and `Aronia:Mcp:PreviewUrl`), and a **media** host per site (today `Aronia:Media:BaseUrl`
+puts every asset URL on another origin, recommended so uploads never run on the site's origin,
+[09 Security](09-security.md#content-and-upload-safety)).
 
 ### Route patterns
 

@@ -264,10 +264,15 @@ generated `Schema`, with no `any`:
   `BatchProblem`; `isProblem(value)` narrows, `unwrap(value)` returns the result or throws the `AroniaError`. The
   batch's tags reach the tag collector.
 - Preview is a per-request `token` (`cms.withToken(pdp)` or `{ token }` on any call).
-- SEO helpers: `alternateLinks(entry, { baseUrl, xDefault })` (hreflang links from `sys.url` and `sys.alternates`),
-  `canonicalUrl(entryOrResolved)` (a resolved route's `canonical`, else the page's URL), `sitemap(routes, { baseUrl
-  })` (sitemaps.org XML with `xhtml:link` alternates from `routes`) and `localeFromPath(path, site)` under the
-  site's URL strategy. `robots(siteSettings)` waits for a settings shape the model defines.
+- The site: `cms.site(id?)` (`GET /sites/{site}`, default the client's site) and `cms.sites()` (`GET /sites`) give each
+  site's locales, URL strategy, `origin` (and `origins` per locale) and `indexable` as the host configures them in this
+  environment ([06](06-api.md#sites)); not batchable.
+- SEO helpers: `alternateLinks(entry, { site, baseUrl, xDefault })` (hreflang links from `sys.url` and
+  `sys.alternates`), `canonicalUrl(entryOrResolved, { site, baseUrl })` (a resolved route's `canonical`, else the
+  page's URL), `sitemap(routes, { site, baseUrl })` (sitemaps.org XML with `xhtml:link` alternates from `routes`),
+  `robots(site, { sitemap })` and `localeFromPath(path, site)` under the site's URL strategy. URLs are made absolute on
+  the site's origin for their locale (`siteOrigin(site, locale)`: `origins[locale]`, else `origin`); an explicit
+  `baseUrl` wins. A sitemap needs an origin (or `baseUrl`) and says so when there is none.
 
 The sample's news page lists its newest articles with a typed `select` (heading and date only).
 
@@ -322,7 +327,8 @@ seeded content on its first run.
 packages. Its client-safe entry re-exports `@aronia-cms/react` (`RichText`, `Image`, `defineTemplates`, `PageTemplate`,
 `pageHead`, `useEditable`, `usePreview`) and adds `AroniaPreview` (provides the preview session and, in preview, mounts
 the badge, the overlay and the bridge, whose refresh is `router.invalidate()`) and `seoHead(page, { title, description,
-baseUrl, xDefault, noIndex })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates).
+site, baseUrl, xDefault, noIndex })` (TanStack Router's `head()`: title, description, canonical, `hreflang` alternates,
+absolute on the site's origin; `noindex` in preview and for a site that isn't `indexable`).
 `@aronia-cms/tanstack-start/server` is for server functions and the server entry only:
 
 - `loadPage(cms, path)` resolves for the catch-all route inside a `createServerFn` handler: it reads the preview cookie
@@ -430,7 +436,7 @@ Pick the read by what the navigation is:
   costs the same at any site size, and it works in preview. It carries no tree: walk the tree for that.
 
 ```ts
-import { sitemap, type RouteItem } from "@aronia-cms/client";
+import { robots, sitemap, type RouteItem } from "@aronia-cms/client";
 
 // A sub-menu that opens on click: the page and its children, each with hasChildren.
 const { items } = await cms.run(cms.q.tree({ root: sectionId, depth: 1, select: { heading: true } }));
@@ -441,7 +447,10 @@ const { root, truncated } = await cms.tree({ depth: 3 });
 // Every route, for a sitemap.
 const routes: RouteItem[] = [];
 for await (const page of cms.pages(cms.q.routes({ locale: "en", limit: 500 }))) routes.push(...page.items);
-const xml = sitemap(routes, { baseUrl: "https://www.example.com" });
+// Absolute URLs on the site's origin in this environment (Aronia:Sites:main:Origin on the host): no domain in the code.
+const site = await cms.site();
+const xml = sitemap(routes, { site });
+const txt = robots(site, { sitemap: "/sitemap.xml" }); // Disallow: / wherever the site isn't indexable (not production)
 ```
 
 ## Preview
@@ -1123,10 +1132,16 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
 ## SEO and i18n helpers
 
 The framework-free packages include (as built in `@aronia-cms/client`, M5-A: `sitemap`, `alternateLinks`, `canonicalUrl`
-and `localeFromPath`; see [the client](#the-client-and-the-typed-query-builder)):
+and `localeFromPath`; since the site origins, `robots`, `siteOrigin` and the `site` option; see [the client](#the-client-and-the-typed-query-builder)):
 
 - `sitemap()` from `routes`, with `hreflang` alternates and `lastModified`;
 - `alternateLinks(entry)`;
 - `canonical(entry)`;
-- `robots(siteSettings)`;
+- `robots(site)`: `Disallow: /` when the site isn't indexable, else `Allow: /` and the sitemap's absolute URL;
 - locale detection from the route under the site's URL strategy.
+
+Absolute URLs come from the site's **origin** (`cms.site()`, [06](06-api.md#sites)), which the host's configuration
+gives per environment ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)): the same front end build writes
+`https://www.example.com/…` in production and staging's own address in staging, and a staging copy, not indexable by
+default, asks search engines to stay away. The adapters' `loadPage` (TanStack Start) and `resolvePage` (Astro) read the
+site beside the page (`site`, null when it can't be read) and `seoHead(page, { site })` uses it; the starters pass it.

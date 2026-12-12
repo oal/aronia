@@ -380,8 +380,8 @@ decompression-bomb checks):
   cross-origin`, `Content-Disposition: attachment` for active types (HTML, SVG, XML, PDF; `inline` otherwise, with an
   ASCII `filename` and the UTF-8 name in `filename*`), `Cache-Tag: e:{id}`, and
   `Cache-Control: public, max-age=31536000, immutable` when `v` is given (the URL changes with the file).
-  `Aronia:Media:BaseUrl` puts asset URLs on another origin (the `media` host kind, until host names are configured per
-  site).
+  `Aronia:Media:BaseUrl` puts asset URLs on another origin (one for every site; a media host per site isn't built,
+  [03](03-content-model.md#sites)).
 - **Transforms** (`Aronia.Media.NetVips`, `cms.UseNetVips()`, libvips 8.17 from `NetVips.Native`): `w`, `h`, `fit`
   (`cover`, `contain`, `fill`, `inside`; cover by default), `fmt` (`webp`, `jpeg`, `png`; WebP by default), `q`,
   `dpr` (1–3), `fp` (`x,y`), or `preset` (with an optional `w` bucket, `fmt` among the preset's formats, and `dpr`).

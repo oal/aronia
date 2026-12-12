@@ -171,6 +171,8 @@ public sealed partial class DocsTests
         Assert.Equal("ok", Severity("codegen"));
         Assert.Equal("ok", Severity("skill"));
         Assert.Equal("ok", Severity("outbox"));
+        // No site has an origin here; outside production that is information, not a warning.
+        Assert.Equal("info", Severity("siteOrigin"));
         // The test host runs the web role only, so the scheduler is reported off, with what to change.
         Assert.Equal("warning", Severity("scheduler"));
         // The host stamped its database: it is this environment's (M10-B).
