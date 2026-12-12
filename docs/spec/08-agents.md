@@ -644,7 +644,7 @@ metadata.
 
 | Group | Tools |
 |---|---|
-| Orientation | `whoami` (actor, scopes, environment, what the policy allows), `describe_schema` (types, fields, constraints, `[AiInstructions]`) |
+| Orientation | `whoami` (actor, scopes, environment, what the policy allows), `describe_schema` (types, fields, constraints, `[Display]`'s labels and descriptions; `[AiInstructions]` is not built yet, [04](04-schema.md#editor-and-query-metadata)) |
 | Read | `find_entries`, `get_entry` (select, locale, version, changeset), `resolve_url`, `list_tree`, `where_used`, `get_history`, `diff_versions`, `search`, `view_media` (a scaled-down copy of an image the model can look at, for alt texts and image checks) |
 | Write (drafts) | `create_entry`, `update_entry` (set, unset, component ops, Markdown for rich text), `add_locale`, `move_entry`, `delete_entry`, `upload_asset` (from a URL, or an upload URL for large files) |
 | Changesets | `list_changesets`, `get_changeset` (with diff, a page of entries at a time: `diffCursor`), `create_changeset`, `validate_changeset`, `request_review`, `publish_changeset`, `preview_link` |

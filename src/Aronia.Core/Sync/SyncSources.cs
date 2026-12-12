@@ -120,6 +120,14 @@ public sealed class HttpSyncSourceClient : ISyncSourceClient, IDisposable
             {
                 // Only the start of a refusal is reported: read at most a few KiB of it (and never past MaxResponseBytes).
                 var body = await ReadStartAsync(response, (int)Math.Min(4096, _options.MaxResponseBytes), timeout.Token).ConfigureAwait(false);
+                if (response.StatusCode == System.Net.HttpStatusCode.BadRequest && since is { Length: > 0 } && ReasonOf(body) == "badCursor")
+                {
+                    // The source refuses the cursor this environment keeps: its content was reset (or its database replaced)
+                    // since, and its feed doesn't name what went. Which way to go on is a person's choice, so nothing starts over by itself.
+                    throw Fail.Conflict(ConflictReason.SyncSourceChanged,
+                        $"The sync source '{source}' can't go on from the cursor kept here ('{since}'): its content was reset or its database replaced since.",
+                        "Reset this environment too and pull again (aronia reset, then aronia sync pull), or pull with reset (aronia sync pull --reset), which keeps here what the source deleted.");
+                }
                 throw Fail.Unavailable(UnavailableReason.SyncSourceUnavailable,
                     $"The sync source '{source}' answered {(int)response.StatusCode} to sync.changes: {(body.Length > 300 ? body[..300] : body)}",
                     "Check its URL and token (a token of the source with content:read).");
@@ -137,6 +145,22 @@ public sealed class HttpSyncSourceClient : ISyncSourceClient, IDisposable
             throw Fail.Unavailable(UnavailableReason.SyncSourceUnavailable,
                 $"The sync source '{source}' couldn't be read: {(ex is OperationCanceledException ? $"no answer within {_options.Timeout}" : ex.Message)}",
                 "Check that it is reachable from this host and runs the same Aronia version (a smaller Aronia:Sync:PageSize helps a slow or large source).");
+        }
+    }
+
+    /// <summary>A problem's typed reason (RFC 9457 with Aronia's <c>reason</c>), or null when the text isn't one.</summary>
+    private static string? ReasonOf(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String
+                ? reason.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
