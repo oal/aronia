@@ -1,0 +1,24 @@
+@inherits SiteComponent
+<PageTitle>Contact us</PageTitle>
+<h1>Contact us</h1>
+@if (Sent)
+{
+    <p role="status">Thank you. We answer by email.</p>
+}
+else
+{
+    <form method="post" action="/contact">
+        <AntiforgeryToken />
+        <label>Your email <input type="email" name="email" value="@Email" required aria-describedby="problem" /></label>
+        <p id="problem" role="alert">@Problem</p>
+        <label>Message <textarea name="message" required>@Message</textarea></label>
+        <button>Send</button>
+    </form>
+}
+
+@code {
+    [Parameter] public bool Sent { get; set; }
+    [Parameter] public string? Email { get; set; }
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public string? Problem { get; set; }
+}

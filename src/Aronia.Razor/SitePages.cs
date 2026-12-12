@@ -457,7 +457,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
 /// <summary>
 /// A page of the app's own (a search page, a form's answer) in the site's document and layout: what an ordinary endpoint
-/// returns. <c>app.MapGet("/search", (string? q) => new SitePageResult&lt;SearchPage&gt;(new { Query = q }))</c>. The component reads
+/// returns. <c>app.MapMethods("/search", ["GET", "HEAD"], (string? q) => new SitePageResult&lt;SearchPage&gt;(new { Query = q }))</c>. The component reads
 /// the site as a template does. It is <c>no-store</c> unless the endpoint or the page sets <c>Cache-Control</c>.
 /// </summary>
 /// <typeparam name="TComponent">The component to show where a page's template would be, in its own <c>@layout</c> or the default one.</typeparam>

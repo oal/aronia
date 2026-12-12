@@ -689,6 +689,77 @@ The admin's pane frames `Aronia:Admin:PreviewUrl`, which the host's configuratio
 process, the preview trusts the admin's origin by `Aronia:Identity:Issuer`, or by `Aronia:Admin:Origin` in development, where no
 issuer is needed: without either it is the host name a request came to, which is the site's.
 
+### Visitors who sign in
+
+Signing visitors in is the app's own ASP.NET Core code: a cookie, an OpenID Connect provider, anything that gives a
+`ClaimsPrincipal`. The site only asks which [visibility groups](09-security.md#who-can-read-published-content) the visitor is in.
+
+```csharp example=visitor-services
+// How visitors sign in is the app's own, under a name of its own: the CMS's editors are signed in another way.
+services.AddAuthentication().AddCookie("Visitors", cookie => cookie.LoginPath = "/sign-in");
+```
+
+```csharp example=visitor-groups
+.AddRazorSite<App>(site => site.VisitorGroups = async context =>
+{
+    // Null is a visitor who isn't signed in: they get the public pages, which caches may keep.
+    var visitor = await context.AuthenticateAsync("Visitors");
+    return visitor.Principal?.FindAll("group").Select(claim => claim.Value).ToList();
+})
+```
+
+Pages read with groups are `private`, and every page says `Vary: Cookie`. The groups are trusted as the hook gives them, so take them
+from the sign-in and never from the request.
+
+### Forms
+
+A form is an ordinary endpoint. Its page is one too, in the site's document and layout:
+
+```razor example=ContactPage.razor
+@inherits SiteComponent
+<PageTitle>Contact us</PageTitle>
+<h1>Contact us</h1>
+@if (Sent)
+{
+    <p role="status">Thank you. We answer by email.</p>
+}
+else
+{
+    <form method="post" action="/contact">
+        <AntiforgeryToken />
+        <label>Your email <input type="email" name="email" value="@Email" required aria-describedby="problem" /></label>
+        <p id="problem" role="alert">@Problem</p>
+        <label>Message <textarea name="message" required>@Message</textarea></label>
+        <button>Send</button>
+    </form>
+}
+
+@code {
+    [Parameter] public bool Sent { get; set; }
+    [Parameter] public string? Email { get; set; }
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public string? Problem { get; set; }
+}
+```
+
+```csharp example=form
+app.UseAntiforgery();
+app.MapMethods("/contact", ["GET", "HEAD"], (bool sent = false) => new SitePageResult<ContactPage>(new { Sent = sent }));
+app.MapPost("/contact", IResult ([FromForm] string email, [FromForm] string message, Inbox inbox) =>
+{
+    if (!email.Contains('@', StringComparison.Ordinal))
+    {
+        return new SitePageResult<ContactPage>(new { Email = email, Message = message, Problem = "Write an email address we can answer." }, StatusCodes.Status422UnprocessableEntity);
+    }
+    inbox.Messages.Add((email, message));
+    return Results.LocalRedirect("/contact?sent=true");
+});
+```
+
+`AntiforgeryToken` (in `Microsoft.AspNetCore.Components.Forms`) writes the hidden field, and `UseAntiforgery()` refuses a post without it. The component can stand in a template or a
+component view just as well: the token is one visitor's, so ASP.NET Core makes that page `no-store` and the site keeps it so. Put such a
+form on a page of its own where the page is read a lot.
+
 ### Where it runs
 
 - **In the host that serves the admin:** one process to run and deploy, what `dotnet new aronia --frontend razor` writes.
