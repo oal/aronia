@@ -74,9 +74,28 @@ public static class WebhookDocuments
         {
             throw new InvalidOperationException("Aronia: webhooks that carry documents need the query engine (AddAronia registers it).");
         }
-        var schemaTypes = engine.DeliveryTypes(types);
-        engine.DeliveryWhere(where, schemaTypes);
-        engine.DeliverySelection(select, schemaTypes);
+        // The engine's refusals name the field they are about (the admin's form shows each under its own field).
+        var schemaTypes = At($"{pointer}/types", () => engine.DeliveryTypes(types));
+        At($"{pointer}/where", () => engine.DeliveryWhere(where, schemaTypes));
+        At($"{pointer}/select", () => engine.DeliverySelection(select, schemaTypes));
+    }
+
+    private static void At(string pointer, Action check) => At<bool>(pointer, () =>
+    {
+        check();
+        return true;
+    });
+
+    private static T At<T>(string pointer, Func<T> check)
+    {
+        try
+        {
+            return check();
+        }
+        catch (ProblemException e) when (e.Problem.Errors.Count == 0)
+        {
+            throw new ProblemException(e.Problem with { Errors = [new ProblemError(pointer, e.Problem.Reason ?? "badInput", e.Problem.Detail ?? e.Problem.Title)] });
+        }
     }
 
     /// <summary>

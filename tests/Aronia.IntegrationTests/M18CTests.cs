@@ -67,4 +67,23 @@ public sealed class M18CTests
         await using var restored = await host.RestartAsync();
         Assert.True((bool)(await restored.Authoring.GetJson("jobs")).Expect(HttpStatusCode.OK).Json["restored"]!);
     }
+
+    [Fact]
+    public async Task A_refused_filter_or_selection_points_at_its_field()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>());
+        async Task<string?> PointerOf(System.Text.Json.Nodes.JsonObject extra)
+        {
+            var input = new System.Text.Json.Nodes.JsonObject
+            {
+                ["name"] = "docs", ["url"] = "http://127.0.0.1:9/hook", ["events"] = new System.Text.Json.Nodes.JsonArray("entry.published"), ["include"] = "document",
+            };
+            foreach (var (key, value) in extra) input[key] = value?.DeepClone();
+            var problem = (await host.Authoring.PostJson("webhooks?dryRun=true", input)).Expect(HttpStatusCode.BadRequest).Json;
+            return (string?)problem["errors"]?[0]?["pointer"] ?? "";
+        }
+        Assert.StartsWith("/where", await PointerOf(new() { ["where"] = new System.Text.Json.Nodes.JsonObject { ["nosuchfield"] = new System.Text.Json.Nodes.JsonObject { ["eq"] = 1 } } }));
+        Assert.StartsWith("/select", await PointerOf(new() { ["select"] = "heading(" }));
+        Assert.StartsWith("/types", await PointerOf(new() { ["types"] = new System.Text.Json.Nodes.JsonArray("nosuchtype") }));
+    }
 }
