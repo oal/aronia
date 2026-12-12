@@ -188,6 +188,26 @@ public sealed class SiteTests
             Assert.DoesNotContain("Orphan", error.Text, StringComparison.Ordinal);
         }
         Assert.Equal(HttpStatusCode.OK, (await live.GetAsync("/en")).Status);
+
+        // The database out of reach: come back later. Failing before anything is found, the page is still in the path's language.
+        var down = await live.GetAsync("/en?down");
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "1", "no-store"), (down.Status, down.Header("Retry-After"), down.Header("Cache-Control")));
+        Assert.Contains("<h1>Something broke</h1>", down.Text, StringComparison.Ordinal);
+        await live.SqlAsync("ALTER TABLE aronia.routes RENAME TO routes_gone");
+        var unread = await live.GetAsync("/nb/lost");
+        Assert.Equal(HttpStatusCode.InternalServerError, unread.Status);
+        Assert.Contains("<html lang=\"nb\">", unread.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_sites_files_are_linked_by_their_fingerprinted_names()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        // From the root, as a page may be at any depth.
+        foreach (var path in new[] { "/en", "/en/jam", "/en/nothing/here", "/en/search" })
+        {
+            Assert.Contains("<link rel=\"stylesheet\" href=\"/site.abc123.css\"", (await host.GetAsync(path)).Text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -204,13 +224,16 @@ public sealed class SiteTests
     public async Task The_sitemap_and_robots_follow_the_sites_address()
     {
         await using var host = await SiteHost.StartAsync(o => o.HiddenFromSearch = async (site, ct) => [.. (await site.Query<Story>().ToListAsync(ct)).Where(s => s.Entry.Seo.Hidden).Select(s => s.Id)])
-            .SeededAsync(Variant("home", "nb", "hjem", "Hjem"), Variant("jam", "nb", "syltetoy", "Syltetøy"), Page("story", "secret", "home", "Secret", "\"seo\": { \"hidden\": true }"));
+            .SeededAsync(Variant("home", "nb", "hjem", "Hjem"), Variant("jam", "nb", "syltetoy", "Syltetøy"), Page("story", "secret", "home", "Secret", "\"seo\": { \"hidden\": true }"),
+                // Hidden in English only: listed in Norwegian, naming no English one.
+                Variant("secret", "nb", "hemmelig", "Hemmelig"));
         Assert.Contains("noindex", (await host.GetAsync("/en/secret")).Text, StringComparison.Ordinal);
         var map = await host.GetAsync("/sitemap.xml");
         Assert.Equal((HttpStatusCode.OK, "application/xml; charset=utf-8", "public, max-age=0, s-maxage=3600, stale-while-revalidate=60"), (map.Status, map.Header("Content-Type"), map.Header("Cache-Control")));
         Assert.Contains("<loc>https://www.example.com/en/jam</loc>", map.Text, StringComparison.Ordinal);
         Assert.Contains("<loc>https://www.example.com/nb/syltetoy</loc>", map.Text, StringComparison.Ordinal);
         Assert.Contains("hreflang=\"nb\" href=\"https://www.example.com/nb/syltetoy\"", map.Text, StringComparison.Ordinal);
+        Assert.Contains("<loc>https://www.example.com/nb/hemmelig</loc>", map.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("secret", map.Text, StringComparison.Ordinal);
         Assert.NotEmpty(map.Tags);
         Assert.Null(map.Header("X-Robots-Tag"));

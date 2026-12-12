@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.StaticAssets;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.AspNetCore;
@@ -39,6 +40,15 @@ internal static class SiteHost
         {
             endpoints.MapGet("/en/search", (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
             endpoints.MapGet("/own/{**rest}", () => "the app's own");
+            // A file as MapStaticAssets maps it, by its fingerprinted name and compressed beside it.
+            endpoints.MapGet("/site.abc123.css", () => "").WithMetadata(new StaticAssetDescriptor
+            {
+                Route = "site.abc123.css", AssetPath = "site.css", Properties = [new StaticAssetProperty("fingerprint", "abc123"), new StaticAssetProperty("label", "site.css")],
+            });
+            endpoints.MapGet("/site.css.br", () => "").WithMetadata(new StaticAssetDescriptor
+            {
+                Route = "site.abc123.css", AssetPath = "site.css.br", Selectors = [new StaticAssetSelector("Content-Encoding", "br", "1.0")], Properties = [new StaticAssetProperty("label", "site.css")],
+            });
         }
     }
 
@@ -143,6 +153,7 @@ internal static class SiteHost
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         await using var command = new NpgsqlCommand(sql, connection);
-        Assert.True(await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken) > 0, "The statement changed nothing.");
+        // -1 for a statement that isn't about rows.
+        Assert.True(await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken) != 0, "The statement changed nothing.");
     }
 }

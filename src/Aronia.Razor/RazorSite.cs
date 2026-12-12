@@ -99,6 +99,7 @@ public static class RazorSiteExtensions
         // The default encoder writes every letter outside ASCII as a character reference (å as &#xE5;). The pages are UTF-8.
         services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
         services.AddSingleton<TemplateMap>();
+        services.AddSingleton<SiteAssets>();
         services.AddSingleton<SitePages>();
         services.AddScoped<SiteRequest>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, TemplateCheck>());

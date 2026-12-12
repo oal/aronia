@@ -97,6 +97,49 @@ public sealed record ResolvedNothing(Problem Problem) : ResolvedPath
     public bool Gone => Problem.Reason == "gone";
 }
 
+/// <summary>A piece of a site's tree.</summary>
+/// <param name="Items">The pages, depth first: each one before those below it, siblings in the editors' order.</param>
+/// <param name="Next">What <see cref="SiteReader.TreeAsync"/> takes as <c>after</c> to read on, or null at the end.</param>
+public sealed record TreePage(IReadOnlyList<TreeItem> Items, string? Next);
+
+/// <summary>A page in a site's tree.</summary>
+public sealed record TreeItem
+{
+    internal TreeItem(JsonObject item)
+    {
+        var sys = item["sys"] as JsonObject ?? [];
+        Id = Guid.Parse((string)item["id"]!);
+        Type = (string)item["type"]!;
+        Title = (string?)sys["title"];
+        Url = (string?)sys["url"];
+        UrlLocale = Url is null ? null : (string?)sys["locale"] ?? (string?)item["locale"];
+        ParentId = Guid.TryParse((string?)sys["parent"], out var parent) ? parent : null;
+        Depth = (int)item["depth"]!;
+        HasChildren = (bool)item["hasChildren"]!;
+    }
+
+    public Guid Id { get; }
+
+    /// <summary>The content type's key.</summary>
+    public string Type { get; }
+
+    public string? Title { get; }
+
+    public string? Url { get; }
+
+    /// <summary>The locale <see cref="Url"/> is in: which host it is on, where each locale has its own.</summary>
+    public string? UrlLocale { get; }
+
+    /// <summary>The page above it.</summary>
+    public Guid? ParentId { get; }
+
+    /// <summary>How many levels below the first page of the read it is.</summary>
+    public int Depth { get; }
+
+    /// <summary>Whether it has pages below it, also those that weren't read.</summary>
+    public bool HasChildren { get; }
+}
+
 /// <summary>A page above a resolved page.</summary>
 /// <param name="UrlLocale">The locale <paramref name="Url"/> is in.</param>
 public sealed record Breadcrumb(Guid Id, string Type, string? Title, string? Url, string? UrlLocale);

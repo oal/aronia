@@ -328,6 +328,27 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task The_tree_is_the_query_apis_in_the_editors_order()
+    {
+        await using var host = await StartAsync();
+        var rest = (await host.Query.GetJson($"sites/main/tree?root={Id("home")}&depth=1&select=sys")).Expect(HttpStatusCode.OK);
+        var site = await OpenAsync(host, new ReadRequest { Locale = "en" });
+        var tree = await site.TreeAsync(Id("home"), depth: 1, cancellationToken: Ct);
+        AssertSameTags(rest, site);
+        Assert.Equal(rest.Json["items"]!.AsArray().Select(i => ((string)i!["id"]!, (string)i["type"]!, (string?)i["sys"]!["title"], (string?)i["sys"]!["url"], (int)i["depth"]!, (bool)i["hasChildren"]!)),
+            tree.Items.Select(i => (i.Id.ToString(), i.Type, i.Title, i.Url, i.Depth, i.HasChildren)));
+        Assert.Equal([(Id("home"), (Guid?)null, "en", 0), (Id("ridge"), Id("home"), "en", 1), (Id("valley"), Id("home"), "en", 1), (Id("lake"), Id("home"), "en", 1)],
+            tree.Items.Select(i => (i.Id, i.ParentId, i.UrlLocale!, i.Depth)));
+        Assert.Null(tree.Next);
+
+        // From the site's root in pieces, and from a page that isn't there.
+        var first = await site.TreeAsync(limit: 2, cancellationToken: Ct);
+        Assert.Equal(["Home", "The ridge"], first.Items.Select(i => i.Title));
+        Assert.Equal(["The valley", "The lake"], (await site.TreeAsync(limit: 2, after: first.Next, cancellationToken: Ct)).Items.Select(i => i.Title));
+        Assert.Empty((await site.TreeAsync(Guid.NewGuid(), cancellationToken: Ct)).Items);
+    }
+
+    [Fact]
     public async Task A_locale_falls_back_and_the_resolved_paths_locale_is_the_one_read_in()
     {
         await using var host = await StartAsync();

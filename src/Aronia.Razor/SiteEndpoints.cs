@@ -75,22 +75,25 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : IAr
         var scope = await services.GetRequiredService<ReadScopes>().CreateAsync(new ReadRequest { Site = request.Site.Scope.Site.Id }, context.RequestAborted).ConfigureAwait(false);
         var tags = new List<string>();
         var routes = new List<SeoRules.Route>();
+        // Every locale's, also where the sitemap has one: a page points to its other locales.
+        var hidden = new HashSet<(string Locale, Guid Entry)>();
+        foreach (var locale in options.HiddenFromSearch is null ? [] : scope.Site.Locales)
+        {
+            var reader = readers.Open(scope, locale);
+            hidden.UnionWith((await options.HiddenFromSearch!(reader, context.RequestAborted).ConfigureAwait(false)).Select(entry => (locale, entry)));
+            tags.AddRange(reader.CacheTags);
+        }
         foreach (var locale in target.Locale is { } only ? [only] : scope.Site.Locales)
         {
-            IReadOnlyCollection<Guid> hidden = [];
-            if (options.HiddenFromSearch is { } find)
-            {
-                var reader = readers.Open(scope, locale);
-                hidden = await find(reader, context.RequestAborted).ConfigureAwait(false);
-                tags.AddRange(reader.CacheTags);
-            }
             string? cursor = null;
             do
             {
                 var page = await engine.RoutesAsync(scope, locale, query.MaxLimit, cursor, context.RequestAborted).ConfigureAwait(false);
                 tags.AddRange(page.CacheTags);
-                routes.AddRange(page.Body!["items"]!.AsArray().OfType<JsonObject>().Where(r => !hidden.Contains(Guid.Parse((string)r["id"]!))).Select(r => new SeoRules.Route(
-                    (string)r["path"]!, locale, (string)r["lastModified"]!, r["alternates"]!.AsObject().ToDictionary(a => a.Key, a => (string)a.Value!, StringComparer.Ordinal))));
+                routes.AddRange(page.Body!["items"]!.AsArray().OfType<JsonObject>()
+                    .Select(r => (Entry: Guid.Parse((string)r["id"]!), Route: r)).Where(r => !hidden.Contains((locale, r.Entry)))
+                    .Select(r => new SeoRules.Route((string)r.Route["path"]!, locale, (string)r.Route["lastModified"]!,
+                        r.Route["alternates"]!.AsObject().Where(a => !hidden.Contains((a.Key, r.Entry))).ToDictionary(a => a.Key, a => (string)a.Value!, StringComparer.Ordinal))));
                 cursor = (string?)page.Body["next"];
             }
             while (cursor is not null && routes.Count <= MaxUrls);

@@ -12,6 +12,7 @@ using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Reading;
 using Aronia.Schema;
+using Aronia.Storage;
 
 namespace Aronia.Razor;
 
@@ -21,7 +22,7 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
 {
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
@@ -196,6 +197,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var body = response.Body;
         using var page = new MemoryStream();
         response.Body = page;
+        var endpoint = context.GetEndpoint();
+        context.SetEndpoint(assets.With(endpoint));
         try
         {
             // Every read has finished when this returns: the document and everything in it is rendered.
@@ -204,6 +207,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         finally
         {
             response.Body = body;
+            context.SetEndpoint(endpoint);
             // What a Blazor app's script would read; a site has none. It is added, so a second render would fail on it.
             response.Headers.Remove("blazor-enhanced-nav");
         }
@@ -296,6 +300,12 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         {
             Failed(exception, context.Request.Path, context.TraceIdentifier);
         }
+        // The database is restarting or out of reach: crawlers and caches come back later.
+        var status = storage.IsUnavailable(exception) || exception is ProblemException { Problem.Code: ProblemCode.Unavailable } ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status500InternalServerError;
+        if (status == StatusCodes.Status503ServiceUnavailable)
+        {
+            context.Response.Headers.RetryAfter = "1";
+        }
         if (map.Current.Error is { } template && request.Opened)
         {
             try
@@ -303,7 +313,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 await AgainAsync(context, request, next =>
                 {
                     next.Body = (template, new Dictionary<string, object?> { [nameof(ErrorTemplate.TraceId)] = context.TraceIdentifier });
-                    return RenderAsync(context, next, StatusCodes.Status500InternalServerError);
+                    return RenderAsync(context, next, status);
                 }).ConfigureAwait(false);
                 return;
             }
@@ -313,7 +323,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             }
         }
         Clear(context);
-        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.StatusCode = status;
         context.Response.Headers.CacheControl = "no-store";
         await PlainAsync(context, "Something went wrong").ConfigureAwait(false);
     }

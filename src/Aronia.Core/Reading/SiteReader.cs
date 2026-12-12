@@ -113,13 +113,14 @@ public sealed class SiteReader
     public async Task<ResolvedPath> ResolveAsync(string path, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(path);
+        // The language the path starts with, until what is there says better: a not-found page is in one too, and so is the page
+        // that says the read failed.
+        Locale = _requested ?? (Scope.Site.PathsNameLocale ? Scope.Site.LocaleOfPath(path) : null);
         var types = Model.EntryTypes(typeof(IPage), Scope.Site);
         var selection = Model.Select(Scope.Site, typeof(IPage), types, _includes, template: true, own: []);
         var result = Track(await _engine.ResolveAsync(Scope, path, _requested, selection, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false));
         if (result.Problem is { } problem)
         {
-            // A not-found page is still in a language: the one the path starts with.
-            Locale = _requested ?? (Scope.Site.PathsNameLocale ? Scope.Site.LocaleOfPath(path) : null);
             return new ResolvedNothing(problem);
         }
         var body = result.Body!;
@@ -180,6 +181,25 @@ public sealed class SiteReader
     /// <summary>A list of the site's entries of a type (or of every type with an interface), with the Query API's filters, sorts and limits.</summary>
     public SiteQuery<T> Query<T>() where T : class => new(this, Model.EntryTypes(typeof(T), Scope.Site));
 
+    /// <summary>
+    /// Pages in the order the editors gave them: a page and those below it, depth first (docs/spec/06-api.md#trees). For
+    /// navigation that follows the tree; a menu that editors choose is a <c>Menu</c> singleton, and a listing by date a
+    /// <see cref="Query{T}"/>. Pages that aren't live in the locale are left out with what is below them.
+    /// </summary>
+    /// <param name="root">The page to start from, which comes first; null for the site's root page.</param>
+    /// <param name="depth">How many levels below it to read: 1 for its children. Null reads every level.</param>
+    /// <param name="limit">How many pages to read at most: 1 to the Query API's largest page (500); null for its default page (50).</param>
+    /// <param name="after">An earlier page's <see cref="TreePage.Next"/>, to read on from where it ended.</param>
+    /// <param name="cancellationToken">Stops the read.</param>
+    /// <returns>The pages; none when there is no such page in the locale.</returns>
+    public async Task<TreePage> TreeAsync(Guid? root = null, int? depth = null, int? limit = null, string? after = null, CancellationToken cancellationToken = default)
+    {
+        var request = new TreeRequest { Root = root, Depth = depth, Limit = limit, Locale = Locale, Cursor = string.IsNullOrEmpty(after) ? null : after, Selection = s_sysOnly };
+        var result = Track(await _engine.TreeAsync(Scope, request, cancellationToken).ConfigureAwait(false));
+        return result.Body is not { } body ? new TreePage([], null)
+            : new TreePage([.. body["items"]!.AsArray().OfType<JsonObject>().Select(item => new TreeItem(item))], (string?)body["next"]);
+    }
+
     internal async Task<EntryPage<T>> ListAsync<T>(EntriesRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,
         CancellationToken cancellationToken) where T : class
     {
@@ -187,6 +207,9 @@ public sealed class SiteReader
         var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
         return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"]);
     }
+
+    /// <summary>What every entry carries (its title, its URL), and no fields.</summary>
+    private static readonly Selection s_sysOnly = SelectParser.Parse("sys");
 
     private EntryRead<T> Read<T>(JsonObject document, Selection selection, bool query) where T : class =>
         new(document, (T)Model.ReadEntry(document, selection, query)!);

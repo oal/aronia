@@ -31,6 +31,10 @@
         {
             throw new InvalidOperationException("The template failed.");
         }
+        if (query.ContainsKey("down"))
+        {
+            throw new Npgsql.NpgsqlException("Failed to connect", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+        }
         if (query.ContainsKey("nothing"))
         {
             Navigation.NotFound();
