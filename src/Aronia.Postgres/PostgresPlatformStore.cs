@@ -277,32 +277,57 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     // Webhooks
 
     private const string WebhookColumns =
-        "id, name, kind, source, url, events, sites, types, locales, headers::text, secret, enabled, failures, disabled_reason, created_at, created_by::text, updated_at";
+        "id, name, kind, source, url, events, sites, types, locales, headers::text, secret, enabled, failures, disabled_reason, created_at, created_by::text, updated_at, " +
+        "include, \"where\"::text, \"select\", reader::text, document_warning, document_warning_at";
 
     private static WebhookRow MapWebhook(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetFieldValue<string[]>(5), r.GetFieldValue<string[]>(6),
         r.GetFieldValue<string[]>(7), r.GetFieldValue<string[]>(8), r.GetObject(9), r.GetString(10), r.GetBoolean(11), r.GetInt32(12), r.GetText(13),
-        r.GetTime(14), r.IsDBNull(15) ? null : r.GetActor(15), r.GetTime(16));
+        r.GetTime(14), r.IsDBNull(15) ? null : r.GetActor(15), r.GetTime(16))
+    {
+        Include = r.GetText(17),
+        Where = r.IsDBNull(18) ? null : r.GetObject(18),
+        Select = r.GetText(19),
+        Reader = r.IsDBNull(20) ? null : r.GetFullActor(20),
+        DocumentWarning = r.GetText(21),
+        DocumentWarningAt = r.GetTimeOrNull(22),
+    };
 
     public async ValueTask InsertWebhookAsync(WebhookRow w, CancellationToken ct) =>
         await ExecuteAsync(
             """
-            INSERT INTO webhooks (id, name, kind, source, url, events, sites, types, locales, headers, secret, enabled, failures, disabled_reason, created_at, created_by, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            INSERT INTO webhooks (id, name, kind, source, url, events, sites, types, locales, headers, secret, enabled, failures, disabled_reason, created_at, created_by, updated_at,
+                include, "where", "select", reader)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
             """,
             ct, Sql.Uuid(w.Id), Sql.Text(w.Name), Sql.Text(w.Kind), Sql.Text(w.Source), Sql.Text(w.Url), Sql.TextArray(w.Events), Sql.TextArray(w.Sites),
             Sql.TextArray(w.Types), Sql.TextArray(w.Locales), Sql.Jsonb(w.Headers), Sql.Text(w.Secret), Sql.Bool(w.Enabled), Sql.Int(w.Failures),
-            Sql.Text(w.DisabledReason), Sql.Time(w.CreatedAt), w.CreatedBy is null ? Sql.NullableJsonb(null) : Sql.Actor(w.CreatedBy), Sql.Time(w.UpdatedAt)).ConfigureAwait(false);
+            Sql.Text(w.DisabledReason), Sql.Time(w.CreatedAt), w.CreatedBy is null ? Sql.NullableJsonb(null) : Sql.Actor(w.CreatedBy), Sql.Time(w.UpdatedAt),
+            Sql.Text(w.Include), Sql.NullableJsonb(w.Where), Sql.Text(w.Select), Sql.NullableFullActor(w.Reader)).ConfigureAwait(false);
 
     public async ValueTask UpdateWebhookAsync(WebhookRow w, CancellationToken ct) =>
         await ExecuteAsync(
             """
             UPDATE webhooks SET name = $2, kind = $3, url = $4, events = $5, sites = $6, types = $7, locales = $8, headers = $9, secret = $10, enabled = $11,
-                failures = $12, failing_since = CASE WHEN $12 = 0 THEN NULL ELSE failing_since END, disabled_reason = $13, updated_at = $14
+                failures = $12, failing_since = CASE WHEN $12 = 0 THEN NULL ELSE failing_since END, disabled_reason = $13, updated_at = $14,
+                include = $15, "where" = $16, "select" = $17, reader = $18, document_warning = $19, document_warning_at = $20
             WHERE id = $1
             """,
             ct, Sql.Uuid(w.Id), Sql.Text(w.Name), Sql.Text(w.Kind), Sql.Text(w.Url), Sql.TextArray(w.Events), Sql.TextArray(w.Sites), Sql.TextArray(w.Types),
-            Sql.TextArray(w.Locales), Sql.Jsonb(w.Headers), Sql.Text(w.Secret), Sql.Bool(w.Enabled), Sql.Int(w.Failures), Sql.Text(w.DisabledReason), Sql.Time(w.UpdatedAt)).ConfigureAwait(false);
+            Sql.TextArray(w.Locales), Sql.Jsonb(w.Headers), Sql.Text(w.Secret), Sql.Bool(w.Enabled), Sql.Int(w.Failures), Sql.Text(w.DisabledReason), Sql.Time(w.UpdatedAt),
+            Sql.Text(w.Include), Sql.NullableJsonb(w.Where), Sql.Text(w.Select), Sql.NullableFullActor(w.Reader), Sql.Text(w.DocumentWarning), Sql.Time(w.DocumentWarningAt)).ConfigureAwait(false);
+
+    public async ValueTask SetWebhookDocumentWarningsAsync(IReadOnlyDictionary<Guid, string?> warnings, DateTimeOffset at, CancellationToken ct)
+    {
+        foreach (var (id, warning) in warnings)
+        {
+            // Only a change is written: a webhook whose documents keep being read (or withheld) costs nothing per batch.
+            await ExecuteAsync("""
+                UPDATE webhooks SET document_warning = $2, document_warning_at = CASE WHEN $2::text IS NULL THEN NULL ELSE $3 END
+                WHERE id = $1 AND document_warning IS DISTINCT FROM $2
+                """, ct, Sql.Uuid(id), Sql.Text(warning), Sql.Time(at)).ConfigureAwait(false);
+        }
+    }
 
     public async ValueTask<bool> DeleteWebhookAsync(Guid id, CancellationToken ct) =>
         await ExecuteAsync("DELETE FROM webhooks WHERE id = $1", ct, Sql.Uuid(id)).ConfigureAwait(false) == 1;

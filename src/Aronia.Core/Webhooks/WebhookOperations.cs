@@ -12,7 +12,8 @@ namespace Aronia.Webhooks;
 [HttpEndpoint("POST", "webhooks", SuccessStatus = 201)]
 [OperationExample("Revalidate the front end on publish", """{ "name": "front-end", "url": "https://www.example.com/__aronia/revalidate", "kind": "revalidate" }""")]
 [OperationExample("Published articles to a search service", """{ "name": "search", "url": "https://search.example.com/hooks/aronia", "events": ["entry.published", "entry.unpublished"], "types": ["article"] }""")]
-[OperationReasons(UsageReason.UnsafeUrl, UsageReason.BadInput, ConflictReason.ConcurrentChange)]
+[OperationExample("Published articles with their documents", """{ "name": "article-feed", "url": "https://search.example.com/hooks/articles", "events": ["entry.published"], "types": ["article"], "include": "document", "where": { "title": { "neq": "" } }, "select": "title,summary" }""")]
+[OperationReasons(UsageReason.UnsafeUrl, UsageReason.BadInput, ConflictReason.ConcurrentChange, UsageReason.UnknownType, UsageReason.NotFilterable, UsageReason.TooComplex, UsageReason.NotSupported, UsageReason.BadSelect)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateWebhook : IOperation<WebhookCreated>
 {
@@ -37,6 +38,18 @@ public sealed record CreateWebhook : IOperation<WebhookCreated>
 
     /// <summary>The signing secret, <c>whsec_</c> and base64 of at least 24 bytes. Generated when absent.</summary>
     public string? Secret { get; init; }
+
+    /// <summary>
+    /// <c>document</c>: each delivery carries the document its event is about, read when it is dispatched with your rights
+    /// (an events webhook whose events are all entry events; events.types lists each type's document source).
+    /// </summary>
+    public string? Include { get; init; }
+
+    /// <summary>The Query API's where (JSON form): only events whose document matches are delivered. Needs include.</summary>
+    public JsonObject? Where { get; init; }
+
+    /// <summary>The Query API's select: the fields of the document's body. Needs include.</summary>
+    public string? Select { get; init; }
 }
 
 [Operation("webhooks.list", Effect = Effect.Read, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage],
@@ -60,7 +73,8 @@ public sealed record GetWebhook : IOperation<WebhookView>
     Summary = "Change a webhook: its URL, events, filters, headers or secret, or enable it again (which resets its failure count). Webhooks from configuration are changed there.")]
 [HttpEndpoint("PATCH", "webhooks/{webhook}")]
 [OperationExample("Enable a disabled webhook", """{ "webhook": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "enabled": true }""")]
-[OperationReasons(NotFoundReason.Webhook, RefusedReason.ConfiguredInCode, UsageReason.UnsafeUrl)]
+[OperationExample("Carry drafts of one type", """{ "webhook": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "events": ["entry.draftSaved"], "types": ["article"], "include": "document", "select": "title" }""")]
+[OperationReasons(NotFoundReason.Webhook, RefusedReason.ConfiguredInCode, UsageReason.UnsafeUrl, UsageReason.BadInput, UsageReason.UnknownType, UsageReason.NotFilterable, UsageReason.TooComplex, UsageReason.NotSupported, UsageReason.BadSelect)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record UpdateWebhook : IOperation<WebhookView>
 {
@@ -81,6 +95,15 @@ public sealed record UpdateWebhook : IOperation<WebhookView>
     public string? Secret { get; init; }
 
     public bool? Enabled { get; init; }
+
+    /// <summary><c>document</c> to carry documents (read with your rights from now on), <c>none</c> to stop (which drops where and select too).</summary>
+    public string? Include { get; init; }
+
+    /// <summary>The Query API's where (JSON form); <c>{}</c> removes it.</summary>
+    public JsonObject? Where { get; init; }
+
+    /// <summary>The Query API's select; an empty string removes it.</summary>
+    public string? Select { get; init; }
 }
 
 [Operation("webhooks.delete", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Permissions.WebhooksManage], Idempotent = true,
@@ -152,8 +175,31 @@ public sealed record WebhookView(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt)
 {
+    /// <summary><c>document</c> when deliveries carry documents.</summary>
+    public string? Include { get; init; }
+
+    public JsonObject? Where { get; init; }
+
+    public string? Select { get; init; }
+
+    /// <summary>Whose rights read the documents (null: the system, for a webhook from configuration).</summary>
+    public ActorRef? Reader { get; init; }
+
+    /// <summary>Why recent deliveries went out without their documents (<c>documentWithheld</c>), until documents are read again.</summary>
+    public string? DocumentWarning { get; init; }
+
+    public DateTimeOffset? DocumentWarningAt { get; init; }
+
     public static WebhookView From(WebhookRow w) => new(w.Id, w.Name, w.Kind, w.Source, w.Url, w.Events, w.Sites, w.Types, w.Locales, [.. w.Headers.Select(h => h.Key)],
-        w.Enabled, w.Failures, w.DisabledReason, w.CreatedAt, w.UpdatedAt);
+        w.Enabled, w.Failures, w.DisabledReason, w.CreatedAt, w.UpdatedAt)
+    {
+        Include = w.Include,
+        Where = (JsonObject?)w.Where?.DeepClone(),
+        Select = w.Select,
+        Reader = w.Include is null ? null : w.Reader?.ToRef(),
+        DocumentWarning = w.Include is null ? null : w.DocumentWarning,
+        DocumentWarningAt = w.Include is null ? null : w.DocumentWarningAt,
+    };
 }
 
 /// <summary>A created webhook with its secret, returned this once.</summary>
@@ -236,7 +282,7 @@ internal static class WebhookHandlers
     }
 }
 
-internal sealed class CreateWebhookHandler(WebhookOptions options, HostInfo? host = null) : IOperationHandler<CreateWebhook, WebhookCreated>
+internal sealed class CreateWebhookHandler(WebhookOptions options, HostInfo? host = null, Query.QueryEngine? engine = null) : IOperationHandler<CreateWebhook, WebhookCreated>
 {
     public async ValueTask<WebhookCreated> Handle(CreateWebhook op, OperationContext ctx, CancellationToken ct)
     {
@@ -257,9 +303,16 @@ internal sealed class CreateWebhookHandler(WebhookOptions options, HostInfo? hos
         {
             throw Fail.Conflict(ConflictReason.ConcurrentChange, $"A webhook named '{op.Name}' exists.", "Pick another name, or update that webhook.");
         }
+        WebhookDocuments.Check(engine, kind, events, op.Types ?? [], op.Include, op.Where, op.Select);
         var secret = WebhookHandlers.Secret(op.Secret);
         var row = new WebhookRow(ctx.NewId(), op.Name, kind, "api", url, events, op.Sites ?? [], op.Types ?? [], op.Locales ?? [], WebhookHandlers.Headers(op.Headers),
-            secret, true, 0, null, ctx.Now, ctx.Actor.ToRef(), ctx.Now);
+            secret, true, 0, null, ctx.Now, ctx.Actor.ToRef(), ctx.Now)
+        {
+            Include = op.Include,
+            Where = op.Where,
+            Select = op.Select,
+            Reader = op.Include is null ? null : ctx.Actor,
+        };
         await ctx.Platform.InsertWebhookAsync(row, ct).ConfigureAwait(false);
         return new WebhookCreated(WebhookView.From(row), secret);
     }
@@ -277,15 +330,16 @@ internal sealed class GetWebhookHandler : IOperationHandler<GetWebhook, WebhookV
         WebhookView.From(await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false));
 }
 
-internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? host = null) : IOperationHandler<UpdateWebhook, WebhookView>
+internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? host = null, Query.QueryEngine? engine = null) : IOperationHandler<UpdateWebhook, WebhookView>
 {
     public async ValueTask<WebhookView> Handle(UpdateWebhook op, OperationContext ctx, CancellationToken ct)
     {
         var row = await WebhookHandlers.FindAsync(ctx, op.Webhook, ct).ConfigureAwait(false);
         var enabling = op.Enabled == true && !row.Enabled;
         // Enabling again is allowed for configured webhooks too (it is how a disabled one comes back); nothing else is.
-        if (op.Url is not null || op.Events is not null || op.Sites is not null || op.Types is not null || op.Locales is not null || op.Headers is not null || op.Secret is not null
-            || op.Enabled == false)
+        var settings = op.Url is not null || op.Events is not null || op.Sites is not null || op.Types is not null || op.Locales is not null || op.Headers is not null
+            || op.Secret is not null || op.Include is not null || op.Where is not null || op.Select is not null;
+        if (settings || op.Enabled == false)
         {
             WebhookHandlers.Configurable(row);
         }
@@ -311,6 +365,29 @@ internal sealed class UpdateWebhookHandler(WebhookOptions options, HostInfo? hos
             DisabledReason = enabling ? null : op.Enabled == false ? "Disabled through the API." : row.DisabledReason,
             UpdatedAt = ctx.Now,
         };
+        var include = op.Include switch
+        {
+            null => row.Include,
+            "none" => null,
+            _ => op.Include,
+        };
+        updated = updated with
+        {
+            Include = include,
+            Where = include is null ? null : op.Where is { Count: 0 } ? null : op.Where ?? row.Where,
+            Select = include is null ? null : op.Select is "" ? null : op.Select ?? row.Select,
+        };
+        if (op.Include is "none" && (op.Where is { Count: > 0 } || op.Select is { Length: > 0 }))
+        {
+            throw Fail.Usage(UsageReason.BadInput, "include: none stops carrying documents, so it takes no where or select.", errors: [new ProblemError("/include", "badInput", "none")]);
+        }
+        if (settings)
+        {
+            WebhookDocuments.Check(engine, updated.Kind, updated.Events, updated.Types, updated.Include, updated.Where, updated.Select);
+            // Whoever saves a webhook's settings is whose rights read its documents from now on: a change of URL or filter
+            // never sends documents with someone else's rights (enabling it again alone changes nothing).
+            updated = updated with { Reader = updated.Include is null ? null : ctx.Actor, DocumentWarning = null, DocumentWarningAt = null };
+        }
         await ctx.Platform.UpdateWebhookAsync(updated, ct).ConfigureAwait(false);
         return WebhookView.From(updated);
     }

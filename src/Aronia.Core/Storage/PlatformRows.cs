@@ -92,7 +92,28 @@ public sealed record WebhookRow(
     string? DisabledReason,
     DateTimeOffset CreatedAt,
     ActorRef? CreatedBy,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt)
+{
+    /// <summary><c>document</c>: deliveries carry the document the event is about (an events webhook on entry events); null: ids only.</summary>
+    public string? Include { get; init; }
+
+    /// <summary>The Query API's <c>where</c> (JSON form) a document must match for the event to be delivered.</summary>
+    public JsonObject? Where { get; init; }
+
+    /// <summary>The Query API's <c>select</c> that shapes the document's body.</summary>
+    public string? Select { get; init; }
+
+    /// <summary>
+    /// Whose rights read documents: the actor who last saved the webhook's settings through the API, checked again at
+    /// dispatch (<c>StoredActors.RecheckAsync</c>). Null for a webhook from configuration (code: it reads as the system).
+    /// </summary>
+    public Actor? Reader { get; init; }
+
+    /// <summary>Why the last delivery went out without its document (<c>documentWithheld</c>), until one is read again.</summary>
+    public string? DocumentWarning { get; init; }
+
+    public DateTimeOffset? DocumentWarningAt { get; init; }
+}
 
 /// <summary>One delivery of one message to one webhook (<c>webhook_deliveries</c>).</summary>
 public sealed record DeliveryRow(
@@ -238,6 +259,9 @@ public interface IPlatformStore
     ValueTask InsertWebhookAsync(WebhookRow webhook, CancellationToken ct);
 
     ValueTask UpdateWebhookAsync(WebhookRow webhook, CancellationToken ct);
+
+    /// <summary>Sets (or, with null, clears) each webhook's document warning, writing only those that change.</summary>
+    ValueTask SetWebhookDocumentWarningsAsync(IReadOnlyDictionary<Guid, string?> warnings, DateTimeOffset at, CancellationToken ct);
 
     ValueTask<bool> DeleteWebhookAsync(Guid id, CancellationToken ct);
 
