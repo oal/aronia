@@ -642,6 +642,7 @@ so production can't be mistaken for anything else.
   was issued with (`tokens.create` with `kind: read`, `groups`); `Aronia:Query:PrivateSites` makes a site need a token.
   Hidden entries are `not_found`, hidden references `null` (and hidden ancestors, alternates and field-fallback
   values left out), and responses with restricted content are `Cache-Control: private` with `Vary: Authorization`.
+  Since M19-A, what a token may read is decided in `ReadScopes` (`Aronia.Reading`), for reads over HTTP and in process alike.
 - As built (M4-B): a preview token (`arp_`) reads its stack on the Query API of its site only, sees every visibility,
   and its responses are `private, no-store`. Creating one needs `content.read` (the right to read drafts; site and
   changeset grant limits come with v1's grants, checked in the same place) and open changesets; it lasts an hour by
@@ -660,7 +661,8 @@ so production can't be mistaken for anything else.
 
 - *Planned (M19)*: in a Razor front end the app signs visitors in with ASP.NET Core, and one hook maps the request's user to the
   visibility groups they may read ([07](07-frontend.md#requests)). The query engine enforces them as it does a read token's, and
-  a page read with them is `private`.
+  a page read with them is `private`. The reading side is built (M19-A): `ReadRequest.VisitorGroups` is trusted as given, so
+  only code that has authenticated the visitor may set it, while `ReadRequest.PreviewToken` is always checked.
 
 ## Content and upload safety
 

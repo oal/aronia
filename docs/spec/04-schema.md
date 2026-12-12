@@ -180,7 +180,7 @@ yet ([12](12-roadmap.md#after-v1)): today a field has one of the kinds above, an
 
 ### What references carry when read (M19)
 
-Planned, not built ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md)). The value types a C# template reads are the
+Built in M19-A ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md)). The value types a C# template reads are the
 ones the model declares. When the query engine reads an entry, they carry what it resolved:
 
 | Type | Carries |
@@ -194,6 +194,24 @@ ones the model declares. When the query engine reads an entry, they carry what i
 - `Entry` is `null` when the target was included and isn't live. When it wasn't included, reading it throws an error that names
   the missing `[Include]`. The two are never confused, so the reader knows the selection.
 - A component read as a shared reference (`Components<T>` with a standalone component) keeps its fields.
+
+**As built (M19-A).** `Asset<T>.File` is an `AssetFile` (`Url`, `MediaType`, `Width`, `Height`, `Alt`, `FocalPoint`,
+`Placeholder`); `Ref<T>` and `Link` also have `UrlLocale`, the locale the URL is in, for a host per locale. An external link's
+`Url` is its `Href`.
+
+- The error is `NotIncludedException`. It names the reference from the entry or component that declares it, where the include
+  goes and what to write: `Essay.Author.Company wasn't included in this read, so its Entry isn't here: add
+  [Include("Author", "Company")] to the template of Essay, …`.
+- An *optional* reference to an entry that isn't live, or is hidden from the reader, is `null` itself, and such an item of a
+  list is left out, as in the Query API. A *required* one can't be `null` in C#, so it is a reference to nothing: an empty
+  `Id`, no `Title` and no `Url`, and `Entry` is `null` when it was included. The same goes for a required `Asset<T>` (no `File`) and
+  `Link` (no `Url`).
+- A preview shows drafts that aren't complete. A required field without a value is empty in a typed read (`""`, empty rich
+  text, the value type's default), never an error. Reading the same fields any other way still is one.
+- Only a typed read ([07](07-frontend.md#reading)) fills these members. What a migration, an event handler or the EF Core
+  bridge reads has them empty.
+- `Component<T>.Value` of a shared component is its entry's fields as read, outside equality; written back it is still only
+  the reference.
 
 ### Built-in content types
 

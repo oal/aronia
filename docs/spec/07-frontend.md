@@ -409,8 +409,8 @@ loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, bui
 
 ## The Razor front end (M19)
 
-Planned, not built ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19)).
-A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
+Planned ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19)). Only
+[reading](#reading) is built (M19-A). A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
 host. It is supported like the TanStack Start and Astro adapters and proved by the same sample site. Headless use doesn't
 change, and Razor can do nothing the Query API can't. Names in the examples may change while it is built.
 
@@ -472,6 +472,52 @@ HTTP client for .NET.
   It offers only what the engine supports (`[Filterable]` and `[Sortable]` fields, the operators in
   [06](06-api.md), the engine's limits), works in a preview and adds its cache tags to the page. The EF Core bridge
   ([10](10-platform.md#ef-core-beside-aronia)) reads published content only, so it isn't the way a template reads.
+
+**As built (M19-A).** Reading isn't tied to Razor, so it is in `Aronia.Core` (`Aronia.Reading`), and every host registers it.
+`Aronia.Razor` starts with M19-B and adds the rendering. Any ASP.NET Core code can read this way:
+
+```csharp
+using Aronia.Reading;
+
+app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
+{
+    var site = await sites.OpenAsync(new ReadRequest { Site = "main", Locale = "en" }, cancellationToken: ct);
+    var guides = await site.Query<Article>()
+        .Where(a => a.Kind, ArticleKind.Guide)
+        .Where(a => a.PublishedOn, Is.AtLeast, new DateOnly(2027, 1, 1))
+        .OrderByDescending(a => a.PublishedOn)
+        .Include(nameof(Article.Author))
+        .Take(3)
+        .ToListAsync(ct);
+    return guides.Select(g => new { g.Url, g.Entry.Heading, Author = g.Entry.Author.Entry?.Name });
+});
+```
+
+- **The scope.** `SiteReaders.OpenAsync(ReadRequest, ReadIncludes)` makes a `SiteReader` for one request. The request names
+  the site, the locale, the visitor's groups and a preview token. Groups are trusted as given (the caller has checked the
+  visitor); a preview token is checked as the Query API checks it. `ReadScopes` makes the scope for the Query API's endpoints
+  too, so there is one definition of what a token or a group may read.
+- **Reads.** `ResolveAsync(path)` returns a `ResolvedPage`, a `ResolvedRedirect` or a `ResolvedNothing` (with `Gone`).
+  `EntryAsync<T>(id, include: ["Author.Company"])`, `SingletonAsync<T>(key)` and `Query<T>()` read the rest. `T` is a content type
+  or an interface; an entry of another type is `null`. After a path is resolved, later reads are in its locale unless the
+  request named one.
+- **Results are `EntryRead<T>`**: `Entry` is the model's type, and beside it are the id, title, URL, alternates, locale
+  and times, which no model type has a property for. A list is `IReadOnlyList<EntryRead<T>>`, not a list of `T`.
+- **Cache tags** of everything read collect in `SiteReader.CacheTags`, misses included, and `Personal` says whether a response
+  made from the reads must stay out of shared caches.
+- **The query** has `Where(field, value)` (a `null` finds entries without one), `Where(field, Is.AtLeast, value)`, `WhereIn`,
+  `WhereContains`, `WhereExists`, `OrderBy`, `OrderByDescending`, `Include` and `Take`. System fields are named by key
+  (`.Where("parent", id)`, `.OrderByDescending("publishedAt")`). It has no cursor: without `Take` it reads the Query API's
+  default page of 50, and at most 500. The engine refuses what it can't do, with the Query API's own problems.
+- **Includes.** `ReadIncludes.From(...)` gathers the `[Include]`s of templates and component views. They become the
+  engine's selection, the one the Query API's `select` makes:
+  - A template's includes apply to the page that was resolved. A read by id, a singleton and a query name their own.
+  - A component view's apply to its components in whatever was asked for, nested and shared ones too. They don't apply inside
+    an *included* entry: a longer path names those, so a read never grows past what the template says.
+  - A path goes through plain objects and components (`[Include("Seo", "Publisher")]`), at most three references deep.
+  - `SiteReaders.Check` finds a path that names no reference at startup; a read with one throws too. Assets and links need no
+    include.
+  - The engine doesn't expand references of components embedded in rich text, in any API, so an include can't reach them.
 
 ### Requests
 

@@ -40,7 +40,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   deliveries (`include: document`, `where`, `select`, `events.types`); M18-C the admin's System section (webhooks,
   jobs with the JSON input editor and step-up for destructive runs, event handlers; [13](docs/spec/13-admin.md#system)).
 - **Next (M19, [12](docs/spec/12-roadmap.md#the-razor-front-end-m19), ADR 0031):** the Razor front end (`Aronia.Razor`),
-  decided and not built. What the spec marks "M19, planned" has no code yet.
+  built in phases. M19-A (reading) is done and has no project of its own; what the spec marks "M19, planned" has no code yet.
 
 ## Build and test
 
@@ -315,6 +315,14 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- Typed reads in process (M19-A, `src/Aronia.Core/Reading`, [07](docs/spec/07-frontend.md#reading)): `SiteReaders` →
+  `SiteReader`/`SiteQuery` call `QueryEngine` and nothing else; `ReadModel` turns includes into the engine's `Selection` and
+  its answers into model instances. `ReadScopes` is the one place that says what a token or a visitor's groups read; the
+  Query API's endpoints use it too. The generated readers learn what a read included from an ambient `ReadLevel`
+  (`FieldJson.Read`, thread-static, synchronous reads only): a new field kind that resolves something needs its case in
+  `FieldJson`, in `ReadModel.Follow` and in `ResolvedValueTests`. What a read fills in stays out of equality and of what
+  `ToFields` writes. While a schema plan is pending keys are translated both ways (`ReadModel.ReadKey`, `Upgrade`).
+  `TypedReadTests` compares with REST for the same selection: extend it with any new read.
 - Search documents trail publishing: the `SearchIndexer` (worker role) reads the event log. Tests call
   `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. Since M11-C it keeps `draft_search_documents` (each
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a

@@ -1390,7 +1390,8 @@ and M9-B's plan), and since M9-B1 served:
   takes too (`...article{heading}` at an entry's level): over one queried type its fragment is merged in, over several
   each type gets its own checked selection and the shaper picks one per entry. A per-type selection naming a type the
   query can never return (a listing of articles asked for `...author{…}`, a singleton) is `badSelect` with the types it
-  can return in the hint; `resolve` and an entry by id may return any entry type.
+  can return in the hint; `resolve` and an entry by id may return any entry type (by id a standalone component type too,
+  since M19-A).
 - **Endpoint:** `GET /api/query/v1/graphql?query=&operationName=&variables=` (cacheable) and `POST` with `{ query,
   operationName, variables }` (never stored by shared caches), in the Query API's endpoint list and
   `query.v1.json`. REST's caching contract: a strong `ETag` over the body (304 on `If-None-Match`), the cache tags in

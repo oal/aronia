@@ -2,8 +2,8 @@
 
 Aronia is headless, and stays so. Teams that work only in .NET still need a Node process to render a site. The **Razor
 front end** (`Aronia.Razor`, [07](../spec/07-frontend.md#the-razor-front-end-m19)) is a third supported front end beside
-TanStack Start and Astro: static Razor components, one template per page type, in an ASP.NET Core app. It is decided
-and not built yet (M19, [12](../spec/12-roadmap.md#the-razor-front-end-m19)). A throwaway spike rendered the sample
+TanStack Start and Astro: static Razor components, one template per page type, in an ASP.NET Core app. It is
+built in phases (M19, [12](../spec/12-roadmap.md#the-razor-front-end-m19)); reading is done. A throwaway spike rendered the sample
 content this way, with the admin's preview pane and its unchanged overlay. Three parts are hard to reverse once sites
 depend on them.
 
@@ -50,11 +50,16 @@ For where the site reads:
 - `Aronia.Abstractions` is a public contract, and its value types now have members that are empty when authoring. The
   documentation and the types' comments have to say so, and the members never take part in equality or in what is
   written back.
-- A reference has to know whether it was included, because an included reference that isn't live arrives as a stub too.
+- A reference has to know whether it was included: `Entry` is empty both when it wasn't and when the target isn't there.
   The readers therefore take the selection, not only the document.
+- The engine returns `null` for a reference whose target isn't live or is hidden, included or not, and a draft in a preview may
+  lack required values. The model's types say neither can happen. A typed read fills in an empty value (a required reference
+  becomes a reference to nothing) instead of failing the page (refined in M19-A).
+- Reading doesn't depend on rendering, so it lives in the core beside the engine, and `Aronia.Razor` only renders
+  (M19-A).
 - Whether a reference was included is a runtime error, not a compile-time one. The analyzer catches names that don't
   exist, not a template that reads what it didn't include.
-- The engine's public surface grows: making a request's read scope is internal today.
+- The engine's public surface grows: making a request's read scope was internal before M19-A.
 - A site that shares a host name with the admin shares its origin. Script injected into the site can then act as a
   signed-in editor who visits it. That is each developer's choice ([09](../spec/09-security.md#a-site-and-the-admin-on-one-host-name)):
   a second host name or a site-only host separates them.
