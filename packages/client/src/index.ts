@@ -53,7 +53,7 @@ export type {
   VariablesArgument,
 } from "./graphql.js";
 export type * from "./query.js";
-export { alternateLinks, canonicalUrl, localeFromHost, localeFromPath, redirectLocation, robots, routesByLocale, siteOrigin, sitemap } from "./seo.js";
+export { alternateLinks, canonicalUrl, localeFromHost, localeFromPath, redirectLocation, robots, routesByLocale, siteOrigin, sitemap, urlOf } from "./seo.js";
 export { nestTree } from "./navigation.js";
 export type { AlternateLink, BaseOptions, SiteOrigin, SitemapOptions } from "./seo.js";
 export { AroniaError, isAroniaError, toProblem, codeForStatus } from "./errors.js";

@@ -14,9 +14,9 @@ public sealed class HostPerLocaleTests
 
     private static string Ref(string text) => "entries/" + Uri.EscapeDataString(text);
 
-    private static JsonObject Article(string slug, string heading, string author, string? parent = null)
+    private static JsonObject Article(string slug, string heading, string author, string? parent = null, JsonObject? extra = null)
     {
-        var body = Entries.Article(slug, heading, author, parent);
+        var body = Entries.Article(slug, heading, author, parent, extra: extra);
         body["site"] = "hosts";
         return body;
     }
@@ -73,6 +73,12 @@ public sealed class HostPerLocaleTests
         {
             ["Aronia:Sites:hosts:Locales:en:Origin"] = "https://www.example.com", ["Aronia:Sites:hosts:Locales:en:Aliases:0"] = "www.example.com:443",
         }, "would redirect to itself");
+        // One locale's alias on the default port of another's origin would take that origin's URLs.
+        await FailsAsync(new()
+        {
+            ["Aronia:Sites:hosts:Locales:en:Origin"] = "https://example.com", ["Aronia:Sites:hosts:Locales:nb:Origin"] = "https://www.example.no",
+            ["Aronia:Sites:hosts:Locales:nb:Aliases:0"] = "example.com:443",
+        }, "to both 'hosts:en' and 'hosts:nb'");
         // Outside development and test, every locale needs one.
         await FailsAsync(new()
         {
@@ -171,6 +177,114 @@ public sealed class HostPerLocaleTests
         Assert.Equal("en", (string?)fallback["route"]!["canonicalLocale"]);
         // On en's own host it is the canonical page itself.
         Assert.Null((await host.Query.GetJson(Url("https://www.example.com/only-en"))).Expect(HttpStatusCode.OK).Json["route"]!["canonical"]);
+    }
+
+    [Fact]
+    public async Task References_links_and_breadcrumbs_under_fallback_are_the_reading_locales_urls()
+    {
+        await using var host = await Hosts.StartWithHostsAsync();
+        var (author, root, guide) = await SeedAsync(host);
+        // Live in en only, below the guide: nb's host serves them at nb's fallback routes, below "/veiledning".
+        var only = await Entries.CreateAndPublishAsync(host, Article("only-en", "Only in English", author, guide));
+        var deep = await Entries.CreateAndPublishAsync(host, Article("deep", "Deep", author, only));
+
+        // A page in both locales pointing at the en-only page three ways: a reference, a link, and a rich-text link.
+        var target = new JsonObject { ["id"] = only };
+        var body = JsonNode.Parse($$"""
+            { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [
+              { "type": "text", "text": "read", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "{{only}}" } } } ] } ] } ] }
+            """)!.AsObject();
+        var link = new JsonObject { ["kind"] = "internal", ["ref"] = only, ["anchor"] = "top" };
+        var referrer = await Entries.CreateAsync(host, Article("links", "Links", author, root, extra: new JsonObject
+        {
+            ["related"] = target.DeepClone(), ["callToAction"] = link.DeepClone(), ["body"] = body.DeepClone(),
+        }));
+        (await host.Authoring.PostJson($"entries/{referrer}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["fields"] = new JsonObject { ["slug"] = "lenker", ["heading"] = "Lenker", ["callToAction"] = link.DeepClone(), ["body"] = body.DeepClone() },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{referrer}/publish")).Expect(HttpStatusCode.OK);
+
+        static void Points(JsonNode? sys, string url, string locale)
+        {
+            Assert.Equal(url, (string?)sys!["url"]);
+            Assert.Equal(locale, (string?)sys["locale"]);
+        }
+        // Read in nb: the URLs nb's host serves (its fallback routes), named as nb's.
+        var nb = (await host.Query.GetJson("sites/hosts/resolve?path=/lenker&locale=nb")).Expect(HttpStatusCode.OK);
+        var fields = nb.Json["entry"]!["fields"]!;
+        Points(fields["related"]!["sys"], "/veiledning/only-en", "nb");
+        Assert.Equal("/veiledning/only-en#top", (string?)fields["callToAction"]!["url"]);
+        Assert.Equal("nb", (string?)fields["callToAction"]!["locale"]);
+        Points(fields["body"]!["content"]![0]!["content"]![0]!["marks"]![0]!["attrs"]!["ref"]!["sys"], "/veiledning/only-en", "nb");
+        // The fallback route moves with nb's routes, not with a publish of the page: its tag purges the response.
+        Assert.Contains($"e:{only}", nb.Header("Cache-Tag")!.Split(','));
+        // Read in en: en's own URLs.
+        var en = (await host.Query.GetJson("sites/hosts/resolve?path=/links&locale=en")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!;
+        Points(en["related"]!["sys"], "/guide/only-en", "en");
+        Assert.Equal("en", (string?)en["callToAction"]!["locale"]);
+        // An entry read whole is its document, at its own URL in its own locale.
+        var whole = (await host.Query.GetJson($"entries/{referrer}?site=hosts&locale=nb&select=related{{heading}}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("en", (string?)whole["fields"]!["related"]!["locale"]);
+        Assert.Equal("/guide/only-en", (string?)whole["fields"]!["related"]!["sys"]!["url"]);
+
+        // Breadcrumbs of a page served from its fallback's content are nb's: its ancestors at nb's URLs, the en-only
+        // parent at its fallback route.
+        var served = (await host.Query.GetJson(Url("https://www.example.no/veiledning/only-en/deep"))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(deep, (string?)served["entry"]!["id"]);
+        var crumbs = served["breadcrumbs"]!.AsArray();
+        Assert.Equal([root, guide, only], crumbs.Select(c => (string?)c!["id"]));
+        Assert.Equal(["Hjem", "Veiledning", "Only in English"], crumbs.Select(c => (string?)c!["sys"]!["title"]));
+        Assert.Equal(["/", "/veiledning", "/veiledning/only-en"], crumbs.Select(c => (string?)c!["sys"]!["url"]));
+        Assert.All(crumbs, c => Assert.Equal("nb", (string?)c!["sys"]!["locale"]));
+        var enCrumbs = (await host.Query.GetJson(Url("https://www.example.com/guide/only-en/deep"))).Expect(HttpStatusCode.OK).Json["breadcrumbs"]!.AsArray();
+        Assert.Equal(["/", "/guide", "/guide/only-en"], enCrumbs.Select(c => (string?)c!["sys"]!["url"]));
+        Assert.All(enCrumbs, c => Assert.Equal("en", (string?)c!["sys"]!["locale"]));
+
+        // GraphQL carries the same.
+        var graph = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = """
+                { resolve(site: "hosts", path: "/lenker", locale: "nb") { ... on EntryRoute {
+                    entry { ... on Article { related { sys { url locale } } callToAction { url locale } } }
+                    breadcrumbs { url locale } } } }
+                """,
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(graph["errors"]);
+        var resolved = graph["data"]!["resolve"]!;
+        Assert.Equal("""{"url":"/veiledning/only-en","locale":"nb"}""", resolved["entry"]!["related"]!["sys"]!.ToJsonString());
+        Assert.Equal("""{"url":"/veiledning/only-en#top","locale":"nb"}""", resolved["entry"]!["callToAction"]!.ToJsonString());
+        Assert.Equal("""[{"url":"/","locale":"nb"}]""", resolved["breadcrumbs"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_page_served_from_its_fallbacks_content_links_to_the_reading_locales_urls()
+    {
+        await using var host = await Hosts.StartWithHostsAsync();
+        var (author, root, guide) = await SeedAsync(host);
+        var only = await Entries.CreateAndPublishAsync(host, Article("only-en", "Only in English", author, guide));
+        // Live in en only, so nb's host serves en's document at nb's fallback route: its references are shaped from en's
+        // document, but their URLs must be the ones nb's host serves (the guide's nb route, the en-only page's fallback).
+        await Entries.CreateAndPublishAsync(host, Article("en-links", "English links", author, root, extra: new JsonObject
+        {
+            ["related"] = new JsonObject { ["id"] = only },
+            ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = guide },
+        }));
+
+        var nb = (await host.Query.GetJson(Url("https://www.example.no/en-links"))).Expect(HttpStatusCode.OK);
+        var fields = nb.Json["entry"]!["fields"]!;
+        Assert.Equal("en", (string?)nb.Json["entry"]!["locale"]);
+        Assert.Equal("""{"title":"Only in English","url":"/veiledning/only-en","locale":"nb"}""", fields["related"]!["sys"]!.ToJsonString());
+        Assert.Equal("/veiledning", (string?)fields["callToAction"]!["url"]);
+        Assert.Equal("nb", (string?)fields["callToAction"]!["locale"]);
+        Assert.Contains($"e:{only}", nb.Header("Cache-Tag")!.Split(','));
+        Assert.Contains($"e:{guide}", nb.Header("Cache-Tag")!.Split(','));
+
+        // In en the same page's references are en's.
+        var en = (await host.Query.GetJson(Url("https://www.example.com/en-links"))).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!;
+        Assert.Equal("""{"title":"Only in English","url":"/guide/only-en","locale":"en"}""", en["related"]!["sys"]!.ToJsonString());
+        Assert.Equal("/guide", (string?)en["callToAction"]!["url"]);
+        Assert.Equal("en", (string?)en["callToAction"]!["locale"]);
     }
 
     [Fact]

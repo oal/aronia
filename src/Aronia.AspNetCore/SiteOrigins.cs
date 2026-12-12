@@ -204,18 +204,27 @@ public sealed class SiteOrigins : IUrlSites
     internal static List<string> Problems(IReadOnlyDictionary<string, AroniaSiteOptions> sites)
     {
         var problems = new List<string>();
-        var taken = new Dictionary<(string Host, int? Port), string>();
-        void Take(string owner, string name, string host, int? port)
+        // A name without a port matches its host on any port, and an origin without one is on its scheme's default port,
+        // so a port-less name and the same host with the default port named overlap: Match prefers the name with the port,
+        // which would take the other's URLs (an alias example.com:443 beside the origin https://example.com sends every
+        // request for the origin to the alias's owner). Other ports are distinct names (Match prefers the exact port).
+        var taken = new List<(string Host, int? Port, int[] Defaults, string Owner)>();
+        void Take(string owner, string name, string host, int? port, int[] defaults)
         {
-            if (taken.TryGetValue((host, port), out var other))
+            foreach (var other in taken)
             {
-                if (other != owner)
+                if (other.Host != host || !(other.Port == port || (other.Port is null && port is { } p && other.Defaults.Contains(p))
+                    || (port is null && other.Port is { } q && defaults.Contains(q))))
                 {
-                    problems.Add($"Aronia:Sites gives the host '{name}' to both '{other}' and '{owner}'.");
+                    continue;
+                }
+                if (other.Owner != owner)
+                {
+                    problems.Add($"Aronia:Sites gives the host '{name}' to both '{other.Owner}' and '{owner}'.");
                 }
                 return;
             }
-            taken[(host, port)] = owner;
+            taken.Add((host, port, defaults, owner));
         }
         void Check(string owner, string key, string? originText, IReadOnlyList<string> aliasNames)
         {
@@ -231,7 +240,7 @@ public sealed class SiteOrigins : IUrlSites
                 }
                 else
                 {
-                    Take(owner, text.Trim(), origin.Value.Host, origin.Value.Port);
+                    Take(owner, text.Trim(), origin.Value.Host, origin.Value.Port, [new Uri(origin.Value.Origin).Port]);
                 }
             }
             if (aliasNames.Count > 0 && originText is null)
@@ -250,7 +259,7 @@ public sealed class SiteOrigins : IUrlSites
                     problems.Add($"{key}:Aliases has '{name}', which is the origin's host ({o.Origin}): a URL on it would redirect to itself. Remove it from the aliases.");
                     continue;
                 }
-                Take(owner, name.Trim(), alias.Host, alias.Port);
+                Take(owner, name.Trim(), alias.Host, alias.Port, [80, 443]);
             }
         }
         foreach (var (site, options) in sites)
@@ -265,12 +274,14 @@ public sealed class SiteOrigins : IUrlSites
     }
 
     /// <summary>
-    /// Whether an alias names the origin itself: the same host, and no port, or the port the origin is on (its own, or
-    /// its scheme's default when it names none). <see cref="Match"/> prefers a name with a port, so such an alias would
-    /// win over the origin and redirect a URL to itself.
+    /// Whether an alias names the origin itself: the same host, with the port the origin is on (its own, or its scheme's
+    /// default when it names none), or without a port beside an origin on its scheme's default port (both match the
+    /// origin's URLs). <see cref="Match"/> prefers a name with a port, so such an alias would win over the origin and
+    /// redirect a URL to itself. A port-less alias beside an origin on another port (<c>example.com</c> beside
+    /// <c>https://example.com:8443</c>) is fine: the origin's URLs name its port, which wins.
     /// </summary>
     private static bool MatchesOrigin((string Origin, string Host, int? Port) origin, (string Host, int? Port) alias) =>
-        origin.Host == alias.Host && (alias.Port is null || alias.Port == (origin.Port ?? new Uri(origin.Origin).Port));
+        origin.Host == alias.Host && (alias.Port is null ? origin.Port is null : alias.Port == (origin.Port ?? new Uri(origin.Origin).Port));
 
     /// <summary>The keys a site's section takes (<c>Aronia:Sites:{site}:…</c>).</summary>
     internal static readonly string[] SiteKeys = ["Origin", "Aliases", "Indexable", "Locales"];

@@ -196,6 +196,32 @@ export function localeFromHost(url: string | URL, site: { readonly origins: Read
 }
 
 /**
+ * The href for a reference stub, an internal link or a breadcrumb (`{ sys: { url, locale } }` or `{ url, locale }`): its
+ * URL as is, unless it is in a locale other than the page's (`options.locale`) and the site has an origin for that
+ * locale, which it is made absolute on. With a host per locale a path means nothing without its locale, so a link to a
+ * page in another locale goes to that locale's origin; on other sites every locale shares the origin and nothing
+ * changes. Null when there is no URL.
+ */
+export function urlOf(
+  target:
+    | { readonly sys: { readonly title?: string | null; readonly url: string | null; readonly locale?: string | null } }
+    | { readonly url: string | null; readonly locale?: string | null }
+    | null
+    | undefined,
+  options: { site?: SiteOrigin | null; locale?: string } = {},
+): string | null {
+  if (target === null || target === undefined) return null;
+  const { url, locale } = "sys" in target ? target.sys : target;
+  if (url === null || url === undefined) return null;
+  if (locale === null || locale === undefined || locale === options.locale || !url.startsWith("/")) return url;
+  const origin = options.site?.origins?.[locale];
+  if (origin === undefined) return url;
+  // The page's own origin needs no host in front.
+  if (options.locale !== undefined && options.site?.origins?.[options.locale] === origin) return url;
+  return absolute(url, origin);
+}
+
+/**
  * Where a redirect `resolve` returned sends the browser: its `location` as is, unless it is a path in a locale other
  * than the request's on a site with a host per locale, which is made absolute on that locale's origin (`site.origins`).
  */

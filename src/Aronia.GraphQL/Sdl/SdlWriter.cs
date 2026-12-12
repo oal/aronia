@@ -592,6 +592,8 @@ internal static class SdlWriter
         type Sys {
           title: String
           url: String
+          "The locale url is a URL of (with a host per locale, the origin to put it on): a reference's may be the locale read in, served from a fallback's content."
+          locale: String
           site: String
           status: String
           version: ID
@@ -619,6 +621,8 @@ internal static class SdlWriter
         type Link {
           kind: String
           url: String
+          "The locale an internal link's url is a URL of (with a host per locale, the origin to put it on)."
+          locale: String
           href: String
           anchor: String
           query: String
@@ -630,6 +634,8 @@ internal static class SdlWriter
           id: ID!
           title: String
           url: String
+          "The locale url is a URL of (with a host per locale, the origin to put it on)."
+          locale: String
         }
 
         "The route a path resolved to."

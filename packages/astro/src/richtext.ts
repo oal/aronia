@@ -1,4 +1,4 @@
-import { toHtml, type BlockNode, type ComponentLike, type ComponentNode, type RichText } from "@aronia-cms/richtext";
+import { toHtml, type BlockNode, type ComponentLike, type ComponentNode, type LinkOrigins, type RichText } from "@aronia-cms/richtext";
 
 /**
  * A rich-text field cut where Astro renders: runs of blocks as HTML, each embedded component as itself, and each
@@ -13,13 +13,19 @@ export type RichTextSegment<C extends ComponentLike> =
  * Splits a rich-text value for `RichText.astro`: consecutive blocks become one HTML string (`toHtml`, so the markup is
  * the same as everywhere else, internal links by their resolved URL and unsafe links as text), and each embedded
  * component (they are top-level blocks) a segment the page renders with its Astro component. A top-level block whose
- * type is in `overridden` is a segment of its own too, with the markup it would have had.
+ * type is in `overridden` is a segment of its own too, with the markup it would have had. `links` (the page's locale
+ * and the site's origins) puts internal links into another locale on its origin, with a host per locale.
  */
-export function richTextSegments<C extends ComponentLike>(value: RichText<C> | null | undefined, overridden: Iterable<string> = []): RichTextSegment<C>[] {
+export function richTextSegments<C extends ComponentLike>(
+  value: RichText<C> | null | undefined,
+  overridden: Iterable<string> = [],
+  links?: LinkOrigins,
+): RichTextSegment<C>[] {
   const segments: RichTextSegment<C>[] = [];
   const own = new Set(overridden);
   let run: BlockNode[] = [];
-  const html = (blocks: BlockNode[]) => toHtml({ type: "doc", attrs: { schemaVersion: 1 }, content: blocks } as RichText<never>);
+  const html = (blocks: BlockNode[]) =>
+    toHtml({ type: "doc", attrs: { schemaVersion: 1 }, content: blocks } as RichText<never>, links === undefined ? {} : { links });
   const flush = () => {
     if (run.length === 0) return;
     segments.push({ kind: "html", html: html(run) });

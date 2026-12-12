@@ -77,11 +77,11 @@ public static class ReferenceResolver
 }
 
 /// <summary>
-/// What a read knows about a referenced entry in the locale it reads: its type, its title and URL, whether it is live
-/// (has a published document in the locale's fallback chain), and its published fields (for shared components and
-/// asset stubs).
+/// What a read knows about a referenced entry in the locale it reads: its type, its title and URL (and the locale the URL
+/// is in: with a host per locale, the origin it is on), whether it is live (has a published document in the locale's
+/// fallback chain), and its published fields (for shared components and asset stubs).
 /// </summary>
-public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string? Url, bool Live, JsonObject? Fields);
+public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string? Url, bool Live, JsonObject? Fields, string? UrlLocale = null);
 
 /// <summary>How references are returned.</summary>
 /// <param name="DropNotLive">
@@ -93,7 +93,9 @@ public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = 
 
 /// <summary>
 /// Turns stored references into their wire form when a value is read: reference stubs (<c>{ id, type, sys: { title,
-/// url } }</c>), asset stubs, resolved links (<c>url</c>), rich-text links with their target's current URL, and shared
+/// url, locale } }</c>), asset stubs, resolved links (<c>url</c> and <c>locale</c>), rich-text links with their target's
+/// current URL (<c>sys.url</c> and <c>sys.locale</c>; the locale a URL is in says which origin it is on with a host per
+/// locale, and is null without a URL), and shared
 /// components with the shared entry's fields. Embedded components get <c>sys.ref: null</c>. Loading is batched per
 /// nesting level, so a value costs one lookup per level of shared components.
 /// </summary>
@@ -239,6 +241,7 @@ public static class ReferenceExpander
                             ["anchor"] = link["anchor"]?.DeepClone(),
                             ["query"] = link["query"]?.DeepClone(),
                             ["url"] = linked.Url is { } url ? url + ((string?)link["query"] is { } q ? "?" + q : "") + ((string?)link["anchor"] is { } a ? "#" + a : "") : null,
+                            ["locale"] = linked.Url is null ? null : linked.UrlLocale,
                         };
                         changed = true;
                     }
@@ -248,7 +251,7 @@ public static class ReferenceExpander
                     {
                         if (IsStored(node) && known.TryGetValue(Id(node), out var richTarget))
                         {
-                            node["sys"] = new JsonObject { ["title"] = richTarget.Title, ["url"] = richTarget.Live ? richTarget.Url : null };
+                            node["sys"] = StubSys(richTarget);
                             changed = true;
                         }
                     }
@@ -348,7 +351,7 @@ public static class ReferenceExpander
         {
             ["id"] = entry.Id.ToString(),
             ["type"] = entry.Type.Length > 0 ? entry.Type : stored?["type"]?.DeepClone(),
-            ["sys"] = new JsonObject { ["title"] = entry.Title, ["url"] = entry.Live ? entry.Url : null },
+            ["sys"] = StubSys(entry),
         };
         if (asset)
         {
@@ -364,6 +367,13 @@ public static class ReferenceExpander
             stub["placeholder"] = null;
         }
         return stub;
+    }
+
+    /// <summary>A stub's <c>sys</c>: the entry's title, its URL where it is live, and the locale that URL is in.</summary>
+    private static JsonObject StubSys(ReferencedEntry entry)
+    {
+        var url = entry.Live ? entry.Url : null;
+        return new JsonObject { ["title"] = entry.Title, ["url"] = url, ["locale"] = url is null ? null : entry.UrlLocale };
     }
 
     private static bool IsStored(JsonNode? node) => node is JsonObject obj && obj.ContainsKey("id") && !obj.ContainsKey("sys");

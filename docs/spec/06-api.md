@@ -271,7 +271,7 @@ two can never collide:
            "publishedAt": "2027-03-01T09:30:00Z", "requestedLocale": "en" },
   "fields": {
     "heading": "Hello",
-    "author": { "id": "0195…", "type": "author", "sys": { "title": "Kari", "url": null } },
+    "author": { "id": "0195…", "type": "author", "sys": { "title": "Kari", "url": null, "locale": null } },
     "sections": [
       { "key": "7Hq2", "type": "hero", "sys": { "ref": null }, "fields": { "headline": "Welcome", "callToAction": null } },
       { "key": "Mx91", "type": "hero", "sys": { "ref": "0195…" }, "fields": { "headline": "Shared" } }
@@ -280,8 +280,8 @@ two can never collide:
 }
 ```
 
-- A reference that isn't selected comes back as a **stub**: `id`, `type`, and `sys` with `title` and `url`. That's
-  enough to render a link. A selected reference comes back as the full object. The type follows from the selection,
+- A reference that isn't selected comes back as a **stub**: `id`, `type`, and `sys` with `title`, `url` and `locale`,
+  the locale the URL is in (`null` with the URL). That's enough to render a link. A selected reference comes back as the full object. The type follows from the selection,
   so there is never a `string | Asset` union (a `MediaRef`-style union).
 - `type` is always top-level, so TS discriminated unions narrow on it.
 - Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. (So the TS
@@ -293,12 +293,19 @@ two can never collide:
   `fields.blob.url`. Authoring reads build the same stubs.
 - A **link** comes back as `{ kind: "internal", ref: <stub>, anchor, query, url }` or
   `{ kind: "external", href, url }`; `url` is resolved on the server (an internal link's target URL with its query and
-  anchor, `null` when the target has no URL). Rich-text internal links come back with `ref.sys` (`title`, `url`).
+  anchor, `null` when the target has no URL) and an internal link's `locale` is the locale that URL is in. Rich-text
+  internal links come back with `ref.sys` (`title`, `url`, `locale`).
+- **The URL a reference, a link or a breadcrumb carries** is the target's in the locale being read. On a site whose
+  paths name no locale (a host per locale, [03](03-content-model.md#sites)) that is the target's route in the
+  requested locale, also from a document served from a fallback locale: its canonical route there, else its fallback
+  route there (a target live only in another locale of the chain), with the requested locale (and the response adds
+  the target's `e:{id}` cache tag); without either, its canonical URL in the locale it is live in, with that locale. On a site with prefixes the canonical URL names its own locale, so `locale` is the target's.
+  Breadcrumbs read the ancestors in the requested locale's fallback chain there too.
 - **Published reads** (the Query API) expand references in the site's fallback chain for the document's locale:
   an optional reference to an entry that isn't live is `null` and drops out of lists, shared components come back
   with their entry's fields (and add its `e:{id}` cache tag). **Authoring reads** keep every reference, with the
   target's published title and URL (`null` when it isn't published) and a shared component's published fields.
-- Everything returned is accepted back: stubs lose their `sys`, links their `url`, shared components their `fields`.
+- Everything returned is accepted back: stubs lose their `sys`, links their `url` and `locale`, shared components their `fields`.
 - Authoring reads also carry `sys.locales` (the locales the entry has variants in) and `sys.revision`, the draft revision (for a read that combines the invariant part and a variant, the newer of the two), to send back as `baseRevision` (or
   `If-Match`); `sys.version` is then the published version the read is based on (`null` when never published).
   Responses that return an entry carry the revision as their `ETag`.
@@ -909,7 +916,7 @@ A resolved page today:
                       "firstPublishedAt": "…Z", "parent": "0195…", "requestedLocale": "en" },
              "fields": { "slug": "hello", "heading": "Hello", "summary": null, "body": { "type": "doc", … }, "publishedOn": "2027-03-01" } },
   "route": { "site": "main", "locale": "en", "path": "/hello" },
-  "breadcrumbs": [ { "id": "0195…", "type": "article", "sys": { "title": "Home", "url": "/" } } ]
+  "breadcrumbs": [ { "id": "0195…", "type": "article", "sys": { "title": "Home", "url": "/", "locale": "en" } } ]
 }
 ```
 

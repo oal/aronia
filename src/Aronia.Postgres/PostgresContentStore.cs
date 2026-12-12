@@ -490,7 +490,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     }
 
     public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
-        ids.Count == 0 ? [] : await ListAsync(Referenced.Sql, Referenced.Map, ct, Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales)).ConfigureAwait(false);
+        ids.Count == 0 ? [] : await ListAsync(Referenced.Sql, Referenced.Map, ct, Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(null)).ConfigureAwait(false);
 
     public async ValueTask<Guid?> FindLiveDuplicateAsync(string type, string? siteId, string locale, string field, string valueJson, IReadOnlyCollection<Guid> except, CancellationToken ct)
     {

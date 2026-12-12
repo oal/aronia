@@ -2,6 +2,7 @@ import { createElement, Fragment, type ComponentType, type ReactNode } from "rea
 import {
   linkHref,
   type BlockNode,
+  type LinkOrigins,
   type ComponentLike,
   type ComponentNode,
   type InlineNode,
@@ -32,6 +33,11 @@ type RichTextBaseProps<C extends ComponentLike> = {
   nodes?: RichTextNodes;
   /** Wraps the content in a `<div>` with this class; without it the content renders as a fragment. */
   className?: string;
+  /**
+   * The page's locale and the site's origins (`{ locale: page.entry.locale, origins: site.origins }`): with a host per
+   * locale, internal links into another locale go to its origin.
+   */
+  links?: LinkOrigins;
 };
 
 /** `components` is required exactly when the field allows components. */
@@ -49,6 +55,7 @@ export function RichText<C extends ComponentLike = never>(props: RichTextProps<C
     components: (props.components ?? {}) as Record<string, ComponentType<RichTextComponentProps<ComponentLike>> | undefined>,
     marks: props.marks ?? {},
     nodes: props.nodes ?? {},
+    links: props.links,
   };
   const content = value.content.map((node, i) =>
     node.type === "component" ? component(node as ComponentNode<ComponentLike>, context, i) : block(node as BlockNode, context, i),
@@ -60,6 +67,7 @@ interface Context {
   components: Record<string, ComponentType<RichTextComponentProps<ComponentLike>> | undefined>;
   marks: RichTextMarks;
   nodes: RichTextNodes;
+  links: LinkOrigins | undefined;
 }
 
 function component(node: ComponentNode<ComponentLike>, context: Context, key: number): ReactNode {
@@ -155,7 +163,7 @@ function wrap(mark: Mark, inner: ReactNode, context: Context): ReactNode {
     case "superscript":
       return createElement("sup", null, inner);
     case "link": {
-      const href = linkHref(mark);
+      const href = linkHref(mark, context.links);
       if (href === null) return inner;
       return createElement("a", { href, ...(mark.attrs.title ? { title: mark.attrs.title } : {}) }, inner);
     }

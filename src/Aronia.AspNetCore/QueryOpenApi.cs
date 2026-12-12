@@ -195,7 +195,8 @@ public static class QueryOpenApi
             ["Entry"] = withMeta(entry.DeepClone().AsObject()),
             // An entry inside a response (a list's item, a resolved entry): the response's meta is beside it, not in it.
             ["EntryItem"] = entry.DeepClone(),
-            ["Stub"] = Object(("id", Type("string")), ("type", Type("string")), ("sys", Object(("title", Type("string", true)), ("url", Type("string", true))))),
+            ["Stub"] = Object(("id", Type("string")), ("type", Type("string")), ("sys", Object(("title", Type("string", true)), ("url", Type("string", true)),
+                ("locale", Described(Type("string", true), "The locale url is a URL of (with a host per locale, put it on that locale's origin); null without a URL."))))),
             ["TreeItem"] = item,
             ["Resolved"] = new JsonObject { ["oneOf"] = new JsonArray(withMeta(resolvedEntry), withMeta(redirect)), ["discriminator"] = new JsonObject { ["propertyName"] = "kind" } },
             ["Site"] = withMeta(site.DeepClone().AsObject()),

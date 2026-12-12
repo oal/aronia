@@ -162,6 +162,11 @@ As built (M6-A):
   purges or revalidates every tag (`s:{site}` means the whole site). A site with a host per locale needs nothing else:
   the route tags already name the locale (`r:{site}:{locale}`), and the page cache keys pages by host and path, so a
   purge reaches each locale's host's pages.
+- **Deploying a front end on a host per locale.** The front end tells the locale from the browser's `Host`, so whatever
+  sits in front of it keeps that header (nginx: `proxy_set_header Host $host;`; Caddy and most platforms keep it by
+  default), or redirects the aliases to their origins itself before the request reaches the front end. A proxy that
+  sends its upstream's name instead makes every request an unknown host: a 404 on an indexable site
+  ([07](07-frontend.md#seo-and-i18n-helpers)).
 
 ## Jobs
 

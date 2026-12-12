@@ -211,10 +211,16 @@ describe("resolvePage on a site with a host per locale", () => {
     id: "hosts", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "hostPerLocale",
     origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" }, indexable: true,
   };
-  const hosts: typeof fetch = async (input, init) => {
+  /** The CMS; `indexable` is the site's (a staging copy's isn't). By URL it knows nb's alias example.no, no other host. */
+  const cmsFor = (indexable: boolean): typeof fetch => async (input, init) => {
     const url = new URL(new Request(input, init).url);
-    if (url.pathname === "/api/query/v1/sites/hosts") return Response.json(site);
+    if (url.pathname === "/api/query/v1/sites/hosts") return Response.json({ ...site, indexable });
     if (url.pathname === "/api/query/v1/preview") return Response.json({ kind: "preview", site: "hosts", changesets: [], shared: true, expiresAt: null });
+    if (url.pathname === "/api/query/v1/resolve") {
+      const target = new URL(url.searchParams.get("url")!);
+      if (target.host === "example.no") return Response.json({ kind: "redirect", location: `https://www.example.no${target.pathname}${target.search}`, status: 308, locale: "nb", meta: { cacheTags: [] } });
+      return Response.json({ code: "not_found", reason: "host", title: "Not found", status: 404 }, { status: 404 });
+    }
     const locale = url.searchParams.get("locale");
     if (url.searchParams.get("path") === "/guide" && locale === "nb") return Response.json({ kind: "redirect", location: "/guide", status: 301, locale: "en", meta: { cacheTags: [] } });
     const entry = { id: "0195-home", type: "landingPage", locale, sys: { ...sys, site: "hosts", alternates: {} }, fields: { heading: locale === "nb" ? "Hjem" : "Home" } };
@@ -225,25 +231,38 @@ describe("resolvePage on a site with a host per locale", () => {
     pageTypes: "landingPage";
     sites: { hosts: { locales: "en" | "nb" } };
   }
-  const hostsClient = createClient<HostsSchema>({ baseUrl: "https://cms.example.com", site: "hosts", fetch: hosts });
-  const middleware = aroniaMiddleware(hostsClient, { baseUrl: "https://cms.example.com", fetch: hosts, revalidateSecret: "", cache: null });
-  const render = async (url: string, headers: Record<string, string> = {}) => {
-    const context = { request: new Request(url, { headers }), url: new URL(url), locals: {}, isPrerendered: false } as unknown as APIContext & { locals: { aronia?: AroniaLocals<HostsSchema> } };
-    return (await middleware(context, async () => {
-      const result = await resolvePage(context);
-      return result.kind === "page" ? new Response(result.page.entry.fields.heading) : result.response;
-    })) as Response;
+  const renderer = (indexable: boolean) => {
+    const hosts = cmsFor(indexable);
+    const hostsClient = createClient<HostsSchema>({ baseUrl: "https://cms.example.com", site: "hosts", fetch: hosts });
+    const middleware = aroniaMiddleware(hostsClient, { baseUrl: "https://cms.example.com", fetch: hosts, revalidateSecret: "", cache: null });
+    return async (url: string, headers: Record<string, string> = {}) => {
+      const context = { request: new Request(url, { headers }), url: new URL(url), locals: {}, isPrerendered: false } as unknown as APIContext & { locals: { aronia?: AroniaLocals<HostsSchema> } };
+      return (await middleware(context, async () => {
+        const result = await resolvePage(context);
+        return result.kind === "page" ? new Response(result.page.entry.fields.heading) : result.response;
+      })) as Response;
+    };
   };
+  const render = renderer(true);
 
   it("resolves in the locale whose origin the request's host is, and redirects to another locale's origin", async () => {
     expect(await (await render("https://www.example.no/")).text()).toBe("Hjem");
     expect(await (await render("https://www.example.com/")).text()).toBe("Home");
-    expect(await (await render("http://localhost:4321/")).text()).toBe("Home");
     const moved = await render("https://www.example.no/guide");
     expect(moved.status).toBe(301);
     expect(moved.headers.get("Location")).toBe("https://www.example.com/guide");
-    // In the admin's pane (one origin), the link's locale.
+    // In the admin's pane (one origin), the link's locale, even when the pane frames a locale's own origin.
     expect(await (await render("http://localhost:4321/?aronia_locale=nb", { cookie: `aronia_preview=${token}` })).text()).toBe("Hjem");
+    expect(await (await render("https://www.example.com/?aronia_locale=nb", { cookie: `aronia_preview=${token}` })).text()).toBe("Hjem");
+  });
+
+  it("resolves a host that is no locale's origin by its URL: an alias redirects, an unknown host is a 404 when indexable", async () => {
+    const alias = await render("https://example.no/veiledning?page=2");
+    expect(alias.status).toBe(308);
+    expect(alias.headers.get("Location")).toBe("https://www.example.no/veiledning?page=2");
+    expect((await render("http://localhost:4321/")).status).toBe(404);
+    // A site that isn't indexable (development, staging): the default locale's page, noindex anyway.
+    expect(await (await renderer(false)("http://localhost:4321/")).text()).toBe("Home");
   });
 });
 

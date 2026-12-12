@@ -35,9 +35,10 @@ export {
   redirectOfRequest,
   requestedPreviewLocale,
   requestedPreviewSlot,
+  resolveOfRequest,
   safeRedirectPath,
 } from "./server.js";
-export type { PreviewOptions, PreviewSession } from "./server.js";
+export type { PreviewOptions, PreviewSession, RequestResolvers, RequestSite } from "./server.js";
 export { editableAttributes, editableComponentAttributes, editableRef, parseEditableRef } from "./editable.js";
 export type { ComponentField, ComponentIn, EditableAttributes, EditableComponent, EditableEntry, FieldPath } from "./editable.js";
 export { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, withSlotParam, withoutSlotParam } from "./slot.js";

@@ -21,9 +21,9 @@ import {
   previewSessionOf,
   previewTokenOfRequest,
   previewWantsStega,
-  localeOfRequest,
   readsPreviewSelector,
   redirectOfRequest,
+  resolveOfRequest,
   requestedPreviewSlot,
   type PreviewSession,
 } from "@aronia-cms/preview";
@@ -151,9 +151,14 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
         // seoHead fails closed on a null site) and, with a host per locale, for the request's locale. It is kept a
         // minute (cms.site()), so reading it first costs a round trip only then.
         const site = await readSite(client);
+        // With a host per locale the request's host names the locale (in the admin's pane, the locale it names); a host
+        // that is no locale's origin is resolved by its full URL (an alias redirects; an unknown host is a 404 on an
+        // indexable site).
         const request = { url: getRequestUrl().href, headers: { get: (name: string) => getRequestHeader(name) ?? null } };
-        const locale = localeOfRequest(site, request, preview !== null);
-        const result = await client.resolve(path, locale === undefined ? undefined : { locale: locale as S["sites"][keyof S["sites"]]["locales"] & string });
+        const { result, locale } = await resolveOfRequest(site, request, { path, preview: preview !== null }, {
+          byPath: (locale) => client.resolve(path, locale === undefined ? undefined : { locale: locale as S["sites"][keyof S["sites"]]["locales"] & string }),
+          byUrl: (url) => client.resolveUrl(url),
+        });
         if (result.kind === "redirect") {
           throw redirect({ href: redirectOfRequest(result, site, locale, preview !== null), statusCode: result.status });
         }

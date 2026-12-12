@@ -143,6 +143,16 @@ public sealed class ResolveUrlTests
         {
             ["Aronia:Sites:main:Origin"] = "https://example.com", ["Aronia:Sites:docs:Origin"] = "https://docs.example.com", ["Aronia:Sites:docs:Aliases:0"] = "example.com",
         }, "to both 'docs' and 'main'");
+        // A port-less origin is on its scheme's default port: another site's alias naming that port would take its URLs.
+        await FailsAsync(new()
+        {
+            ["Aronia:Sites:main:Origin"] = "https://example.com", ["Aronia:Sites:docs:Origin"] = "https://docs.example.com", ["Aronia:Sites:docs:Aliases:0"] = "example.com:443",
+        }, "to both 'docs' and 'main'");
+        await FailsAsync(new()
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com", ["Aronia:Sites:main:Aliases:0"] = "example.com",
+            ["Aronia:Sites:docs:Origin"] = "https://docs.example.com", ["Aronia:Sites:docs:Aliases:0"] = "example.com:80",
+        }, "to both 'docs' and 'main'");
     }
 
     [Fact]
@@ -156,6 +166,20 @@ public sealed class ResolveUrlTests
         Assert.Equal("https://example.com/", (string?)(await host.Query.GetJson(Url("http://example.com/"))).Expect(HttpStatusCode.OK).Json["location"]);
         Assert.Equal("https://example.com/", (string?)(await host.Query.GetJson(Url("https://example.com:8443/"))).Expect(HttpStatusCode.OK).Json["location"]);
         Assert.Equal("entry", (string?)(await host.Query.GetJson(Url("https://example.com/"))).Expect(HttpStatusCode.OK).Json["kind"]);
+    }
+
+    [Fact]
+    public async Task A_port_less_alias_beside_an_origin_on_another_port_redirects_to_it()
+    {
+        // The origin's URLs name its port, which wins over the alias without one: no loop.
+        await using var host = await Hosts.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Origin"] = "https://example.com:8443", ["Aronia:Sites:main:Aliases:0"] = "example.com",
+        });
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        Assert.Equal("https://example.com:8443/", (string?)(await host.Query.GetJson(Url("https://example.com/"))).Expect(HttpStatusCode.OK).Json["location"]);
+        Assert.Equal("https://example.com:8443/", (string?)(await host.Query.GetJson(Url("http://example.com:8080/"))).Expect(HttpStatusCode.OK).Json["location"]);
+        Assert.Equal("entry", (string?)(await host.Query.GetJson(Url("https://example.com:8443/"))).Expect(HttpStatusCode.OK).Json["kind"]);
     }
 
     private static string Flatten(Exception error) => error.InnerException is null ? error.Message : error.Message + " " + Flatten(error.InnerException);

@@ -22,7 +22,7 @@
 // oldest slots' cookies beyond eight. A link without a slot (a new tab, a shared link) gets a random slot from the
 // bootstrap, so its preview is that tab's only; the plain cookies are for a client that posts none.
 
-import { AroniaError, QUERY_API_PATH, localeFromHost, redirectLocation, toProblem, type SiteOrigin } from "@aronia-cms/client";
+import { AroniaError, QUERY_API_PATH, isAroniaError, localeFromHost, redirectLocation, toProblem, type SiteOrigin } from "@aronia-cms/client";
 import {
   PREVIEW_ADMIN_COOKIE,
   PREVIEW_COOKIE,
@@ -483,21 +483,91 @@ export function requestedPreviewLocale(request: { url: string; headers: { get(na
   }
 }
 
+/** The parts of a site (`cms.site()`) the request helpers read. */
+export type RequestSite = SiteOrigin & {
+  readonly id?: string;
+  readonly urlStrategy: string;
+  readonly locales: readonly string[];
+  readonly defaultLocale: string;
+  readonly indexable?: boolean;
+};
+
+/**
+ * The locale a request names on a site with a host per locale, or null when it names none: in preview the locale the
+ * admin's pane named (`requestedPreviewLocale`; the pane frames one origin, which may be any locale's, so a locale it
+ * names wins over the host's), else the locale whose origin the request's host is.
+ */
+function namedLocaleOf(site: RequestSite, request: { url: string; headers: { get(name: string): string | null } }, preview: boolean): string | null {
+  const named = preview ? requestedPreviewLocale(request) : null;
+  if (named !== null && site.locales.includes(named)) return named;
+  return site.origins !== undefined ? localeFromHost(request.url, { origins: site.origins }) : null;
+}
+
 /**
  * The locale a request reads on a site with a host per locale (`hostPerLocale`; undefined on other sites, whose paths
- * name it), for the framework adapters: the locale whose origin the request's host is, else in preview the locale the
- * admin's pane named (`requestedPreviewLocale`; the pane frames one origin), else the site's default locale.
+ * name it), for the framework adapters: in preview the locale the admin's pane named (`requestedPreviewLocale`; it
+ * wins over the host's, since the pane frames one origin whatever the locale), else the locale whose origin the
+ * request's host is, else the site's default locale. `resolveOfRequest` doesn't take the default on a host that is no
+ * locale's origin outside preview: it resolves the full URL.
  */
-export function localeOfRequest(
-  site: (SiteOrigin & { readonly urlStrategy: string; readonly locales: readonly string[]; readonly defaultLocale: string }) | null,
-  request: { url: string; headers: { get(name: string): string | null } },
-  preview: boolean,
-): string | undefined {
+export function localeOfRequest(site: RequestSite | null, request: { url: string; headers: { get(name: string): string | null } }, preview: boolean): string | undefined {
   if (site?.urlStrategy !== "hostPerLocale") return undefined;
-  const byHost = site.origins !== undefined ? localeFromHost(request.url, { origins: site.origins }) : null;
-  if (byHost !== null) return byHost;
-  const named = preview ? requestedPreviewLocale(request) : null;
-  return named !== null && site.locales.includes(named) ? named : site.defaultLocale;
+  return namedLocaleOf(site, request, preview) ?? site.defaultLocale;
+}
+
+/** How `resolveOfRequest` resolves: by path in a locale (undefined: the path's own), or by the full URL. */
+export interface RequestResolvers<R> {
+  byPath(locale: string | undefined): Promise<R>;
+  byUrl(url: string): Promise<R>;
+}
+
+/**
+ * Resolves a request's page for the framework adapters, and says which locale it is in (for `redirectOfRequest`). On
+ * a site with a host per locale, where a path means nothing without its locale: the locale the request names
+ * (`localeOfRequest` without its default) resolves the path. On a host that is no locale's origin, outside preview, the
+ * full URL is resolved (`GET /resolve?url=`), which knows the aliases (an alias answers with a redirect to its origin)
+ * and the host's site; a host it doesn't know is a 404 (`not_found`) on an indexable site, so a proxy that rewrites
+ * `Host` shows up instead of serving one locale on every host, and on a site that isn't indexable (development,
+ * staging, a local dev server) the default locale's page, which is `noindex` anyway. In preview the pane frames one
+ * origin, so a request naming no locale reads the default locale.
+ */
+export async function resolveOfRequest<R extends { kind: string; route?: { site?: string; locale: string }; locale?: string }>(
+  site: RequestSite | null,
+  request: { url: string; headers: { get(name: string): string | null } },
+  options: { path: string; preview: boolean },
+  resolvers: RequestResolvers<R>,
+): Promise<{ result: R; locale: string | undefined }> {
+  if (site?.urlStrategy !== "hostPerLocale") return { result: await resolvers.byPath(undefined), locale: undefined };
+  const named = namedLocaleOf(site, request, options.preview);
+  if (named !== null) return { result: await resolvers.byPath(named), locale: named };
+  if (!options.preview) {
+    const requested = new URL(request.url);
+    const url = new URL(options.path, requested.origin);
+    if (url.pathname === requested.pathname) url.search = requested.search;
+    try {
+      const result = await resolvers.byUrl(url.href);
+      // A host of another site is as unknown here as a host no site has.
+      if (result.route?.site === undefined || site.id === undefined || result.route.site === site.id) {
+        return { result, locale: result.route?.locale ?? result.locale };
+      }
+    } catch (error) {
+      if (!isAroniaError(error, "not_found") || error.reason !== "host") throw error;
+    }
+    if (site.indexable !== false) {
+      throw new AroniaError({
+        type: "urn:aronia:problem:not_found",
+        title: "Not found",
+        status: 404,
+        code: "not_found",
+        reason: "host",
+        detail: `${new URL(request.url).host} is no origin of a locale of ${site.id ?? "the site"}: keep the original Host through the proxy, or redirect aliases before the front end.`,
+        hint: null,
+        fix: null,
+        errors: [],
+      });
+    }
+  }
+  return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale };
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   siteOrigin,
   sitemap,
   unwrap,
+  urlOf,
   type AssetStub,
   type BatchProblem,
   type Component,
@@ -485,6 +486,21 @@ describe("SEO and i18n helpers", () => {
       expect(nb.match(/<url>/g)).toHaveLength(2);
       expect(robots(site, { sitemap: "/sitemap.xml", locale: "nb" })).toContain("Sitemap: https://www.example.no/sitemap.xml");
       expect(robots(site, { sitemap: "/sitemap.xml" })).toContain("Sitemap: https://www.example.com/sitemap.xml");
+    });
+
+    it("puts a stub, a link or a breadcrumb in another locale on that locale's origin", () => {
+      const stub = { sys: { title: "Guide", url: "/guide", locale: "en" } };
+      expect(urlOf(stub, { site, locale: "nb" })).toBe("https://www.example.com/guide");
+      expect(urlOf(stub, { site, locale: "en" })).toBe("/guide");
+      expect(urlOf({ url: "/veiledning/only-en#top", locale: "nb" }, { site, locale: "nb" })).toBe("/veiledning/only-en#top");
+      expect(urlOf({ url: "/guide", locale: "en" }, { site, locale: "nb" })).toBe("https://www.example.com/guide");
+      expect(urlOf({ sys: { title: null, url: null, locale: null } }, { site, locale: "nb" })).toBeNull();
+      expect(urlOf(null)).toBeNull();
+      // Without a locale beside it, without the site, or with one origin for every locale: as returned.
+      expect(urlOf({ sys: { title: "x", url: "/x" } }, { site, locale: "nb" })).toBe("/x");
+      expect(urlOf(stub, { locale: "nb" })).toBe("/guide");
+      const shared = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
+      expect(urlOf(stub, { site: shared, locale: "nb" })).toBe("/guide");
     });
 
     it("sends a redirect to another locale's origin", () => {

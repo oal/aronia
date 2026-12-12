@@ -14,7 +14,10 @@ export interface TagCacheOptions {
   maxEntries?: number;
   /** The most bytes of bodies kept (the oldest go first). Default 64 MiB. A body larger than a quarter of it isn't kept. */
   maxBytes?: number;
-  /** The most query-string variants kept per path; further variants are rendered but not kept. Default 8. */
+  /**
+   * The most variants kept per path, across hosts and query strings (so requests with made-up `Host` headers can't push
+   * real pages out); further variants are rendered but not kept. Default 8.
+   */
   maxVariantsPerPath?: number;
   /**
    * The cache key of a URL. Default: the host, the path and the query string sorted, without tracking parameters
@@ -174,7 +177,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         return response;
       }
       const storeKey = fullKey(base, vary, request);
-      const variants = byPath.get(url.host + url.pathname);
+      const variants = byPath.get(url.pathname);
       const known = pages.has(storeKey);
       const length = Number(response.headers.get("Content-Length") ?? "0");
       if ((!known && variants !== undefined && variants.size >= maxVariants) || length > maxBytes / 4) {
@@ -189,7 +192,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
         if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
         varyByKey.set(base, vary);
-        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.host + url.pathname });
+        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.pathname });
       }
       return new Response(body.slice(0), { status: response.status, headers: fresh });
     },

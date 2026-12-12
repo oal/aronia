@@ -284,6 +284,18 @@ public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string?
 
     /// <summary>The entry's site (null for a shared entry), whether or not it has a document.</summary>
     public string? EntrySiteId { get; init; }
+
+    /// <summary>
+    /// The locale <see cref="Url"/> is a URL of: the document's, or with a host per locale the locale read in when the URL
+    /// is one of that locale's routes, the document being another locale's (<see cref="UrlInReadLocale"/>).
+    /// </summary>
+    public string? UrlLocale { get; init; }
+
+    /// <summary>
+    /// Whether <see cref="Url"/> is a route of the locale read in (its canonical or its fallback route) rather than the
+    /// document's: it can move without a publish of that document.
+    /// </summary>
+    public bool UrlInReadLocale { get; init; }
 }
 
 /// <summary>

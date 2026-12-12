@@ -116,10 +116,17 @@ describe("loadPage on a site with a host per locale", () => {
     origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" }, indexable: true,
   };
   const asked: (string | null)[] = [];
-  const hosts: typeof fetch = async (input, init) => {
+  /** The CMS; `indexable` is the site's (a staging copy's isn't). By URL it knows nb's alias example.no, no other host. */
+  const cmsFor = (indexable: boolean): typeof fetch => async (input, init) => {
     const url = new URL(new Request(input, init).url);
-    if (url.pathname === "/api/query/v1/sites/hosts") return Response.json(site);
+    if (url.pathname === "/api/query/v1/sites/hosts") return Response.json({ ...site, indexable });
     if (url.pathname === "/api/query/v1/preview") return Response.json({ kind: "preview", site: "hosts", changesets: [], shared: true, expiresAt: null });
+    if (url.pathname === "/api/query/v1/resolve") {
+      const target = new URL(url.searchParams.get("url")!);
+      asked.push(target.href);
+      if (target.host === "example.no") return Response.json({ kind: "redirect", location: `https://www.example.no${target.pathname}${target.search}`, status: 308, locale: "nb", meta: { cacheTags: [] } });
+      return Response.json({ code: "not_found", reason: "host", title: "Not found", status: 404 }, { status: 404 });
+    }
     const locale = url.searchParams.get("locale");
     asked.push(locale);
     const path = url.searchParams.get("path");
@@ -133,8 +140,12 @@ describe("loadPage on a site with a host per locale", () => {
     pageTypes: "landingPage";
     sites: { hosts: { locales: "en" | "nb" } };
   }
+  const hosts = cmsFor(true);
   const hostsClient = createClient<HostsSchema>({ baseUrl: "https://cms.example.com", site: "hosts", fetch: hosts });
   const hostsOptions = { baseUrl: "https://cms.example.com", fetch: hosts };
+  const staging = cmsFor(false);
+  const stagingClient = createClient<HostsSchema>({ baseUrl: "https://cms.example.com", site: "hosts", fetch: staging });
+  const stagingOptions = { baseUrl: "https://cms.example.com", fetch: staging };
 
   beforeEach(() => {
     headers.clear();
@@ -148,14 +159,39 @@ describe("loadPage on a site with a host per locale", () => {
       expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Hjem");
       requestUrl = "https://www.example.com/";
       expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Home");
-      // A host that is no locale's origin reads the default locale.
-      requestUrl = "http://localhost:3000/";
-      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Home");
-      expect(asked).toEqual(["nb", "en", "en"]);
+      expect(asked).toEqual(["nb", "en"]);
       requestUrl = "https://www.example.no/guide";
       await expect(loadPage(hostsClient, "/guide", hostsOptions)).rejects.toMatchObject({ options: { href: "https://www.example.com/guide", statusCode: 301 } });
       requestUrl = "https://www.example.no/veiledning";
       await expect(loadPage(hostsClient, "/veiledning", hostsOptions)).rejects.toMatchObject({ options: { href: "/rettledning", statusCode: 301 } });
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+
+  it("resolves a host that is no locale's origin by its URL: an alias redirects, an unknown host is a 404 when indexable", async () => {
+    try {
+      requestUrl = "https://example.no/veiledning?page=2";
+      await expect(loadPage(hostsClient, "/veiledning", hostsOptions)).rejects.toMatchObject({ options: { href: "https://www.example.no/veiledning?page=2", statusCode: 308 } });
+      // A proxy that rewrites Host (or a host nobody configured) shows up as a 404 rather than one locale on every host.
+      requestUrl = "http://localhost:3000/";
+      await expect(loadPage(hostsClient, "/", hostsOptions)).rejects.toMatchObject({ isNotFound: true });
+      expect(asked).toEqual(["https://example.no/veiledning?page=2", "http://localhost:3000/"]);
+      // A site that isn't indexable (development, staging) reads the default locale there, noindex anyway.
+      asked.length = 0;
+      expect((await loadPage(stagingClient, "/", stagingOptions)).page.entry.fields.heading).toBe("Home");
+      expect(asked).toEqual(["http://localhost:3000/", "en"]);
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+
+  it("in the admin's pane, a locale its link names wins over the host's, even on a locale's own origin", async () => {
+    cookie = `aronia_preview=${token}`;
+    requestUrl = "https://www.example.com/?aronia_locale=nb";
+    try {
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Hjem");
+      expect(asked).toEqual(["nb"]);
     } finally {
       requestUrl = "https://www.example.com/";
     }

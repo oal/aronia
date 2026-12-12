@@ -662,8 +662,10 @@ it. `GET /sites` answers with every configured locale's origin in `origins`, and
 A host name without a port matches its host on any port; one with a port only that port (the scheme's default when
 the URL has none); a name with a port wins over the same name without one. Startup stops with a clear message on an
 origin that isn't one (or has a path, a query or a user), an alias that isn't a host name, aliases without an origin,
-an alias that is the origin's host (without a port, or on the port the origin is on: it would redirect to itself), a
-host given to two sites (or two locales), a site the host doesn't serve, the old `Hosts` key (renamed to `Origin` and
+an alias that is the origin's host on the port the origin is on (it would redirect to itself; a port-less alias beside
+an origin on another port, such as `https://example.com:8443`, is fine and redirects there; beside a port-less origin
+it is refused), a host given to two sites (or two locales; a name without a port overlaps the same name with the
+scheme's default port, `example.com` with `example.com:443` beside `https://`, `:80` or `:443` as an alias), a site the host doesn't serve, the old `Hosts` key (renamed to `Origin` and
 `Aliases`), a key a site or a locale doesn't take (a typo such as `Orgin`), a locale the site doesn't have, or the keys
 of the other URL strategies (above). The checks are the same for a locale's origin and aliases as for a site's.
 
@@ -673,7 +675,10 @@ it: resolving by path needs `locale` (`missingLocale` without one, [06](06-api.m
 redirect's result carries the locale its path is in, and a canonical link names its locale (`route.canonicalLocale`)
 so a front end puts it on that locale's origin. Route history is per locale as everywhere. A manual redirect (the
 built-in `redirect` type) names the locale its `from` path is in with `fromLocale`, required on such a site (on a site
-with prefixes it must agree with the prefix, and may be left out). An entry named by path (`--parent`, `entries.get`
+with prefixes it must agree with the prefix, and may be left out). A reference, a link or a breadcrumb to a page live
+only in another locale of the fallback chain carries the page's fallback route in the reading locale, with that locale
+(`sys.locale`, a link's `locale`, [06](06-api.md#entries-components-and-references-on-the-wire)), so it stays on the
+reading locale's host; breadcrumbs read the ancestors in the requested locale's chain. An entry named by path (`--parent`, `entries.get`
 with a path, plans) takes `site:locale:/path` or a URL; a bare `site:/path` works when every locale with that path has
 the same page there, and is refused as ambiguous otherwise.
 

@@ -291,7 +291,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         scope = await PrepareAsync(scope, ct).ConfigureAwait(false);
         var site = scope.Site;
         var requested = Locale(site, locale);
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], ct).ConfigureAwait(false);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
         if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
         {
@@ -793,7 +793,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         List<string> tags, List<string> miss, CancellationToken ct)
     {
         var site = scope.Site;
-        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], ct).ConfigureAwait(false);
+        var rows = await Store.GetReferencedAsync(scope.Source, site.Id, [route.Locale], [route.EntryId], null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
         if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
         {
@@ -804,18 +804,22 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var hit = new DocumentHit(row.Id, row.SiteId, row.Locale, row.Type, row.Visibility, row.DocumentJson);
         var entry = (await shaper.ShapeAsync([new ShapeRequest(hit, selection, requestedLocale)]).ConfigureAwait(false))[0];
 
-        // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors.
+        // Breadcrumbs: a tree page's ancestors; a mounted page's mount page and its ancestors. They are read in the route's
+        // locale, except with a host per locale, where a path means nothing without its locale: a page served from its
+        // fallback's content has its ancestors read in the requested locale (they have routes there, or it wouldn't),
+        // each at the URL that locale's host serves.
+        IReadOnlyList<string> crumbLocales = site.PathsNameLocale ? [route.Locale] : site.FallbackChain(requestedLocale);
         IReadOnlyList<BreadcrumbRow> breadcrumbs = [];
         if (type.IsTreePage)
         {
-            breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, route.Locale, route.EntryId, includeSelf: false, ct).ConfigureAwait(false);
+            breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, route.EntryId, includeSelf: false, ct).ConfigureAwait(false);
         }
         else if (route.AnchorKey is { } key && key.StartsWith("mount:", StringComparison.Ordinal) && route.AnchorPath is { } anchorPath)
         {
             var mount = await FindAsync(scope, route.Locale, anchorPath, DateTimeOffset.MinValue, ct).ConfigureAwait(false);
             if (mount?.Route is { Kind: RouteRow.Canonical } page)
             {
-                breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, route.Locale, page.EntryId, includeSelf: true, ct).ConfigureAwait(false);
+                breadcrumbs = await Store.GetBreadcrumbsAsync(scope.Source, site.Id, crumbLocales, page.EntryId, includeSelf: true, ct).ConfigureAwait(false);
             }
         }
         // Ancestors the reader can't see are left out, like references it can't see.
@@ -837,7 +841,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 ["id"] = c.EntryId.ToString(),
                 ["type"] = c.Type,
-                ["sys"] = new JsonObject { ["title"] = c.Title, ["url"] = c.Url },
+                ["sys"] = new JsonObject { ["title"] = c.Title, ["url"] = c.Url, ["locale"] = c.Url is null ? null : crumbLocales[0] },
             })]),
         };
         tags.AddRange(shaper.Tags);

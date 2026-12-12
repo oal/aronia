@@ -843,18 +843,22 @@ public interface IQueryStore
     ValueTask<IReadOnlyList<RouteRow>> GetCanonicalRoutesAsync(Query.ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 
     /// <summary>
-    /// A tree page's ancestors (and the page itself with <paramref name="includeSelf"/>), root first, as stubs in a locale:
-    /// those with a document there, with its visibility. A stack reads the drafted parents of its layers.
+    /// A tree page's ancestors (and the page itself with <paramref name="includeSelf"/>), root first, as stubs in the first
+    /// of <paramref name="locales"/>: those with a document in one of them (the first that has one), with its visibility,
+    /// and their URL in the first locale (its canonical route, else for a document from a later locale its fallback
+    /// route). A stack reads the drafted parents of its layers.
     /// </summary>
-    ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(Query.ReadSource source, string siteId, string locale, Guid entryId, bool includeSelf,
+    ValueTask<IReadOnlyList<BreadcrumbRow>> GetBreadcrumbsAsync(Query.ReadSource source, string siteId, IReadOnlyList<string> locales, Guid entryId, bool includeSelf,
         CancellationToken cancellationToken);
 
     /// <summary>
     /// For each id, the entry's type and site and its document in the first locale of <paramref name="locales"/> that has
-    /// one, in the site or shared: what reference stubs and shared components are expanded from.
+    /// one, in the site or shared: what reference stubs and shared components are expanded from. With
+    /// <paramref name="urlLocale"/> (the locale read in, on a site with a host per locale), a document from another locale
+    /// takes that locale's fallback route as its URL when it has one.
     /// </summary>
     ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(Query.ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        CancellationToken cancellationToken);
+        string? urlLocale, CancellationToken cancellationToken);
 
     /// <summary>A listing: the query engine's plan compiled to one SQL query (and one more with <c>count</c>).</summary>
     ValueTask<Query.DocumentPage> QueryDocumentsAsync(Query.DocumentQuery query, CancellationToken cancellationToken);

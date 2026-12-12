@@ -1514,11 +1514,19 @@
                   "string",
                   "null"
                 ]
+              },
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The locale url is a URL of (with a host per locale, put it on that locale's origin); null without a URL."
               }
             },
             "required": [
               "title",
-              "url"
+              "url",
+              "locale"
             ]
           }
         },

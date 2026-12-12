@@ -1,5 +1,5 @@
 import { isAroniaError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
-import { localeOfRequest, redirectOfRequest, type PreviewSession } from "@aronia-cms/preview";
+import { redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, type AroniaLocals } from "./locals.js";
 
 /** The page `resolvePage` resolved with the select `X`: what a layout or component that takes the page declares. */
@@ -51,8 +51,9 @@ export interface PageContext<S extends SchemaShape> {
  * ---
  * ```
  *
- * On a site with a host per locale the request's host picks the locale (the default locale on a host that is no
- * locale's origin; in the admin's pane, the locale its link named), and a redirect to another locale goes to its origin.
+ * On a site with a host per locale the request's host picks the locale (in the admin's pane, the locale its link named);
+ * a host that is no locale's origin is resolved by its full URL, so an alias redirects to its origin and an unknown host
+ * is a 404 on an indexable site (the default locale's page otherwise), and a redirect to another locale goes to its origin.
  * A redirect comes back as its response (its status and `Location`, absolute or not); a path with nothing published as an empty 404,
  * which Astro renders with `src/pages/404.astro`. `select` picks what comes back, per page type where a template needs
  * more than the page's own fields: `{ "*": true, "...post": { authors: { name: true } } }` returns every field of every
@@ -69,11 +70,17 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
     // (cms.site()), so reading it first costs a round trip only then.
     const site = await readSite(aronia.client);
     const inPreview = aronia.preview !== null;
-    const locale = localeOfRequest(site, { url: astro.url.href, headers: astro.request?.headers ?? { get: () => null } }, inPreview);
-    const result = await aronia.client.resolve(options.path ?? astro.url.pathname, {
-      ...(options.select === undefined ? {} : { select: options.select }),
-      ...(locale === undefined ? {} : { locale }),
-    } as Parameters<AroniaClient<S>["resolve"]>[1]);
+    const path = options.path ?? astro.url.pathname;
+    const request = { url: astro.url.href, headers: astro.request?.headers ?? { get: () => null } };
+    const { result, locale } = await resolveOfRequest(site, request, { path, preview: inPreview }, {
+      byPath: (locale) =>
+        aronia.client.resolve(path, {
+          ...(options.select === undefined ? {} : { select: options.select }),
+          ...(locale === undefined ? {} : { locale }),
+        } as Parameters<AroniaClient<S>["resolve"]>[1]),
+      byUrl: (url) =>
+        aronia.client.resolveUrl(url, (options.select === undefined ? {} : { select: options.select }) as Parameters<AroniaClient<S>["resolveUrl"]>[1]),
+    });
     if (result.kind === "redirect") {
       const location = redirectOfRequest(result, site, locale, inPreview);
       return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };

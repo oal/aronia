@@ -566,8 +566,8 @@ admin's origin and the site must let the admin frame it.
     its paths can't say the locale. The pane's link carries `&locale=` beside `path` (the form's locale), the bootstrap
     posts it and keeps it in `aronia:preview`, the adapter's redirect adds `aronia_locale=<locale>`, and the transport
     names it as it names the slot (an `aronia-preview-locale` header on fetches, `aronia_locale` on full-page loads).
-    The adapters read it (`requestedPreviewLocale`) only in preview and only when the request's host is no locale's
-    origin; a redirect to another locale stays on the pane's origin with that locale named. The pane's resolver, which
+    The adapters read it (`requestedPreviewLocale`) only in preview, where a valid named locale wins over the host (the
+    preview route may be one locale's own origin, and the form may be in another); a redirect to another locale stays on the pane's origin with that locale named. The pane's resolver, which
     follows the frame's navigations, resolves in the form's locale. `withoutSlotParam` drops `aronia_locale` too.
   - The selector cookie is only the fallback for a load nothing could name: a redirect's target, or a history entry a
     client-side router made, revisited by a full-page load. It is read only for a load into a frame (`Sec-Fetch-Dest:
@@ -1130,7 +1130,8 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   a kept GET without a body and never kept. It is bounded by entries (1000) and bytes (64 MiB; a body over a quarter of
   that isn't kept), the default key is the host and the path (a site with a host per locale serves a different page at
   `/` on each host), drops tracking parameters (`utm_*`, `gclid`, `fbclid`, …) and sorts the rest, and
-  at most 8 query-string variants of a path are kept. `purge(tags)` drops every page tagged with one of them
+  at most 8 query-string variants of a path are kept, counted by the path alone (a request with a made-up `Host` header
+  can't multiply them). `purge(tags)` drops every page tagged with one of them
   (`s:{site}` the whole site). The TanStack Start adapter
   mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
   on publish; without one there is no cache, since nothing would say what changed. A CDN plugs in through `purge`
@@ -1161,12 +1162,24 @@ site beside the page (`site`, null when it can't be read) and `seoHead(page, { s
 
 **A host per locale** (`urlStrategy: "hostPerLocale"`, [03](03-content-model.md#sites)): paths name no locale, so the
 adapters read the site first (`cms.site()`, kept a minute) and pass `resolve` the locale whose origin the request's
-host is (`localeFromHost` over `origins`), the default locale on a host that is no locale's origin (a local dev
-server); a redirect to another locale's path goes to that locale's origin (`redirectLocation`). The SEO helpers put
+host is (`localeFromHost` over `origins`). A host that is no locale's origin is resolved by its full URL
+(`resolve?url=`): an alias redirects to its locale's origin; a host the CMS doesn't know (`not_found` with `host`) is
+a 404 on an indexable site, and on one that isn't (a local dev server, staging) the default locale's page, which
+`seoHead` renders `noindex` anyway. A redirect to another locale's path goes to that locale's origin
+(`redirectLocation`). The rule is `resolveOfRequest` in `@aronia-cms/preview`, which both adapters call. The SEO helpers put
 every URL on its locale's origin: `alternateLinks` and `canonicalUrl` (with `route.canonicalLocale`) cross hosts, and
 each host serves its own `sitemap(routes, { site, locale })` and `robots(site, { locale })`. A front end of its own
-does the same: `cms.resolve(path, { locale: localeFromHost(request.url, site) ?? site.defaultLocale })`. The adapters'
-helpers for it are `localeOfRequest` and `redirectOfRequest` in `@aronia-cms/preview`. The tag cache's default key
+does the same: `cms.resolve(path, { locale })` with the locale of the request's host, `cms.resolveUrl(url)` otherwise.
+The adapters' helpers for it are `resolveOfRequest`, `localeOfRequest` and `redirectOfRequest` in `@aronia-cms/preview`.
+**Deployment:** the front end must see the browser's `Host`. A proxy in front of it keeps the original host
+(nginx's `proxy_set_header Host $host;`, Caddy and most platforms do by default), or redirects aliases to their
+origins itself before the front end; a proxy that sends its upstream's name makes every request an unknown host.
+A reference, a link or a breadcrumb names the locale its URL is in (`sys.locale` on a stub and a breadcrumb, `locale`
+on an internal link, [06](06-api.md#entries-components-and-references-on-the-wire)): under fallback a page live in another locale only is served on the
+reading locale's host at its fallback route, so the URL is the reading locale's. `urlOf(target, { site, locale })`
+(`@aronia-cms/client`) makes such a URL absolute when it is in another locale than the page, and rich text does the
+same with `links: { locale, origins }` (`toHtml`'s option, the React `RichText`'s and Astro `RichText.astro`'s `links`
+prop). The tag cache's default key
 includes the host, since `/` is a different page on each. A site whose front end can't read the site gets
 `missingLocale` from every resolve: nothing names the locale. In the admin's pane, which frames one origin, the link
 names the locale (below).

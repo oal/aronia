@@ -71,11 +71,15 @@ export interface Entry<TType extends string, TFields extends object> {
 /** An entry type in general, for constraints. */
 export type AnyEntry = Entry<string, object>;
 
-/** A reference that isn't selected: enough to render a link. */
+/**
+ * A reference that isn't selected: enough to render a link. `sys.locale` is the locale `sys.url` is in (null without a
+ * URL): with a host per locale, the origin to put it on (`urlOf`), which is the reading locale's own for a page served
+ * there from its fallback's content.
+ */
 export interface EntryStub<TType extends string = string> {
   id: string;
   type: TType;
-  sys: { title: string | null; url: string | null };
+  sys: { title: string | null; url: string | null; locale?: string | null };
 }
 
 /**
@@ -106,6 +110,8 @@ export interface InternalLink {
   anchor: string | null;
   query: string | null;
   url: string | null;
+  /** The locale `url` is in (with a host per locale, the origin to put it on: `urlOf`); null without a URL. */
+  locale?: string | null;
 }
 
 /** An external link: a URL with a safe scheme, or a relative path. */

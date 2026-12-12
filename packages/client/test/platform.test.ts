@@ -162,6 +162,19 @@ describe("the tag cache", () => {
     expect(cache.size).toBe(2);
   });
 
+  it("caps a path's variants across hosts, so made-up Host headers can't push real pages out", async () => {
+    const cache = createTagCache({ maxEntries: 4, maxVariantsPerPath: 2 });
+    await cache.handle(new Request("https://www.example.com/"), page("e:1", "en"));
+    await cache.handle(new Request("https://www.example.no/"), page("e:2", "nb"));
+    for (let i = 0; i < 10; i++) {
+      const random = await cache.handle(new Request(`https://x${i}.example.net/`), page("e:1", "en"));
+      expect(random.headers.get("X-Aronia-Cache")).toBeNull();
+    }
+    expect(cache.size).toBe(2);
+    expect((await cache.handle(new Request("https://www.example.com/"), page("e:1", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(await (await cache.handle(new Request("https://www.example.no/"), page("e:2", "other"))).text()).toBe("nb");
+  });
+
   it("never keeps private, untagged, failed or cookie-setting responses, nor bypassed requests", async () => {
     const cache = createTagCache({ bypass: (r) => r.headers.has("cookie") });
     await cache.handle(new Request("https://www.example.com/a"), page("e:1", "x", { headers: { "Cache-Control": "private, no-store" } }));
