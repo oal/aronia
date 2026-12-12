@@ -5154,6 +5154,7 @@ export interface UsersInviteInput {
   name?: string | null;
   roles?: string[] | null;
   language?: string | null;
+  delivery?: "email" | "link" | null;
   requiredPermissions?: string[] | null;
 }
 
@@ -5183,8 +5184,9 @@ export interface UsersInviteResult {
     };
     invitationExpiresAt?: string | null;
   };
-  sentTo: string;
+  sentTo: string | null;
   expiresAt: string | null;
+  link?: string | null;
 }
 
 export interface UsersListInput {
@@ -5221,6 +5223,42 @@ export interface UsersListResult {
     invitationExpiresAt?: string | null;
   })[];
   next: string | null;
+}
+
+export interface UsersRecoverInput {
+  user: string;
+  delivery?: "email" | "link" | null;
+}
+
+export interface UsersRecoverResult {
+  user: {
+    id: string;
+    email: string | null;
+    name: string | null;
+    state: string;
+    roles: ({
+      role: string;
+      source: string;
+      sourceName?: string | null;
+    })[];
+    signIn: {
+      passkeys: number;
+      password: boolean;
+      providers: string[];
+      providerNames?: string[];
+    };
+    createdAt: string;
+    lastSignInAt: string | null;
+    invitedAt: string | null;
+    disabledAt: string | null;
+    preferences?: {
+      language: string | null;
+    };
+    invitationExpiresAt?: string | null;
+  };
+  sentTo: string | null;
+  expiresAt: string;
+  link?: string | null;
 }
 
 export interface UsersRevokeInvitationInput {
@@ -5673,10 +5711,12 @@ export interface AuthoringOperations {
   "users.enable": { input: UsersEnableInput; result: UsersEnableResult };
   /** Read a user: state, roles (configuration, assigned, or from an identity provider), sign-in methods and times. */
   "users.get": { input: UsersGetInput; result: UsersGetResult };
-  /** Invite someone by email: the user is created (invited) with the roles given (which needs roles.manage), and gets an email with a single-use link to register a passkey (or a password, where the installation allows them) that works for 7 days. Inviting an invited user again sends a new link. Where built-in users are off, the email tells them to sign in through the identity provider. */
+  /** Invite someone by email: the user is created (invited) with the roles given (which needs roles.manage), and gets an email with a single-use link to register a passkey (or a password, where the installation allows them) that works for 7 days. Inviting an invited user again sends a new link. Where built-in users are off, the email tells them to sign in through the identity provider. With delivery=link no email goes out: the link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender. That is for a person only (not an agent or a service), needs confirming with the dry run's token, and needs every permission the invited user will hold. */
   "users.invite": { input: UsersInviteInput; result: UsersInviteResult };
   /** List the users (built-in and signed in through identity providers), by id: each one's state (invited, active, disabled), roles and where they come from, how they sign in, when they last signed in, and an invited user's pending invitation. Filter by a text in the id, email or name, and by state. */
   "users.list": { input: UsersListInput; result: UsersListResult };
+  /** Make a recovery link for a user who can't sign in (a lost passkey): opening it registers a new passkey that replaces their other passkeys and password, and signs them out everywhere else (so a link someone else took can't impersonate them unnoticed). It goes to their email (valid for an hour), or with delivery=link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender; that is for a person only and needs confirming with the dry run's token. An address granted roles in configuration without a user yet gets one (the first administrator's way in). You need every permission the user has; a disabled user, or one an identity provider signs in (unless recovery is allowed for them), gets none. */
+  "users.recover": { input: UsersRecoverInput; result: UsersRecoverResult };
   /** Revoke an invited user's pending invitation: its link stops working. The user stays invited, with their roles, so users.invite sends a new link; users.delete removes them. You need every permission the user has. */
   "users.revokeInvitation": { input: UsersRevokeInvitationInput; result: UsersRevokeInvitationResult };
   /** Set your own preferences: the language of the host's pages, the admin and the emails you get (en or nb; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't. */
@@ -5798,6 +5838,7 @@ export const AUTHORING_ROUTES = {
   "users.get": { method: "GET", path: "users/{user}", params: ["user"], status: 200, dryRun: false, file: false },
   "users.invite": { method: "POST", path: "users", params: [], status: 201, dryRun: true, file: false },
   "users.list": { method: "GET", path: "users", params: [], status: 200, dryRun: false, file: false },
+  "users.recover": { method: "POST", path: "users/{user}/recover", params: ["user"], status: 200, dryRun: true, file: false },
   "users.revokeInvitation": { method: "POST", path: "users/{user}/invitation/revoke", params: ["user"], status: 200, dryRun: true, file: false },
   "users.setPreferences": { method: "PUT", path: "users/me/preferences", params: [], status: 200, dryRun: true, file: false },
   "users.setRoles": { method: "PUT", path: "users/{user}/roles", params: ["user"], status: 200, dryRun: true, file: false },

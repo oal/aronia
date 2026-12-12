@@ -62,6 +62,12 @@ public sealed class AroniaIdentityOptions
     /// <summary>How long a recovery link works. Default 1 hour.</summary>
     public TimeSpan RecoveryLifetime { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// How long an invitation or recovery link handed to the person who made it works (<c>delivery: link</c>, and the
+    /// host's <c>recovery-link</c> command): it passes through a clipboard or a terminal instead of a mailbox. Default 24 hours.
+    /// </summary>
+    public TimeSpan HandedLinkLifetime { get; set; } = TimeSpan.FromHours(24);
+
     /// <summary>Recovery by email (<c>Aronia:Identity:Recovery</c>).</summary>
     public AroniaRecoveryOptions Recovery { get; set; } = new();
 
@@ -201,7 +207,7 @@ internal sealed partial class AroniaIdentityOptionsValidator(IOptions<AroniaHost
             failures.Add($"Aronia:Identity:Issuer ('{options.Issuer}') must be an absolute http(s) URL without a query, fragment or user info: the host's public base URL.");
         }
         if (options.AccessTokenLifetime <= TimeSpan.Zero || options.RefreshTokenLifetime <= TimeSpan.Zero || options.MaxConnectionLifetime <= TimeSpan.Zero || options.RefreshReuseGrace < TimeSpan.Zero ||
-            options.InvitationLifetime <= TimeSpan.Zero || options.RecoveryLifetime <= TimeSpan.Zero)
+            options.InvitationLifetime <= TimeSpan.Zero || options.RecoveryLifetime <= TimeSpan.Zero || options.HandedLinkLifetime <= TimeSpan.Zero)
         {
             failures.Add("Aronia:Identity's token and link lifetimes must be positive (and RefreshReuseGrace not negative).");
         }

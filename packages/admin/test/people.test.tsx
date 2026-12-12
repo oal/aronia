@@ -1,11 +1,11 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { accessOf, axeViolations, fakeHost, problem, renderAt, type Call, type Json } from "./harness.js";
 
 afterEach(cleanup);
 
 const BASE = "/api/authoring/v1";
-const PEOPLE_OPS = ["users.list", "users.invite", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
+const PEOPLE_OPS = ["users.list", "users.invite", "users.recover", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
 
 function user(id: string, over: { [key: string]: Json } = {}): Json {
   return {
@@ -256,6 +256,139 @@ describe("People", () => {
     fireEvent.click(within(dialog).getByTestId("delete-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path.endsWith("/delete"))?.confirmToken).toBe("ct_delete"));
     await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("Kari Nordmann is deleted."));
+  });
+
+  it("invites with a link to share: the dry run's confirm token, then the link shown once, copied, and said on closing", async () => {
+    const link = "https://cms.example.com/auth/invitation?token=inv_abc123";
+    const fake = peopleHost((call) => {
+      if (call.method !== "POST" || !call.path.startsWith(`${BASE}/users`) || call.path.includes("/users/")) return undefined;
+      const body = { user: user("anne@example.com", { state: "invited" }), sentTo: null, expiresAt: "2099-12-13T10:00:00Z" };
+      return call.path.endsWith("?dryRun=true") ? { status: 200, body: { ...body, link: null }, headers: { "aronia-confirm-token": "ct_invite" } } : { status: 201, body: { ...body, link } };
+    });
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderAt("/admin/people", fake);
+    fireEvent.click(await screen.findByTestId("people-invite"));
+    const dialog = await screen.findByTestId("invite-dialog");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Email" }), { target: { value: "anne@example.com" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name (optional)" }), { target: { value: "Anne Larsen" } });
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Get a link to share/ }));
+    expect(within(dialog).getByTestId("invite-confirm").textContent).toBe("Get link");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("invite-confirm"));
+    const url = (await within(dialog).findByTestId("handed-link-url")) as HTMLInputElement;
+    expect(url.value).toBe(link);
+    expect(url.readOnly).toBe(true);
+    const posts = fake.calls.filter((c) => c.method === "POST" && c.path.startsWith(`${BASE}/users`));
+    expect(posts.map((c) => c.path)).toEqual([`${BASE}/users?dryRun=true`, `${BASE}/users`]);
+    expect(posts[0]!.body).toMatchObject({ email: "anne@example.com", name: "Anne Larsen", delivery: "link" });
+    expect(posts[1]!.confirmToken).toBe("ct_invite");
+    expect(posts[1]!.idempotencyKey).toBeTruthy();
+    expect(within(dialog).getByTestId("handed-link").textContent).toMatch(/It works once, until .*2099/);
+    expect(within(dialog).getByTestId("handed-link-trust").textContent).toBe("Anyone who opens it signs in as Anne Larsen. Share it only over a channel you trust.");
+    expect(within(dialog).getByRole("textbox", { name: "Invitation link for Anne Larsen" })).toBe(url);
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("handed-link-copy"));
+    await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toBe("Copied"));
+    expect(writeText).toHaveBeenCalledWith(link);
+    fireEvent.click(within(dialog).getByTestId("invite-done"));
+    expect((await screen.findByTestId("people-done")).textContent).toBe("An invitation link for Anne Larsen was made.");
+    await waitFor(() => expect(screen.queryByTestId("invite-dialog")).toBeNull());
+  });
+
+  it("says a host without email can't send it, and turns to the link, with a new key for the next request", async () => {
+    const fake = peopleHost((call) => {
+      if (call.method !== "POST" || !call.path.startsWith(`${BASE}/users`) || call.path.includes("/users/")) return undefined;
+      if ((call.body as { delivery?: string } | null)?.delivery !== "link") return problem(503, "unavailable", "emailUnavailable", "No email sender is configured on this host.", "Use delivery=link.");
+      const body = { user: user("anne@example.com", { state: "invited" }), sentTo: null, expiresAt: "2099-12-13T10:00:00Z" };
+      return call.path.endsWith("?dryRun=true") ? { status: 200, body: { ...body, link: null }, headers: { "aronia-confirm-token": "ct_invite" } } : { status: 201, body: { ...body, link: "https://cms.example.com/auth/invitation?token=inv_3" } };
+    });
+    renderAt("/admin/people", fake);
+    fireEvent.click(await screen.findByTestId("people-invite"));
+    const dialog = await screen.findByTestId("invite-dialog");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Email" }), { target: { value: "anne@example.com" } });
+    fireEvent.click(within(dialog).getByTestId("invite-confirm"));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("This host can't send email");
+    expect(alert.textContent).toContain("Choose “Get a link to share” instead");
+    expect((within(dialog).getByRole("radio", { name: /Get a link to share/ }) as HTMLInputElement).checked).toBe(true);
+    expect(within(dialog).getByTestId("invite-confirm").textContent).toBe("Get link");
+    expect(await axeViolations()).toEqual([]);
+    const first = fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)!.idempotencyKey;
+    fake.calls.length = 0;
+    // The next try (the link) is a new request.
+    fireEvent.click(within(dialog).getByTestId("invite-confirm"));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && c.path === `${BASE}/users?dryRun=true`)).toBe(true));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && c.path === `${BASE}/users`)).toBe(true));
+    expect(fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)!.idempotencyKey).not.toBe(first);
+    expect(await within(dialog).findByTestId("handed-link-url")).toBeTruthy();
+  });
+
+  it("makes a recovery link for someone active, by email or as a link to share", async () => {
+    const recover = (call: Call) => call.method === "POST" && call.path.startsWith(`${BASE}/users/per`) && call.path.includes("/recover");
+    const fake = peopleHost((call) => {
+      if (!recover(call)) return undefined;
+      const byLink = (call.body as { delivery?: string } | null)?.delivery === "link";
+      if (call.path.endsWith("?dryRun=true")) return { status: 200, body: { user: PER, sentTo: null, expiresAt: "2099-12-13T10:00:00Z", link: null }, headers: { "aronia-confirm-token": "ct_recover" } };
+      return { status: 200, body: { user: PER, sentTo: byLink ? null : "per@example.com", expiresAt: "2099-12-13T10:00:00Z", link: byLink ? "https://cms.example.com/auth/recovery?token=rec_1" : null } };
+    });
+    renderAt("/admin/people", fake);
+    // Not offered for someone invited.
+    let menu = await openActions("Kari Nordmann");
+    expect(within(menu).queryByRole("menuitem", { name: "Recovery link…" })).toBeNull();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    menu = await openActions("Per Hansen");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Recovery link…" }));
+    let dialog = await screen.findByTestId("recover-dialog");
+    expect(within(dialog).getByRole("heading").textContent).toBe("A recovery link for Per Hansen");
+    expect(dialog.textContent).toContain("registers a new passkey");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("recover-confirm"));
+    await waitFor(() => expect(fake.calls.find(recover)?.body).toEqual({}));
+    expect((await screen.findByTestId("people-done")).textContent).toBe("A recovery link went to per@example.com.");
+
+    fake.calls.length = 0;
+    menu = await openActions("Per Hansen");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Recovery link…" }));
+    dialog = await screen.findByTestId("recover-dialog");
+    fireEvent.click(within(dialog).getByTestId("recover-link"));
+    const url = (await within(dialog).findByRole("textbox", { name: "Recovery link for Per Hansen" })) as HTMLInputElement;
+    expect(url.value).toBe("https://cms.example.com/auth/recovery?token=rec_1");
+    const calls = fake.calls.filter(recover);
+    expect(calls.map((c) => c.path.endsWith("?dryRun=true"))).toEqual([true, false]);
+    expect(calls[1]!.confirmToken).toBe("ct_recover");
+    expect(calls[1]!.body).toEqual({ delivery: "link" });
+    expect(within(dialog).getByTestId("handed-link-trust").textContent).toContain("signs in as Per Hansen");
+    // Without the clipboard: the link is selected to copy by hand.
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) }, configurable: true });
+    fireEvent.click(within(dialog).getByTestId("handed-link-copy"));
+    await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toContain("the link is selected"));
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("recover-done"));
+    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("A recovery link for Per Hansen was made."));
+  });
+
+  it("sends an invitation again as a link to share instead", async () => {
+    const fake = peopleHost((call) => {
+      if (call.method !== "POST" || !call.path.startsWith(`${BASE}/users`) || call.path.includes("/users/")) return undefined;
+      if (call.path.endsWith("?dryRun=true")) return { status: 200, body: { user: KARI, sentTo: null, expiresAt: "2099-12-13T10:00:00Z", link: null }, headers: { "aronia-confirm-token": "ct_resend" } };
+      return { status: 201, body: { user: KARI, sentTo: null, expiresAt: "2099-12-13T10:00:00Z", link: "https://cms.example.com/auth/invitation?token=inv_2" } };
+    });
+    renderAt("/admin/people", fake);
+    const menu = await openActions("Kari Nordmann");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Send the invitation again…" }));
+    const dialog = await screen.findByTestId("resend-dialog");
+    fireEvent.click(within(dialog).getByTestId("resend-link"));
+    expect(((await within(dialog).findByTestId("handed-link-url")) as HTMLInputElement).value).toBe("https://cms.example.com/auth/invitation?token=inv_2");
+    const posts = fake.calls.filter((c) => c.method === "POST" && c.path.startsWith(`${BASE}/users`));
+    expect(posts.map((c) => [c.path, c.body, c.confirmToken])).toEqual([
+      [`${BASE}/users?dryRun=true`, { email: "kari@example.com", delivery: "link" }, null],
+      [`${BASE}/users`, { email: "kari@example.com", delivery: "link" }, "ct_resend"],
+    ]);
+    fireEvent.click(within(dialog).getByTestId("resend-done"));
+    await waitFor(() => expect(screen.getByTestId("people-done").textContent).toBe("An invitation link for Kari Nordmann was made."));
   });
 
   it("speaks Norwegian", async () => {

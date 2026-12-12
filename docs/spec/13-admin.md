@@ -1052,7 +1052,8 @@ offers what `access.mine`'s operations allow:
 - **Set roles…**: the roles `roles.list` gives, with their permissions. A role held through configuration or an
   identity provider shows checked and read-only (a disabled checkbox), with where it comes from as its accessible
   description. Saving sends only the roles stored here; an assigned role that is also held otherwise stays as it is.
-- **Send the invitation again…**: `users.invite` with the email, with an idempotency key.
+- **Recovery link…** (active users): `users.recover`, by email or as a link to share (below).
+- **Send the invitation again…**: `users.invite` with the email, with an idempotency key; or a link to share instead.
 - **Revoke the invitation…**: `users.revokeInvitation`.
 - **Disable…**: its dry run counts the sessions, tokens and app connections it would end (only the counts that aren't
   zero are named), and the real call carries the dry run's token.
@@ -1060,13 +1061,20 @@ offers what `access.mine`'s operations allow:
 - **Delete…**: its dry run, then a danger confirmation that says what goes and that the history keeps an anonymous id.
   It carries the dry run's token.
 
-**Invite…** asks for an email, an optional name, the language of the email (the shipped UI languages; it becomes the
-person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. It sends an
+**Invite…** asks for an email, an optional name, how the invitation reaches them (by email, the default, or a link to
+share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. It sends an
 idempotency key. Done messages are announced in a live region. Every refusal comes from the core and shows as it comes,
 for example `ownUser` ("You can't do that to yourself") when an administrator removes their own roles.manage. Since
 M15-B2 the admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
 the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
 the name the core gives it (`signIn.providerNames`, `roles[].sourceName`: its configured display name, else its host).
+
+A link to share (`delivery: "link"`, for an invitation, an invitation sent again, or a recovery link) runs the dry
+run for its confirm token, then the call with it and a new idempotency key, and shows the link in the dialog, once: a
+read-only field with Copy (the field selected to copy by hand without the clipboard), that it works once and until
+when, and a warning that whoever opens it signs in as the person, so it goes only over a channel you trust. Closing
+says what was made. When sending by email fails with `emailUnavailable` (no email sender), the admin says so in its own
+words and switches the invitation to the link.
 
 The core added for it:
 - `users.list`'s `q` and `state`, and each invited user's `invitationExpiresAt`;

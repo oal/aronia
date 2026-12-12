@@ -61,6 +61,7 @@ public static class IdentityBuilderExtensions
                 ProviderLabels = [.. IdentityProviders.Configured(identity).Select(p => new Aronia.Operations.Users.IdentityProviderLabel(p.Name, p.Issuer, p.DisplayName))],
                 InvitationLifetime = identity.InvitationLifetime,
                 RecoveryLifetime = identity.RecoveryLifetime,
+                HandedLinkLifetime = identity.HandedLinkLifetime,
                 RecoveryAllowsLinkedUsers = identity.Recovery.AllowLinkedUsers,
             };
         }));

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:7d2130b411b801bf63e8cde28b5b6b41df79a6ca03efc170ab8ed86315cf4fdf"
+    "x-aronia-catalog-hash": "sha256:5cd1cbc627ea2add5ffb2cfc79cd947146ef58ed392764f83b27cdf1402a78fd"
   },
   "servers": [
     {
@@ -8882,7 +8882,7 @@
     "/users": {
       "post": {
         "operationId": "users.invite",
-        "summary": "Invite someone by email: the user is created (invited) with the roles given (which needs roles.manage), and gets an email with a single-use link to register a passkey (or a password, where the installation allows them) that works for 7 days. Inviting an invited user again sends a new link. Where built-in users are off, the email tells them to sign in through the identity provider.",
+        "summary": "Invite someone by email: the user is created (invited) with the roles given (which needs roles.manage), and gets an email with a single-use link to register a passkey (or a password, where the installation allows them) that works for 7 days. Inviting an invited user again sends a new link. Where built-in users are off, the email tells them to sign in through the identity provider. With delivery=link no email goes out: the link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender. That is for a person only (not an agent or a service), needs confirming with the dry run's token, and needs every permission the invited user will hold.",
         "tags": [
           "users"
         ],
@@ -8932,6 +8932,16 @@
                       "editor"
                     ]
                   }
+                },
+                "example2": {
+                  "summary": "Get the link to pass on yourself",
+                  "value": {
+                    "email": "ola@example.com",
+                    "roles": [
+                      "editor"
+                    ],
+                    "delivery": "link"
+                  }
                 }
               }
             }
@@ -8970,9 +8980,12 @@
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
           "conflict/userExists",
+          "conflict/concurrentChange",
           "unavailable/emailUnavailable",
           "rate_limited/tooManyEmails",
-          "refused/missingPermission"
+          "refused/missingPermission",
+          "refused/personRequired",
+          "usage/notSupported"
         ]
       },
       "get": {
@@ -9646,6 +9659,115 @@
           "not_found/user",
           "conflict/userExists",
           "refused/missingPermission"
+        ]
+      }
+    },
+    "/users/{user}/recover": {
+      "post": {
+        "operationId": "users.recover",
+        "summary": "Make a recovery link for a user who can't sign in (a lost passkey): opening it registers a new passkey that replaces their other passkeys and password, and signs them out everywhere else (so a link someone else took can't impersonate them unnoticed). It goes to their email (valid for an hour), or with delivery=link comes back in the result (shown once, valid for 24 hours) for you to pass on, which works without an email sender; that is for a person only and needs confirming with the dry run's token. An address granted roles in configuration without a user yet gets one (the first administrator's way in). You need every permission the user has; a disabled user, or one an identity provider signs in (unless recovery is allowed for them), gets none.",
+        "tags": [
+          "users"
+        ],
+        "parameters": [
+          {
+            "name": "user",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsersRecoverBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Email a recovery link",
+                  "value": {}
+                },
+                "example2": {
+                  "summary": "Get the link to pass on yourself",
+                  "value": {
+                    "delivery": "link"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersRecoverResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "admin",
+        "x-aronia-permissions": [
+          "users.manage"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "not_found/user",
+          "conflict/userExists",
+          "conflict/concurrentChange",
+          "unavailable/emailUnavailable",
+          "rate_limited/tooManyEmails",
+          "refused/missingPermission",
+          "refused/personRequired",
+          "usage/notSupported"
         ]
       }
     },
@@ -36672,6 +36794,17 @@
               "null"
             ]
           },
+          "delivery": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "email",
+              "link",
+              null
+            ]
+          },
           "requiredPermissions": {
             "type": [
               "array",
@@ -36824,7 +36957,10 @@
             ]
           },
           "sentTo": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "expiresAt": {
             "type": [
@@ -36832,6 +36968,12 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -37028,6 +37170,205 @@
           "items",
           "next"
         ]
+      },
+      "UsersRecoverInput": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "delivery": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "email",
+              "link",
+              null
+            ]
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "additionalProperties": false
+      },
+      "UsersRecoverResult": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": "string"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "sourceName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "source"
+                  ]
+                }
+              },
+              "signIn": {
+                "type": "object",
+                "properties": {
+                  "passkeys": {
+                    "type": "integer"
+                  },
+                  "password": {
+                    "type": "boolean"
+                  },
+                  "providers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "providerNames": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "passkeys",
+                  "password",
+                  "providers"
+                ]
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastSignInAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "invitedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "disabledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "language": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "language"
+                ]
+              },
+              "invitationExpiresAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "name",
+              "state",
+              "roles",
+              "signIn",
+              "createdAt",
+              "lastSignInAt",
+              "invitedAt",
+              "disabledAt"
+            ]
+          },
+          "sentTo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "user",
+          "sentTo",
+          "expiresAt"
+        ]
+      },
+      "UsersRecoverBody": {
+        "type": "object",
+        "properties": {
+          "delivery": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "email",
+              "link",
+              null
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "UsersRevokeInvitationInput": {
         "type": "object",

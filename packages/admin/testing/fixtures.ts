@@ -948,9 +948,19 @@ export interface PeopleOptions {
   empty?: boolean;
   /** Setting roles is refused: Ola would take roles.manage from himself. */
   refuseOwn?: boolean;
+  /** The host has no email sender: invitations and recovery links by email fail with emailUnavailable. */
+  noEmail?: boolean;
 }
 
-const peopleOperations = [...operations, "users.list", "users.invite", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
+const peopleOperations = [...operations, "users.list", "users.invite", "users.recover", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
+
+/** A link handed back (delivery=link): a dry run answers with its confirm token and no link, the real call with the link. */
+function handedLinkAnswer(dry: boolean, kind: "invitation" | "recovery", body: { [key: string]: Json }): Answer {
+  const expiresAt = inHours(24);
+  if (dry) return { status: 200, headers: { "aronia-confirm-token": `ct_${kind}` }, body: { ...body, sentTo: null, expiresAt, link: null } };
+  const link = `https://cms.example.com/auth/${kind}?token=${kind === "invitation" ? "inv" : "rec"}_9fK2xQ7mLp4TzWb8RcVd3Hs6`;
+  return { status: kind === "invitation" ? 201 : 200, body: { ...body, sentTo: null, expiresAt, link } };
+}
 
 export function peopleHost(options: PeopleOptions = {}): Handler {
   const library = libraryHost();
@@ -970,6 +980,22 @@ export function peopleHost(options: PeopleOptions = {}): Handler {
       return problemOf(409, "refused", "ownUser", "You can't take roles.manage from yourself.", "Ask another administrator.");
     if (path.endsWith("/disable")) return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_disable" }, body: { user: peopleRows()[1] ?? null, sessions: 2, tokens: 1, connections: 1 } } : ok({ user: peopleRows()[1] ?? null, sessions: 2, tokens: 1, connections: 1 });
     if (path.endsWith("/delete")) return { status: 200, headers: { "aronia-confirm-token": "ct_delete" }, body: { user: peopleRows()[4] ?? null } };
+    const body = (call.body ?? {}) as { [key: string]: Json };
+    const byLink = body["delivery"] === "link";
+    const emailUnavailable = problemOf(503, "unavailable", "emailUnavailable", "No email sender is configured on this host.", "Get a link to share instead (delivery=link).");
+    if (path === `${BASE}/users` && call.method === "POST") {
+      const email = typeof body["email"] === "string" ? body["email"] : "someone@example.com";
+      const invited = person(email, typeof body["name"] === "string" ? body["name"] : null, { state: "invited", lastSignInAt: null, signIn: { passkeys: 0, password: false, providers: [] }, invitationExpiresAt: inHours(24 * 7) });
+      if (byLink) return handedLinkAnswer(dry, "invitation", { user: invited });
+      if (options.noEmail) return emailUnavailable;
+      return { status: 201, body: { user: invited, sentTo: email, expiresAt: inHours(24 * 7), link: null } };
+    }
+    if (path.endsWith("/recover") && call.method === "POST") {
+      const user = peopleRows()[1] ?? null;
+      if (byLink) return handedLinkAnswer(dry, "recovery", { user });
+      if (options.noEmail) return emailUnavailable;
+      return ok({ user, sentTo: people.nora.id, expiresAt: inHours(1), link: null });
+    }
     return library(call);
   };
 }

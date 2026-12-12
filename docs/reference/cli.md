@@ -790,9 +790,9 @@ Upload a file (uploads.create, streamed): prints its blob (sha256, media type, d
 
 ## `aronia users`
 
-Users: list them, show one, invite by email, set roles, disable, enable or delete (needs users.manage; aronia login --admin for a browser sign-in).
+Users: list them, show one, invite, make a recovery link, set roles, disable, enable or delete (needs users.manage; aronia login --admin for a browser sign-in).
 
-Subcommands: `delete`, `disable`, `enable`, `invite`, `ls`, `set-roles`, `show`.
+Subcommands: `delete`, `disable`, `enable`, `invite`, `ls`, `recover`, `set-roles`, `show`.
 
 ## `aronia users delete <user>`
 
@@ -826,12 +826,14 @@ Enable a disabled user (users.enable).
 
 ## `aronia users invite <email>`
 
-Invite someone by email (users.invite): they get a single-use link to register a passkey, valid for 7 days. Inviting an invited user again sends a new link.
+Invite someone by email (users.invite): they get a single-use link to register a passkey, valid for 7 days. Inviting an invited user again sends a new link. Without an email sender, --link prints the link instead (valid for 24 hours) for you to pass on, and --open opens it in your browser (to set up your own passkey); both are for a person, and are confirmed first.
 
 | Option | Description |
 |---|---|
 | `--name` `<name>` | Their name. |
 | `--role` `<role>` | A role to grant them (repeat it; needs roles.manage): aronia roles lists them. |
+| `--link` | Print the link instead of emailing it (shown once, valid for 24 hours): pass it on yourself, over a channel you trust. |
+| `--open` | Open the link in your browser instead of emailing it: for setting up your own passkey. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
@@ -844,6 +846,18 @@ List the users: state (invited, active, disabled), roles and how they sign in (u
 |---|---|
 | `--limit` `<n>` | At most this many (default 50). |
 | `--after` `<user>` | The next page: the 'next' of the previous one. |
+
+## `aronia users recover <user>`
+
+Make a recovery link for someone who can't sign in (users.recover; you need every permission they hold): opening it registers a new passkey. It goes to their email (valid for an hour); --link prints it instead (valid for 24 hours) for you to pass on, and --open opens it in your browser. For the first administrator on a host without email, run the host's recovery-link command on the server instead.
+
+| Option | Description |
+|---|---|
+| `--link` | Print the link instead of emailing it (shown once, valid for 24 hours): pass it on yourself, over a channel you trust. |
+| `--open` | Open the link in your browser instead of emailing it: for setting up your own passkey. |
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
 
 ## `aronia users set-roles <user> [role…]`
 

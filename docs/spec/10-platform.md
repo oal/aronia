@@ -16,7 +16,7 @@ and writes from other processes would never reach webhooks.
     `authorization.created` and `authorization.revoked` (a connection: user, client, scopes, audience; audit class).
     As built (M8-A, audit class): `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants
     change as part of it, so there is no separate `grant.*`), `user.disabled`, `user.enabled`, `user.recovered`,
-    `user.deleted` ([09](09-security.md#audit)); since M11-A2 `user.preferencesChanged` (user, language); since M15-B `user.invitationRevoked` (user); since M8-C `user.passkeyAdded` and `user.passkeyRemoved` (user, passkey
+    `user.deleted` ([09](09-security.md#audit)); since M11-A2 `user.preferencesChanged` (user, language); since M15-B `user.invitationRevoked` (user); `user.recoveryLinkMade` (user, delivery `email` or `link`, expiry: an administrator's or the host command's recovery link, never the link itself); since M8-C `user.passkeyAdded` and `user.passkeyRemoved` (user, passkey
 id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     registration or a service client: id, kind, name, roles, scopes, redirect URIs; never a secret),
     `client.secretRotated` and `client.deleted`; `connections.revoke` writes `authorization.revoked`. As built (M8-B2,
@@ -448,8 +448,9 @@ through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates
   Microsoft recommends against for new code and which has no implicit TLS.
 
 `AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
-development environment, and none otherwise; without a sender `users.invite` and recovery are
-`unavailable`/`emailUnavailable`. A send that fails fails the invitation (nothing is kept): an invitation is an
+development environment, and none otherwise (`Sender: none` forces it); without a sender `users.invite` and recovery are
+`unavailable`/`emailUnavailable` by email, and work with `delivery: link` instead, the link handed to the person who
+asked ([09](09-security.md#identity)), or the host's `recovery-link` command for the first administrator. A send that fails fails the invitation (nothing is kept): an invitation is an
 administrator's operation, sent in its transaction, and the administrator should hear that it didn't go. Recovery
 emails (M8-A2) go out from the `users.recovery` job instead, after the link is committed and outside any request or
 transaction (a failed send fails the job's run and is logged; the person asks again), so a recovery request never

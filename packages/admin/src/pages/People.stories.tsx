@@ -5,7 +5,7 @@ import { expect, userEvent, within } from "storybook/test";
 import { useAccess } from "../app.js";
 import { peopleHost, peopleRows } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
-import { AccessDialog, InviteDialog, PeoplePage, RolesDialog, type Action } from "./People.js";
+import { AccessDialog, HandedLink, InviteDialog, LinkDialog, PeoplePage, RolesDialog, type Action } from "./People.js";
 
 type User = AuthoringResult<"users.list">["items"][number];
 type Role = AuthoringResult<"roles.list">["items"][number];
@@ -28,8 +28,9 @@ function Page() {
 
 /**
  * People (for those with users.manage): each person with their state, roles and where each comes from, how they sign
- * in, and their last sign-in (or until when an invitation is open); Invite…; and a row's menu with Set roles…, Send the
- * invitation again…, Revoke the invitation…, Disable…, Enable… and Delete…. Every rule stays the core's.
+ * in, and their last sign-in (or until when an invitation is open); Invite… (by email or as a link to share); and a row's
+ * menu with Set roles…, Recovery link…, Send the invitation again…, Revoke the invitation…, Disable…, Enable… and
+ * Delete…. Every rule stays the core's.
  */
 const meta = {
   title: "People/People",
@@ -49,7 +50,7 @@ export const Empty: Story = { parameters: { fakeHost: peopleHost({ empty: true }
 /** On a phone: each person as a card. */
 export const Phone: Story = { globals: { viewport: { value: "mobile2", isRotated: false } } };
 
-type Which = "invite" | "roles" | "disable" | "delete" | "enable";
+type Which = "invite" | "roles" | "disable" | "delete" | "enable" | "recover" | "resend";
 
 function Dialog({ which }: { which: Which }) {
   const access = useAccess();
@@ -63,12 +64,62 @@ function Dialog({ which }: { which: Which }) {
       {which === "disable" ? <AccessDialog action={action("disable", rows[1]!)} onClose={close} onDone={close} /> : null}
       {which === "enable" ? <AccessDialog action={action("enable", rows[4]!)} onClose={close} onDone={close} /> : null}
       {which === "delete" ? <AccessDialog action={action("delete", rows[4]!)} onClose={close} onDone={close} /> : null}
+      {which === "recover" ? <LinkDialog action={open ? { kind: "recover", user: rows[1]! } : null} onClose={close} onDone={close} /> : null}
+      {which === "resend" ? <LinkDialog action={open ? { kind: "resend", user: rows[3]! } : null} onClose={close} onDone={close} /> : null}
     </StoryRouter>
   );
 }
 
-/** Invite…: an email, an optional name, the invitation's language, and roles. */
+/** Invite…: an email, an optional name, by email or as a link to share, the invitation's language, and roles. */
 export const Invite: StoryObj<typeof Dialog> = { render: () => <Dialog which="invite" /> };
+
+/** Invite… as a link to share: after the dry run's confirm token, the link, shown once, to copy. */
+export const InviteByLink: StoryObj<typeof Dialog> = {
+  render: () => <Dialog which="invite" />,
+  play: async () => {
+    const dialog = within(document.body);
+    await userEvent.type(await dialog.findByRole("textbox", { name: /Email|E-post/ }), "anne@example.com");
+    await userEvent.click(await dialog.findByRole("radio", { name: /Get a link to share|Få en lenke å dele/ }));
+    await userEvent.click(await dialog.findByTestId("invite-confirm"));
+    await expect(await dialog.findByTestId("handed-link-url")).toBeTruthy();
+  },
+};
+
+/** A host with no email sender: sending by email fails, the dialog says why and switches to the link. */
+export const InviteWithoutEmail: StoryObj<typeof Dialog> = {
+  render: () => <Dialog which="invite" />,
+  parameters: { fakeHost: peopleHost({ noEmail: true }) },
+  play: async () => {
+    const dialog = within(document.body);
+    await userEvent.type(await dialog.findByRole("textbox", { name: /Email|E-post/ }), "anne@example.com");
+    await userEvent.click(await dialog.findByTestId("invite-confirm"));
+    await expect(await dialog.findByRole("alert")).toBeTruthy();
+  },
+};
+
+/** Recovery link… for Nora: what it does, then by email or as a link to share. */
+export const Recover: StoryObj<typeof Dialog> = { render: () => <Dialog which="recover" /> };
+
+/** Send the invitation again… to Ingrid: by email, or a link to share instead. */
+export const Resend: StoryObj<typeof Dialog> = { render: () => <Dialog which="resend" /> };
+
+/** A link handed to you, as the dialogs show it: the URL to copy, until when it works, and whom it signs in as. */
+export const LinkShown: StoryObj<typeof HandedLink> = {
+  render: () => (
+    <div className="dialog-body">
+      <HandedLink shown={{ kind: "invitation", name: "Anne Larsen", link: "https://cms.example.com/auth/invitation?token=inv_9fK2xQ7mLp4TzWb8RcVd3Hs6", expiresAt: "2026-12-13T10:00:00Z" }} />
+    </div>
+  ),
+};
+
+/** A recovery link handed to you, without an expiry time from the host. */
+export const RecoveryLinkShown: StoryObj<typeof HandedLink> = {
+  render: () => (
+    <div className="dialog-body">
+      <HandedLink shown={{ kind: "recovery", name: "Nora Berg", link: "https://cms.example.com/auth/recovery?token=rec_9fK2xQ7mLp4TzWb8RcVd3Hs6", expiresAt: null }} />
+    </div>
+  ),
+};
 
 /** Set roles… for Kari: her editor role comes from login.example.com, checked and read-only. */
 export const SetRoles: StoryObj<typeof Dialog> = { render: () => <Dialog which="roles" /> };

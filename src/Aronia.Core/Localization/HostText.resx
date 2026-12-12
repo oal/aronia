@@ -455,6 +455,12 @@
   <data name="Account.LocalDeveloperInvitation" xml:space="preserve">
     <value>This invitation was sent by the local developer of a development environment, so it doesn't work here. Ask an administrator to invite you again.</value>
   </data>
+  <data name="Account.LocalDeveloperRecovery" xml:space="preserve">
+    <value>This recovery link was made by the local developer of a development environment, so it doesn't work here. Ask an administrator for a new one.</value>
+  </data>
+  <data name="Link.RevokeOthersMade" xml:space="preserve">
+    <value>{0} made this link for you, so your other passkeys and password are removed, and you are signed out everywhere else (your tokens and connected apps are revoked).</value>
+  </data>
   <data name="Account.FlowGone" xml:space="preserve">
     <value>This page isn't valid in this browser any more. Open the link from the email again.</value>
   </data>
@@ -582,6 +588,15 @@ Register a new passkey here:
 {2}
 
 The link works once, until {3}. If you didn't ask for it, ignore this email: nothing changes.</value>
+  </data>
+  <data name="Email.RecoveryByAdmin.Body" xml:space="preserve">
+    <value>{0} made a recovery link for you, to sign in to {1} as {2} again.
+
+Register a new passkey here:
+
+{3}
+
+The link works once, until {4}. Using it replaces your other passkeys and password, and signs you out everywhere else. If you didn't expect it, ignore this email and tell {0}: nothing changes until the link is used.</value>
   </data>
   <data name="Email.SignInChanged.Subject" xml:space="preserve">
     <value>Your sign-in to {0} changed</value>

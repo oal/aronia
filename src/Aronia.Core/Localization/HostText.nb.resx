@@ -454,6 +454,12 @@
   <data name="Account.LocalDeveloperInvitation" xml:space="preserve">
     <value>Denne invitasjonen ble sendt av den lokale utvikleren i et utviklingsmiljø, så den virker ikke her. Be en administrator om å invitere deg på nytt.</value>
   </data>
+  <data name="Account.LocalDeveloperRecovery" xml:space="preserve">
+    <value>Denne gjenopprettingslenken ble laget av den lokale utvikleren i et utviklingsmiljø, så den virker ikke her. Be en administrator om en ny.</value>
+  </data>
+  <data name="Link.RevokeOthersMade" xml:space="preserve">
+    <value>{0} har laget denne lenken til deg, så de andre passnøklene og passordet ditt fjernes, og du logges ut alle andre steder (tokenene dine og tilkoblede apper trekkes tilbake).</value>
+  </data>
   <data name="Account.FlowGone" xml:space="preserve">
     <value>Denne siden er ikke lenger gyldig i denne nettleseren. Åpne lenken fra e-posten på nytt.</value>
   </data>
@@ -581,6 +587,15 @@ Registrer en ny passnøkkel her:
 {2}
 
 Lenken virker én gang, til {3}. Hvis du ikke ba om den, kan du se bort fra denne e-posten: ingenting endres.</value>
+  </data>
+  <data name="Email.RecoveryByAdmin.Body" xml:space="preserve">
+    <value>{0} har laget en gjenopprettingslenke til deg, så du kan logge inn på {1} som {2} igjen.
+
+Registrer en ny passnøkkel her:
+
+{3}
+
+Lenken virker én gang, til {4}. Når den brukes, erstatter den de andre passnøklene og passordet ditt, og du logges ut alle andre steder. Hvis du ikke ventet den, kan du se bort fra denne e-posten og si fra til {0}: ingenting endres før lenken brukes.</value>
   </data>
   <data name="Email.SignInChanged.Subject" xml:space="preserve">
     <value>Innloggingen din på {0} er endret</value>

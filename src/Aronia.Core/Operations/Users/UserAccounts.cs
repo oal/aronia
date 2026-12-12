@@ -51,6 +51,9 @@ public sealed class UserOptions
 
     public TimeSpan RecoveryLifetime { get; set; } = TimeSpan.FromHours(1);
 
+    /// <summary>How long a link handed to the person who made it (<c>delivery: link</c>) works.</summary>
+    public TimeSpan HandedLinkLifetime { get; set; } = TimeSpan.FromHours(24);
+
     /// <summary>How long a session on the host's own pages lasts. Default 12 hours.</summary>
     public TimeSpan SessionLifetime { get; set; } = TimeSpan.FromHours(12);
 
@@ -240,6 +243,35 @@ public sealed partial class UserAccounts(
         }
     }
 
+    /// <summary>
+    /// A link handed to the caller (<c>delivery: link</c>) needs built-in users, the sign-in pages and the host's public
+    /// URL, but no email sender; and a person (or the host's own command) to take it: an agent's or a service's token
+    /// would leave it in a transcript or a log (docs/spec/09-security.md#identity). Asked of a person, it is confirmed
+    /// with the dry run's token first.
+    /// </summary>
+    internal void EnsureHandedLink(OperationContext ctx, string what)
+    {
+        if (ctx.Actor.Kind == ActorKind.Service || ctx.Actor.Agent)
+        {
+            throw Fail.Refused(RefusedReason.PersonRequired,
+                $"{what} handed back (delivery=link) is for a person: {(ctx.Actor.Agent ? "an agent's" : "a service's")} token would leave it in a transcript or a log.",
+                "Run it yourself, with a token of your own that isn't an agent's (ARONIA_AGENT=0 for the CLI), or send the link by email.");
+        }
+        if (!options.BuiltInUsers)
+        {
+            throw Fail.Usage(UsageReason.NotSupported, "Built-in users are off (Aronia:Identity:BuiltInUsers), so there is no link to hand out: people sign in through the identity provider.",
+                "Invite them by email, or grant them roles in the identity provider.");
+        }
+        if (links is null)
+        {
+            throw Fail.Usage(UsageReason.NotSupported, "This host serves no sign-in pages (AddIdentity()), so nobody could open the link.", "Add AddIdentity() (or AddMcp()) to the host.");
+        }
+        if (links.BaseUrl is null)
+        {
+            throw Fail.Usage(UsageReason.NotSupported, "The host's public URL isn't known, so a link can't be made.", "Set Aronia:Identity:Issuer to the host's public base URL.");
+        }
+    }
+
     internal async ValueTask ThrottleInvitationAsync(IIdentityStore store, string email, DateTimeOffset now, CancellationToken ct)
     {
         if (await store.HitThrottleAsync("invite:" + email, now, TimeSpan.FromHours(1), ct).ConfigureAwait(false) > options.InvitationsPerAddress)
@@ -248,9 +280,17 @@ public sealed partial class UserAccounts(
         }
     }
 
-    /// <summary>Makes an invitation's link (built-in users) and sends its email (not on a dry run); returns until when the link works.</summary>
-    internal async ValueTask<DateTimeOffset?> SendInvitationAsync(OperationContext ctx, UserRow user, CancellationToken ct)
+    /// <summary>
+    /// Makes an invitation's link (built-in users) and sends its email (not on a dry run), or, <paramref name="handed"/>,
+    /// returns the link instead (null on a dry run: it is shown once, by the real call); returns until when the link works.
+    /// </summary>
+    internal async ValueTask<(DateTimeOffset? Expires, string? Link)> SendInvitationAsync(OperationContext ctx, UserRow user, bool handed, CancellationToken ct)
     {
+        if (handed)
+        {
+            var url = await InsertLinkAsync(ctx, user, InvitationKind, options.HandedLinkLifetime, ct).ConfigureAwait(false);
+            return (ctx.Now + options.HandedLinkLifetime, ctx.DryRun ? null : url);
+        }
         var baseUrl = links!.BaseUrl!.TrimEnd('/');
         var host = HostOf(baseUrl);
         var inviter = ctx.Actor.Name ?? ctx.Actor.Id;
@@ -260,16 +300,10 @@ public sealed partial class UserAccounts(
         DateTimeOffset? expires = null;
         if (options.BuiltInUsers)
         {
-            await ctx.Session.Identity.DeleteUnusedLinksAsync(user.Id, InvitationKind, ct).ConfigureAwait(false);
-            var secret = Secret();
+            var url = await InsertLinkAsync(ctx, user, InvitationKind, options.InvitationLifetime, ct).ConfigureAwait(false);
             expires = ctx.Now + options.InvitationLifetime;
-            await ctx.Session.Identity.InsertLinkAsync(new UserLinkRow(Hash(secret), InvitationKind, user.Id, user.Email ?? user.Id, ctx.Now, expires.Value, null, ctx.Actor.ToRef())
-            {
-                LocalDeveloper = await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false),
-            }, ct)
-                .ConfigureAwait(false);
             message = Email(user, HostText.Format("Email.Invitation.Subject", language, host),
-                HostText.Format("Email.Invitation.Body", language, inviter, host, $"{baseUrl}/auth/invitation?token={secret}", HostText.DateTime(expires.Value, language)), language);
+                HostText.Format("Email.Invitation.Body", language, inviter, host, url, HostText.DateTime(expires.Value, language)), language);
         }
         else
         {
@@ -281,7 +315,49 @@ public sealed partial class UserAccounts(
         {
             await SendAsync(message, ct).ConfigureAwait(false);
         }
-        return expires;
+        return (expires, null);
+    }
+
+    /// <summary>
+    /// <c>users.recover</c>: a recovery link an administrator made, emailed to the user (valid for
+    /// <see cref="UserOptions.RecoveryLifetime"/>, not on a dry run) or, <paramref name="handed"/>, returned (valid for
+    /// <see cref="UserOptions.HandedLinkLifetime"/>; null on a dry run). Replaces the user's unused recovery links.
+    /// </summary>
+    internal async ValueTask<(DateTimeOffset Expires, string? Link)> SendRecoveryAsync(OperationContext ctx, UserRow user, bool handed, CancellationToken ct)
+    {
+        var lifetime = handed ? options.HandedLinkLifetime : options.RecoveryLifetime;
+        // An invited user's pending invitation goes: the recovery link replaces it.
+        await ctx.Session.Identity.DeleteUnusedLinksAsync(user.Id, InvitationKind, ct).ConfigureAwait(false);
+        var url = await InsertLinkAsync(ctx, user, RecoveryKind, lifetime, ct).ConfigureAwait(false);
+        var expires = ctx.Now + lifetime;
+        if (handed)
+        {
+            return (expires, ctx.DryRun ? null : url);
+        }
+        var host = HostOf(links!.BaseUrl!);
+        var language = user.Language;
+        var message = Email(user, HostText.Format("Email.Recovery.Subject", language, host),
+            HostText.Format("Email.RecoveryByAdmin.Body", language, ctx.Actor.Name ?? ctx.Actor.Id, host, user.Email ?? user.Id, url, HostText.DateTime(expires, language)), language);
+        if (!ctx.DryRun)
+        {
+            await SendAsync(message, ct).ConfigureAwait(false);
+        }
+        return (expires, null);
+    }
+
+    /// <summary>Whether a user may get a recovery link (no identity provider linked to them, unless allowed).</summary>
+    internal ValueTask<bool> MayRecoverAsync(OperationContext ctx, string userId, CancellationToken ct) => MayRecoverAsync(ctx.Session.Identity, userId, ct);
+
+    /// <summary>Replaces the user's unused links of a kind with a new one made by the actor; returns its URL.</summary>
+    private async ValueTask<string> InsertLinkAsync(OperationContext ctx, UserRow user, string kind, TimeSpan lifetime, CancellationToken ct)
+    {
+        await ctx.Session.Identity.DeleteUnusedLinksAsync(user.Id, kind, ct).ConfigureAwait(false);
+        var secret = Secret();
+        await ctx.Session.Identity.InsertLinkAsync(new UserLinkRow(Hash(secret), kind, user.Id, user.Email ?? user.Id, ctx.Now, ctx.Now + lifetime, null, ctx.Actor.ToRef())
+        {
+            LocalDeveloper = await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false),
+        }, ct).ConfigureAwait(false);
+        return $"{links!.BaseUrl!.TrimEnd('/')}/auth/{(kind == RecoveryKind ? "recovery" : "invitation")}?token={secret}";
     }
 
     private async ValueTask SendAsync(EmailMessage message, CancellationToken ct)
@@ -431,15 +507,15 @@ public sealed partial class UserAccounts(
     }
 
     /// <summary>
-    /// An invitation the local developer (or a credential made through it) sent is accepted on a development host only:
-    /// on a restored development database elsewhere it would let someone in on the local developer's word
-    /// (docs/spec/09-security.md#identity). An administrator here invites them again.
+    /// An invitation (or, since <c>users.recover</c>, a recovery link) the local developer (or a credential made through
+    /// it) made is accepted on a development host only: on a restored development database elsewhere it would let someone
+    /// in on the local developer's word (docs/spec/09-security.md#identity). An administrator here invites them again.
     /// </summary>
     private void EnsureNotLocalDeveloperInvitation(UserLinkRow link)
     {
-        if (link.Kind == InvitationKind && link.LocalDeveloper && !access.LocalDeveloperAllowed)
+        if (link.LocalDeveloper && !access.LocalDeveloperAllowed)
         {
-            throw new UserAccountException("badLink", new HostMessage("Account.LocalDeveloperInvitation"));
+            throw new UserAccountException("badLink", new HostMessage(link.Kind == InvitationKind ? "Account.LocalDeveloperInvitation" : "Account.LocalDeveloperRecovery"));
         }
     }
 
@@ -583,6 +659,10 @@ public sealed partial class UserAccounts(
             throw new ArgumentException("A passkey or a password hash.", nameof(credential));
         }
         var recovery = flow.Link.Kind == RecoveryKind;
+        // A recovery link someone else made (an administrator's users.recover, the host's recovery-link command) never adds
+        // a passkey quietly beside the person's own: it replaces them, so a link taken by someone other than its person
+        // can't impersonate them unnoticed (docs/spec/09-security.md#identity).
+        revokeOthers |= recovery && flow.Link.CreatedBy is not null;
         RevokedAccess? revoked = null;
         if (recovery && revokeOthers)
         {

@@ -350,6 +350,13 @@ by the text, `spark` among them.
 ### Popovers, menus and dialogs
 - White, 10 px, `--shadow-lg`; items 36 px with 4 px corners, focused on `--hover`, a violet outline when focus is
   visible. Modals over `--overlay`; the preview sheet slides in 24 px over 240 ms.
+- **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once in the dialog that made
+  it, in place of its form. The URL in a read-only `.input` (mono, `--text-sm`; focusing selects it) beside a secondary
+  Copy button that turns to Copied with a check; a status line under it says Copied, or that the field is selected to
+  copy by hand when the clipboard refuses. Then until when it works, and a warning notice that whoever opens it signs in
+  as the person. The dialog's only action is then Done.
+- **A choice of how something reaches a person** (`DeliveryChoice`): compact radio cards (`.radio-card.radio-compact`)
+  under a field label, each with its consequence as the description.
 
 ## Do's and Don'ts
 

@@ -24,8 +24,16 @@ using Aronia.Search.Vector;
 // (outside development the local developer can't act), for a user granted roles in Aronia:Access:Grants:
 //
 //   dotnet run --project samples/Example.Cms -- bootstrap-token ops@example.com "Deploy" admin
+//
+// And a recovery link, printed instead of emailed (no email sender needed), valid for 24 hours: the first administrator's
+// passkey (an address granted roles in Aronia:Access:Grants), or anyone locked out. Whoever runs this on the server
+// already holds everything. It needs Aronia:Identity:Issuer, which the link starts with, in development too (there is
+// no request to take the address from): Aronia__Identity__Issuer=http://localhost:5180 for this sample.
+//
+//   dotnet run --project samples/Example.Cms -- recovery-link ops@example.com
 var bootstrap = args is ["bootstrap-token", _, _, ..];
-var builder = WebApplication.CreateBuilder(bootstrap ? [] : args);
+var recoveryLink = args is ["recovery-link", _];
+var builder = WebApplication.CreateBuilder(bootstrap || recoveryLink ? [] : args);
 
 builder.AddAronia(cms =>
 {
@@ -66,6 +74,13 @@ if (bootstrap)
 {
     string[] scopes = args.Length > 3 ? args[3..] : ["admin"];
     Console.WriteLine(await app.Services.IssueUserTokenAsync(args[1], args[2], scopes));
+    return;
+}
+if (recoveryLink)
+{
+    var (link, expires) = await app.Services.IssueRecoveryLinkAsync(args[1]);
+    Console.WriteLine($"Open this link to register a passkey for {args[1]} (it works once, until {expires:u}):");
+    Console.WriteLine(link);
     return;
 }
 app.MapAronia();

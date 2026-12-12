@@ -391,6 +391,39 @@ public sealed class CliCommandTests
         Assert.Equal(3, refused.Exit);
         Assert.Equal("missingPermission", (string?)refused.Problem["reason"]);
     }
+
+    [Fact]
+    public async Task Without_an_email_sender_invite_and_recover_hand_the_link_to_a_person_after_confirming()
+    {
+        await using var host = await Aronia.Testing.AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms => cms.AddSite<Example.Model.MainSite>().AddIdentity(), null,
+            new Dictionary<string, string?> { ["Aronia:Email:Sender"] = "none", ["Aronia:Access:Grants:owner@example.com:Roles:0"] = "admin" });
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+
+        // By email it can't go; --link is confirmed first (without a terminal: the dry run's token), then prints the link.
+        Assert.Equal("emailUnavailable", (string?)(await cli.RunAsync("users", "invite", "ola@example.com")).Problem["reason"]);
+        var unconfirmed = await cli.RunAsync("users", "invite", "ola@example.com", "--role", "author", "--link");
+        Assert.Equal(6, unconfirmed.Exit);
+        var invited = (await cli.RunAsync("users", "invite", "ola@example.com", "--role", "author", "--link", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        Assert.Contains("/auth/invitation?token=", (string?)invited.Data!["link"], StringComparison.Ordinal);
+        Assert.Null(invited.Data["sentTo"]);
+
+        // --open hands it to the browser and leaves it out of the output; recover does the same for a configured administrator.
+        string? opened = null;
+        cli.Browser = url => (opened = url) is not null;
+        unconfirmed = await cli.RunAsync("users", "recover", "owner@example.com", "--open");
+        var recovered = (await cli.RunAsync("users", "recover", "owner@example.com", "--open", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        Assert.Contains("/auth/recovery?token=", opened, StringComparison.Ordinal);
+        Assert.True((bool)recovered.Data!["opened"]!);
+        Assert.Null(recovered.Data["link"]);
+        Assert.DoesNotContain(opened!, recovered.Out, StringComparison.Ordinal);
+
+        // An agent's token is refused: the link would land in its transcript.
+        cli.Agent = true;
+        await cli.LoginAsync(agent: true);
+        var agent = await cli.RunAsync("users", "invite", "kim@example.com", "--link");
+        Assert.Equal("personRequired", (string?)agent.Problem["reason"]);
+    }
 }
 
 internal static class Extensions

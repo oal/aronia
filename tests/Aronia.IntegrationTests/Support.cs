@@ -60,7 +60,8 @@ internal static class Http
     public static async Task<Reply> PostConfirmed(this HttpClient client, string url, JsonNode? body = null)
     {
         var dry = await client.PostJson(url + (url.Contains('?', StringComparison.Ordinal) ? "&" : "?") + "dryRun=true", body?.DeepClone());
-        if (dry.Status != HttpStatusCode.OK)
+        // A creating operation's dry run answers 201, as its call does.
+        if (dry.Status is not (HttpStatusCode.OK or HttpStatusCode.Created))
         {
             return dry;
         }

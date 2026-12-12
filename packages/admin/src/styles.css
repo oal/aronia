@@ -906,6 +906,33 @@ blockquote {
   align-items: center;
   gap: var(--space-2);
 }
+/* A sign-in link handed to you (People): the URL read-only beside Copy, what it does, and a warning. */
+.handed-link {
+  display: grid;
+  gap: var(--space-3);
+}
+.handed-link p {
+  margin: 0;
+}
+.handed-link-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: stretch;
+}
+.handed-link-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.handed-link-status {
+  min-height: 1.5em;
+  font-size: var(--text-sm);
+  color: var(--text-3);
+}
+.delivery-choice {
+  margin-top: 0;
+}
 .hash-copied {
   color: var(--text-3);
 }

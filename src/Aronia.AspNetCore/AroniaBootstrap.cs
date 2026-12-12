@@ -3,6 +3,7 @@ using Aronia.Hosting;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Operations.Tokens;
+using Aronia.Operations.Users;
 
 namespace Aronia.AspNetCore;
 
@@ -32,5 +33,22 @@ public static class AroniaBootstrap
         var created = await services.GetRequiredService<OperationExecutor>().ExecuteAsync(new CreateToken { Name = name, Scopes = scopes },
             new ExecutionOptions(Actor.ForUser(userId, access, scopes)), cancellationToken).ConfigureAwait(false);
         return created.Secret;
+    }
+
+    /// <summary>
+    /// Runs startup, then <c>users.recover</c> through the executor as Aronia itself, holding every permission (whoever runs host
+    /// code on the server holds everything already): a recovery link for <paramref name="user"/>, handed back rather than emailed, so it works
+    /// without an email sender (docs/spec/09-security.md#identity). For the first administrator (an address granted roles
+    /// in <c>Aronia:Access:Grants</c>, which gets a user here) or anyone locked out. Returns the link and until when it works.
+    /// </summary>
+    public static async Task<(string Link, DateTimeOffset ExpiresAt)> IssueRecoveryLinkAsync(this IServiceProvider services, string user,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(user);
+        await services.GetRequiredService<AroniaInitializer>().InitializeAsync(cancellationToken).ConfigureAwait(false);
+        var made = await services.GetRequiredService<OperationExecutor>().ExecuteAsync(new RecoverUser { User = user, Delivery = LinkDelivery.Link },
+            new ExecutionOptions(Actor.System with { Permissions = Actor.LocalDeveloperPermissions }), cancellationToken).ConfigureAwait(false);
+        return (made.Link!, made.ExpiresAt);
     }
 }
