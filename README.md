@@ -56,7 +56,8 @@ site yet, and APIs may change without notice before a first release. The package
 Aronia runs from source today. You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), Node.js 22 or later
 with [pnpm](https://pnpm.io) (`corepack enable`), and Podman or Docker.
 
-Start Postgres and the sample host (a content model of articles, pages, authors and tags in English and Norwegian):
+Start Postgres and the sample host: the website of Halvard Outdoor, a made-up maker of outdoor gear, with a journal of
+articles, pages, authors and tags in English and Norwegian:
 
 ```sh
 podman run -d --name aronia-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=aronia_example -p 127.0.0.1:5432:5432 postgres:18
