@@ -1,29 +1,15 @@
 import { createContext } from "react";
 import { schema } from "../aronia.gen";
 import { homeOf, wordsOf, type Locale } from "../i18n";
+import { isCurrent, type NavLink } from "../navigation";
 import type { SiteChrome } from "../server/site";
 
-type MenuItem = SiteChrome["fields"]["menu"][number];
-
-/** The site settings as the root route loaded them, for templates that link to the journal (null while unread). */
+/** The menus and the journal's URL as the root route loaded them, for the pages inside the frame (null while unread). */
 export const SiteChromeContext = createContext<SiteChrome | null>(null);
 
-/**
- * A menu item's label. The settings (and so the menu's labels) are shared by every locale in this model, so in another
- * locale an item that links to a page takes the page's title in that locale instead; links elsewhere keep their label.
- */
-function labelOf(item: MenuItem, locale: Locale): string {
-  const { label, target } = item.fields;
-  if (locale === schema.sites.main.defaultLocale || target === null || target.kind !== "internal") return label;
-  return target.ref.sys.title ?? label;
-}
-
-/** The menu's links (an internal link to an entry that isn't live here has no URL and is left out). */
-function linksOf(chrome: SiteChrome | null, locale: Locale): { key: string; label: string; href: string; external: boolean }[] {
-  return (chrome?.fields.menu ?? []).flatMap((item) => {
-    const href = item.fields.target?.url ?? null;
-    return href === null ? [] : [{ key: item.key, label: labelOf(item, locale), href, external: item.fields.target?.kind === "external" }];
-  });
+/** The links of a menu that go somewhere (a heading without a link of its own is left out). */
+function linked(links: readonly NavLink[]): (NavLink & { href: string })[] {
+  return links.filter((link): link is NavLink & { href: string } => link.href !== null);
 }
 
 /** The wordmark: the company's name, linking to the front page in the locale. */
@@ -40,13 +26,13 @@ function Wordmark({ locale }: { locale: Locale }) {
 }
 
 /**
- * The page's header: the wordmark, the main menu from the site settings (the current page's item marked), and the
- * language switcher. `alternates` are the page's own URLs in the other locales (`sys.alternates`); a locale without
+ * The page's header: the wordmark, the `main` menu's top level (the current page's item marked), and the language
+ * switcher. `alternates` are the page's own URLs in the other locales (`sys.alternates`); a locale without
  * one links to that locale's front page.
  */
 export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteChrome | null; locale: Locale; path: string; alternates: Record<string, string> }) {
   const words = wordsOf(locale);
-  const links = linksOf(chrome, locale);
+  const links = linked(chrome?.main ?? []);
   return (
     <header className="site-header">
       <div className="wrap header-inner">
@@ -55,7 +41,7 @@ export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteC
           <nav className="main-nav" aria-label={words.mainMenu}>
             <ul>
               {links.map((link) => {
-                const current = !link.external && (path === link.href || path.startsWith(`${link.href}/`));
+                const current = isCurrent(link, path);
                 return (
                   <li key={link.key}>
                     <a href={link.href} {...(current ? { "aria-current": "page" as const } : {})}>
@@ -94,10 +80,15 @@ export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteC
   );
 }
 
-/** The page's footer: what the company is, the menu again, and a note that the company is made up. */
+/**
+ * The page's footer: what the company is, and the `footer` menu: an item with items of its own is a column with its
+ * label as the heading; the items without any share a column of their own.
+ */
 export function SiteFooter({ chrome, locale }: { chrome: SiteChrome | null; locale: Locale }) {
   const words = wordsOf(locale);
-  const links = linksOf(chrome, locale);
+  const items = chrome?.footer ?? [];
+  const groups = items.filter((item) => item.children.length > 0);
+  const loose = linked(items.filter((item) => item.children.length === 0));
   return (
     <footer className="site-footer">
       <div className="wrap footer-inner">
@@ -105,15 +96,29 @@ export function SiteFooter({ chrome, locale }: { chrome: SiteChrome | null; loca
           <Wordmark locale={locale} />
           <p>{words.footerAbout}</p>
         </div>
-        {links.length > 0 && (
-          <nav aria-label={words.footerNav}>
-            <ul>
-              {links.map((link) => (
-                <li key={link.key}>
-                  <a href={link.href}>{link.label}</a>
-                </li>
-              ))}
-            </ul>
+        {items.length > 0 && (
+          <nav className="footer-nav" aria-label={words.footerNav}>
+            {groups.map((group) => (
+              <div key={group.key} className="footer-group">
+                <h2 id={`footer-${group.key}`}>{group.href !== null ? <a href={group.href}>{group.label}</a> : group.label}</h2>
+                <ul aria-labelledby={`footer-${group.key}`}>
+                  {linked(group.children).map((link) => (
+                    <li key={link.key}>
+                      <a href={link.href}>{link.label}</a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {loose.length > 0 && (
+              <ul className="footer-group">
+                {loose.map((link) => (
+                  <li key={link.key}>
+                    <a href={link.href}>{link.label}</a>
+                  </li>
+                ))}
+              </ul>
+            )}
           </nav>
         )}
         <p className="footer-demo">{words.footerDemo}</p>

@@ -1,46 +1,55 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PageTemplate, AroniaPreview, pageHead, seoHead } from "@aronia-cms/tanstack-start";
+import { PageTemplate, AroniaPreview } from "@aronia-cms/tanstack-start";
 import type { Schema } from "../aronia.gen";
+import { isLocale } from "../i18n";
+import { headOf } from "../seo";
 import { articleDetails } from "../server/articleDetails";
 import { latestArticles } from "../server/articles";
+import { sectionNav } from "../server/navigation";
 import { resolvePage } from "../server/page";
 import { templates } from "../templates";
 import { ArticleDetailsContext } from "../templates/ArticlePage";
+import { SectionNavContext } from "../templates/LandingPage";
 import { LatestArticles } from "../templates/NewsPage";
 
 /**
  * The one catch-all route (docs/spec/07-frontend.md#routing-one-catch-all-route): resolve the path through the
- * Query API (the preview stack in preview), then render the template for the entry's type. Nothing here knows a page
- * type's fields; the journal and the front page also get the newest articles (a listing through the query engine), and
- * an article its author and tags through GraphQL.
+ * Query API (the preview stack in preview), then render the template for the entry's type. A redirect (a moved page, or
+ * one of the old site's addresses) comes back as the router's redirect with its status, and a path nothing holds as its
+ * not-found page (404). Nothing here knows a page type's fields; the journal and the front page also get the newest
+ * articles (a listing through the query engine), an article its author and tags through GraphQL, and a page below the
+ * front page its section's pages from the tree.
  */
 export const Route = createFileRoute("/$")({
   loader: async ({ location }) => {
     const { page, preview, site } = await resolvePage({ data: location.pathname });
-    const listsArticles = page.entry.type === "newsPage" || (page.entry.type === "landingPage" && page.breadcrumbs.length === 0);
-    const latest = listsArticles ? (await latestArticles({ data: page.entry.locale })).items : [];
-    // The article page's author and tags come through GraphQL (a trusted document in production).
-    const details = page.entry.type === "article" ? await articleDetails({ data: { id: page.entry.id, locale: page.entry.locale } }) : null;
-    return { page, preview, site, latest, details };
+    const { type, locale } = page.entry;
+    const listsArticles = type === "newsPage" || (type === "landingPage" && page.breadcrumbs.length === 0);
+    // A landing page's section: the page itself just below the front page, else its ancestor there.
+    const section = type === "landingPage" && page.breadcrumbs.length > 0 ? (page.breadcrumbs[1]?.id ?? page.entry.id) : null;
+    const [latest, details, nav] = await Promise.all([
+      listsArticles ? latestArticles({ data: locale }).then((list) => list.items) : [],
+      // The article page's author and tags come through GraphQL (a trusted document in production).
+      type === "article" ? articleDetails({ data: { id: page.entry.id, locale } }) : null,
+      section !== null && isLocale(locale) ? sectionNav({ data: { root: section, locale } }) : null,
+    ]);
+    return { page, preview, site, latest, details, nav };
   },
-  head: ({ loaderData }) => {
-    if (!loaderData) return {};
-    const { page, preview, site } = loaderData;
-    const { title, description } = pageHead<Schema>(templates, page);
-    // An article an editor hid from search engines is `noindex`, as is every page in preview.
-    const hidden = page.entry.type === "article" && page.entry.fields.seo.noIndex;
-    return seoHead(page, { title, description, site, noIndex: preview !== null || hidden });
-  },
+  // An article an editor hid from search engines is `noindex`, as is every page in preview and every page of a site
+  // that isn't indexable here.
+  head: ({ loaderData }) => (loaderData ? headOf(loaderData.page, loaderData) : {}),
   component: CatchAll,
 });
 
 function CatchAll() {
-  const { page, preview, latest, details } = Route.useLoaderData();
+  const { page, preview, latest, details, nav } = Route.useLoaderData();
   return (
     <AroniaPreview session={preview}>
       <LatestArticles.Provider value={latest}>
         <ArticleDetailsContext.Provider value={details}>
-          <PageTemplate<Schema> templates={templates} page={page} />
+          <SectionNavContext.Provider value={nav}>
+            <PageTemplate<Schema> templates={templates} page={page} />
+          </SectionNavContext.Provider>
         </ArticleDetailsContext.Provider>
       </LatestArticles.Provider>
     </AroniaPreview>
