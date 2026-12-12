@@ -105,12 +105,16 @@ public static class FieldJson
     public static JsonNode? FromEnum<T>(T? value, Func<T, string> toKey) where T : struct, Enum => value is { } v ? FromEnum(v, toKey) : null;
 
     public static T? ToEnum<T>(JsonObject fields, string key, Func<string, T> fromKey) where T : struct, Enum =>
-        Get(fields, key) is { } node ? fromKey(node.GetValue<string>()) : null;
+        // A member removed from the enum is no value in a read (the field's default, or the first member of a required
+        // one), so a page outlives it; everywhere else it is an error.
+        Get(fields, key) is { } node && node.GetValue<string>() is var member && t_level?.HasMember(key, member) != false ? fromKey(member) : null;
 
     public static JsonNode FromList<T>(IReadOnlyList<T>? values, Func<T, JsonNode?> write) => new JsonArray([.. (values ?? []).Select(write)]);
 
     public static IReadOnlyList<T> ToList<T>(JsonObject fields, string key, Func<JsonNode, T> read) =>
-        Get(fields, key) is JsonArray items ? [.. items.Select(i => read(i ?? throw Missing(key)))] : [];
+        Get(fields, key) is not JsonArray items ? []
+        : t_level is { } level ? [.. items.OfType<JsonNode>().Where(i => i is not JsonValue v || !v.TryGetValue<string>(out var member) || level.HasMember(key, member)).Select(read)]
+        : [.. items.Select(i => read(i ?? throw Missing(key)))];
 
     public static string ItemString(JsonNode node) => node.GetValue<string>();
 
@@ -137,7 +141,7 @@ public static class FieldJson
         new(node["lat"]?.GetValue<double>() ?? throw new JsonException("A geo point needs 'lat'."), node["lng"]?.GetValue<double>() ?? throw new JsonException("A geo point needs 'lng'."));
 
     public static RichText<T>? ToRichText<T>(JsonObject fields, string key) where T : IComponent =>
-        Get(fields, key) is JsonObject doc ? RichText<T>.FromJson(doc) : null;
+        Get(fields, key) is JsonObject doc ? t_level is { } level ? RichText<T>.AsRead(doc, level, key) : RichText<T>.FromJson(doc) : null;
 
     public static string? ToString(JsonObject fields, string key) => Get(fields, key)?.GetValue<string>();
 
@@ -163,7 +167,7 @@ public static class FieldJson
             : null;
 
     public static RichText? ToRichText(JsonObject fields, string key) =>
-        Get(fields, key) is JsonObject doc ? RichText.FromJson(doc) : null;
+        Get(fields, key) is JsonObject doc ? t_level is { } level ? RichText.AsRead(doc, level, key) : RichText.FromJson(doc) : null;
 
     public static JsonNode? FromRef<T>(Ref<T>? value) where T : IEntry => value is null ? null : IdObject(value.Id);
 
@@ -218,7 +222,7 @@ public static class FieldJson
 
     public static Component<T>? ToComponent<T>(JsonObject fields, string key, Func<string, JsonObject, T> read, Func<string, Type> sharedType)
         where T : IComponent =>
-        Get(fields, key) is JsonObject item ? ReadComponent(item, key, read, sharedType) : null;
+        Get(fields, key) is JsonObject item && Allowed(item, key) ? ReadComponent(item, key, read, sharedType) : null;
 
     public static JsonNode FromComponents<T>(Components<T> value, Func<T, KeyValuePair<string, JsonObject>> write, Func<Type, string> sharedKey)
         where T : IComponent =>
@@ -227,7 +231,7 @@ public static class FieldJson
     public static Components<T> ToComponents<T>(JsonObject fields, string key, Func<string, JsonObject, T> read, Func<string, Type> sharedType)
         where T : IComponent =>
         Get(fields, key) is JsonArray items
-            ? Components.Create<T>([.. items.Select(i => ReadComponent(i as JsonObject ?? throw Missing(key), key, read, sharedType))])
+            ? Components.Create<T>([.. items.Select(i => i as JsonObject ?? throw Missing(key)).Where(i => Allowed(i, key)).Select(i => ReadComponent(i, key, read, sharedType))])
             : Components<T>.Empty;
 
     public static JsonNode? FromObject<T>(T? value, Func<T, JsonObject> write) where T : class => value is null ? null : write(value);
@@ -243,9 +247,11 @@ public static class FieldJson
     public static T? ToObject<T>(JsonObject fields, string key, Func<JsonObject, T> read) where T : class =>
         Get(fields, key) is JsonObject obj ? Inside(key, null, obj, read) : null;
 
-    public static T Required<T>(T? value, string key) where T : struct => value ?? (IsLenient ? default : throw Missing(key));
+    /// <summary>A required plain object: in a read that has none (a draft being written), one with every field empty.</summary>
+    public static T ToRequiredObject<T>(JsonObject fields, string key, Func<JsonObject, T> read) where T : class =>
+        ToObject(fields, key, read) ?? (t_level is not null ? Inside(key, null, [], read) : t_lenient > 0 ? null! : throw Missing(key));
 
-    public static T RequiredReference<T>(T? value, string key) where T : class => value ?? (IsLenient ? null! : throw Missing(key));
+    public static T Required<T>(T? value, string key) where T : struct => value ?? (IsLenient ? default : throw Missing(key));
 
     /// <summary>
     /// A required reference. In a read of the query engine one without a value (its target isn't live, or is hidden from
@@ -271,6 +277,17 @@ public static class FieldJson
     /// <summary>Required rich text that embeds components: empty in a read that has none.</summary>
     public static RichText<T> RequiredReference<T>(RichText<T>? value, string key) where T : IComponent =>
         value ?? (t_level is not null ? RichText<T>.Empty : t_lenient > 0 ? null! : throw Missing(key));
+
+    /// <summary>
+    /// A required component: in a read that has none (a shared one that isn't live or is hidden from the reader, a type
+    /// the model no longer has, a draft that hasn't set it) a component without a <see cref="Component{T}.Value"/>.
+    /// </summary>
+    public static Component<T> RequiredReference<T>(Component<T>? value, string key) where T : IComponent =>
+        value ?? (t_level is not null ? Component<T>.Missing : t_lenient > 0 ? null! : throw Missing(key));
+
+    /// <summary>A required file: in a read of an asset without one, a blob without a hash.</summary>
+    public static AssetBlob RequiredReference(AssetBlob? value, string key) =>
+        value ?? (t_level is not null ? new AssetBlob("") : t_lenient > 0 ? null! : throw Missing(key));
 
     private static bool IsLenient => t_lenient > 0 || t_level is not null;
 
@@ -396,6 +413,10 @@ public static class FieldJson
         }
         return new Component<T>(Inside(key, type, item["fields"] as JsonObject ?? [], f => read(type, f)), componentKey);
     }
+
+    /// <summary>Whether a component can be read: in a read of the query engine one the model no longer allows is left out.</summary>
+    private static bool Allowed(JsonObject item, string key) =>
+        t_level is not { } level || (string?)item["type"] is not { } type || level.AllowsComponent(key, type, (item["ref"] ?? item["sys"]?["ref"]) is JsonValue);
 
     private static JsonException Missing(string key) => new($"The required field '{key}' has no value.");
 }

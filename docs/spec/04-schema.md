@@ -213,6 +213,28 @@ ones the model declares. When the query engine reads an entry, they carry what i
 - `Component<T>.Value` of a shared component is its entry's fields as read, outside equality; written back it is still only
   the reference.
 
+**As built (M19-B, the M19-A review's findings).**
+
+- **What the model no longer has doesn't fail a page.** Content can hold a component type, an enum member or an entry type the
+  code dropped, and the Query API goes on serving it. A typed read can't make an instance of it, so:
+  - a component of a type its field no longer allows is left out of a list, and a single one is as if it weren't set
+    (`null`, or the component without a value below when the field is required);
+  - a removed enum member is no value: `null` for a nullable field, the field's default, the enum's first member for a
+    required one; such an item of a list is left out;
+  - a reference to an entry of a removed type keeps its `Title` and `Url`, and its `Entry` is `null`; a page of one is nothing
+    (a 404), as over HTTP.
+
+  The host logs a warning once for each. Reading the same fields any other way (a write, a migration, an event handler) is
+  still an error.
+- **Required fields that lost their target** are never `null` where the type says they can't be: a required `Component<T>`
+  (shared, and not live or hidden) is one whose `Value` is `null`, which renders nothing; a required plain object has every
+  field empty; a required file (`AssetBlob`) has an empty `Sha256`. `Value` is nullable, so the compiler asks a template for
+  the check.
+- **Rich text** is equal to, and writes back as, what was written: where its links go, its shared components' fields and
+  the references resolved in its components are for rendering only.
+- **As JSON** (`JsonSerializer.Serialize` of an instance) a reference has its id, title and URL and never its `Entry`, and rich
+  text is its document. `EntryRead<T>.Document` is the whole entry as the Query API returns it.
+
 ### Built-in content types
 
 Common editorial structures are ordinary entry types that ship with Aronia, not separate subsystems with their own

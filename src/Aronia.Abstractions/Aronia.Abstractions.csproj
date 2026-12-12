@@ -8,6 +8,11 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Core.Tests" />
+    <InternalsVisibleTo Include="Aronia.Razor" />
+  </ItemGroup>
+
   <!-- The generator is packed into this package as an analyzer, with the build props/targets that write the manifest. -->
   <ItemGroup>
     <ProjectReference Include="../Aronia.Generators/Aronia.Generators.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />

@@ -521,8 +521,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   made from the reads must stay out of shared caches.
 - **The query** has `Where(field, value)` (a `null` finds entries without one), `Where(field, Is.AtLeast, value)`, `WhereIn`,
   `WhereContains`, `WhereExists`, `OrderBy`, `OrderByDescending`, `Include` and `Take`. System fields are named by key
-  (`.Where("parent", id)`, `.OrderByDescending("publishedAt")`). It has no cursor: without `Take` it reads the Query API's
-  default page of 50, and at most 500. The engine refuses what it can't do, with the Query API's own problems.
+  (`.Where("parent", id)`, `.OrderByDescending("publishedAt")`). Without `Take` it reads the Query API's
+  default page of 50, and at most 500. `ToPageAsync` also returns `Next`, the engine's cursor, which `After(cursor)` takes to
+  read the page that follows, published or in a preview (M19-B). The engine refuses what it can't do, with the Query API's own problems.
 - **Includes.** `ReadIncludes.From(...)` gathers the `[Include]`s of templates and component views. They become the
   engine's selection, the one the Query API's `select` makes:
   - A template's includes apply to the page that was resolved. A read by id, a singleton and a query name their own.
@@ -531,7 +532,11 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   - A path goes through plain objects and components (`[Include("Seo", "Publisher")]`), at most three references deep.
   - `SiteReaders.Check` finds a path that names no reference at startup; a read with one throws too. Assets and links need no
     include.
-  - The engine doesn't expand references of components embedded in rich text, in any API, so an include can't reach them.
+  - Includes reach the components embedded in rich text too (M19-B; the engine expands their references for every API,
+    [06](06-api.md)).
+  - What declared includes come to is worked out and checked once per site, schema and read, and shared by requests, so a
+    component view's include costs nothing in a model with many containers (M19-B: with twelve component types that hold each
+    other, 4.6 ms per page before and under 0.1 ms after; the first read went from 40 ms to 3 ms).
 
 ### Requests
 

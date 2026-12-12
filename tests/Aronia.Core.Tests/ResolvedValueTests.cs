@@ -147,10 +147,17 @@ public sealed class ResolvedValueTests
         Assert.Null(Read("{}", f => FieldJson.RequiredReference(FieldJson.ToAsset<Image>(f, "x"), "x")).File);
         Assert.Null(Read("{}", f => FieldJson.RequiredReference(FieldJson.ToLink(f, "x"), "x")).Url);
         Assert.Equal(RichText.Empty.ToString(), Read("{}", f => FieldJson.RequiredReference((RichText?)null, "x")).ToString());
+        var component = Read("{}", f => FieldJson.RequiredReference(ToNote(f), "part"));
+        Assert.Equal((null, null, false), (component.Value, component.Key, component.IsShared));
+        Assert.Equal(new Person(""), Read("{}", f => FieldJson.ToRequiredObject(f, "x", o => new Person(FieldJson.ToRequiredString(o, "name")))));
+        Assert.Equal("", Read("{}", f => FieldJson.RequiredReference(FieldJson.ToBlob(f, "x"), "x")).Sha256);
 
         Assert.Throws<JsonException>(() => FieldJson.ToRequiredString([], "x"));
         Assert.Throws<JsonException>(() => FieldJson.RequiredReference(FieldJson.ToRef<Person>([], "x"), "x"));
         Assert.Throws<JsonException>(() => FieldJson.RequiredReference(FieldJson.ToLink([], "x"), "x"));
+        Assert.Throws<JsonException>(() => FieldJson.RequiredReference(ToNote([]), "part"));
+        Assert.Throws<JsonException>(() => FieldJson.ToRequiredObject([], "x", _ => new Person("")));
+        Assert.Throws<JsonException>(() => FieldJson.RequiredReference(FieldJson.ToBlob([], "x"), "x"));
         using (FieldJson.Lenient())
         {
             Assert.Null(FieldJson.RequiredReference(FieldJson.ToRef<Person>([], "x"), "x"));

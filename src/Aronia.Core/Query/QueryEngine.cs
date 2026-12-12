@@ -1250,7 +1250,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// several (a listing of several types, the tree, search), each type gets its own checked selection (the shared fields
     /// it has and its fragment), which the shaper picks by each entry's type (<see cref="Selection.ForEntryType"/>).
     /// </summary>
-    private Selection CheckSelection(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<ContentTypeSchema>? possible = null)
+    private Selection CheckSelection(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<ContentTypeSchema>? possible = null) =>
+        selection.Checked is { } known
+            ? known.GetOrAdd((schema, string.Join(',', types.Select(t => t.Key)) + (possible is null ? "" : $"/{possible.Count}")), _ => CheckSelectionOnce(selection, schema, types, possible))
+            : CheckSelectionOnce(selection, schema, types, possible);
+
+    private Selection CheckSelectionOnce(Selection selection, ContentSchema schema, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<ContentTypeSchema>? possible)
     {
         if (selection == Selection.All)
         {

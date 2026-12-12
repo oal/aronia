@@ -1,6 +1,7 @@
 using System.Collections;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace Aronia;
 
@@ -46,8 +47,10 @@ public sealed class Ref<T> : IEquatable<Ref<T>>, IEntryReference where T : IEntr
     /// <summary>
     /// The target itself, when the read included it. Null when it was included and isn't live, or is hidden from the
     /// reader (an optional reference to such a target is null itself, as in the Query API), and on a value being authored.
+    /// Left out when the reference is serialized as JSON: an entry's whole JSON is its document.
     /// </summary>
     /// <exception cref="NotIncludedException">The read didn't include this reference; the message names the include to add.</exception>
+    [JsonIgnore]
     public T? Entry => _notIncluded is null ? _entry : throw _notIncluded();
 
     public static implicit operator Ref<T>(Guid id) => new(id);
@@ -251,6 +254,13 @@ public sealed class Component<T> : IEquatable<Component<T>>, IComponentValue whe
         Key = key;
     }
 
+    private Component()
+    {
+    }
+
+    /// <summary>A required component the reader can't have: it has no value.</summary>
+    internal static Component<T> Missing { get; } = new();
+
     private Component(Type sharedType, Guid entryId, string? key, T? value)
     {
         SharedType = sharedType;
@@ -274,7 +284,9 @@ public sealed class Component<T> : IEquatable<Component<T>>, IComponentValue whe
 
     /// <summary>
     /// The component: an embedded one's own fields, or a shared one's as read (its entry's fields). Null for a shared
-    /// component being authored; a shared component's fields never take part in equality and are never written back.
+    /// component being authored, and for a required one that isn't there as read (the shared entry isn't live or is
+    /// hidden from the reader, or the model no longer has its type); a template renders nothing for it. A shared
+    /// component's fields never take part in equality and are never written back.
     /// </summary>
     public T? Value { get; }
 
@@ -282,6 +294,7 @@ public sealed class Component<T> : IEquatable<Component<T>>, IComponentValue whe
     public Guid? SharedEntryId { get; }
 
     /// <summary>The component type of the shared entry.</summary>
+    [JsonIgnore]
     public Type? SharedType { get; }
 
     public bool IsShared => SharedEntryId is not null;
