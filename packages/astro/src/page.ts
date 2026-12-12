@@ -1,4 +1,4 @@
-import { isAroniaError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
+import { ORIGIN_HEADER, isAroniaError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
 import { redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, type AroniaLocals } from "./locals.js";
 
@@ -85,7 +85,12 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
     // host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and kept out of
     // caches, so made-up hosts never take a cached page's place. The middleware applies the headers.
     if (site?.urlStrategy === "hostPerLocale") aronia.responseHeaders?.append("Vary", "Host");
-    if (offOrigin) aronia.responseHeaders?.set("Cache-Control", "no-store");
+    // A page rendered without the site (noindex, no absolute URLs) or for a host that is no origin of the site is never
+    // kept: a cached noindex page would outlive the blip that made it.
+    if (offOrigin || (site === null && !inPreview)) aronia.responseHeaders?.set("Cache-Control", "no-store");
+    // On any other site the page names its origin, so the page cache serves it on that host only and an alias's request
+    // reaches resolve and its redirect.
+    if (site !== null && site.urlStrategy !== "hostPerLocale" && site.origin !== null) aronia.responseHeaders?.set(ORIGIN_HEADER, site.origin);
     if (result.kind === "redirect") {
       const location = redirectOfRequest(result, site, locale, inPreview);
       return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };

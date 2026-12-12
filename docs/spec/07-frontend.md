@@ -1132,7 +1132,11 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   drops tracking parameters (`utm_*`, `gclid`, `fbclid`, …) and sorts the rest, and
   at most 8 variants of a path are kept (query strings and the headers it varies on). `Vary: Host` puts the URL's host
   in the key: the adapters send it on a site with a host per locale, which serves a different page at `/` on each
-  host, and send pages for a host that is no origin of the site `no-store`, so made-up hosts never take a variant. `purge(tags)` drops every page tagged with one of them
+  host, and send pages for a host that is no origin of the site `no-store`, so made-up hosts never take a variant. On
+  other sites the adapters name the page's origin (`Aronia-Origin`, `ORIGIN_HEADER`): a kept page is served on that
+  host (and to a probe host, `isProbeHost`) only, so a request on an alias reaches the app and its redirect; a host that
+  renders the page itself (a proxy that rewrites `Host`, a host the CMS doesn't know) is remembered for the ttl and
+  shares the kept page from then on (64 such hosts at most). `purge(tags)` drops every page tagged with one of them
   (`s:{site}` the whole site). The TanStack Start adapter
   mounts it: with a revalidate secret (`ARONIA_REVALIDATE_SECRET`) self-hosted pages are cached for an hour and purged
   on publish; without one there is no cache, since nothing would say what changed. A CDN plugs in through `purge`
@@ -1160,6 +1164,17 @@ gives per environment ([ADR 0029](../adr/0029-site-host-names-in-configuration.m
 `https://www.example.com/…` in production and staging's own address in staging, and a staging copy, not indexable by
 default, asks search engines to stay away. The adapters' `loadPage` (TanStack Start) and `resolvePage` (Astro) read the
 site beside the page (`site`, null when it can't be read) and `seoHead(page, { site })` uses it; the starters pass it.
+`cms.site()` keeps its answer a minute, and when a refresh fails for a reason that passes (the host unreachable or
+timing out, a 5xx, a 429) it keeps using the last answer for up to a day (`SITE_STALE_MS`; never for another 4xx, such as
+a site no longer served): sites change only when the host restarts, so a blip neither renders pages `noindex` nor leaves
+a site with a host per locale without its locales. A page rendered with no site at all (the first read failed) is
+`noindex` and sent `Cache-Control: no-store`, so the page cache and a CDN never keep it past the blip.
+
+**Aliases** on a site whose paths name the locale (or that has one) redirect in the adapters too: a request on a host
+that isn't the site's origin (outside preview, not a probe host) is resolved by its full URL first (`resolve?url=`), and
+a redirect to the site's origin (an alias's 308) is answered; on any other host (one the CMS doesn't know, a proxy that
+rewrote `Host`, another site's) the path is served as on the origin, as before (its canonical URL names the origin), and
+the host isn't asked about again for a minute. The rule is `resolveOfRequest` in `@aronia-cms/preview`.
 
 **A host per locale** (`urlStrategy: "hostPerLocale"`, [03](03-content-model.md#sites)): paths name no locale, so the
 adapters read the site first (`cms.site()`, kept a minute) and pass `resolve` the locale whose origin the request's

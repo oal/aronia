@@ -526,7 +526,9 @@ export interface AroniaClient<S extends SchemaShape> {
    * locales, URL strategy, `origin` (and `origins` per locale) and whether search engines may `indexable` it. Pass it
    * to the SEO helpers (`sitemap`, `canonicalUrl`, `alternateLinks`, `robots`) for absolute URLs without hard-coding a
    * domain. It changes only when the host restarts, so the answer is kept for 60 seconds (`SITE_CACHE_MS`, the
-   * response's `s-maxage`) per client, site and token; a failed read isn't kept.
+   * response's `s-maxage`) per client, site and token. A failed read isn't kept; when a refresh fails for a reason that
+   * passes (the host unreachable, a 5xx, a 429), the last answer is used instead for up to `SITE_STALE_MS`, so a blip
+   * neither renders pages `noindex` nor leaves a site with a host per locale without its locales.
    */
   site(id?: SiteOf<S>, options?: RequestOptions): Promise<Site>;
   /** The served sites the request may read (`GET /sites`; a private site only with a token for it), kept as `site()` is. */
@@ -587,10 +589,26 @@ export function createClient<S extends SchemaShape>(options: ClientOptions<S>): 
  */
 export const SITE_CACHE_MS = 60_000;
 
-/** A kept `site()`/`sites()` answer: until when it is fresh. A failed read is never kept. */
+/**
+ * How long `site()` and `sites()` fall back on their last answer while refreshing it fails for a reason that passes (the
+ * host unreachable or timing out, a 5xx, a 429). Sites change only when the host restarts, so the last answer is
+ * almost always still right; a 4xx other than 429 (a site no longer served, a token refused) is never covered.
+ */
+export const SITE_STALE_MS = 24 * 60 * 60_000;
+
+/**
+ * A kept `site()`/`sites()` answer: until when it is fresh, and the last answer that succeeded (when it came), which a
+ * refresh that fails for a passing reason falls back on. A failed read with nothing to fall back on is never kept.
+ */
 interface KeptSite {
   expires: number;
   value: Promise<unknown>;
+  good: { value: unknown; at: number } | null;
+}
+
+/** Whether a failed read may pass: the host unreachable or timing out (status 0), a 5xx or a 429. */
+function passing(error: unknown): boolean {
+  return error instanceof AroniaError && (error.status === 0 || error.status === 429 || error.status >= 500);
 }
 
 interface Config {
@@ -757,11 +775,22 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       const now = Date.now();
       const kept = sitesKept.get(key);
       if (kept !== undefined && kept.expires > now) return kept.value as Promise<T>;
-      const value = send_(query, options);
-      sitesKept.set(key, { expires: now + SITE_CACHE_MS, value });
-      value.catch(() => {
-        if (sitesKept.get(key)?.value === value) sitesKept.delete(key);
-      });
+      const good = kept?.good ?? null;
+      const entry: KeptSite = { expires: now + SITE_CACHE_MS, value: Promise.resolve(), good };
+      const value = send_(query, options).then(
+        (answer) => {
+          entry.good = { value: answer, at: Date.now() };
+          return answer;
+        },
+        (error: unknown) => {
+          // A blip: the last answer stands (the entry stays, so the host is asked again a minute later, not per request).
+          if (good !== null && passing(error) && Date.now() - good.at < SITE_STALE_MS) return good.value as T;
+          if (sitesKept.get(key) === entry) sitesKept.delete(key);
+          throw error;
+        },
+      );
+      entry.value = value;
+      sitesKept.set(key, entry);
       return value;
     }
     return send_(query, options);

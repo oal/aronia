@@ -7,6 +7,38 @@
 // is bounded by entries and by bytes, keeps a few query-string variants per path (tracking parameters dropped, the rest
 // sorted), and honours `Vary` (`Vary: *` is never stored; other named headers become part of the key, `Vary: Host` the
 // URL's host: what the adapters send on a site with a host per locale, where "/" is a different page on each host).
+// A page that names its site's origin (`Aronia-Origin`, which the adapters send on other sites) is served from the
+// cache on that origin's host only (and to a probe host): a request on an alias renders, so it gets the alias's redirect.
+
+/**
+ * The response header the adapters name a page's origin in (a site whose paths name the locale, or that has one): the
+ * page cache serves the page from its cache on that host only, so an alias's request reaches the app and its redirect.
+ */
+export const ORIGIN_HEADER = "Aronia-Origin";
+
+/** The most hosts a cache remembers as rendering an origin's pages rather than redirecting. */
+const MAX_SHARED_HOSTS = 64;
+
+/**
+ * Whether a host name is a machine's rather than a site's: an IP address (a pod's, a load balancer's health check) or
+ * `localhost` (and `*.localhost`).
+ */
+export function isProbeHost(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/\.$/, "");
+  if (name === "localhost" || name.endsWith(".localhost")) return true;
+  if (name.startsWith("[") && name.endsWith("]")) return true;
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(name);
+}
+
+/** Whether a URL is on an origin's host (its port too, where the origin names one; the scheme doesn't matter). */
+function onOrigin(url: URL, origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname.toLowerCase() === url.hostname.toLowerCase() && (parsed.port === "" || parsed.port === url.port);
+  } catch {
+    return true;
+  }
+}
 
 export interface TagCacheOptions {
   /** How long a page is kept without a purge, in milliseconds. Default one hour: a publish purges, not expiry. */
@@ -45,6 +77,8 @@ interface CachedPage {
   site: string | null;
   storedAt: number;
   path: string;
+  /** The origin the page named (`Aronia-Origin`): it is served on that host only. */
+  origin: string | null;
 }
 
 export interface TagCache {
@@ -146,6 +180,9 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
     return `${base}\n${names.map((name) => `${name}=${value(name)}`).join("\n")}`;
   }
 
+  /** Hosts other than a page's origin that render its page rather than redirect, until when (bounded by clearing). */
+  const sharedHosts = new Map<string, number>();
+
   return {
     async handle(request, render) {
       const head = request.method === "HEAD";
@@ -156,6 +193,18 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
       const base = keyOf(url);
       const key = fullKey(base, varyByKey.get(base) ?? [], request);
       const hit = pages.get(key);
+      // A page of an origin, asked for on another host: rendered (an alias answers with its redirect), and the kept page
+      // stays. A host that rendered the page itself (a proxy that rewrites Host, a host the CMS doesn't know) is
+      // remembered for the ttl, so it is served from the cache from then on.
+      const host = url.host.toLowerCase();
+      if (hit && hit.origin !== null && !onOrigin(url, hit.origin) && !isProbeHost(url.hostname) && !((sharedHosts.get(host) ?? 0) > now())) {
+        const response = await render(request);
+        if (!head && response.status === 200) {
+          if (sharedHosts.size >= MAX_SHARED_HOSTS) sharedHosts.clear();
+          sharedHosts.set(host, now() + ttl);
+        }
+        return response;
+      }
       if (hit && now() - hit.storedAt < ttl) {
         // Refresh its place in the eviction order (the Map keeps insertion order).
         pages.delete(key);
@@ -196,7 +245,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
         if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
         varyByKey.set(base, vary);
-        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.pathname });
+        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.pathname, origin: response.headers.get(ORIGIN_HEADER) });
       }
       return new Response(body.slice(0), { status: response.status, headers: fresh });
     },

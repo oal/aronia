@@ -4,7 +4,7 @@
 // a tag collector) in Astro.locals.aronia and sets the response's Cache-Tag and Cache-Control from what was read.
 
 import type { MiddlewareHandler } from "astro";
-import { createRevalidateHandler, createTagCache, createTagCollector, type AroniaClient, type SchemaShape, type TagCache } from "@aronia-cms/client";
+import { ORIGIN_HEADER, createRevalidateHandler, createTagCache, createTagCollector, type AroniaClient, type SchemaShape, type TagCache } from "@aronia-cms/client";
 import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega } from "@aronia-cms/preview";
 import { setAronia } from "./locals.js";
 
@@ -134,6 +134,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       if (vary !== null && !(headers.get("Vary") ?? "").toLowerCase().split(",").map((n) => n.trim()).includes("host")) headers.append("Vary", vary);
       const noStore = added.get("Cache-Control");
       if (noStore !== null) headers.set("Cache-Control", noStore);
+      const origin = added.get(ORIGIN_HEADER);
+      if (origin !== null) headers.set(ORIGIN_HEADER, origin);
       const merged = [...new Set([...tagsOf(headers.get(tagHeader)), ...tags.tags])];
       if (merged.length > 0) headers.set(tagHeader, merged.join(","));
       const previous = headers.get("Cache-Control");

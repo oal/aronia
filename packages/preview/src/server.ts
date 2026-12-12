@@ -22,7 +22,8 @@
 // oldest slots' cookies beyond eight. A link without a slot (a new tab, a shared link) gets a random slot from the
 // bootstrap, so its preview is that tab's only; the plain cookies are for a client that posts none.
 
-import { AroniaError, QUERY_API_PATH, isAroniaError, localeFromHost, redirectLocation, toProblem, type SiteOrigin } from "@aronia-cms/client";
+export { isProbeHost } from "@aronia-cms/client";
+import { AroniaError, QUERY_API_PATH, isAroniaError, isProbeHost, localeFromHost, redirectLocation, toProblem, type SiteOrigin } from "@aronia-cms/client";
 import {
   PREVIEW_ADMIN_COOKIE,
   PREVIEW_COOKIE,
@@ -522,19 +523,9 @@ export interface RequestResolvers<R> {
 }
 
 /**
- * Whether a host name is a machine's rather than a site's: an IP address (a pod's, a load balancer's health check) or
- * `localhost` (and `*.localhost`). With a host per locale such a host is never a locale's origin, and a probe that
- * asks it for a page must get one.
- */
-export function isProbeHost(hostname: string): boolean {
-  const name = hostname.toLowerCase().replace(/\.$/, "");
-  if (name === "localhost" || name.endsWith(".localhost")) return true;
-  if (name.startsWith("[") && name.endsWith("]")) return true;
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(name);
-}
-
-/**
  * Resolves a request's page for the framework adapters, and says which locale it is in (for `redirectOfRequest`). On
+ * any other site a request on a host that isn't the origin (outside preview, not a probe host) is resolved by its full
+ * URL first, so an alias answers with its redirect to the origin; any other host gets the path's page as before. On
  * a site with a host per locale, where a path means nothing without its locale: the locale the request names
  * (`localeOfRequest` without its default) resolves the path. On a host that is no locale's origin, outside preview, the
  * full URL is resolved (`GET /resolve?url=`), which knows the aliases (an alias answers with a redirect to its origin)
@@ -552,7 +543,10 @@ export async function resolveOfRequest<R extends { kind: string; route?: { site?
   options: { path: string; preview: boolean },
   resolvers: RequestResolvers<R>,
 ): Promise<{ result: R; locale: string | undefined; offOrigin: boolean }> {
-  if (site?.urlStrategy !== "hostPerLocale") return { result: await resolvers.byPath(undefined), locale: undefined, offOrigin: false };
+  if (site?.urlStrategy !== "hostPerLocale") {
+    const alias = options.preview ? null : await aliasRedirect(site, request, options.path, resolvers);
+    return { result: alias ?? (await resolvers.byPath(undefined)), locale: undefined, offOrigin: false };
+  }
   const named = namedLocaleOf(site, request, options.preview);
   if (named !== null) return { result: await resolvers.byPath(named), locale: named, offOrigin: false };
   if (!options.preview) {
@@ -584,6 +578,51 @@ export async function resolveOfRequest<R extends { kind: string; route?: { site?
     return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale, offOrigin: true };
   }
   return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale, offOrigin: false };
+}
+
+/** Hosts that turned out to be no alias of a site (`host\nsite`), until when, so such a host costs a round trip a minute. */
+const notAliases = new Map<string, number>();
+const NOT_ALIAS_MS = 60_000;
+const MAX_NOT_ALIASES = 256;
+
+/**
+ * On a site whose paths name the locale (or that has one), the redirect an alias answers with: for a request on a host
+ * that isn't the site's origin (nor a probe host), the full URL is resolved (`GET /resolve?url=`), and a redirect to
+ * the site's own origin (an alias's 308) is returned. Anything else (a host the CMS doesn't know, a proxy that rewrote
+ * `Host`, another site's host) is null, and the path is served as on the origin: its canonical URL names the origin.
+ */
+async function aliasRedirect<R extends { kind: string }>(
+  site: RequestSite | null,
+  request: { url: string },
+  path: string,
+  resolvers: RequestResolvers<R>,
+): Promise<R | null> {
+  if (site === null || site.origin === null) return null;
+  const requested = new URL(request.url);
+  if (isProbeHost(requested.hostname) || localeFromHost(requested, { origins: { origin: site.origin } }) !== null) return null;
+  const memo = `${requested.host.toLowerCase()}\n${site.id ?? ""}`;
+  const now = Date.now();
+  if ((notAliases.get(memo) ?? 0) > now) return null;
+  const url = new URL(path, requested.origin);
+  if (url.pathname === requested.pathname) url.search = requested.search;
+  try {
+    const result = await resolvers.byUrl(url.href);
+    const location = (result as { location?: unknown }).location;
+    if (result.kind === "redirect" && typeof location === "string" && sameOrigin(location, site.origin)) return result;
+  } catch (error) {
+    if (!isAroniaError(error, "not_found") || error.reason !== "host") throw error;
+  }
+  if (notAliases.size >= MAX_NOT_ALIASES) notAliases.clear();
+  notAliases.set(memo, now + NOT_ALIAS_MS);
+  return null;
+}
+
+function sameOrigin(location: string, origin: string): boolean {
+  try {
+    return new URL(location).origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
 }
 
 /**

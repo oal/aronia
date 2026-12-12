@@ -5,6 +5,7 @@
 import { isNotFound, isRedirect, notFound, redirect } from "@tanstack/react-router";
 import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader } from "@tanstack/react-start/server";
 import {
+  ORIGIN_HEADER,
   createTagCache,
   createTagCollector,
   createRevalidateHandler,
@@ -169,7 +170,12 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
         // for a host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and
         // kept out of caches, so made-up hosts never take a cached page's place.
         if (site?.urlStrategy === "hostPerLocale") varyOnHost();
-        if (offOrigin) setResponseHeader("Cache-Control", "no-store");
+        // A page rendered without the site (noindex, no absolute URLs) is never kept either: a cached noindex page would
+        // outlive the blip that made it.
+        if (offOrigin || (site === null && preview === null)) setResponseHeader("Cache-Control", "no-store");
+        // On any other site the page names its origin, so the page cache serves it on that host only and an alias's
+        // request reaches resolve and its redirect.
+        if (site !== null && site.urlStrategy !== "hostPerLocale" && site.origin !== null) setResponseHeader(ORIGIN_HEADER, site.origin);
         if (result.kind === "redirect") {
           throw redirect({ href: redirectOfRequest(result, site, locale, preview !== null), statusCode: result.status });
         }

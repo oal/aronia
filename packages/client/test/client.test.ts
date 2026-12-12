@@ -203,6 +203,37 @@ describe("resolve", () => {
     }
   });
 
+  it("falls back on the last site when a refresh fails for a passing reason, never on a 4xx or past a day", async () => {
+    const site = { id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: "https://www.example.com", origins: { en: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } };
+    const problem = (status: number) => () =>
+      json({ title: "Failed", status, code: status === 404 ? "not_found" : "internal", reason: null, detail: null, hint: null, fix: null, errors: [] }, { status, headers: { "content-type": "application/problem+json" } });
+    const { impl, calls } = fakeFetch([() => json(site), problem(503), problem(503), problem(404), () => json(site), problem(503)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl, retries: 0 });
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      expect((await cms.site()).origin).toBe("https://www.example.com");
+      now += 60_001;
+      // The refresh fails with a 503: the last answer stands, and the host is asked again only a minute later.
+      expect((await cms.site()).origin).toBe("https://www.example.com");
+      expect((await cms.site()).origin).toBe("https://www.example.com");
+      expect(calls.length).toBe(2);
+      now += 60_001;
+      expect((await cms.site()).indexable).toBe(true);
+      expect(calls.length).toBe(3);
+      // A 404 isn't a blip: the site is gone, and nothing covers it.
+      now += 60_001;
+      await expect(cms.site()).rejects.toBeInstanceOf(AroniaError);
+      // A good answer, then a failure more than a day later: too old to fall back on.
+      await cms.site();
+      now += 25 * 60 * 60_000;
+      await expect(cms.site()).rejects.toBeInstanceOf(AroniaError);
+      expect(calls.length).toBe(6);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("throws a typed not_found error with the problem's details", async () => {
     const problem = { title: "Not found", status: 404, code: "not_found", reason: "route", detail: "Nothing is published at '/nope'.", hint: null, fix: null, errors: [], traceId: "00-1" };
     const { impl } = fakeFetch([() => json(problem, { status: 404, headers: { "content-type": "application/problem+json" } })]);

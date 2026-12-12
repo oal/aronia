@@ -33,6 +33,10 @@ const cms: typeof fetch = async (input, init) => {
       ? Response.json({ kind: "preview", site: "main", changesets: ["cs"], shared: false, expiresAt: null })
       : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
   }
+  if (url.pathname === "/api/query/v1/sites/main") {
+    return Response.json({ id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com",
+      origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } });
+  }
   if (url.pathname === "/api/query/v1/graphql") {
     // A trusted document by id: its data, with the cache tags in the header and extensions.cacheTags.
     const heading = preview ? "Draft home" : "Home";
@@ -64,7 +68,7 @@ describe("loadPage", () => {
     const { page, preview } = await loadPage(client, "/", options);
     expect(page.entry.fields.heading).toBe("Home");
     expect(preview).toBeNull();
-    expect(headers.get("Cache-Tag")).toBe("r:main:en,e:0195-home");
+    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
     expect(headers.get("Cache-Control")).toContain("s-maxage");
   });
 
@@ -90,18 +94,27 @@ describe("loadPage and a site that can't be read", () => {
   });
 
   it("fails closed: the site is null, the head noindex, and the warning comes once", async () => {
-    // This fake CMS has no GET /sites/{site}: reading the site fails.
+    // This CMS can't answer GET /sites/{site}: reading the site fails.
+    const failing = createClient<Schema>({
+      baseUrl: "https://cms.example.com", site: "main", retries: 0,
+      fetch: async (input, init) =>
+        new URL(new Request(input, init).url).pathname === "/api/query/v1/sites/main"
+          ? Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 })
+          : cms(input, init),
+    });
     vi.resetModules();
     const fresh = await import("../src/server.js");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const first = await fresh.loadPage(client, "/", options);
-      const second = await fresh.loadPage(client, "/", options);
+      const first = await fresh.loadPage(failing, "/", options);
+      const second = await fresh.loadPage(failing, "/", options);
       expect(first.site).toBeNull();
       expect(second.site).toBeNull();
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]![0])).toContain("noindex");
       expect(seoHead(first.page, { site: first.site }).meta).toContainEqual({ name: "robots", content: "noindex" });
+      // Never kept: a cached noindex page would outlive the blip.
+      expect(headers.get("Cache-Control")).toBe("no-store");
       // No site at all (none passed) is the caller's choice: indexable.
       expect(seoHead(first.page, {}).meta).not.toContainEqual({ name: "robots", content: "noindex" });
     } finally {
@@ -261,10 +274,10 @@ describe("withRequest", () => {
   it("merges the tags of every server function a page calls, and private, no-store wins", async () => {
     await loadPage(client, "/", options);
     await withRequest(client, async (c) => c.resolve("/missing").catch(() => null), options);
-    expect(headers.get("Cache-Tag")).toBe("r:main:en,e:0195-home");
+    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
     headers.set("Cache-Tag", "l:main:article:en");
     await loadPage(client, "/", options);
-    expect(headers.get("Cache-Tag")).toBe("l:main:article:en,r:main:en,e:0195-home");
+    expect(headers.get("Cache-Tag")).toBe("l:main:article:en,e:0195-home,r:main:en");
     headers.set("Cache-Control", "private, no-store");
     await loadPage(client, "/", options);
     expect(headers.get("Cache-Control")).toBe("private, no-store");
@@ -289,7 +302,7 @@ describe("withRequest and GraphQL", () => {
     await loadPage(graphqlClient, "/", options);
     const data = await withRequest(graphqlClient, async (c) => (await c.graphql(HomeQuery, { id: "0195-home" })).data, options);
     expect(data.entry?.heading).toBe("Home");
-    expect(headers.get("Cache-Tag")).toBe("r:main:en,e:0195-home,e:0195-author");
+    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en,e:0195-author");
     expect(headers.get("Cache-Control")).toContain("s-maxage");
 
     headers.clear();

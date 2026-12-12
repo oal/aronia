@@ -164,6 +164,29 @@ describe("the tag cache", () => {
     expect(cache.size).toBe(2);
   });
 
+  it("serves a page that names its origin on that host only, so an alias renders its redirect; a host that renders the page is remembered", async () => {
+    const cache = createTagCache();
+    const origin = { headers: { "Aronia-Origin": "https://www.example.com" } };
+    await cache.handle(new Request("https://www.example.com/news"), page("e:1", "page", origin));
+    expect((await cache.handle(new Request("https://WWW.example.com/news"), page("e:1", "other", origin))).headers.get("X-Aronia-Cache")).toBe("hit");
+    // An alias: the app answers with its redirect, never the kept page; the page stays.
+    const alias = await cache.handle(new Request("https://example.com/news"), async () => new Response(null, { status: 308, headers: { Location: "https://www.example.com/news" } }));
+    expect(alias.status).toBe(308);
+    expect((await cache.handle(new Request("https://example.com/news"), async () => new Response(null, { status: 308 }))).status).toBe(308);
+    // A probe host is served the kept page.
+    expect((await cache.handle(new Request("http://10.0.0.5:3000/news"), page("e:1", "other"))).headers.get("X-Aronia-Cache")).toBe("hit");
+    // A host that renders the page itself (a proxy that rewrites Host) renders once, then shares the kept page.
+    let renders = 0;
+    const upstream = async () => {
+      renders++;
+      return page("e:1", "page", origin)();
+    };
+    await cache.handle(new Request("http://web:3000/news"), upstream);
+    expect((await cache.handle(new Request("http://web:3000/news"), upstream)).headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(renders).toBe(1);
+    expect(cache.size).toBe(1);
+  });
+
   it("leaves the host out of the key otherwise, so made-up Host headers share the path's page and can't fill its variants", async () => {
     const cache = createTagCache({ maxEntries: 4, maxVariantsPerPath: 2 });
     for (let i = 0; i < 10; i++) {

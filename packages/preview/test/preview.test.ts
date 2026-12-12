@@ -354,6 +354,53 @@ describe("resolveOfRequest on a site with a host per locale", () => {
   });
 });
 
+describe("resolveOfRequest on a site whose paths name the locale", () => {
+  const site = {
+    id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault",
+    origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true,
+  };
+  type Result = { kind: string; location?: string; status?: number; via: string };
+  const asked: string[] = [];
+  const resolvers = {
+    byPath: async (): Promise<Result> => (asked.push("path"), { kind: "entry", via: "path" }),
+    byUrl: async (url: string): Promise<Result> => {
+      asked.push(`url:${url}`);
+      const target = new URL(url);
+      if (target.host === "example.com") return { kind: "redirect", location: `https://www.example.com${target.pathname}${target.search}`, status: 308, via: "url" };
+      // Another site's host: its own redirect, never this site's alias.
+      if (target.host === "docs.example.org") return { kind: "redirect", location: "https://docs.example.org/start", status: 301, via: "url" };
+      throw new AroniaError({ type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "host", detail: null, hint: null, fix: null, errors: [] });
+    },
+  };
+  const request = (url: string) => ({ url, headers: { get: () => null } });
+
+  it("answers an alias with its redirect to the origin, keeping the query", async () => {
+    asked.length = 0;
+    const { result, offOrigin } = await resolveOfRequest(site, request("https://example.com/nb/hello?page=2"), { path: "/nb/hello", preview: false }, resolvers);
+    expect(result).toMatchObject({ kind: "redirect", location: "https://www.example.com/nb/hello?page=2", status: 308 });
+    expect(offOrigin).toBe(false);
+    expect(asked).toEqual(["url:https://example.com/nb/hello?page=2"]);
+  });
+
+  it("serves the path on the origin, a probe host, in preview, or without an origin, asking nothing by URL", async () => {
+    asked.length = 0;
+    await resolveOfRequest(site, request("https://www.example.com/"), { path: "/", preview: false }, resolvers);
+    await resolveOfRequest(site, request("http://10.0.0.5:3000/"), { path: "/", preview: false }, resolvers);
+    await resolveOfRequest(site, request("https://example.com/"), { path: "/", preview: true }, resolvers);
+    await resolveOfRequest({ ...site, origin: null }, request("https://example.com/"), { path: "/", preview: false }, resolvers);
+    await resolveOfRequest(null, request("https://example.com/"), { path: "/", preview: false }, resolvers);
+    expect(asked).toEqual(["path", "path", "path", "path", "path"]);
+  });
+
+  it("serves the path on a host the CMS doesn't know or another site's, and asks about such a host once a minute", async () => {
+    asked.length = 0;
+    expect((await resolveOfRequest(site, request("http://web.internal:3000/a"), { path: "/a", preview: false }, resolvers)).result.kind).toBe("entry");
+    expect((await resolveOfRequest(site, request("http://web.internal:3000/b"), { path: "/b", preview: false }, resolvers)).result.kind).toBe("entry");
+    expect((await resolveOfRequest(site, request("https://docs.example.org/"), { path: "/", preview: false }, resolvers)).result.kind).toBe("entry");
+    expect(asked).toEqual(["url:http://web.internal:3000/a", "path", "path", "url:https://docs.example.org/", "path"]);
+  });
+});
+
 describe("editable attributes", () => {
   type Hero = { key: string; type: "hero"; sys: { ref: string | null }; fields: { headline: string } };
   type Quote = { key: string; type: "quote"; sys: { ref: string | null }; fields: { text: string } };

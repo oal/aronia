@@ -24,6 +24,10 @@ const cms: typeof fetch = async (input, init) => {
       ? Response.json({ kind: "preview", site: "main", changesets: ["cs"], shared: false, expiresAt: null })
       : Response.json({ code: "unauthenticated", reason: "invalidToken", title: "No", status: 401 }, { status: 401 });
   }
+  if (url.pathname === "/api/query/v1/sites/main") {
+    return Response.json({ id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: "https://www.example.com",
+      origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } });
+  }
   const path = url.searchParams.get("path");
   if (path === "/old") return Response.json({ kind: "redirect", location: "/", status: 301, meta: { cacheTags: ["r:main:en"] } });
   if (path !== "/") return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
@@ -83,7 +87,7 @@ describe("aroniaMiddleware and resolvePage", () => {
     const context = contextFor(new Request("https://www.example.com/"));
     const response = (await middleware(context, () => page(context))) as Response;
     expect(await response.text()).toBe("<h1>Home</h1>");
-    expect(response.headers.get("Cache-Tag")).toBe("r:main:en,e:0195-home");
+    expect(response.headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
     expect(response.headers.get("Cache-Control")).toContain("s-maxage");
     expect(context.locals.aronia?.preview).toBeNull();
   });
@@ -100,16 +104,23 @@ describe("aroniaMiddleware and resolvePage", () => {
   });
 
   it("fails closed when the site can't be read: the site is null, the head noindex, and the warning comes once", async () => {
-    // This fake CMS has no GET /sites/{site}: reading the site fails.
+    // This CMS can't answer GET /sites/{site}: reading the site fails.
+    const failing = createClient<Schema>({
+      baseUrl: "https://cms.example.com", site: "main", retries: 0,
+      fetch: async (input, init) =>
+        new URL(new Request(input, init).url).pathname === "/api/query/v1/sites/main"
+          ? Response.json({ code: "internal", title: "Unavailable", status: 503 }, { status: 503 })
+          : cms(input, init),
+    });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       vi.resetModules();
       const fresh = await import("../src/index.js");
-      const middleware = fresh.aroniaMiddleware(client, { ...options, cache: null });
+      const middleware = fresh.aroniaMiddleware(failing, { ...options, cache: null });
       const sites: unknown[] = [];
       for (let i = 0; i < 2; i++) {
         const context = contextFor(new Request("https://www.example.com/"));
-        await middleware(context, async () => {
+        const response = await middleware(context, async () => {
           const result = await fresh.resolvePage(context);
           if (result.kind === "page") {
             sites.push(result.site);
@@ -117,6 +128,8 @@ describe("aroniaMiddleware and resolvePage", () => {
           }
           return new Response("ok");
         });
+        // Never kept: a cached noindex page would outlive the blip.
+        expect((response as Response).headers.get("Cache-Control")).toBe("no-store");
       }
       expect(sites).toEqual([null, null]);
       expect(warn).toHaveBeenCalledTimes(1);
@@ -188,6 +201,34 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect((await get()).text).toBe("v1");
     expect((await post({ "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) })).status).toBe(204);
     expect(await get()).toEqual({ text: "v2", cache: "miss" });
+  });
+
+  it("redirects an alias to the origin, also when the origin's page is in the cache", async () => {
+    // The CMS knows example.com as the site's alias: resolve by URL answers with the redirect.
+    const withAlias: typeof fetch = async (input, init) => {
+      const url = new URL(new Request(input, init).url);
+      if (url.pathname === "/api/query/v1/resolve") {
+        const target = new URL(url.searchParams.get("url")!);
+        if (target.host === "example.com") return Response.json({ kind: "redirect", location: `https://www.example.com${target.pathname}${target.search}`, status: 308, meta: { cacheTags: [] } });
+        return Response.json({ code: "not_found", reason: "host", title: "Not found", status: 404 }, { status: 404 });
+      }
+      return cms(input, init);
+    };
+    const aliased = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: withAlias });
+    const middleware = aroniaMiddleware(aliased, { ...options, fetch: withAlias, cache: createTagCache() });
+    const get = async (url: string) => {
+      const context = contextFor(new Request(url));
+      return (await middleware(context, () => page(context))) as Response;
+    };
+    const first = await get("https://www.example.com/");
+    expect(first.headers.get("X-Aronia-Cache")).toBe("miss");
+    expect(first.headers.get("Aronia-Origin")).toBe("https://www.example.com");
+    expect((await get("https://www.example.com/")).headers.get("X-Aronia-Cache")).toBe("hit");
+    const alias = await get("https://example.com/?page=2");
+    expect(alias.status).toBe(308);
+    expect(alias.headers.get("Location")).toBe("https://www.example.com/?page=2");
+    // A host the CMS doesn't know gets the page, as before.
+    expect((await get("http://web.internal:4321/")).status).toBe(200);
   });
 
   it("mounts the preview routes and answers 404 for revalidation without a secret", async () => {

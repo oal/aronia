@@ -643,7 +643,7 @@ by environment sync, keeps the environment's own addresses.
 | Setting | Used for |
 |---|---|
 | `Aronia:Sites:{site}:Origin` | The site's **origin**: a scheme, a host and an optional port, no path (`https://www.example.com`). Front ends build absolute URLs from it (canonical links, `hreflang`, sitemaps, `robots.txt`) through `GET /sites` ([06](06-api.md#sites)); `GET /resolve?url=` picks the site by its host. |
-| `Aronia:Sites:{site}:Aliases` | Other host names the site answers on (`example.com`, `www.example.org:8443`): a URL on one resolves to a redirect (308) to the same path and query on the origin. Aliases need an origin. |
+| `Aronia:Sites:{site}:Aliases` | Other host names the site answers on (`example.com`, `www.example.org:8443`): a URL on one resolves to a redirect (308) to the same path and query on the origin (`GET /resolve?url=`, which the adapters ask for a request on a host that isn't the origin, [07](07-frontend.md#seo-and-i18n-helpers)). Aliases need an origin. |
 | `Aronia:Sites:{site}:Indexable` | Whether search engines may index the site (front ends write `robots.txt` and `noindex` from it). Unset, it is true only when `Aronia:Environment` is `production`, so a staging copy is never indexed. |
 
 With a host per locale, each locale has its own origin and aliases instead, and the site's own `Origin` and `Aliases`
