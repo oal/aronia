@@ -3083,8 +3083,8 @@
           {
             "code": "refused",
             "reason": "stepUpRequired",
-            "description": "Approving needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
-            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then approve again."
+            "description": "Approving, changing passkeys, a destructive job run or minting a token or a client secret from a session needs a recent step-up in the session: a passkey with user verification, or the identity provider's multi-factor sign-in.",
+            "hint": "Confirm it's you on the step-up page (the problem's stepUp link), then try again."
           },
           {
             "code": "refused",

@@ -1173,7 +1173,9 @@ the dry run answers.
   session-bound token (`Actor.SessionId`: the admin's) needs a step-up within `Aronia:Approvals:StepUpWindow`, as
   approving does, and refuses with `stepUpRequired` and `stepUp` (the step-up page, returning to
   `/admin/system/jobs`). A token without a session (the CLI's, a service's, an agent's) isn't asked: it has no session
-  to step up, and `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
+  to step up, and `allowDestructive` stays its confirmation; a session can't mint one to get past this (`tokens.create`,
+  `clients.create` and `clients.rotateSecret` from a session need the step-up, returning to `/admin/settings/connections`;
+  the admin makes neither today). The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
   it once, if the nonce is this tab's and under 15 minutes old (the approval page's pattern); the address loses the
   nonce at once.

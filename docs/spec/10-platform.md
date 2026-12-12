@@ -259,6 +259,11 @@ As built (M18-B):
   `content.read`, then `documentWithheld`); a settings save that changes the reader withholds the documents of that
   webhook's undelivered deliveries (`document: null`, `documentWithheld`), and `webhooks.redeliver` does the same to a
   delivery read by someone other than the current reader, since either may now go to a URL the new reader chose.
+  The dispatcher reads a webhook before it reads documents and inserts deliveries, so a save in between can leave a
+  delivery read by the previous reader; the sender checks each claimed delivery's reader against the webhook's current
+  one (`WebhookDocuments.CurrentReaderKey`: none without `include`, the system for a webhook from configuration, else its
+  reader) and withholds a document read by another before it posts, in the claim's transaction. A document with no
+  recorded reader (stored before readers were) counts as another's.
   Retention keeps a revoked OAuth token's row while a webhook's reader names it (`PruneOAuthTokensSql`), so the recheck
   keeps refusing it. Events of an entry whose row is gone by dispatch (a created entry removed, its changeset abandoned)
   go out with ids only and `documentGone`; the webhook's `types` and `sites` filters use what the batch's events say of
@@ -307,7 +312,8 @@ A small Postgres-backed scheduler, with no external dependency.
   destructive job needs `allowDestructive: true`) and `jobs.getRun` need `jobs.run`; `aronia jobs ls|show|run` wraps
   them. *M18-C*: a destructive run from a session-bound token (the admin's) also needs a step-up within
   `Aronia:Approvals:StepUpWindow`, as approving does (`stepUpRequired`, with `stepUp` naming the step-up page that
-  returns to `/admin/system/jobs`); a token without a session isn't asked. `jobs.list` says whether a restored database
+  returns to `/admin/system/jobs`); a token without a session isn't asked, and a session can't mint one to get past it
+  (`tokens.create`, `clients.create` and `clients.rotateSecret` from a session need the step-up too, [09](09-security.md#approvals)). `jobs.list` says whether a restored database
   holds jobs back (`restored`), beside `schedulerOn` ([13](13-admin.md#system)). Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
   nothing until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
