@@ -1,0 +1,48 @@
+# The kitchen-sink demo
+
+The sample site (`samples/`) as a public demo, run with Docker Compose behind [Dokploy](https://dokploy.com)'s Traefik.
+Projects made with `dotnet new aronia` don't use any of this.
+
+It runs as a **test environment** (`Aronia:Environment=test`): `aronia reset` works, search engines are told to stay
+away, and everything else is as in production.
+
+## Deploy
+
+1. Point the domain's DNS at the server. If another proxy (Caddy, say) terminates TLS in front of Traefik, send the
+   domain on to Traefik's HTTP port there.
+2. In Dokploy, create a Compose service from this repository with the compose path
+   `./deploy/kitchensink/docker-compose.yml`. Leave its Domains tab empty: the compose file's labels do the routing.
+3. Set the variables listed at the top of [docker-compose.yml](docker-compose.yml) in the Environment tab, and deploy.
+
+`PROXY_NETWORK` must hold the subnet Traefik reaches the host from, or the host counts every visitor as one client in its
+rate limits. `docker network inspect dokploy-network --format '{{(index .IPAM.Config 0).Subnet}}'` prints it.
+
+## First sign-in and content
+
+On the server, print a link that registers the administrator's passkey (it works once, for 24 hours):
+
+```sh
+docker exec <cms container> dotnet Example.Cms.dll recovery-link <ADMIN_EMAIL>
+```
+
+Open it, then sign the CLI in and seed the site, from `samples/` in a checkout of the deployed commit. Do it in this
+order: using a recovery link revokes the person's earlier tokens.
+
+```sh
+alias aronia='dotnet run --project ../src/Aronia.Cli --'
+aronia login --admin --env https://kitchensink.example.com
+aronia seed --env https://kitchensink.example.com
+aronia graphql register web/src/aronia.documents.json --env https://kitchensink.example.com
+```
+
+`graphql register` stores the front end's GraphQL documents, without which article pages have no author card. Run it
+again after a deploy that changed them. Invite testers from People in the admin, which gives a link to pass on.
+
+## Reset
+
+```sh
+aronia reset --env https://kitchensink.example.com
+```
+
+It deletes all content and applies the seed again. Users, passkeys and registered documents stay. Redeploying alone
+keeps the content, which lives in the `pgdata` and `blobs` volumes.

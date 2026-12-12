@@ -1,0 +1,32 @@
+# The sample host (samples/Example.Cms), built from this repository's source. Build from the repository root:
+#   docker build -f deploy/kitchensink/cms.Dockerfile .
+#
+# The SDK's runtime version must be the one the committed lock files name (Microsoft.NET.ILLink.Tasks follows it, 10.0.15
+# now), or the locked restore fails: move this tag when they move. global.json stays out, because it names a feature band
+# (10.0.1xx) that has no image of this runtime.
+FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
+WORKDIR /src
+# NuGet audit findings (NU1901-NU1904) stay warnings here, so a new advisory doesn't block a deploy.
+ARG BUILD_PROPS="-p:ContinuousIntegrationBuild=true -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904"
+COPY Directory.Build.props Directory.Build.targets Directory.Packages.props ./
+COPY packaging/nuget/ packaging/nuget/
+COPY src/ src/
+# The host's own pages embed the admin's fonts.
+COPY packages/admin/src/fonts/ packages/admin/src/fonts/
+COPY samples/Example.Model/ samples/Example.Model/
+COPY samples/Example.Cms/ samples/Example.Cms/
+RUN dotnet restore samples/Example.Cms/Example.Cms.csproj $BUILD_PROPS
+RUN dotnet publish samples/Example.Cms/Example.Cms.csproj -c Release -o /app --no-restore $BUILD_PROPS
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+# Npgsql loads GSSAPI at startup and logs an error without it.
+RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-2 && rm -rf /var/lib/apt/lists/*
+# Uploads live in a volume mounted here; the image runs as the non-root "app" user.
+RUN mkdir -p /data/blobs && chown app:app /data/blobs
+ENV Blobs__Root=/data/blobs \
+    ASPNETCORE_HTTP_PORTS=8080
+COPY --from=build /app .
+USER app
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "Example.Cms.dll"]

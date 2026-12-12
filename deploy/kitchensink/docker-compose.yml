@@ -1,0 +1,111 @@
+# The public demo of the sample site: Postgres, the sample host and its front end, on one domain behind Dokploy's
+# Traefik. The host serves /admin, /api, /auth, /oauth, /mcp and /.well-known; every other path goes to the front end.
+# README.md beside this file has the steps: first deploy, first sign-in, seeding, resetting.
+#
+# Set these in Dokploy (Environment tab), or in a .env file beside this one:
+#   DOMAIN=kitchensink.example.com
+#   ADMIN_EMAIL=<the administrator's address>
+#   POSTGRES_PASSWORD=<random, letters and digits>
+#   REVALIDATE_SECRET=<random, letters and digits>
+#   PROXY_NETWORK=<dokploy-network's subnet, when it isn't in 172.20.0.0/14>
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aronia
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: aronia
+    volumes:
+      # PostgreSQL 18 images keep their data under /var/lib/postgresql/18, so the volume mounts one level up.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aronia -d aronia"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - internal
+
+  cms:
+    build:
+      context: ../..
+      dockerfile: deploy/kitchensink/cms.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__aronia: Host=postgres;Database=aronia;Username=aronia;Password=${POSTGRES_PASSWORD}
+      # A test environment: `aronia reset` works here (it doesn't in staging or production), and search engines are
+      # told to stay away. Everything else is as in production.
+      Aronia__Environment: test
+      Aronia__EnvironmentName: kitchensink
+      Aronia__Identity__Issuer: https://${DOMAIN:?set DOMAIN}
+      Aronia__Sites__main__Origin: https://${DOMAIN}
+      Aronia__Mcp__PreviewUrl: https://${DOMAIN}/__aronia/preview?path=/#token={token}
+      Aronia__Access__Grants__owner__User: ${ADMIN_EMAIL:?set ADMIN_EMAIL}
+      Aronia__Access__Grants__owner__Roles__0: admin
+      # Traefik reaches the host over the Dokploy network; only it may set X-Forwarded-For and -Proto.
+      Aronia__ForwardedHeaders__KnownNetworks__0: ${PROXY_NETWORK:-172.20.0.0/14}
+      # The front end's server-side reads come from the internal network: keep them out of the per-IP rate limits.
+      Aronia__RateLimits__ExemptNetworks__0: 172.31.241.0/24
+      # Every publish (and a reset) posts a signed revalidate webhook to the front end, which purges its page cache.
+      Aronia__Webhooks__AllowPrivateTargets: "true"
+      Aronia__Webhooks__Endpoints__web__Url: http://kitchensink-web:3000/__aronia/revalidate
+      Aronia__Webhooks__Endpoints__web__Kind: revalidate
+      Aronia__Webhooks__Endpoints__web__Secret: whsec_${REVALIDATE_SECRET:?set REVALIDATE_SECRET}
+      # Invitations go out as links to pass on. To send them by email, add Aronia__Email__From and
+      # Aronia__Email__Smtp__Host / __Port / __UserName / __Password.
+    volumes:
+      - blobs:/data/blobs
+    networks:
+      internal:
+        aliases: [kitchensink-cms]
+      dokploy-network: {}
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.kitchensink-cms.entrypoints=web
+      - traefik.http.routers.kitchensink-cms.rule=Host(`${DOMAIN}`) && PathRegexp(`^/(admin|api|auth|oauth|mcp|\.well-known)(/|$$)`)
+      - traefik.http.routers.kitchensink-cms.priority=100
+      - traefik.http.routers.kitchensink-cms.service=kitchensink-cms
+      - traefik.http.services.kitchensink-cms.loadbalancer.server.port=8080
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/kitchensink/web.Dockerfile
+    restart: unless-stopped
+    # Node as PID 1 ignores SIGTERM; an init process makes it stop at once.
+    init: true
+    depends_on:
+      - cms
+    environment:
+      ARONIA_URL: http://kitchensink-cms:8080
+      ARONIA_REVALIDATE_SECRET: whsec_${REVALIDATE_SECRET}
+    networks:
+      internal:
+        aliases: [kitchensink-web]
+      dokploy-network: {}
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.kitchensink-web.entrypoints=web
+      - traefik.http.routers.kitchensink-web.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.kitchensink-web.priority=1
+      - traefik.http.routers.kitchensink-web.service=kitchensink-web
+      - traefik.http.services.kitchensink-web.loadbalancer.server.port=3000
+
+volumes:
+  pgdata:
+  blobs:
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.31.241.0/24
+  dokploy-network:
+    external: true
