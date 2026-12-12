@@ -167,7 +167,7 @@ Aronia enforces every rule in the domain core.
 | Plans | `apply <plan> [--dry-run] [--no-publish]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]` |
 | Platform | `jobs ls\|show\|run <name> [--allow-destructive]`, `webhooks ls\|test <id>\|deliveries <id>`, `env status\|adopt` |
 | Schema | `schema status\|plan\|apply\|prune\|pull`, `codegen [--watch] [--graphql] [--graphql-documents <glob>]`, `graphql register\|ls` |
-| Dev | `dev`, `doctor`, `seed [--no-publish]`, `reset` (refused on any environment that isn't `development`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
+| Dev | `dev`, `doctor`, `seed [--no-publish]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
 | Access | `login`, `logout`, `token create`, `users`, `roles`, `connections`, `clients` |
 
 - **Built (M5-B):** `codegen` ([07 Frontend](07-frontend.md#codegen)); `get` (with `--select`, `--path`, `--full`),

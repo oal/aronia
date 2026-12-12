@@ -3,6 +3,7 @@ using Aronia.Events;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
+using Microsoft.Extensions.Logging;
 
 namespace Aronia.Operations;
 
@@ -233,26 +234,39 @@ internal sealed class GetSystemStatusHandler(IStorage storage, Jobs.JobOptions j
 
 [Operation("system.reset", Effect = Effect.Destructive, Scope = Scopes.Admin, Destructive = true,
     Permissions = [Access.Permissions.SettingsManage, Access.Permissions.ContentDelete],
-    Summary = "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites and tokens: aronia reset, before the seed is applied again. Refused in every environment that isn't development.")]
+    Summary = "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites, users and tokens: aronia reset, before the seed is applied again. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run.")]
 [HttpEndpoint("POST", "system/reset")]
 [OperationExample("Start the local database over", "{}")]
-[OperationReasons(RefusedReason.EnvironmentPolicy)]
+[OperationReasons(RefusedReason.EnvironmentPolicy, NeedsConfirmationReason.ConfirmTokenRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ResetContent : IOperation<ResetResult>;
 
 /// <summary>What <c>system.reset</c> removed: how many entries there were.</summary>
 public sealed record ResetResult(long Entries, bool DryRun);
 
-internal sealed class ResetContentHandler(HostInfo? host = null) : IOperationHandler<ResetContent, ResetResult>
+internal sealed class ResetContentHandler(HostInfo? host = null, ILogger<ResetContentHandler>? logger = null) : IOperationHandler<ResetContent, ResetResult>
 {
     public async ValueTask<ResetResult> Handle(ResetContent op, OperationContext ctx, CancellationToken ct)
     {
-        if (host?.Environment != "development")
+        // Development and test environments start over; staging often holds a copy of production's content, and
+        // production is never reset (docs/spec/11-dx-testing.md#the-local-dev-loop).
+        if (host?.Environment is not ("development" or "test"))
         {
-            throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"A reset deletes all content, so only a development environment allows it (this one is {host?.Environment ?? "production"}).",
-                "Reset a local development database instead; elsewhere, change content through changesets.");
+            throw Fail.Refused(RefusedReason.EnvironmentPolicy, $"A reset deletes all content, so only a development or test environment allows it (this one is {host?.Environment ?? "production"}).",
+                "Reset a development or test database instead; elsewhere, change content through changesets.");
         }
+        // A dry run rolls back like any other, so it counts by deleting too.
         var entries = await ctx.Content.ResetContentAsync(ct).ConfigureAwait(false);
+        if (host.Environment != "development")
+        {
+            // A deployed test environment is shared, so every client confirms what the dry run counted, people included.
+            ctx.Observe("entries", entries.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "A reset needs confirming",
+                $"Resetting the {host.Name} environment deletes all {entries} entries and everything derived from them; users, tokens, sites and the schema stay.");
+        }
+        // The event log goes with the content, so the log is the record of who started over.
+        var actor = ctx.Actor.Name ?? ctx.Actor.Id;
+        ctx.OnCommitted(() => logger?.LogWarning("Content reset in the {Environment} environment by {Actor}: {Entries} entries deleted.", host.Name, actor, entries));
         return new ResetResult(entries, ctx.DryRun);
     }
 }
