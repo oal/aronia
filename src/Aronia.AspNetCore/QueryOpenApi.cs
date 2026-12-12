@@ -134,7 +134,7 @@ public static class QueryOpenApi
         var sys = new JsonObject
         {
             ["type"] = "object",
-            ["description"] = "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale.",
+            ["description"] = "System data: site, version, status, title, url, alternates, createdAt, updatedAt, publishedAt, firstPublishedAt, parent, requestedLocale; on a site with a host per locale also locale, the locale url is in (the origin to put it on: a page served from a fallback's content has the reading locale's URL, and its own among its alternates).",
             ["additionalProperties"] = true,
         };
         var entry = Object(("id", Type("string")), ("type", Type("string")), ("locale", Type("string")), ("sys", sys),

@@ -298,8 +298,12 @@ two can never collide:
 - **The URL a reference, a link or a breadcrumb carries** is the target's in the locale being read. On a site whose
   paths name no locale (a host per locale, [03](03-content-model.md#sites)) that is the target's route in the
   requested locale, also from a document served from a fallback locale: its canonical route there, else its fallback
-  route there (a target live only in another locale of the chain), with the requested locale (and the response adds
-  the target's `e:{id}` cache tag); without either, its canonical URL in the locale it is live in, with that locale. On a site with prefixes the canonical URL names its own locale, so `locale` is the target's.
+  route there (a target live only in another locale of the chain), with the requested locale, when the reader sees the
+  document that route serves (else the target's own URL: a variant for a group only never shows its path to others);
+  without either, its canonical URL in the locale it is live in, with that locale. Whenever the target's document is
+  another locale's than the requested one, the response adds the target's `e:{id}` cache tag, since that locale's routes
+  can change its URL. An expanded reference or a listing's item there carries the same URL in `sys.url`, with
+  `sys.locale` (every entry on such a site has it), and its own URL among `sys.alternates`. On a site with prefixes the canonical URL names its own locale, so `locale` is the target's.
   Breadcrumbs read the ancestors in the requested locale's fallback chain there too.
 - **Published reads** (the Query API) expand references in the site's fallback chain for the document's locale:
   an optional reference to an entry that isn't live is `null` and drops out of lists, shared components come back

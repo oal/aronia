@@ -121,13 +121,19 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const session = await previewSessionOfRequest(request, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
       const tags = createTagCollector();
       const client = (session ? cms.withToken(session.token).withStega(previewWantsStega(session.session, options.stega)) : cms).withTags(tags);
-      setAronia(context.locals, { client, preview: session?.session ?? null, tags });
+      const added = new Headers();
+      setAronia(context.locals, { client, preview: session?.session ?? null, tags, responseHeaders: added });
       const response = await next();
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
       const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;
       const body = html ? await response.arrayBuffer() : response.body;
       if (tags.tags.length === 0 && !session) return html ? new Response(body, response) : response;
       const headers = new Headers(response.headers);
+      // What the page added (resolvePage: Vary: Host with a host per locale, no-store for a host that is no origin).
+      const vary = added.get("Vary");
+      if (vary !== null && !(headers.get("Vary") ?? "").toLowerCase().split(",").map((n) => n.trim()).includes("host")) headers.append("Vary", vary);
+      const noStore = added.get("Cache-Control");
+      if (noStore !== null) headers.set("Cache-Control", noStore);
       const merged = [...new Set([...tagsOf(headers.get(tagHeader)), ...tags.tags])];
       if (merged.length > 0) headers.set(tagHeader, merged.join(","));
       const previous = headers.get("Cache-Control");

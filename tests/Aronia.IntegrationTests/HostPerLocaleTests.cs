@@ -223,10 +223,33 @@ public sealed class HostPerLocaleTests
         var en = (await host.Query.GetJson("sites/hosts/resolve?path=/links&locale=en")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!;
         Points(en["related"]!["sys"], "/guide/only-en", "en");
         Assert.Equal("en", (string?)en["callToAction"]!["locale"]);
-        // An entry read whole is its document, at its own URL in its own locale.
+        // An expanded reference is its document (en's), at the URL nb's host serves it at (its fallback route), named as
+        // nb's; its own URL is an alternate. In en, its own.
         var whole = (await host.Query.GetJson($"entries/{referrer}?site=hosts&locale=nb&select=related{{heading}}")).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal("en", (string?)whole["fields"]!["related"]!["locale"]);
-        Assert.Equal("/guide/only-en", (string?)whole["fields"]!["related"]!["sys"]!["url"]);
+        var expanded = whole["fields"]!["related"]!;
+        Assert.Equal("en", (string?)expanded["locale"]);
+        Points(expanded["sys"], "/veiledning/only-en", "nb");
+        Assert.Equal("""{"en":"/guide/only-en"}""", expanded["sys"]!["alternates"]!.ToJsonString());
+        var wholeEn = (await host.Query.GetJson($"entries/{referrer}?site=hosts&locale=en&select=related{{heading}}")).Expect(HttpStatusCode.OK).Json;
+        Points(wholeEn["fields"]!["related"]!["sys"], "/guide/only-en", "en");
+        Assert.Equal("{}", wholeEn["fields"]!["related"]!["sys"]!["alternates"]!.ToJsonString());
+        // The referrer itself, read in its own locale, names it too.
+        Points(whole["sys"], "/lenker", "nb");
+
+        // A listing in nb: its items from en's content are at nb's URLs too; nb's own at theirs.
+        var listed = (await host.Query.GetJson("entries?site=hosts&type=article&locale=nb&select=heading&limit=50")).Expect(HttpStatusCode.OK);
+        var items = listed.Json["items"]!.AsArray().ToDictionary(i => (string)i!["id"]!);
+        Assert.Equal("en", (string?)items[only]!["locale"]);
+        Points(items[only]!["sys"], "/veiledning/only-en", "nb");
+        Points(items[deep]!["sys"], "/veiledning/only-en/deep", "nb");
+        Points(items[guide]!["sys"], "/veiledning", "nb");
+        Assert.Equal("""{"en":"/guide"}""", items[guide]!["sys"]!["alternates"]!.ToJsonString());
+        Assert.Contains($"e:{only}", listed.Header("Cache-Tag")!.Split(','));
+        // A page served at nb's fallback route names it as nb's, its canonical URL being en's.
+        var servedOnly = (await host.Query.GetJson(Url("https://www.example.no/veiledning/only-en"))).Expect(HttpStatusCode.OK).Json;
+        Points(servedOnly["entry"]!["sys"], "/veiledning/only-en", "nb");
+        Assert.Equal("/guide/only-en", (string?)servedOnly["route"]!["canonical"]);
+        Assert.Equal("en", (string?)servedOnly["route"]!["canonicalLocale"]);
 
         // Breadcrumbs of a page served from its fallback's content are nb's: its ancestors at nb's URLs, the en-only
         // parent at its fallback route.
@@ -285,6 +308,59 @@ public sealed class HostPerLocaleTests
         Assert.Equal("""{"title":"Only in English","url":"/guide/only-en","locale":"en"}""", en["related"]!["sys"]!.ToJsonString());
         Assert.Equal("/guide", (string?)en["callToAction"]!["url"]);
         Assert.Equal("en", (string?)en["callToAction"]!["locale"]);
+    }
+
+    [Fact]
+    public async Task A_reading_locales_url_is_shown_only_to_readers_who_see_what_it_serves()
+    {
+        await using var host = await Hosts.StartWithHostsAsync();
+        var (author, root, guide) = await SeedAsync(host);
+        // An en-only page below the guide (nb's host serves it at /veiledning/below), and an en-only page pointing at the
+        // guide, which nb's host serves from en's content: its references are shaped from en's document.
+        var below = await Entries.CreateAndPublishAsync(host, Article("below", "Below", author, guide));
+        var pointer = await Entries.CreateAndPublishAsync(host, Article("pointer", "Pointer", author, root, extra: new JsonObject
+        {
+            ["related"] = new JsonObject { ["id"] = guide },
+            ["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = guide },
+        }));
+        // The guide's nb variant is for members only; en's is public.
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = $1::uuid AND locale = 'nb'", guide);
+        var token = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Members", ["site"] = "hosts", ["groups"] = new JsonArray("members") }))
+            .Expect(HttpStatusCode.Created).Json["secret"]!;
+        void Member(HttpRequestMessage r) => r.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+        // Anonymous: nb's path of the guide serves what the reader can't see, so the stub and the link carry the guide's
+        // own URL (en's, on en's host), and nothing of nb's path leaks. The response still carries the guide's tag: nb's
+        // variant becoming public (or its route moving) purges it.
+        var anonymous = (await host.Query.GetJson(Url("https://www.example.no/pointer"))).Expect(HttpStatusCode.OK);
+        var fields = anonymous.Json["entry"]!["fields"]!;
+        Assert.Equal("""{"title":"Guide","url":"/guide","locale":"en"}""", fields["related"]!["sys"]!.ToJsonString());
+        Assert.Equal("/guide", (string?)fields["callToAction"]!["url"]);
+        Assert.Equal("en", (string?)fields["callToAction"]!["locale"]);
+        Assert.DoesNotContain("veiledning", anonymous.Json.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains($"e:{guide}", anonymous.Header("Cache-Tag")!.Split(','));
+        Assert.False(anonymous.Response.Headers.CacheControl!.Private);
+        // Expanded, the guide is en's document at its own URL.
+        var expanded = (await host.Query.GetJson($"entries/{pointer}?site=hosts&locale=nb&select=related{{heading}}")).Expect(HttpStatusCode.OK).Json["fields"]!["related"]!;
+        Assert.Equal("/guide", (string?)expanded["sys"]!["url"]);
+        Assert.Equal("en", (string?)expanded["sys"]!["locale"]);
+        // Breadcrumbs read in nb's chain leave the hidden ancestor out.
+        var crumbs = (await host.Query.GetJson(Url("https://www.example.no/veiledning/below"))).Expect(HttpStatusCode.OK).Json["breadcrumbs"]!.AsArray();
+        Assert.Equal([root], crumbs.Select(c => (string?)c!["id"]));
+
+        // A member sees nb's variant: the reading locale's URLs, in a private response.
+        var member = (await host.Query.GetJson(Url("https://www.example.no/pointer"), Member)).Expect(HttpStatusCode.OK);
+        var memberFields = member.Json["entry"]!["fields"]!;
+        Assert.Equal("""{"title":"Guide","url":"/veiledning","locale":"nb"}""", memberFields["related"]!["sys"]!.ToJsonString());
+        Assert.Equal("/veiledning", (string?)memberFields["callToAction"]!["url"]);
+        Assert.Equal("nb", (string?)memberFields["callToAction"]!["locale"]);
+        Assert.True(member.Response.Headers.CacheControl!.Private);
+        var memberExpanded = (await host.Query.GetJson($"entries/{pointer}?site=hosts&locale=nb&select=related{{heading}}", Member)).Expect(HttpStatusCode.OK).Json["fields"]!["related"]!;
+        Assert.Equal("/veiledning", (string?)memberExpanded["sys"]!["url"]);
+        Assert.Equal("nb", (string?)memberExpanded["sys"]!["locale"]);
+        var memberCrumbs = (await host.Query.GetJson(Url("https://www.example.no/veiledning/below"), Member)).Expect(HttpStatusCode.OK).Json["breadcrumbs"]!.AsArray();
+        Assert.Equal([root, guide], memberCrumbs.Select(c => (string?)c!["id"]));
+        Assert.Equal(["/", "/veiledning"], memberCrumbs.Select(c => (string?)c!["sys"]!["url"]));
     }
 
     [Fact]

@@ -160,13 +160,14 @@ As built (M6-A):
   of a changeset publish are left out, because the changeset's event carries every tag of the publish. More than
   `Aronia:Webhooks:MaxTagsPerDelivery` (default 250) tags are sent in parts. The adapter verifies the signature, then
   purges or revalidates every tag (`s:{site}` means the whole site). A site with a host per locale needs nothing else:
-  the route tags already name the locale (`r:{site}:{locale}`), and the page cache keys pages by host and path, so a
-  purge reaches each locale's host's pages.
+  the route tags already name the locale (`r:{site}:{locale}`), and the page cache keys its pages by host and path
+  (the adapters send `Vary: Host` there), so a purge reaches each locale's host's pages.
 - **Deploying a front end on a host per locale.** The front end tells the locale from the browser's `Host`, so whatever
   sits in front of it keeps that header (nginx: `proxy_set_header Host $host;`; Caddy and most platforms keep it by
   default), or redirects the aliases to their origins itself before the request reaches the front end. A proxy that
   sends its upstream's name instead makes every request an unknown host: a 404 on an indexable site
-  ([07](07-frontend.md#seo-and-i18n-helpers)).
+  ([07](07-frontend.md#seo-and-i18n-helpers)). Health checks may ask the pod's IP address or `localhost`: those hosts
+  get the default locale's page (`noindex`, `Cache-Control: no-store`), so a probe on `/` passes.
 
 ## Jobs
 

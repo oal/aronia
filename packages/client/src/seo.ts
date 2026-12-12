@@ -35,10 +35,18 @@ export interface AlternateLink {
   href: string;
 }
 
-/** The parts of an entry the helpers read. */
+/**
+ * The parts of an entry the helpers read. `sys.locale` (a site with a host per locale) is the locale `sys.url` is in:
+ * a page served from its fallback's content has the reading locale's URL there, and its own among `sys.alternates`.
+ */
 interface PageLike {
   locale: string;
-  sys: { url: string | null; alternates?: Record<string, string> };
+  sys: { url: string | null; alternates?: Record<string, string>; locale?: string | null };
+}
+
+/** The locale an entry's `sys.url` is in: `sys.locale` where the host says (a host per locale), else the entry's. */
+function urlLocaleOf(entry: PageLike): string {
+  return entry.sys.locale ?? entry.locale;
 }
 
 function absolute(path: string, baseUrl: string | undefined): string {
@@ -52,7 +60,10 @@ function absolute(path: string, baseUrl: string | undefined): string {
  */
 export function alternateLinks(entry: PageLike, options: BaseOptions & { xDefault?: string } = {}): AlternateLink[] {
   if (entry.sys.url === null) return [];
-  const paths: Record<string, string> = { ...(entry.sys.alternates ?? {}), [entry.locale]: entry.sys.url };
+  // A page served at another locale's URL from its fallback's content (a host per locale) is left out of hreflang: its
+  // own URL is among its alternates.
+  const paths: Record<string, string> =
+    urlLocaleOf(entry) === entry.locale ? { ...(entry.sys.alternates ?? {}), [entry.locale]: entry.sys.url } : { ...(entry.sys.alternates ?? {}) };
   const links = Object.keys(paths)
     .sort()
     .map((locale) => ({ hreflang: locale, href: absolute(paths[locale]!, baseFor(options, locale)) }));
@@ -74,9 +85,13 @@ export function canonicalUrl(
     if (page.route.canonical !== undefined) {
       return absolute(page.route.canonical, baseFor(options, page.route.canonicalLocale ?? page.entry.locale));
     }
-    return absolute(page.entry.sys.url ?? page.route.path, baseFor(options, page.entry.locale));
+    return absolute(page.entry.sys.url ?? page.route.path, baseFor(options, page.entry.sys.url === null ? page.entry.locale : urlLocaleOf(page.entry)));
   }
-  return page.sys.url === null ? null : absolute(page.sys.url, baseFor(options, page.locale));
+  if (page.sys.url === null) return null;
+  // Served at another locale's URL from its fallback's content: the canonical URL is its own, on its own origin.
+  const own = urlLocaleOf(page) !== page.locale ? page.sys.alternates?.[page.locale] : undefined;
+  if (own !== undefined) return absolute(own, baseFor(options, page.locale));
+  return absolute(page.sys.url, baseFor(options, urlLocaleOf(page)));
 }
 
 /**
@@ -196,7 +211,8 @@ export function localeFromHost(url: string | URL, site: { readonly origins: Read
 }
 
 /**
- * The href for a reference stub, an internal link or a breadcrumb (`{ sys: { url, locale } }` or `{ url, locale }`): its
+ * The href for a reference stub, a whole entry (an expanded reference, a listing's item: `sys.locale`, else its
+ * `locale`), an internal link or a breadcrumb (`{ sys: { url, locale } }` or `{ url, locale }`): its
  * URL as is, unless it is in a locale other than the page's (`options.locale`) and the site has an origin for that
  * locale, which it is made absolute on. With a host per locale a path means nothing without its locale, so a link to a
  * page in another locale goes to that locale's origin; on other sites every locale shares the origin and nothing
@@ -204,14 +220,16 @@ export function localeFromHost(url: string | URL, site: { readonly origins: Read
  */
 export function urlOf(
   target:
-    | { readonly sys: { readonly title?: string | null; readonly url: string | null; readonly locale?: string | null } }
+    | { readonly locale?: string; readonly sys: { readonly title?: string | null; readonly url: string | null; readonly locale?: string | null } }
     | { readonly url: string | null; readonly locale?: string | null }
     | null
     | undefined,
   options: { site?: SiteOrigin | null; locale?: string } = {},
 ): string | null {
   if (target === null || target === undefined) return null;
-  const { url, locale } = "sys" in target ? target.sys : target;
+  // A whole entry (an expanded reference, a listing's item) names its URL's locale in `sys.locale` where the host says
+  // (a host per locale), else its own `locale` is its URL's.
+  const { url, locale } = "sys" in target ? { url: target.sys.url, locale: target.sys.locale ?? target.locale } : target;
   if (url === null || url === undefined) return null;
   if (locale === null || locale === undefined || locale === options.locale || !url.startsWith("/")) return url;
   const origin = options.site?.origins?.[locale];

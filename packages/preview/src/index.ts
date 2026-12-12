@@ -22,6 +22,7 @@ export {
   exitPreview,
   handlePreviewRequest,
   isPreviewToken,
+  isProbeHost,
   isSameOriginPost,
   localeOfRequest,
   normalizeOrigin,

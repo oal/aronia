@@ -17,6 +17,11 @@ export interface AroniaLocals<S extends SchemaShape> {
   preview: PreviewSession | null;
   /** The request's tag collector: every read through `client` adds its cache tags. */
   tags: TagCollector & { readonly tags: readonly string[] };
+  /**
+   * Headers the page adds to its response, which the middleware applies: `resolvePage` adds `Vary: Host` on a site with
+   * a host per locale, and `Cache-Control: no-store` for a host that is no origin of the site.
+   */
+  responseHeaders?: Headers;
 }
 
 /** The request's Aronia locals, or a TypeError naming the missing middleware. */

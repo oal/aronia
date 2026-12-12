@@ -54,6 +54,12 @@ export interface PublishedSys {
   firstPublishedAt: IsoInstant;
   parent: string | null;
   requestedLocale: string;
+  /**
+   * On a site with a host per locale, the locale `url` is in (the origin to put it on: `urlOf`): a page served from its
+   * fallback's content has the reading locale's URL, and its own among `alternates`. Absent on other sites, where it
+   * is the entry's `locale`.
+   */
+  locale?: string | null;
 }
 
 /**

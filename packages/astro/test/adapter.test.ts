@@ -260,9 +260,24 @@ describe("resolvePage on a site with a host per locale", () => {
     const alias = await render("https://example.no/veiledning?page=2");
     expect(alias.status).toBe(308);
     expect(alias.headers.get("Location")).toBe("https://www.example.no/veiledning?page=2");
-    expect((await render("http://localhost:4321/")).status).toBe(404);
-    // A site that isn't indexable (development, staging): the default locale's page, noindex anyway.
-    expect(await (await renderer(false)("http://localhost:4321/")).text()).toBe("Home");
+    expect((await render("http://web.internal:4321/")).status).toBe(404);
+    // A site that isn't indexable (development, staging): the default locale's page, noindex and kept out of caches.
+    const staged = await renderer(false)("http://web.internal:4321/");
+    expect(await staged.text()).toBe("Home");
+    expect(staged.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("answers a health check on an IP address or localhost with the default locale's page, no-store, and varies on Host", async () => {
+    for (const probe of ["http://10.1.2.3:4321/", "http://localhost:4321/", "http://[::1]:4321/"]) {
+      const answer = await render(probe);
+      expect(answer.status).toBe(200);
+      expect(await answer.text()).toBe("Home");
+      expect(answer.headers.get("Cache-Control")).toBe("no-store");
+      expect(answer.headers.get("Vary")).toBe("Host");
+    }
+    const nb = await render("https://www.example.no/");
+    expect(nb.headers.get("Cache-Control")).toMatch(/^public/);
+    expect(nb.headers.get("Vary")).toBe("Host");
   });
 });
 

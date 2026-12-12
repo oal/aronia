@@ -72,7 +72,7 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
     const inPreview = aronia.preview !== null;
     const path = options.path ?? astro.url.pathname;
     const request = { url: astro.url.href, headers: astro.request?.headers ?? { get: () => null } };
-    const { result, locale } = await resolveOfRequest(site, request, { path, preview: inPreview }, {
+    const { result, locale, offOrigin } = await resolveOfRequest(site, request, { path, preview: inPreview }, {
       byPath: (locale) =>
         aronia.client.resolve(path, {
           ...(options.select === undefined ? {} : { select: options.select }),
@@ -81,11 +81,22 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
       byUrl: (url) =>
         aronia.client.resolveUrl(url, (options.select === undefined ? {} : { select: options.select }) as Parameters<AroniaClient<S>["resolveUrl"]>[1]),
     });
+    // With a host per locale the page depends on the host (the page cache keys it by host only then), and a page for a
+    // host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and kept out of
+    // caches, so made-up hosts never take a cached page's place. The middleware applies the headers.
+    if (site?.urlStrategy === "hostPerLocale") aronia.responseHeaders?.append("Vary", "Host");
+    if (offOrigin) aronia.responseHeaders?.set("Cache-Control", "no-store");
     if (result.kind === "redirect") {
       const location = redirectOfRequest(result, site, locale, inPreview);
       return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };
     }
-    return { kind: "page", page: result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>, preview: aronia.preview, site, client: aronia.client };
+    return {
+      kind: "page",
+      page: result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>,
+      preview: aronia.preview,
+      site: offOrigin && site !== null ? { ...site, indexable: false } : site,
+      client: aronia.client,
+    };
   } catch (error) {
     if (isAroniaError(error, "not_found")) return { kind: "notFound", response: new Response(null, { status: 404 }) };
     throw error;

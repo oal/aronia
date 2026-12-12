@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { AroniaError } from "@aronia-cms/client";
 import {
   PREVIEW_ADMIN_COOKIE,
   PREVIEW_COOKIE,
@@ -10,12 +11,14 @@ import {
   editableAttributes,
   editableComponentAttributes,
   handlePreviewRequest,
+  isProbeHost,
   parseEditableRef,
   previewSessionOf,
   previewSessionOfRequest,
   previewTokenFrom,
   requestedPreviewLocale,
   requestedPreviewSlot,
+  resolveOfRequest,
   MAX_PREVIEW_SLOTS,
   safeRedirectPath,
   startPreviewBridge,
@@ -304,6 +307,50 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
     expect(bootstrapScript()).toContain('["slot",id]');
     expect(bootstrapScript()).toContain('sessionStorage.setItem("aronia:preview",JSON.stringify({slot:id,secure:true,locale:l||null}))');
     expect(bootstrapScript("/__aronia/preview", false)).toContain("secure:false");
+  });
+});
+
+describe("resolveOfRequest on a site with a host per locale", () => {
+  const site = {
+    id: "hosts", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "hostPerLocale",
+    origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" }, indexable: true,
+  };
+  type Result = { kind: string; route?: { site?: string; locale: string }; locale?: string; via: string };
+  const asked: string[] = [];
+  const resolvers = {
+    byPath: async (locale: string | undefined): Promise<Result> => (asked.push(`path:${locale}`), { kind: "entry", route: { site: "hosts", locale: locale ?? "?" }, via: "path" }),
+    byUrl: async (url: string): Promise<Result> => {
+      asked.push(`url:${url}`);
+      throw new AroniaError({ type: "urn:aronia:problem:not_found", title: "Not found", status: 404, code: "not_found", reason: "host", detail: null, hint: null, fix: null, errors: [] });
+    },
+  };
+  const request = (url: string) => ({ url, headers: { get: () => null } });
+
+  it("tells probe hosts (IP addresses, localhost) from a site's", () => {
+    for (const host of ["10.0.0.7", "127.0.0.1", "[::1]", "[fd00::1]", "localhost", "LOCALHOST", "web.localhost"]) expect(isProbeHost(host)).toBe(true);
+    for (const host of ["www.example.com", "example.no", "10.0.0.7.example.com", "localhost.example.com", "web.internal"]) expect(isProbeHost(host)).toBe(false);
+  });
+
+  it("serves a health check on an IP address or localhost the default locale, off the site's origins, on an indexable site", async () => {
+    for (const url of ["http://10.1.2.3:3000/healthz", "http://localhost:3000/", "http://[::1]:3000/"]) {
+      asked.length = 0;
+      const { result, locale, offOrigin } = await resolveOfRequest(site, request(url), { path: new URL(url).pathname, preview: false }, resolvers);
+      expect(result.route?.locale).toBe("en");
+      expect(locale).toBe("en");
+      expect(offOrigin).toBe(true);
+      // Asked by URL first (an alias the host knows still redirects), then by path in the default locale.
+      expect(asked).toEqual([`url:${url}`, "path:en"]);
+    }
+  });
+
+  it("refuses another unknown host on an indexable site, and reads a locale's origin on it", async () => {
+    await expect(resolveOfRequest(site, request("http://web.internal:3000/"), { path: "/", preview: false }, resolvers)).rejects.toMatchObject({ code: "not_found", reason: "host" });
+    const staging = await resolveOfRequest({ ...site, indexable: false }, request("http://web.internal:3000/"), { path: "/", preview: false }, resolvers);
+    expect(staging.offOrigin).toBe(true);
+    const nb = await resolveOfRequest(site, request("https://www.example.no/"), { path: "/", preview: false }, resolvers);
+    expect(nb).toMatchObject({ locale: "nb", offOrigin: false });
+    // Preview reads the default locale on the pane's origin, never cached anyway.
+    expect((await resolveOfRequest(site, request("http://localhost:3000/"), { path: "/", preview: true }, resolvers)).offOrigin).toBe(false);
   });
 });
 

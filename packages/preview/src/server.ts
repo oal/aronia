@@ -522,24 +522,39 @@ export interface RequestResolvers<R> {
 }
 
 /**
+ * Whether a host name is a machine's rather than a site's: an IP address (a pod's, a load balancer's health check) or
+ * `localhost` (and `*.localhost`). With a host per locale such a host is never a locale's origin, and a probe that
+ * asks it for a page must get one.
+ */
+export function isProbeHost(hostname: string): boolean {
+  const name = hostname.toLowerCase().replace(/\.$/, "");
+  if (name === "localhost" || name.endsWith(".localhost")) return true;
+  if (name.startsWith("[") && name.endsWith("]")) return true;
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(name);
+}
+
+/**
  * Resolves a request's page for the framework adapters, and says which locale it is in (for `redirectOfRequest`). On
  * a site with a host per locale, where a path means nothing without its locale: the locale the request names
  * (`localeOfRequest` without its default) resolves the path. On a host that is no locale's origin, outside preview, the
  * full URL is resolved (`GET /resolve?url=`), which knows the aliases (an alias answers with a redirect to its origin)
  * and the host's site; a host it doesn't know is a 404 (`not_found`) on an indexable site, so a proxy that rewrites
  * `Host` shows up instead of serving one locale on every host, and on a site that isn't indexable (development,
- * staging, a local dev server) the default locale's page, which is `noindex` anyway. In preview the pane frames one
- * origin, so a request naming no locale reads the default locale.
+ * staging, a local dev server) the default locale's page. An IP address or `localhost` (`isProbeHost`: a health check
+ * of a pod or a load balancer) gets the default locale's page on an indexable site too. Such pages, for a host that is
+ * no origin of the site, come back with `offOrigin`: the adapters render them `noindex` and keep them out of caches
+ * (`no-store`), so they never take a cached page's place. In preview the pane frames one origin, so a request naming
+ * no locale reads the default locale.
  */
 export async function resolveOfRequest<R extends { kind: string; route?: { site?: string; locale: string }; locale?: string }>(
   site: RequestSite | null,
   request: { url: string; headers: { get(name: string): string | null } },
   options: { path: string; preview: boolean },
   resolvers: RequestResolvers<R>,
-): Promise<{ result: R; locale: string | undefined }> {
-  if (site?.urlStrategy !== "hostPerLocale") return { result: await resolvers.byPath(undefined), locale: undefined };
+): Promise<{ result: R; locale: string | undefined; offOrigin: boolean }> {
+  if (site?.urlStrategy !== "hostPerLocale") return { result: await resolvers.byPath(undefined), locale: undefined, offOrigin: false };
   const named = namedLocaleOf(site, request, options.preview);
-  if (named !== null) return { result: await resolvers.byPath(named), locale: named };
+  if (named !== null) return { result: await resolvers.byPath(named), locale: named, offOrigin: false };
   if (!options.preview) {
     const requested = new URL(request.url);
     const url = new URL(options.path, requested.origin);
@@ -548,26 +563,27 @@ export async function resolveOfRequest<R extends { kind: string; route?: { site?
       const result = await resolvers.byUrl(url.href);
       // A host of another site is as unknown here as a host no site has.
       if (result.route?.site === undefined || site.id === undefined || result.route.site === site.id) {
-        return { result, locale: result.route?.locale ?? result.locale };
+        return { result, locale: result.route?.locale ?? result.locale, offOrigin: false };
       }
     } catch (error) {
       if (!isAroniaError(error, "not_found") || error.reason !== "host") throw error;
     }
-    if (site.indexable !== false) {
+    if (site.indexable !== false && !isProbeHost(requested.hostname)) {
       throw new AroniaError({
         type: "urn:aronia:problem:not_found",
         title: "Not found",
         status: 404,
         code: "not_found",
         reason: "host",
-        detail: `${new URL(request.url).host} is no origin of a locale of ${site.id ?? "the site"}: keep the original Host through the proxy, or redirect aliases before the front end.`,
+        detail: `${requested.host} is no origin of a locale of ${site.id ?? "the site"}: keep the original Host through the proxy, or redirect aliases before the front end.`,
         hint: null,
         fix: null,
         errors: [],
       });
     }
+    return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale, offOrigin: true };
   }
-  return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale };
+  return { result: await resolvers.byPath(site.defaultLocale), locale: site.defaultLocale, offOrigin: false };
 }
 
 /**

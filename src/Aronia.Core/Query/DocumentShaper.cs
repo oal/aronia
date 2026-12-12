@@ -117,7 +117,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             var chain = Site.FallbackChain(group.Key.Locale);
             await ReferenceExpander.ExpandAllAsync(Schema, [.. group.Select(n => ((IFieldSet)n.Type!, n.Fields))], async (ids, token) =>
             {
-                var rows = await LoadReferencedAsync(chain, group.Key.UrlLocale, ids, token).ConfigureAwait(false);
+                var rows = await LoadReferencedAsync(chain, UrlsIn(group.Key.UrlLocale), ids, token).ConfigureAwait(false);
                 var known = new Dictionary<Guid, ReferencedEntry>();
                 foreach (var row in rows)
                 {
@@ -136,11 +136,18 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                             // The URL hangs off an anchor: moving the anchor changes it without a publish of the entry.
                             _tags.Add($"a:{anchor}");
                         }
-                        if (row.UrlInReadLocale)
+                        if (group.Key.UrlLocale is { } readLocale && row.Locale != readLocale)
                         {
-                            // The reading locale's route, not the document's: it moves with that locale's routes, not
-                            // with a publish of this document, and routing purges the entry's tag when it does.
+                            // A document from another locale than the one read in: its URL is (or may become) the reading
+                            // locale's route, which moves with that locale's routes (a fallback route appearing, the
+                            // reading locale's variant published or hidden), not with a publish of this document, and
+                            // routing purges the entry's tag when it does.
                             _tags.Add($"e:{row.Id}");
+                        }
+                        if (row.UrlInReadLocale && row.UrlVisibility is { } urlVisibility && urlVisibility != Reader.PublicVisibility)
+                        {
+                            // The URL serves a document only some readers see (they see it, or it wouldn't be here).
+                            Restricted = true;
                         }
                         if (Schema.FindType(row.Type) is { IsComponent: true })
                         {
@@ -217,9 +224,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     }
 
     /// <summary>Referenced documents through the request's cache (shared by a batch's sub-queries): only the ids not loaded yet go to storage.</summary>
-    private async ValueTask<IReadOnlyList<ReferencedRow>> LoadReferencedAsync(IReadOnlyList<string> chain, string? urlLocale, IReadOnlyCollection<Guid> ids, CancellationToken token)
+    private async ValueTask<IReadOnlyList<ReferencedRow>> LoadReferencedAsync(IReadOnlyList<string> chain, ReadLocaleUrls? urls, IReadOnlyCollection<Guid> ids, CancellationToken token)
     {
-        var key = Site.Id + "|" + string.Join(",", chain) + "|" + urlLocale;
+        var key = Site.Id + "|" + string.Join(",", chain) + "|" + urls?.Locale;
         var rows = new List<ReferencedRow>();
         var missing = new List<Guid>();
         foreach (var id in ids)
@@ -235,7 +242,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
         if (missing.Count > 0)
         {
-            foreach (var row in await engine.QueryStore.GetReferencedAsync(scope.Source, Site.Id, chain, missing, urlLocale, token).ConfigureAwait(false))
+            foreach (var row in await engine.QueryStore.GetReferencedAsync(scope.Source, Site.Id, chain, missing, urls, token).ConfigureAwait(false))
             {
                 scope.Cache.Add(key, row);
                 rows.Add(row);
@@ -243,6 +250,12 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
         return rows;
     }
+
+    /// <summary>
+    /// The reading locale's URLs (a site with a host per locale): its fallback chain and what this reader sees, so a URL
+    /// that serves a document the reader can't see falls back to the target's own.
+    /// </summary>
+    private ReadLocaleUrls? UrlsIn(string? locale) => locale is null ? null : new ReadLocaleUrls(locale, Site.FallbackChain(locale), scope.Reader.Filter);
 
     /// <summary>
     /// Applies a selection below the top level: drops unselected fields of plain objects and components, adds preset
@@ -399,42 +412,95 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     private static bool IsEmpty(JsonNode? value) => value is null || (value is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Null);
 
-    /// <summary>URLs and alternates of pages come from the routes (one lookup per level), so they follow anchor moves without rewriting documents.</summary>
+    /// <summary>
+    /// URLs and alternates of pages come from the routes (one lookup per level), so they follow anchor moves without
+    /// rewriting documents. On a site whose paths name no locale (a host per locale) a page read from another locale's
+    /// document than the one read in (served there from its fallback's content) takes the reading locale's URL, the one
+    /// that locale's host serves it at, when the reader sees what it serves (as references do); its own URL is then one
+    /// of its alternates. There <c>sys.locale</c> says which locale <c>sys.url</c> is in, the host to put it on.
+    /// </summary>
     private async ValueTask SetUrlsAsync(List<Node> nodes)
     {
         var pages = nodes.Where(n => n.Type is { IsPage: true } && n.Hit.SiteId == Site.Id).ToList();
-        if (pages.Count == 0)
+        var hosts = !Site.PathsNameLocale;
+        if (pages.Count > 0)
         {
-            return;
+            var routes = await engine.QueryStore.GetCanonicalRoutesAsync(scope.Source, Site.Id, [.. pages.Select(n => n.Hit.EntryId).Distinct()], ct).ConfigureAwait(false);
+            var byEntry = routes.ToLookup(r => r.EntryId);
+            var inLocale = new Dictionary<(string Locale, Guid Id), LocaleUrlRow>();
+            if (hosts)
+            {
+                foreach (var group in pages.Where(n => n.Locale != n.ReadLocale).GroupBy(n => n.ReadLocale))
+                {
+                    var urls = UrlsIn(group.Key)!;
+                    foreach (var row in await engine.QueryStore.GetUrlsInLocaleAsync(scope.Source, Site.Id, [.. group.Select(n => n.Hit.EntryId).Distinct()], urls, ct).ConfigureAwait(false))
+                    {
+                        inLocale[(group.Key, row.EntryId)] = row;
+                    }
+                }
+            }
+            foreach (var node in pages)
+            {
+                if (node.Document["sys"] is not JsonObject sys)
+                {
+                    continue;
+                }
+                var own = byEntry[node.Hit.EntryId].ToList();
+                var ownRoute = own.FirstOrDefault(r => r.Locale == node.Locale);
+                var alternates = new JsonObject();
+                if (hosts && inLocale.TryGetValue((node.ReadLocale, node.Hit.EntryId), out var read))
+                {
+                    // The reading locale's host serves it here; its own URL (in its own locale) is an alternate.
+                    sys["url"] = read.Path;
+                    sys["locale"] = node.ReadLocale;
+                    if (read.AnchorRouteId is { } readAnchor)
+                    {
+                        _tags.Add($"a:{readAnchor}");
+                    }
+                    if (read.Visibility != Reader.PublicVisibility)
+                    {
+                        Restricted = true;
+                    }
+                    if (ownRoute is not null)
+                    {
+                        alternates[node.Locale] = ownRoute.Path;
+                        if (ownRoute.AnchorRouteId is { } ownAnchor)
+                        {
+                            _tags.Add($"a:{ownAnchor}");
+                        }
+                    }
+                }
+                else if (ownRoute is not null)
+                {
+                    sys["url"] = ownRoute.Path;
+                    if (ownRoute.AnchorRouteId is { } anchor)
+                    {
+                        _tags.Add($"a:{anchor}");
+                    }
+                }
+                var urlLocale = (string?)sys["locale"] ?? node.Locale;
+                // Alternates the reader can't see are left out, like the documents they lead to.
+                foreach (var alternate in own.Where(r => r.Locale != node.Locale && r.Locale != urlLocale && scope.Reader.Sees(r.Visibility ?? Reader.PublicVisibility)))
+                {
+                    alternates[alternate.Locale] = alternate.Path;
+                    if (alternate.Visibility is { } visibility && visibility != Reader.PublicVisibility)
+                    {
+                        Restricted = true;
+                    }
+                }
+                sys["alternates"] = alternates;
+            }
         }
-        var routes = await engine.QueryStore.GetCanonicalRoutesAsync(scope.Source, Site.Id, [.. pages.Select(n => n.Hit.EntryId).Distinct()], ct).ConfigureAwait(false);
-        var byEntry = routes.ToLookup(r => r.EntryId);
-        foreach (var node in pages)
+        if (hosts)
         {
-            if (node.Document["sys"] is not JsonObject sys)
+            // Whole entries say which locale their URL is in too, as stubs do: the host to put it on.
+            foreach (var node in nodes)
             {
-                continue;
-            }
-            var own = byEntry[node.Hit.EntryId].ToList();
-            if (own.FirstOrDefault(r => r.Locale == node.Locale) is { } route)
-            {
-                sys["url"] = route.Path;
-                if (route.AnchorRouteId is { } anchor)
+                if (node.Document["sys"] is JsonObject sys)
                 {
-                    _tags.Add($"a:{anchor}");
+                    sys["locale"] = sys["url"] is null ? null : (string?)sys["locale"] ?? node.Locale;
                 }
             }
-            var alternates = new JsonObject();
-            // Alternates the reader can't see are left out, like the documents they lead to.
-            foreach (var alternate in own.Where(r => r.Locale != node.Locale && scope.Reader.Sees(r.Visibility ?? Reader.PublicVisibility)))
-            {
-                alternates[alternate.Locale] = alternate.Path;
-                if (alternate.Visibility is { } visibility && visibility != Reader.PublicVisibility)
-                {
-                    Restricted = true;
-                }
-            }
-            sys["alternates"] = alternates;
         }
     }
 }

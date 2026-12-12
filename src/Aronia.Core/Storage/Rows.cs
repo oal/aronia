@@ -296,7 +296,23 @@ public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string?
     /// document's: it can move without a publish of that document.
     /// </summary>
     public bool UrlInReadLocale { get; init; }
+
+    /// <summary>
+    /// With <see cref="UrlInReadLocale"/>, the visibility of the document that URL serves (the reading locale's own, or
+    /// the fallback's its fallback route serves), which the reader sees: the URL is only used then.
+    /// </summary>
+    public string? UrlVisibility { get; init; }
 }
+
+/// <summary>
+/// The locale a read is in on a site with a host per locale, for the URLs of entries served from another locale's
+/// document: its fallback chain (the locale first), and the visibilities the reader sees (null for every one), so a URL
+/// that serves a document the reader can't see is never shown.
+/// </summary>
+public sealed record ReadLocaleUrls(string Locale, IReadOnlyList<string> Chain, IReadOnlyCollection<string>? Visibilities);
+
+/// <summary>An entry's URL on a locale's host (<see cref="ReadLocaleUrls"/>): its path, the anchor row it hangs off, and the visibility of what it serves.</summary>
+public sealed record LocaleUrlRow(Guid EntryId, string Path, Guid? AnchorRouteId, string Visibility);
 
 /// <summary>
 /// A changeset: a named set of forked drafts and structural changes, published atomically now or at

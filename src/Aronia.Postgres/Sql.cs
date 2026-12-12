@@ -84,14 +84,14 @@ internal static class Referenced
     // For each id: the entry's type and site, and its document in the first locale of the chain (site-scoped in the site,
     // or shared) that has one, in the source (published, or a preview stack). The URL comes from the routes, not the
     // document: a route below an anchor moves with the anchor without rewriting the documents below it. With $4 (the
-    // locale read in, on a site with a host per locale) the URL is the reading locale's when the document is another
-    // locale's: its canonical route there, else its fallback route, the URL that locale's host serves; else the URL is
-    // the document's, in its locale. Fallback routes are the published ones in every source, as resolve reads them.
+    // locale read in, on a site with a host per locale; $5 its fallback chain, $6 the visibilities the reader sees) the
+    // URL is the reading locale's when the document is another locale's and the reader sees what that URL serves
+    // (RouteSql.InLocale); else the URL is the document's, in its locale.
     public static string SqlFor(Aronia.Query.ReadSource source) => $"""
-        SELECT e.id, e.type, d.locale, d.doc::text, coalesce(c.path, f.path, u.path),
-               CASE WHEN c.path IS NOT NULL THEN c.anchor_route_id WHEN f.path IS NOT NULL THEN f.anchor_route_id ELSE u.anchor_route_id END,
-               d.visibility, d.site_id, e.site_id, CASE WHEN coalesce(c.path, f.path) IS NULL THEN d.locale ELSE $4::text END,
-               coalesce(c.path, f.path) IS NOT NULL
+        SELECT e.id, e.type, d.locale, d.doc::text, coalesce(l.path, u.path),
+               CASE WHEN l.path IS NOT NULL THEN l.anchor_route_id ELSE u.anchor_route_id END,
+               d.visibility, d.site_id, e.site_id, CASE WHEN l.path IS NULL THEN d.locale ELSE $4::text END,
+               l.path IS NOT NULL, l.visibility
         FROM unnest($1::uuid[]) AS ids(id)
         JOIN entries e ON e.id = ids.id
         LEFT JOIN LATERAL (
@@ -107,12 +107,7 @@ internal static class Referenced
             WHERE r.entry_id = e.id AND r.site_id = d.site_id AND r.locale = d.locale
             LIMIT 1
         ) u ON true
-        LEFT JOIN LATERAL (
-            SELECT r.path, r.anchor_route_id FROM {RouteSql.Effective(source)} r
-            WHERE r.entry_id = e.id AND r.site_id = d.site_id AND r.locale = $4::text AND d.locale IS DISTINCT FROM $4::text
-            LIMIT 1
-        ) c ON true
-        LEFT JOIN LATERAL ({RouteSql.Fallback("e.id", "d.site_id", "$4::text")} AND d.locale IS DISTINCT FROM $4::text AND c.path IS NULL LIMIT 1) f ON true
+        LEFT JOIN LATERAL ({RouteSql.InLocale(source, "e.id", "d.site_id", "$4::text", "$5::text[]", "$6::text[]")} AND d.locale IS DISTINCT FROM $4::text) l ON true
         """;
 
     public static readonly string Sql = SqlFor(Aronia.Query.ReadSource.Published);
@@ -121,7 +116,7 @@ internal static class Referenced
         new(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetText(3))
         {
             Url = r.GetText(4), AnchorRouteId = r.GetUuid(5), Visibility = r.GetText(6) ?? "public", SiteId = r.GetText(7), EntrySiteId = r.GetText(8),
-            UrlLocale = r.GetText(9), UrlInReadLocale = !r.IsDBNull(10) && r.GetBoolean(10),
+            UrlLocale = r.GetText(9), UrlInReadLocale = !r.IsDBNull(10) && r.GetBoolean(10), UrlVisibility = r.GetText(11),
         };
 }
 
@@ -153,6 +148,26 @@ internal static class RouteSql
         SELECT CASE WHEN fa.id IS NULL THEN fr.path WHEN fa.path = '/' THEN '/' || fr.path ELSE fa.path || '/' || fr.path END AS path, fr.anchor_route_id
         FROM routes fr LEFT JOIN routes fa ON fa.id = fr.anchor_route_id
         WHERE fr.kind = 'fallback' AND fr.entry_id = {entry} AND fr.site_id = {site} AND fr.locale = {locale}
+        """;
+
+    /// <summary>
+    /// An entry's URL on a locale's host (a site with a host per locale), for a read that serves it from another locale's
+    /// document: the URL that host serves it at, which is its canonical route in the locale when the first document of
+    /// the locale's fallback chain (<paramref name="chain"/>, in the source) is the locale's own, else its fallback route
+    /// there, with the visibility of that document, the one the URL serves; nothing when the reader doesn't see it
+    /// (<paramref name="visibilities"/>, null for every one) or the entry has no such route. As the start of a statement:
+    /// append further conditions with <c>AND</c>. Columns: path, anchor_route_id, visibility.
+    /// </summary>
+    public static string InLocale(Aronia.Query.ReadSource source, string entry, string site, string locale, string chain, string visibilities) => $"""
+        SELECT coalesce(lc.path, lf.path) AS path, CASE WHEN lc.path IS NOT NULL THEN lc.anchor_route_id ELSE lf.anchor_route_id END AS anchor_route_id,
+               ld.visibility
+        FROM (SELECT dv.locale, dv.visibility FROM {QuerySql.Relation(source)} dv
+              JOIN unnest({chain}) WITH ORDINALITY AS lchain(locale, n) ON lchain.locale = dv.locale
+              WHERE dv.entry_id = {entry} AND dv.site_id = {site} ORDER BY lchain.n LIMIT 1) ld
+        LEFT JOIN LATERAL (SELECT r.path, r.anchor_route_id FROM {Effective(source)} r
+                           WHERE r.entry_id = {entry} AND r.site_id = {site} AND r.locale = {locale} AND ld.locale = {locale} LIMIT 1) lc ON true
+        LEFT JOIN LATERAL ({Fallback(entry, site, locale)} AND ld.locale <> {locale} LIMIT 1) lf ON true
+        WHERE coalesce(lc.path, lf.path) IS NOT NULL AND ({visibilities} IS NULL OR ld.visibility = ANY({visibilities}))
         """;
 
     public static string Effective(Aronia.Query.ReadSource source) => source switch

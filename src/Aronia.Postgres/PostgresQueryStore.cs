@@ -193,8 +193,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                           JOIN unnest($3::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = dv.locale
                           WHERE dv.entry_id = a.id AND dv.site_id = $2 ORDER BY chain.n LIMIT 1) d ON true
             LEFT JOIN LATERAL (SELECT rv.path FROM {RouteSql.Effective(source)} rv
-                               WHERE rv.entry_id = a.id AND rv.site_id = $2 AND rv.locale = $3[1] LIMIT 1) r ON true
+                               WHERE rv.entry_id = a.id AND rv.site_id = $2 AND rv.locale = $3[1] AND d.locale = $3[1] LIMIT 1) r ON true
             -- Its URL in the first locale: its canonical route there, else (from a fallback's content) its fallback route.
+            -- Either serves d, so the caller's visibility check on d covers the URL too (a hidden ancestor is left out).
             LEFT JOIN LATERAL ({RouteSql.Fallback("a.id", "$2", "$3[1]")} AND d.locale <> $3[1] LIMIT 1) f ON true
             WHERE a.id IS NOT NULL AND (a.depth = 0 OR NOT a.id = ANY(a.seen))
             ORDER BY a.depth DESC
@@ -203,14 +204,33 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.TextArray(locales), Sql.Bool(includeSelf)).ConfigureAwait(false);
 
     public async ValueTask<IReadOnlyList<ReferencedRow>> GetReferencedAsync(ReadSource source, string siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids,
-        string? urlLocale, CancellationToken ct)
+        ReadLocaleUrls? urls, CancellationToken ct)
     {
         if (ids.Count == 0)
         {
             return [];
         }
         return await ListAsync(source is PublishedSource ? Referenced.Sql : Referenced.SqlFor(source), Referenced.Map, ct,
-            Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(urlLocale)).ConfigureAwait(false);
+            Sql.UuidArray(ids), Sql.Text(siteId), Sql.TextArray(locales), Sql.Text(urls?.Locale), urls is null ? Sql.NullTextArray() : Sql.TextArray(urls.Chain),
+            urls?.Visibilities is { } seen ? Sql.TextArray(seen) : Sql.NullTextArray()).ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,
+        CancellationToken ct)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+        return await ListAsync(
+            $"""
+            SELECT ids.id, l.path, l.anchor_route_id, l.visibility
+            FROM unnest($1::uuid[]) AS ids(id)
+            JOIN LATERAL ({RouteSql.InLocale(source, "ids.id", "$2::text", "$3::text", "$4::text[]", "$5::text[]")}) l ON true
+            """,
+            r => new LocaleUrlRow(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetString(3)), ct,
+            Sql.UuidArray(ids), Sql.Text(siteId), Sql.Text(urls.Locale), Sql.TextArray(urls.Chain),
+            urls.Visibilities is { } seen ? Sql.TextArray(seen) : Sql.NullTextArray()).ConfigureAwait(false);
     }
 
     private static DocumentHit MapHit(NpgsqlDataReader r, int offset = 0) =>

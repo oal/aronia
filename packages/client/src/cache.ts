@@ -5,7 +5,8 @@
 //
 // Only GET responses are stored; a HEAD is answered from a stored GET (headers, no body) or passed through. The cache
 // is bounded by entries and by bytes, keeps a few query-string variants per path (tracking parameters dropped, the rest
-// sorted), and honours `Vary` (`Vary: *` is never stored; other named headers become part of the key).
+// sorted), and honours `Vary` (`Vary: *` is never stored; other named headers become part of the key, `Vary: Host` the
+// URL's host: what the adapters send on a site with a host per locale, where "/" is a different page on each host).
 
 export interface TagCacheOptions {
   /** How long a page is kept without a purge, in milliseconds. Default one hour: a publish purges, not expiry. */
@@ -15,15 +16,17 @@ export interface TagCacheOptions {
   /** The most bytes of bodies kept (the oldest go first). Default 64 MiB. A body larger than a quarter of it isn't kept. */
   maxBytes?: number;
   /**
-   * The most variants kept per path, across hosts and query strings (so requests with made-up `Host` headers can't push
-   * real pages out); further variants are rendered but not kept. Default 8.
+   * The most variants kept per path, across query strings and the headers a page varies on (`Vary: Host` included);
+   * further variants are rendered but not kept. Default 8. The host isn't part of the default key, so made-up `Host`
+   * headers share the path's one page; a page that varies on it says so (`Vary: Host`), and the adapters keep pages
+   * for hosts that are no origin of the site out of caches (`no-store`), so they never take a variant.
    */
   maxVariantsPerPath?: number;
   /**
-   * The cache key of a URL. Default: the host, the path and the query string sorted, without tracking parameters
-   * (`utm_*`, `gclid`, `fbclid`, `msclkid`); the host because a site with a host per locale serves a different page at
-   * "/" on each. Return the same key for URLs the app renders the same, e.g. `url.pathname` to ignore the host and the
-   * query string entirely.
+   * The cache key of a URL. Default: the path and the query string sorted, without tracking parameters (`utm_*`,
+   * `gclid`, `fbclid`, `msclkid`); the host only for pages that vary on it (`Vary: Host`: a site with a host per locale
+   * serves a different page at "/" on each). Return the same key for URLs the app renders the same, e.g. `url.pathname`
+   * to ignore the query string entirely.
    */
   key?: (url: URL) => string;
   /** The response header that carries the page's cache tags. Default `Cache-Tag`. */
@@ -71,13 +74,12 @@ function siteOf(tags: readonly string[]): string | null {
 
 const TRACKING = /^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid)$/i;
 
-/** The default key: the host, the path and its query string sorted, tracking parameters dropped. */
+/** The default key: the path and its query string sorted, tracking parameters dropped (the host only through `Vary: Host`). */
 export function defaultCacheKey(url: URL): string {
   const params = [...url.searchParams].filter(([name]) => !TRACKING.test(name));
   params.sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0));
   const query = new URLSearchParams(params).toString();
-  const path = url.host.toLowerCase() + url.pathname;
-  return query.length > 0 ? `${path}?${query}` : path;
+  return query.length > 0 ? `${url.pathname}?${query}` : url.pathname;
 }
 
 /** The header names a response varies on (lower case), or null for `Vary: *`. */
@@ -139,7 +141,9 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
 
   function fullKey(base: string, names: readonly string[], request: Request): string {
     if (names.length === 0) return base;
-    return `${base}\n${names.map((name) => `${name}=${request.headers.get(name) ?? ""}`).join("\n")}`;
+    // The host is the URL's (a request built from a URL may carry no Host header).
+    const value = (name: string) => (name === "host" ? new URL(request.url).host.toLowerCase() : (request.headers.get(name) ?? ""));
+    return `${base}\n${names.map((name) => `${name}=${value(name)}`).join("\n")}`;
   }
 
   return {

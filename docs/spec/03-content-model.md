@@ -678,7 +678,13 @@ built-in `redirect` type) names the locale its `from` path is in with `fromLocal
 with prefixes it must agree with the prefix, and may be left out). A reference, a link or a breadcrumb to a page live
 only in another locale of the fallback chain carries the page's fallback route in the reading locale, with that locale
 (`sys.locale`, a link's `locale`, [06](06-api.md#entries-components-and-references-on-the-wire)), so it stays on the
-reading locale's host; breadcrumbs read the ancestors in the requested locale's chain. An entry named by path (`--parent`, `entries.get`
+reading locale's host; so does an expanded reference or a listing's item served from another locale's content (its
+`sys.url` is the reading locale's, its own URL among its `sys.alternates`). Such a URL is used only when the reader
+sees the document it serves (the reading locale's variant may be for a group only); otherwise the target's own URL,
+with its locale. Breadcrumbs read the ancestors in the requested locale's chain, leaving out those the reader can't
+see. A preview stack doesn't plan fallback routes of its own: it serves the published ones, so a stack that unpublishes
+a page's nb variant shows a 404 at nb's path where publishing it would serve the fallback route (the stack-versus-publishing
+property, `QueryProperties`, leaves that case out on purpose). An entry named by path (`--parent`, `entries.get`
 with a path, plans) takes `site:locale:/path` or a URL; a bare `site:/path` works when every locale with that path has
 the same page there, and is refused as ambiguous otherwise.
 

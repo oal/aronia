@@ -174,13 +174,41 @@ describe("loadPage on a site with a host per locale", () => {
       requestUrl = "https://example.no/veiledning?page=2";
       await expect(loadPage(hostsClient, "/veiledning", hostsOptions)).rejects.toMatchObject({ options: { href: "https://www.example.no/veiledning?page=2", statusCode: 308 } });
       // A proxy that rewrites Host (or a host nobody configured) shows up as a 404 rather than one locale on every host.
-      requestUrl = "http://localhost:3000/";
+      requestUrl = "http://web.internal:3000/";
       await expect(loadPage(hostsClient, "/", hostsOptions)).rejects.toMatchObject({ isNotFound: true });
-      expect(asked).toEqual(["https://example.no/veiledning?page=2", "http://localhost:3000/"]);
-      // A site that isn't indexable (development, staging) reads the default locale there, noindex anyway.
+      expect(asked).toEqual(["https://example.no/veiledning?page=2", "http://web.internal:3000/"]);
+      // A site that isn't indexable (development, staging) reads the default locale there: noindex, and kept out of caches.
       asked.length = 0;
-      expect((await loadPage(stagingClient, "/", stagingOptions)).page.entry.fields.heading).toBe("Home");
-      expect(asked).toEqual(["http://localhost:3000/", "en"]);
+      headers.clear();
+      const staged = await loadPage(stagingClient, "/", stagingOptions);
+      expect(staged.page.entry.fields.heading).toBe("Home");
+      expect(staged.site?.indexable).toBe(false);
+      expect(headers.get("Cache-Control")).toBe("no-store");
+      expect(asked).toEqual(["http://web.internal:3000/", "en"]);
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+
+  it("answers a health check on an IP address or localhost with the default locale's page, noindex and no-store, on an indexable site", async () => {
+    try {
+      for (const probe of ["http://10.1.2.3:3000/", "http://localhost:3000/", "http://[::1]:3000/"]) {
+        requestUrl = probe;
+        headers.clear();
+        const loaded = await loadPage(hostsClient, "/", hostsOptions);
+        expect(loaded.page.entry.fields.heading).toBe("Home");
+        expect(loaded.site?.indexable).toBe(false);
+        expect(seoHead(loaded.page, { site: loaded.site }).meta).toContainEqual({ name: "robots", content: "noindex" });
+        expect(headers.get("Cache-Control")).toBe("no-store");
+        expect(headers.get("Vary")).toBe("Host");
+      }
+      // A locale's own origin is public, and varies on Host.
+      requestUrl = "https://www.example.no/";
+      headers.clear();
+      const nb = await loadPage(hostsClient, "/", hostsOptions);
+      expect(nb.site?.indexable).toBe(true);
+      expect(headers.get("Cache-Control")).toMatch(/^public/);
+      expect(headers.get("Vary")).toBe("Host");
     } finally {
       requestUrl = "https://www.example.com/";
     }

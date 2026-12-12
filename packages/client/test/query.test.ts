@@ -503,6 +503,20 @@ describe("SEO and i18n helpers", () => {
       expect(urlOf(stub, { site: shared, locale: "nb" })).toBe("/guide");
     });
 
+    it("puts a whole entry at its URL's locale: sys.locale where the host says, else its own", () => {
+      // An expanded reference or a listing's item read in nb, served from en's content at nb's fallback route.
+      const served = { id: "1", locale: "en", sys: { url: "/veiledning/only-en", locale: "nb", alternates: { en: "/guide/only-en" } } };
+      expect(urlOf(served, { site, locale: "nb" })).toBe("/veiledning/only-en");
+      expect(urlOf(served, { site, locale: "en" })).toBe("https://www.example.no/veiledning/only-en");
+      // Without sys.locale (other URL strategies), the entry's locale is its URL's.
+      const own = { id: "2", locale: "en", sys: { url: "/guide" } };
+      expect(urlOf(own, { site, locale: "nb" })).toBe("https://www.example.com/guide");
+      expect(urlOf(own, { site, locale: "en" })).toBe("/guide");
+      // hreflang leaves the fallback URL out (its own URL is an alternate), and the canonical URL is its own.
+      expect(alternateLinks(served, { site })).toEqual([{ hreflang: "en", href: "https://www.example.com/guide/only-en" }]);
+      expect(canonicalUrl(served, { site })).toBe("https://www.example.com/guide/only-en");
+    });
+
     it("sends a redirect to another locale's origin", () => {
       expect(redirectLocation({ location: "/guide", locale: "en" }, { site, locale: "nb" })).toBe("https://www.example.com/guide");
       expect(redirectLocation({ location: "/rettledning", locale: "nb" }, { site, locale: "nb" })).toBe("/rettledning");

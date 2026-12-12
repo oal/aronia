@@ -65,6 +65,12 @@ function cmsUrl(options: { baseUrl?: string }): string {
   return options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";
 }
 
+/** Adds `Host` to the response's `Vary` (a page on a site with a host per locale is a different page on each host). */
+function varyOnHost(): void {
+  const names = (getResponseHeader("Vary") ?? "").split(",").map((n) => n.trim()).filter((n) => n.length > 0);
+  if (!names.some((n) => n.toLowerCase() === "host" || n === "*")) setResponseHeader("Vary", [...names, "Host"].join(", "));
+}
+
 /** Splits a `Cache-Tag` value into its tags. */
 function tagsOf(value: string | undefined): string[] {
   return (value ?? "").split(",").map((t) => t.trim()).filter((t) => t.length > 0);
@@ -155,14 +161,19 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
         // that is no locale's origin is resolved by its full URL (an alias redirects; an unknown host is a 404 on an
         // indexable site).
         const request = { url: getRequestUrl().href, headers: { get: (name: string) => getRequestHeader(name) ?? null } };
-        const { result, locale } = await resolveOfRequest(site, request, { path, preview: preview !== null }, {
+        const { result, locale, offOrigin } = await resolveOfRequest(site, request, { path, preview: preview !== null }, {
           byPath: (locale) => client.resolve(path, locale === undefined ? undefined : { locale: locale as S["sites"][keyof S["sites"]]["locales"] & string }),
           byUrl: (url) => client.resolveUrl(url),
         });
+        // With a host per locale the page depends on the host (the page cache keys it by host only then), and a page
+        // for a host that is no origin of the site (a health check's IP, a staging copy's dev server) is noindex and
+        // kept out of caches, so made-up hosts never take a cached page's place.
+        if (site?.urlStrategy === "hostPerLocale") varyOnHost();
+        if (offOrigin) setResponseHeader("Cache-Control", "no-store");
         if (result.kind === "redirect") {
           throw redirect({ href: redirectOfRequest(result, site, locale, preview !== null), statusCode: result.status });
         }
-        return { page: result, preview, site };
+        return { page: result, preview, site: offOrigin && site !== null ? { ...site, indexable: false } : site };
       } catch (error) {
         if (isAroniaError(error, "not_found")) throw notFound();
         throw error;
