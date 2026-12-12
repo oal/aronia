@@ -167,7 +167,7 @@ Aronia enforces every rule in the domain core.
 | Plans | `apply <plan> [--dry-run] [--no-publish]`, `export <refs\|--subtree\|--type> -o <dir> [--with-refs]`, `upload <file>`, `sync pull --from <env> [--scrub] [--theirs] [--reset]`, `sync push --to <env> [--theirs] [--reset]` |
 | Platform | `jobs ls\|show\|run <name> [--allow-destructive]`, `webhooks ls\|test <id>\|deliveries <id>`, `env status\|adopt` |
 | Schema | `schema status\|plan\|apply\|prune\|pull`, `codegen [--watch] [--graphql] [--graphql-documents <glob>]`, `graphql register\|ls` |
-| Dev | `dev`, `doctor`, `seed [--no-publish]`, `reset` (refused on any environment that isn't `development`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
+| Dev | `dev`, `doctor`, `seed [--no-publish]`, `reset` (refused on any environment that isn't `development` or `test`), `skill install\|print`, `mcp` (stdio), `op <name> --input <json>`, `ops` |
 | Access | `login`, `logout`, `token create`, `users`, `roles`, `connections`, `clients` |
 
 - **Built (M5-B):** `codegen` ([07 Frontend](07-frontend.md#codegen)); `get` (with `--select`, `--path`, `--full`),
@@ -234,13 +234,13 @@ the page as published:
 
 ```sh aronia-test
 aronia cs new "About page rewrite" --use                              # => CS=$.data.id
-aronia set 5d4d1f01-2ed0-5323-bf20-4df46f54f831 heading="About this site"   # expect "changeset"
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect "About"
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading --changeset $CS   # expect About this site
+aronia set 5d4d1f01-2ed0-5323-bf20-4df46f54f831 heading="About the workshop"   # expect "changeset"
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect "About Halvard"
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading --changeset $CS   # expect About the workshop
 aronia cs publish --dry-run                                           # => CONFIRM=$.meta.confirmToken
 aronia cs publish $CS --confirm $CONFIRM
 aronia cs use shared
-aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect About this site
+aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading        # expect About the workshop
 aronia get 0195d3a0-0000-7000-8000-00000000dead                       # exit 2; expect not_found
 ```
 
@@ -311,27 +311,27 @@ publish: false
 ```
 
 A plan the test suite applies to the sample site (`aronia-test`, [11](11-dx-testing.md#docs-as-tested-artifacts)): a
-tag, and an article in the news collection that refers to the seeded author by id (`aronia apply plan.yaml`):
+tag, and an article in the journal (`aronia apply plan.yaml`):
 
 ```yaml aronia-test
 version: 1
 namespace: 6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c
-changeset: { title: "Docs: a release note" }
+changeset: { title: "Docs: a trail report" }
 steps:
   - create: tag
-    key: notes
+    key: trail-reports
     locale: en
-    fields: { label: Release notes }
+    fields: { label: Trail reports }
   - create: article
-    key: release-note
+    key: coast-path-report
     site: main
     locale: en
     fields:
-      slug: release-note
-      heading: A release note
-      publishedOn: 2027-04-01
-      body: { $markdown: "What changed, in **one** paragraph." }
-      tags: [ { $key: notes } ]
+      slug: the-coast-path-in-november
+      heading: The coast path in November
+      publishedOn: 2026-11-02
+      body: { $markdown: "Wet, windy and **worth it**: the path is open all the way to the lighthouse." }
+      tags: [ { $key: trail-reports } ]
 publish: true
 ```
 
@@ -417,8 +417,10 @@ publish: true
   its leading comments. The result names the keys `added` and `removed` and the `texts` rewritten. The YAML writer puts a
   short mapping or list of scalars or short mappings on one line (`{ $key: front }`, `[{ $key: a }, { $key: b }]`),
   writes block values plain unless a reader could misread them (commas are fine outside flow), and multi-line text in a literal block (`|`). `aronia seed` applies the
-  project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`); the sample's seeds its pages, articles,
-  authors, tags, settings, menu and the article's hero image, and the E2E script seeds through it. `--no-publish` on
+  project's seed plan (`seed` in aronia.json, default `seed/plan.yaml`); the sample's (Halvard Outdoor's site, in en
+  and nb) seeds its pages, the journal's articles with their fact boxes, sections and lead images (`$asset`), authors,
+  tags, settings and menu, with bodies as the document format, as Markdown from `@texts` and with directives for
+  components, and the E2E script seeds through it. `--no-publish` on
   `apply` and `seed` sets the plan's `publish` to false: its changeset stays open, for a site where publishing needs a
   person's approval (a plan that publishes is refused there, `refused`/`approvalRequired`, and nothing of it is kept;
   the hint names the flag), to be reviewed (`aronia cs review`) and published by a person.
@@ -642,7 +644,7 @@ metadata.
 
 | Group | Tools |
 |---|---|
-| Orientation | `whoami` (actor, scopes, environment, what the policy allows), `describe_schema` (types, fields, constraints, `[AiInstructions]`) |
+| Orientation | `whoami` (actor, scopes, environment, what the policy allows), `describe_schema` (types, fields, constraints, `[Display]`'s labels and descriptions; `[AiInstructions]` is not built yet, [04](04-schema.md#editor-and-query-metadata)) |
 | Read | `find_entries`, `get_entry` (select, locale, version, changeset), `resolve_url`, `list_tree`, `where_used`, `get_history`, `diff_versions`, `search`, `view_media` (a scaled-down copy of an image the model can look at, for alt texts and image checks) |
 | Write (drafts) | `create_entry`, `update_entry` (set, unset, component ops, Markdown for rich text), `add_locale`, `move_entry`, `delete_entry`, `upload_asset` (from a URL, or an upload URL for large files) |
 | Changesets | `list_changesets`, `get_changeset` (with diff, a page of entries at a time: `diffCursor`), `create_changeset`, `validate_changeset`, `request_review`, `publish_changeset`, `preview_link` |

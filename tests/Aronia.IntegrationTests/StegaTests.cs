@@ -15,8 +15,8 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class StegaTests
 {
-    private static readonly Guid Article = SampleContent.Id("hello-world");
-    private static readonly Guid Author = SampleContent.Id("kari");
+    private static readonly Guid Article = SampleContent.Id("autumn-layering");
+    private static readonly Guid Author = SampleContent.Id("ingrid");
 
     private static Action<HttpRequestMessage> Marked(string? token) => r =>
     {
@@ -51,7 +51,7 @@ public sealed class StegaTests
     {
         await using var host = await SampleContent.StartAsync();
         var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
-        var path = "sites/main/resolve?path=/news/2027/hello-world";
+        var path = "sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes";
 
         var reply = (await host.Query.GetJson(path, Marked(token))).Expect(HttpStatusCode.OK);
         Assert.Equal("on", reply.Header("Aronia-Stega"));
@@ -61,7 +61,7 @@ public sealed class StegaTests
         Assert.Equal(Addr(Article, "summary"), Stega.Decode((string)fields["summary"]!));
         Assert.Equal(Addr(Article, "seo.title"), Stega.Decode((string)fields["seo"]!["title"]!));
         Assert.Equal(Addr(Article, "sections[k:start].headline"), Stega.Decode((string)fields["sections"]![0]!["fields"]!["headline"]!));
-        Assert.Equal(Addr(Article, "sections[k:editor].attribution"), Stega.Decode((string)fields["sections"]![1]!["fields"]!["attribution"]!));
+        Assert.Equal(Addr(Article, "sections[k:tester].attribution"), Stega.Decode((string)fields["sections"]![1]!["fields"]!["attribution"]!));
         // Rich text: the first text node of each top-level block, its mark before the text (a block's mark); a plain
         // value's mark comes after it.
         var firstText = (string)fields["body"]!["content"]![0]!["content"]![0]!["text"]!;
@@ -69,7 +69,7 @@ public sealed class StegaTests
         Assert.StartsWith(Stega.Encode(Addr(Article, "body")), firstText, StringComparison.Ordinal);
         Assert.EndsWith(Stega.Encode(Addr(Article, "heading")), (string)fields["heading"]!, StringComparison.Ordinal);
         // Never: slugs, enums, dates, references, sys, keys.
-        Assert.Equal("hello-world", (string?)fields["slug"]);
+        Assert.Equal("layering-for-autumn-hikes", (string?)fields["slug"]);
         Assert.Equal("guide", (string?)fields["kind"]);
         Assert.Equal("2027-03-02", (string?)fields["publishedOn"]);
         Assert.Equal("start", (string?)fields["sections"]![0]!["key"]);
@@ -94,7 +94,7 @@ public sealed class StegaTests
 
         // A keyed list of objects is addressed by key; a singleton's menu label maps to its field.
         var settings = (await host.Query.GetJson("sites/main/singletons/siteSettings", Marked(token))).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal($"{SampleContent.Id("settings")}:en:menu[k:home].label", Stega.Decode((string)settings["fields"]!["menu"]![0]!["fields"]!["label"]!));
+        Assert.Equal($"{SampleContent.Id("settings")}:en:menu[k:journal].label", Stega.Decode((string)settings["fields"]!["menu"]![0]!["fields"]!["label"]!));
     }
 
     [Fact]
@@ -104,10 +104,10 @@ public sealed class StegaTests
         var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
         foreach (var reply in new[]
         {
-            await host.Query.GetJson("sites/main/resolve?path=/news/2027/hello-world", Marked(null)),
+            await host.Query.GetJson("sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes", Marked(null)),
             await host.Query.GetJson("entries?site=main&type=article&select=heading,summary", Marked(null)),
-            await host.Query.GetJson("sites/main/resolve?path=/news/2027/hello-world", PreviewTests.With(token)),
-            await host.Query.GetJson("sites/main/resolve?path=/news/2027/hello-world", r => { PreviewTests.With(token)(r); r.Headers.Add("Aronia-Stega", "yes"); }),
+            await host.Query.GetJson("sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes", PreviewTests.With(token)),
+            await host.Query.GetJson("sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes", r => { PreviewTests.With(token)(r); r.Headers.Add("Aronia-Stega", "yes"); }),
         })
         {
             reply.Expect(HttpStatusCode.OK);
@@ -128,7 +128,7 @@ public sealed class StegaTests
         var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
         var batch = new JsonObject
         {
-            ["page"] = new JsonObject { ["resolve"] = new JsonObject { ["site"] = "main", ["path"] = "/news/2027/hello-world" } },
+            ["page"] = new JsonObject { ["resolve"] = new JsonObject { ["site"] = "main", ["path"] = "/journal/2027/layering-for-autumn-hikes" } },
             ["list"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "article", ["select"] = "heading" } },
         };
         var reply = (await host.Query.PostJson("batch", batch, Marked(token))).Expect(HttpStatusCode.OK);
@@ -143,8 +143,8 @@ public sealed class StegaTests
         var entry = graphql.Json["data"]!["entry"]!;
         Assert.Equal(Addr(Article, "heading"), Stega.Decode((string)entry["heading"]!));
         Assert.Equal(Addr(Author, "name"), Stega.Decode((string)entry["author"]!["name"]!));
-        Assert.Equal(Addr(SampleContent.Id("guides"), "label"), Stega.Decode((string)entry["tags"]![0]!["label"]!));
-        Assert.Equal("hello-world", (string?)entry["slug"]);
+        Assert.Equal(Addr(SampleContent.Id("hiking"), "label"), Stega.Decode((string)entry["tags"]![0]!["label"]!));
+        Assert.Equal("layering-for-autumn-hikes", (string?)entry["slug"]);
         var plain = (await host.Query.PostJson("graphql", new JsonObject { ["query"] = query }, PreviewTests.With(token))).Expect(HttpStatusCode.OK);
         Assert.True(JsonNode.DeepEquals(plain.Json["data"], Clean(graphql.Json["data"])));
     }
@@ -154,7 +154,7 @@ public sealed class StegaTests
     {
         await using var host = await SampleContent.StartAsync(new Dictionary<string, string?> { ["Aronia:Preview:Stega"] = "false" });
         var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true);
-        var reply = (await host.Query.GetJson("sites/main/resolve?path=/news/2027/hello-world", Marked(token))).Expect(HttpStatusCode.OK);
+        var reply = (await host.Query.GetJson("sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes", Marked(token))).Expect(HttpStatusCode.OK);
         Assert.Equal(0, CountMarks(reply.Json));
         Assert.Null(reply.Header("Aronia-Stega"));
     }
@@ -241,7 +241,7 @@ public sealed class StegaTests
         // A read token is a published read: the header means nothing.
         var read = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Front end", ["site"] = "main" }))
             .Expect(HttpStatusCode.Created).Json["secret"]!;
-        var reply = (await host.Query.GetJson("sites/main/resolve?path=/news/2027/hello-world", Marked(read))).Expect(HttpStatusCode.OK);
+        var reply = (await host.Query.GetJson("sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes", Marked(read))).Expect(HttpStatusCode.OK);
         Assert.Equal(0, CountMarks(reply.Json));
         Assert.Null(reply.Header("Aronia-Stega"));
     }
@@ -269,7 +269,7 @@ public sealed class StegaTests
         });
 
         // Search finds by the unmarked text; snippets and sys never carry marks, a selected field does.
-        var found = (await host.Query.GetJson("search?site=main&q=hello&select=heading", Marked(token))).Expect(HttpStatusCode.OK);
+        var found = (await host.Query.GetJson("search?site=main&q=layering&select=heading", Marked(token))).Expect(HttpStatusCode.OK);
         var hit = Assert.Single(found.Json["items"]!.AsArray(), i => (string?)i!["id"] == Article.ToString());
         Assert.Equal(Addr(Article, "heading"), Stega.Decode((string)hit!["fields"]!["heading"]!));
         Assert.Equal(0, CountMarks(hit["sys"]) + CountMarks(hit["snippet"]) + CountMarks(hit["snippets"]));

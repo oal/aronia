@@ -53,7 +53,7 @@ public sealed class GraphQLSpikeTests
     {
         await using var host = await SampleContent.StartAsync();
         var gql = new GraphQLHarness(host);
-        const string path = "/news/2027/hello-world";
+        const string path = "/journal/2027/layering-for-autumn-hikes";
 
         var body = await gql.RunAsync(ArticlePage, new JsonObject { ["path"] = path });
         Assert.Null(body["errors"]);
@@ -83,7 +83,7 @@ public sealed class GraphQLSpikeTests
         Assert.Equal((string?)restSections[0]!["fields"]!["headline"], (string?)sections[0]!["headline"]);
         Assert.Equal((string?)restSections[0]!["fields"]!["callToAction"]!["url"], (string?)sections[0]!["callToAction"]!["url"]);
         Assert.Equal((string?)restSections[0]!["fields"]!["callToAction"]!["ref"]!["fields"]!["heading"], (string?)sections[0]!["callToAction"]!["ref"]!["heading"]);
-        Assert.Equal("Home", (string?)sections[0]!["callToAction"]!["ref"]!["heading"]);
+        Assert.Equal("Halvard Outdoor", (string?)sections[0]!["callToAction"]!["ref"]!["heading"]);
         Assert.Equal((string?)restSections[1]!["fields"]!["text"], (string?)sections[1]!["text"]);
         Assert.Equal((string?)restSections[1]!["fields"]!["attribution"], (string?)sections[1]!["attribution"]);
 
@@ -93,7 +93,7 @@ public sealed class GraphQLSpikeTests
         var restTags = rest["meta"]!["cacheTags"]!.AsArray().Select(t => (string)t!).Order(StringComparer.Ordinal).ToList();
         var tags = body["extensions"]!["cacheTags"]!.AsArray().Select(t => (string)t!).Order(StringComparer.Ordinal).ToList();
         Assert.Equal(restTags, tags);
-        Assert.Contains($"e:{SampleContent.Id("kari")}", tags);
+        Assert.Contains($"e:{SampleContent.Id("ingrid")}", tags);
         Assert.Contains($"e:{SampleContent.Id("home")}", tags);
     }
 
@@ -109,8 +109,8 @@ public sealed class GraphQLSpikeTests
             compiled.Select);
 
         // REST takes that plan's select text as it is, and gives what the hand-written select gives.
-        var viaPlan = (await host.Query.GetJson($"sites/main/resolve?path=/news/2027/hello-world&select={Uri.EscapeDataString(compiled.Select!)}")).Expect(HttpStatusCode.OK).Json;
-        var byHand = (await host.Query.GetJson($"sites/main/resolve?path=/news/2027/hello-world&select={Uri.EscapeDataString(ArticlePageSelect)}")).Expect(HttpStatusCode.OK).Json;
+        var viaPlan = (await host.Query.GetJson($"sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes&select={Uri.EscapeDataString(compiled.Select!)}")).Expect(HttpStatusCode.OK).Json;
+        var byHand = (await host.Query.GetJson($"sites/main/resolve?path=/journal/2027/layering-for-autumn-hikes&select={Uri.EscapeDataString(ArticlePageSelect)}")).Expect(HttpStatusCode.OK).Json;
         Assert.True(JsonNode.DeepEquals(byHand["entry"]!["fields"], viaPlan["entry"]!["fields"]), viaPlan["entry"]!["fields"]!.ToJsonString());
         Assert.True(JsonNode.DeepEquals(byHand["meta"], viaPlan["meta"]));
 
@@ -136,8 +136,8 @@ public sealed class GraphQLSpikeTests
         var first = await gql.RunAsync(query, new JsonObject { ["since"] = "2027-01-01", ["first"] = 1 });
         Assert.Null(first["errors"]);
         var page = first["data"]!["articles"]!;
-        Assert.Equal(["Hello world"], page["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
-        Assert.Equal("Kari Nordmann", (string?)page["nodes"]![0]!["author"]!["name"]);
+        Assert.Equal(["Layering for autumn hikes"], page["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
+        Assert.Equal("Ingrid Haugland", (string?)page["nodes"]![0]!["author"]!["name"]);
         Assert.True((bool)page["pageInfo"]!["hasNextPage"]!);
         Assert.Equal(2, (long)page["total"]!);
 
@@ -149,7 +149,7 @@ public sealed class GraphQLSpikeTests
             first["extensions"]!["cacheTags"]!.AsArray().Select(t => (string?)t).Order(StringComparer.Ordinal));
 
         var second = await gql.RunAsync(query, new JsonObject { ["since"] = "2027-01-01", ["first"] = 1, ["after"] = (string?)page["pageInfo"]!["endCursor"] });
-        Assert.Equal(["A guide to plans"], second["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
+        Assert.Equal(["A long day on the ridge"], second["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["heading"]));
         Assert.False((bool)second["data"]!["articles"]!["pageInfo"]!["hasNextPage"]!);
     }
 
@@ -224,17 +224,17 @@ public sealed class GraphQLSpikeTests
         var gql = new GraphQLHarness(host);
         var body = await gql.RunAsync($$"""
             {
-              author: entry(id: "{{SampleContent.Id("kari")}}") { __typename ... on Author { name bio } }
+              author: entry(id: "{{SampleContent.Id("ingrid")}}") { __typename ... on Author { name bio } }
               settings: siteSettings { newsPage { heading sys { url } } menu { key label target { url } } }
               missing: resolve(path: "/nothing/here") { __typename }
             }
             """);
         Assert.Equal("Author", (string?)body["data"]!["author"]!["__typename"]);
-        Assert.Equal("Kari Nordmann", (string?)body["data"]!["author"]!["name"]);
-        Assert.Equal("News", (string?)body["data"]!["settings"]!["newsPage"]!["heading"]);
-        Assert.Equal("/news", (string?)body["data"]!["settings"]!["newsPage"]!["sys"]!["url"]);
-        Assert.Equal("home", (string?)body["data"]!["settings"]!["menu"]![0]!["key"]);
-        Assert.Equal("/", (string?)body["data"]!["settings"]!["menu"]![0]!["target"]!["url"]);
+        Assert.Equal("Ingrid Haugland", (string?)body["data"]!["author"]!["name"]);
+        Assert.Equal("Journal", (string?)body["data"]!["settings"]!["newsPage"]!["heading"]);
+        Assert.Equal("/journal", (string?)body["data"]!["settings"]!["newsPage"]!["sys"]!["url"]);
+        Assert.Equal("journal", (string?)body["data"]!["settings"]!["menu"]![0]!["key"]);
+        Assert.Equal("/journal", (string?)body["data"]!["settings"]!["menu"]![0]!["target"]!["url"]);
         // A miss is the root field's error (the problem's code and reason), with the tags that would purge it.
         Assert.Null(body["data"]!["missing"]);
         var miss = body["errors"]!.AsArray().Single()!;
@@ -244,6 +244,6 @@ public sealed class GraphQLSpikeTests
         var tags = body["extensions"]!["cacheTags"]!.AsArray().Select(t => (string?)t).ToList();
         Assert.Contains("r:main:en", tags);
         Assert.Contains("s:main", tags);
-        Assert.Contains($"e:{SampleContent.Id("kari")}", tags);
+        Assert.Contains($"e:{SampleContent.Id("ingrid")}", tags);
     }
 }

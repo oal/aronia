@@ -178,6 +178,9 @@ is one pull request. All three phases are done (M18-C last).
 | `aronia upgrade` (every Aronia package to one version, with release notes) | `dotnet outdated`/`dotnet add package` and `npm install` at the one version every package shares; the template pins it |
 | `dotnet new aronia --starter blog\|docs\|marketing` | The blank starter, and the sample site as an example model |
 | Native binaries for macOS on Intel (osx-x64) | `dotnet tool install -g Aronia.Cli`; GitHub's Intel macOS runners are being retired |
+| Validation hooks: type validators (`IValidator<T>`), changeset validators (`IChangesetValidator`) and `IBeforeSave<T>` with its `sideEffects` ([04](04-schema.md#validation), [10](10-platform.md#modules)) | The declarative attributes; a rule they can't express in a module operation; `sideEffects` is always empty |
+| Agent guidance with `[AiInstructions("…")]` in `describe_schema` and tool hints ([04](04-schema.md#editor-and-query-metadata)) | `[Display]`'s descriptions in the manifest, which `describe_schema` returns, and `Aronia:Mcp:Instructions` |
+| The module model API: `IAroniaModule` and `AddModule<T>()`, `ConfigureModel<T>(t => t.AllowChild<…>())`, content types, field types and migrations from a module ([10](10-platform.md#modules)) | `cms.AddOperations`, `cms.AddJob`, `IAroniaEndpoints`, a startup task for a module's own tables, and a builder extension method that bundles them; one content model per host with the built-in field kinds |
 
 Not cut from v1, though they look like extras:
 - **The OAuth server with CIMD and DCR.** Remote MCP hosts can't connect without them. v0 has the minimal flow,

@@ -2214,6 +2214,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
     const errors = [];
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
+    const refreshes = serverCalls(page);
     await page.goto(`${host}/admin/entries/${article}?locale=en`);
     await page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
     await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail("the article's preview didn't load"));
@@ -2221,7 +2222,7 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
     await site.locator("h1").first().waitFor({ timeout: 15_000 });
     // The overlay heard which fields it may edit.
     await until("the overlay never heard aronia:fields", async () => (await site.locator("body").evaluate(() => window.__aroniaMessages.some((m) => m.includes('"aronia:fields"')))), 40);
-    return { context, page, site, errors };
+    return { context, page, site, errors, refreshes };
   };
   const report = async (page, site) => {
     const admin = await page.evaluate(() => window.__aroniaMessages.slice(-12));
@@ -2301,11 +2302,13 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   const framePath = () => a.page.locator('[data-testid="preview-pane"] .preview-path').textContent();
   const crumb = a.site.locator("nav.breadcrumbs a").last();
   const crumbHref = await crumb.getAttribute("href");
+  // The breadcrumb is a plain link (a full-page navigation): the refreshes after the edits above finish first (#30).
+  await a.refreshes.settled("the page after the edits on it");
   await crumb.click();
   await until(async () => `a click on the breadcrumb (${crumbHref}) didn't follow it in the pane (the pane shows ${JSON.stringify(await framePath())})${await report(a.page, a.site)}`, async () => (await framePath())?.trim() === crumbHref, 40);
   await until(async () => `the form didn't follow the page to ${crumbHref} (the admin is at ${a.page.url()})`, async () => !a.page.url().includes(article), 40);
   ok(`a plain click on a breadcrumb in a region-filled page follows it (${crumbHref}), and the editor opens that page's form`);
-  const listed = a.site.locator("ul.latest a[data-aronia]").first();
+  const listed = a.site.locator("ul.cards a[data-aronia]").first();
   await listed.waitFor({ timeout: 15_000 });
   const listedRef = await listed.getAttribute("data-aronia");
   const listedEntry = listedRef.split(":")[0];
@@ -2353,6 +2356,50 @@ export async function pageEditFlow({ browser, host, storageState, out, dev, arti
   if (back.heading !== originals.heading) fail("the heading couldn't be put back");
   ok(`editing on the page works; ${written.length} screenshots in ${out}`);
   return written;
+}
+
+/**
+ * Follows the server-function calls (`/_serverFn`, the loaders a preview refresh re-runs through `router.invalidate()`)
+ * that a page's preview frame makes. A full-page navigation or reload of the frame while one is in
+ * flight aborts it, and the route's error boundary logs "Failed to fetch" (issue #30), so a test waits with
+ * `settled` before one: until no call is in flight and none started for `quiet` ms (longer than the bridge's 150 ms
+ * debounce), and with `after` (a `mark()` taken before an edit) until a call started after it has finished too, since
+ * the stream's change event, and so the refresh, can come after the edit's patch has already shown in the page.
+ */
+function serverCalls(page) {
+  const ours = (request) => request.frame() !== page.mainFrame() && new URL(request.url()).pathname.startsWith("/_serverFn");
+  const pending = new Set();
+  let seq = 0;
+  let finished = 0;
+  let lastActivity = 0;
+  const started = new Map();
+  page.on("request", (request) => {
+    if (!ours(request)) return;
+    pending.add(request);
+    started.set(request, ++seq);
+    lastActivity = Date.now();
+  });
+  const done = (request) => {
+    if (!pending.delete(request)) return;
+    finished = Math.max(finished, started.get(request));
+    started.delete(request);
+    lastActivity = Date.now();
+  };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  return {
+    mark: () => seq,
+    settled: async (what, { after = null, quiet = 500, timeout = 30_000 } = {}) => {
+      const from = Date.now();
+      for (;;) {
+        const now = Date.now();
+        const refreshed = after === null || finished > after;
+        if (refreshed && pending.size === 0 && now - Math.max(lastActivity, from) >= quiet) return;
+        if (now - from > timeout) fail(`${what}: the preview didn't settle (${pending.size} server call(s) in flight${refreshed ? "" : ", no refresh after the edit"})`);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    },
+  };
 }
 
 /**
@@ -2503,7 +2550,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const choice = a.page.getByTestId("new-entry-types");
   await choice.waitFor({ timeout: 10_000 });
   const offered = await choice.locator(".radio-label").allTextContents();
-  if (offered.join("|") !== "Landing page|News page") fail(`New child page offered ${offered.join(", ")}, not Landing page and News page`);
+  if (offered.join("|") !== "Landing page|Journal") fail(`New child page offered ${offered.join(", ")}, not Landing page and Journal`);
   await check(a.page, a.errors, "New child page (en, light, desktop)");
   await shoot(a.page, "new-child-en-light-desktop");
   await choice.getByRole("button", { name: "Next" }).click();
@@ -2670,6 +2717,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const tabA = two.page;
   const tabB = await two.context.newPage();
   tabB.on("pageerror", (e) => two.errors.push(String(e)));
+  const refreshesA = serverCalls(tabA);
   await tabA.goto(editorUrl(article));
   const siteA = await frameReady(tabA, "tab A (shared)");
   await tabB.goto(editorUrl(article, `&changeset=${layer}`));
@@ -2680,6 +2728,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   // Tab A refreshes after an edit (the stream's change): it must still read the shared drafts, though tab B set its cookies last.
   await tabA.bringToFront();
   const editedA = `${shared0} (shared edit)`;
+  const editA = refreshesA.mark();
   await tabA.locator('[data-path="heading"] input').fill(editedA);
   await tabA.locator('[data-path="summary"] textarea, [data-path="summary"] input').first().focus();
   await tabA.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
@@ -2699,7 +2748,10 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   };
   const [slotA, slotB] = [slotOf(tabA), slotOf(tabB)];
   if (!slotA || !slotB || slotA === slotB) fail(`the frames don't name their own slots: ${slotA}, ${slotB}`);
-  // A full-page navigation inside tab A's site (a plain link, not the router's) keeps tab A's slot and layer.
+  // A full-page navigation inside tab A's site (a plain link, not the router's) keeps tab A's slot and layer. The
+  // heading above arrived by aronia:patch; the refresh after tab A's edit (its loaders) may still be running, and
+  // leaving the page now would abort it, which the page logs as an error (issue #30): let it finish first.
+  await refreshesA.settled("tab A's refresh after its edit", { after: editA });
   await tabA.bringToFront();
   const frameA = tabA.frames().find((f) => f.url().startsWith(new URL(previewSite).origin)) ?? fail("no frame in tab A");
   await frameA.evaluate(() => {
@@ -2710,7 +2762,8 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
     link.click();
   });
   await until("tab A's full-page navigation didn't keep its slot", async () => slotOf(tabA) === slotA && (await h1(tabA.frameLocator('[data-testid="preview-frame"]')).catch(() => null)) === editedA);
-  // Tab A once more: a refresh after tab B's.
+  // Tab A once more: a refresh after tab B's (once anything the navigated page asked for has finished, as above).
+  await refreshesA.settled("tab A after its full-page navigation");
   await tabA.bringToFront();
   await tabA.getByRole("button", { name: "Reload the preview" }).click();
   const reA = await frameReady(tabA, "tab A reloaded");

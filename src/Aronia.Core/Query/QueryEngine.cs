@@ -462,8 +462,9 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// <c>remove</c> per site locale where it isn't. An event names its entry, the descendants whose URLs moved with it,
     /// a changeset's entries, and every page below an anchor it moved. A response names at most <c>limit</c> entries: an
     /// event naming more is reported over several responses (the cursor resumes inside it, after the last entry named,
-    /// in id order). <c>next</c> is where to continue; <c>more</c> says whether there is more already. A preview stack has
-    /// no feed (it lists published changes).
+    /// in id order). <c>next</c> is where to continue; <c>more</c> says whether there is more already. A cursor read
+    /// before a <c>content.reset</c> (<c>system.reset</c>) is refused with <c>badCursor</c>: the reader starts over. A
+    /// preview stack has no feed (it lists published changes).
     /// </summary>
     public async ValueTask<QueryResult> FeedAsync(ReadScope scope, string? since, int? limit, CancellationToken ct)
     {
@@ -495,6 +496,13 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         for (var e = 0; e < events.Count && !stopped; e++)
         {
             var logged = events[e];
+            if (logged.Event.Type == EventTypes.ContentReset.Name && cursor != EventCursor.Start)
+            {
+                // system.reset deleted the content this cursor was read over, and names none of it: a reader going on
+                // would keep what went. It reads everything again instead (the refusal is its signal).
+                throw Fail.Usage(UsageReason.BadCursor, "The content was reset (system.reset) after this cursor, so the feed can't go on from it: it doesn't name what the reset deleted.",
+                    "Read every route again (GET /sites/{site}/routes) and then the feed from the start (leave since out).", [new ProblemError("/since", "badCursor", "content reset")]);
+            }
             var after = e == 0 ? resume : null;
             if (FeedEvents.Contains(logged.Event.Type))
             {

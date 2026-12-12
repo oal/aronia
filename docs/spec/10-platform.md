@@ -30,7 +30,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     (`tokensRevoked`, `connectionsRevoked`, `sessionsEnded`, `clientSecretsCleared`) adopting quieted; all zeros on a
     production host) and `sync.applied` (a page
     of another environment's changes written into a sync changeset, entries set aside before it publishes (`setAside`,
-    M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor).
+    M10-B2), or the changeset finished: the source, its environment, the step, the counts and the cursor). As built
+    (audit class): `content.reset`, the first event of the log `system.reset` leaves (how many entries went, how many
+    sources' sync state and unsent webhook deliveries it cleared), tagged `s:{site}` and `r:{site}:{locale}` for every
+    site and locale, so revalidate webhooks purge every site. A feed (`GET /feed`, `sync.changes`) reaching it from an earlier cursor refuses that cursor (`badCursor`).
 
   Payloads are typed records in C# and appear in the OpenAPI document as webhook schemas.
 
@@ -98,6 +101,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   - the change feed (`GET /feed`, published changes only, filtered per site);
   - environment sync ([11 DX](11-dx-testing.md#environment-sync); as built, M10-B, `sync.changes` reads the log in
     transaction order from a cursor the target keeps).
+
+  Both feeds refuse a cursor read before a reset with `usage`/`badCursor` when the read reaches `content.reset` (the
+  first event of the log `system.reset` leaves): the reset names none of the entries it deleted, so a reader going on
+  would keep them. The refusal tells it to start over ([06](06-api.md#query-api), [11](11-dx-testing.md#the-local-dev-loop)).
 
 ## Webhooks
 
@@ -512,7 +519,7 @@ public sealed class NotifySlack : IEventHandler
   - **The indexer** (`VectorIndexer`, consumer `search.vector`, the worker role's `VectorIndexService` every
     `IndexInterval`, 5 s, or when events are committed) works like the full-text one: it claims the events after its
     cursor, re-embeds every entry they name (and removes what is no longer published), rebuilds everything after
-    `schema.applied` or when the index was made anew, and acknowledges. A chunk's embedding is first looked up by the
+    `schema.applied` or `content.reset` (which removes the deleted entries' chunks) or when the index was made anew, and acknowledges. A chunk's embedding is first looked up by the
     SHA-256 of the model and its text among the stored chunks, so unchanged text (a republish, a rebuild) costs no
     provider call; the provider gets batches of `BatchSize` (64) texts at most `MaxRequestsPerMinute` (300) a minute. A
     failing provider fails the pass before the batch is acknowledged, so the next pass tries again; indexing is
@@ -727,7 +734,7 @@ public sealed class NewsletterModule : IAroniaModule
 | `IValidator<T>`, `IChangesetValidator` | Synchronous, in the transaction | On save and on validation |
 | `IBeforeSave<T>` | Synchronous, in the transaction; its changes are reported as `sideEffects` | On save |
 | Operations | Through the executor | Requests |
-| Event consumers | Asynchronous, from the outbox | After commit |
+| Event consumers ([event handlers](#event-handlers), M18-A) | Asynchronous, from the outbox | After commit |
 | Jobs | Scheduled | The worker |
 | Endpoints | Plain ASP.NET Core, beside the CMS | Requests |
 | Admin extensions | Later | – |
@@ -745,6 +752,22 @@ As built (M3): `AddModule` and the module builder come later; a host adds a modu
 same source generator) and the source-generated JSON contract of its inputs and results. Its operations run through
 the executor with Aronia's own (authorization, validation, dry runs, idempotency, confirm tokens, events), and appear
 on HTTP, in `GET /operations` and in OpenAPI.
+
+Not built yet ([12](12-roadmap.md#after-v1)): `IAroniaModule`, `AddModule` and the module builder (`AddContentTypes`,
+`AddMigrations`, `ConfigureModel`); content types and field types from a module (a host has one content model,
+`AddContentModel`, and the field kinds of [04](04-schema.md#field-types)); and the validation and save hooks
+(`IValidator<T>`, `IChangesetValidator`, `IBeforeSave<T>`; [04](04-schema.md#validation)). Event consumers come with
+M18-A's event handlers, and admin extensions later. What a module does today, from the host's `AddAronia`:
+
+- operations with `cms.AddOperations(…)`, as above, and MCP tools with `[McpTool]` on them
+  ([08](08-agents.md#module-tools));
+- jobs with `cms.AddJob<T>()` ([Jobs](#jobs));
+- endpoints as plain ASP.NET Core, mapped by the host or by `MapAronia()` from an `IAroniaEndpoints` in DI (as the
+  admin, identity and MCP packages do);
+- its own tables, made by a startup task (an `IAroniaStartupTask` registered in `cms.Services`, as
+  `Aronia.Search.Vector` makes its tables) rather than migrations Aronia runs;
+- services through `cms.Services`, and an extension method on the builder to bundle all of this
+  (`cms.AddNewsletter()`), as Aronia's own packages do (`AddMcp()`, `AddVectorSearch()`).
 
 ## EF Core beside Aronia
 

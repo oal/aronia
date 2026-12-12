@@ -74,7 +74,7 @@ public sealed class FieldOpsTests
     {
         // The sample's article has one fact box (a single component) holding a list of facts and a source object.
         await using var host = await GraphQL.SampleContent.StartAsync();
-        var article = GraphQL.SampleContent.Id("hello-world");
+        var article = GraphQL.SampleContent.Id("autumn-layering");
         JsonObject Fact(string key, string text) => new() { ["key"] = key, ["fields"] = new JsonObject { ["text"] = text } };
         (await host.Authoring.PatchJson($"entries/{article}", new JsonObject
         {

@@ -457,7 +457,7 @@
             "name": "since",
             "in": "query",
             "required": false,
-            "description": "The next value of the previous call (left out: from the start).",
+            "description": "The next value of the previous call (left out: from the start). One read before the content was reset (system.reset) is refused with badCursor: read everything again.",
             "schema": {
               "type": "string"
             }
