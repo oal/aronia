@@ -72,7 +72,7 @@ Seed the sample content with the CLI, from `samples/`. From source, the CLI is
 
 ```sh aronia-test
 aronia login                                                      # (the local developer, in development)
-aronia seed                                                       # (the sample's pages, articles, authors and menu)
+aronia seed                                                       # (the sample's pages, articles, authors, menus and redirects)
 aronia find article                                               # expect Layering for autumn hikes
 aronia get 5d4d1f01-2ed0-5323-bf20-4df46f54f831 --path heading    # expect About Halvard
 ```
