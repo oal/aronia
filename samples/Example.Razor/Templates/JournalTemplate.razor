@@ -1,0 +1,34 @@
+@* The journal, which articles are mounted under: the newest ones. *@
+@inherits PageTemplate<NewsPage>
+
+<PageHead Description="@Entry.Intro" />
+<div class="listing">
+    <header class="page-header">
+        <Breadcrumbs />
+        <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
+        @if (Entry.Intro is not null)
+        {
+            <p class="summary" @attributes="Edit(p => p.Intro)">@Entry.Intro</p>
+        }
+    </header>
+    @if (_articles.Count > 0)
+    {
+        <ul class="cards">
+            @foreach (var article in _articles)
+            {
+                <li><ArticleCard Article="article"><h2 class="card-title">@context</h2></ArticleCard></li>
+            }
+        </ul>
+    }
+    else
+    {
+        <p>@Request.Words().NoArticles</p>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<EntryRead<Article>> _articles = [];
+
+    protected override async Task OnInitializedAsync() =>
+        _articles = await Site.Query<Article>().OrderByDescending(a => a.PublishedOn).Take(10).ToListAsync();
+}

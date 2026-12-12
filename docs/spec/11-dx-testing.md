@@ -500,8 +500,15 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 `tests/fixtures/preview` (the handshake, slots and cookies), `images` (URLs and `srcset`), `seo` (the head's links, the sitemap,
 robots) and `richtext` (the HTML). The TypeScript tests are beside the packages the rules come from.
 
-Planned (M19): the sample site is rendered twice, by TanStack Start and by Razor, from the same model and content. An
-end-to-end script compares the two page by page.
+The sample site is rendered twice, by `samples/web` (TanStack Start) and by `samples/Example.Razor`, from the same model and
+content. `scripts/e2e-razor.sh` (M19-B) starts both on one host and compares them: every page of the sitemap in both locales and
+the edges (a page hidden from search engines, 404s, redirects, odd spellings) have the same status, caching, cache tags, head,
+structured data, text, headings, landmarks, links and images. The differences that are meant are named in the script: the
+TanStack site reads the site's settings on every page, ten articles for the front page's three and each article's tags whole,
+so it has their cache tags too. Then, in headless Chromium, the Razor site's pages pass axe on a desktop and a phone, light and
+dark, and the admin's preview pane shows one: typing, the host's rendering of the draft, a click that opens the field, also of a
+component in a list and inside rich text, editing in place, publishing, a preview link and its Exit, with the admin on the
+site's origin and on another. Last the published site runs in Production, loses its database and gets it back.
 
 ### Front end: `@aronia-cms/testing`
 

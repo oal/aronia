@@ -1,0 +1,53 @@
+@* What the company is, and the `footer` menu: an item with items of its own is a column under its label; the rest share one. *@
+@inherits SiteComponent
+
+<footer class="site-footer">
+    <div class="wrap footer-inner">
+        <div class="footer-brand">
+            <Wordmark />
+            <p>@Request.Words().FooterAbout</p>
+        </div>
+        @if (_menu.Count > 0)
+        {
+            <nav class="footer-nav" aria-label="@Request.Words().FooterNav">
+                @foreach (var group in _menu.Where(item => item.Children.Count > 0))
+                {
+                    <div class="footer-group">
+                        <h2 id="footer-@group.Key">
+                            @if (group.Href is null)
+                            {
+                                @group.Label
+                            }
+                            else
+                            {
+                                <a href="@group.Href">@group.Label</a>
+                            }
+                        </h2>
+                        <ul aria-labelledby="footer-@group.Key">
+                            @foreach (var link in group.Linked)
+                            {
+                                <li><a href="@link.Href">@link.Label</a></li>
+                            }
+                        </ul>
+                    </div>
+                }
+                @if (_menu.Any(item => item.Children.Count == 0))
+                {
+                    <ul class="footer-group">
+                        @foreach (var link in _menu.Where(item => item.Children.Count == 0))
+                        {
+                            <li><a href="@link.Href">@link.Label</a></li>
+                        }
+                    </ul>
+                }
+            </nav>
+        }
+        <p class="footer-demo">@Request.Words().FooterDemo</p>
+    </div>
+</footer>
+
+@code {
+    private IReadOnlyList<NavLink> _menu = [];
+
+    protected override async Task OnInitializedAsync() => _menu = await NavLink.MenuAsync(Request, "footer");
+}

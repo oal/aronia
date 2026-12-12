@@ -1,0 +1,43 @@
+using System.Text.Json.Nodes;
+using Example.Model;
+using Example.Razor;
+using Aronia.Admin;
+using Aronia.AspNetCore;
+using Aronia.Media.NetVips;
+using Aronia.Postgres;
+using Aronia.Razor;
+
+// The sample site in Razor: the CMS, its admin and the site in one process, without Node. It is the same site as
+// samples/web (TanStack Start), from the same model, content and database, so the two can be read side by side and run at the
+// same time. Start Postgres as samples/Example.Cms/Program.cs says, then
+//
+//   dotnet watch --project samples/Example.Razor        # the site at http://localhost:5190, the admin at /admin
+//   cd samples && dotnet run --project ../src/Aronia.Cli -- login --env http://localhost:5190
+//   dotnet run --project ../src/Aronia.Cli -- seed --env http://localhost:5190
+//
+// App.razor is the site's document, Layouts what is around every page, Templates one Razor component per page type, and
+// Components one per component type and the pieces they share.
+var builder = WebApplication.CreateBuilder(args);
+
+builder.AddAronia(cms => cms
+    .UsePostgres(builder.Configuration.GetConnectionString("aronia")
+        ?? throw new InvalidOperationException("Set ConnectionStrings:aronia."))
+    .AddContentModel<ExampleModel>()
+    .AddSite<MainSite>()
+    .UseNetVips()
+    // The uploads of samples/Example.Cms, which has the same database.
+    .UseFileSystemBlobs(builder.Configuration["Blobs:Root"] ?? Path.Combine(builder.Environment.ContentRootPath, "..", "Example.Cms", "data", "blobs"))
+    .AddAdmin()
+    .AddRazorSite<App>(site =>
+    {
+        // For the structured data in every page's head.
+        site.SiteName = "Halvard Outdoor";
+        site.Organization = new JsonObject { ["@type"] = "Organization", ["name"] = "Halvard Outdoor" };
+        site.HiddenFromSearch = SearchEngines.HiddenAsync;
+    }));
+
+var app = builder.Build();
+app.MapStaticAssets();
+// The CMS's own addresses (/api, /admin, …) and, behind every other endpoint, the site's pages, sitemap.xml and robots.txt.
+app.MapAronia();
+app.Run();

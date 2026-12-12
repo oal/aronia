@@ -1,0 +1,16 @@
+/* The front page's opening band runs edge to edge, over a ridge. */
+.front-intro { position: relative; margin: calc(-1 * clamp(1.5rem, 4vw, 3rem)) 0 3rem; padding: clamp(2.5rem, 7vw, 5rem) 0 clamp(5rem, 12vw, 8rem); background: var(--band); overflow: hidden; }
+.front-intro::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: clamp(3rem, 9vw, 6rem); background: var(--accent); opacity: 0.9;
+  clip-path: polygon(0 70%, 9% 38%, 17% 58%, 29% 12%, 41% 52%, 50% 34%, 61% 66%, 72% 20%, 83% 55%, 91% 40%, 100% 62%, 100% 100%, 0 100%);
+}
+.front-intro-inner { position: relative; z-index: 1; max-width: var(--wide); margin: 0 auto; padding: 0 var(--gutter); }
+.front-name { margin: 0 0 0.5rem; font-size: 0.85rem; font-family: var(--sans); font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase; color: var(--rust); }
+.front-line { max-width: 46rem; margin: 0 0 1.5rem; font-family: var(--serif); font-size: clamp(1.9rem, 1.2rem + 3vw, 3.4rem); font-weight: 600; line-height: 1.12; letter-spacing: -0.015em; text-wrap: balance; }
+.front-intro .prose { font-size: 1.1rem; }
+
+/* A section's pages are beside the text on wide screens and after it on narrow ones. */
+.page-layout { display: grid; gap: 2rem; }
+@media (min-width: 64rem) {
+  .page-layout:has(> :nth-child(2)) { grid-template-columns: minmax(0, var(--text)) minmax(14rem, 18rem); justify-content: space-between; align-items: start; }
+}

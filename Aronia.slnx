@@ -37,5 +37,6 @@
   <Folder Name="/samples/">
     <Project Path="samples/Example.Model/Example.Model.csproj" />
     <Project Path="samples/Example.Cms/Example.Cms.csproj" />
+    <Project Path="samples/Example.Razor/Example.Razor.csproj" />
   </Folder>
 </Solution>

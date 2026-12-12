@@ -1,0 +1,32 @@
+@* The three newest articles, with a link to the journal. Nothing until there is one. *@
+@inherits SiteComponent
+
+@if (_articles.Count > 0)
+{
+    <section class="latest" aria-labelledby="latest-heading">
+        <div class="section-head">
+            <h2 id="latest-heading">@Request.Words().FromTheJournal</h2>
+            @if (_journal is not null)
+            {
+                <a href="@_journal">@Request.Words().AllArticles</a>
+            }
+        </div>
+        <ul class="cards">
+            @foreach (var article in _articles)
+            {
+                <li><ArticleCard Article="article"><h3 class="card-title">@context</h3></ArticleCard></li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    private IReadOnlyList<EntryRead<Article>> _articles = [];
+    private string? _journal;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _articles = await Site.Query<Article>().OrderByDescending(a => a.PublishedOn).Take(3).ToListAsync();
+        _journal = UrlOf((await Site.SingletonAsync<SiteSettings>())?.Entry.NewsPage);
+    }
+}

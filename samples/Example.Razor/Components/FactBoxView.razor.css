@@ -1,0 +1,10 @@
+.fact-box { padding: 1.5rem; background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: var(--radius); font-size: 0.95rem; }
+@media (min-width: 64rem) { .fact-box { position: sticky; top: 1.5rem; } }
+.fact-box h2 { margin: 0 0 0.75rem; font-size: 1.2rem; }
+.fact-box ul { padding-left: 1.1rem; }
+.fact-box li { margin-bottom: 0.4rem; }
+.fact-box li::marker { color: var(--accent); }
+.fact-note { color: var(--muted); font-size: 0.9rem; }
+/* The note's paragraphs are RichTextView's markup. */
+.fact-note ::deep p { margin: 0 0 0.5rem; }
+.fact-source { margin: 0; font-size: 0.85rem; color: var(--muted); }

@@ -19,7 +19,7 @@ function Wordmark({ locale }: { locale: Locale }) {
       <svg className="wordmark-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
         <path d="M2 26 L12 10 L17 17 L21 12 L30 26 Z" />
       </svg>
-      <span className="wordmark-name">Halvard</span>
+      <span className="wordmark-name">Halvard</span>{" "}
       <span className="wordmark-sub">Outdoor</span>
     </a>
   );

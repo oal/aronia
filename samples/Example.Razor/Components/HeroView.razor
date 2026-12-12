@@ -1,0 +1,14 @@
+@* A banner with a call to action. It has no label of its own for the link: a page's reads as its title, another site's as its address. *@
+@inherits ComponentView<Hero>
+
+<section class="hero">
+    <h2 @attributes="Edit(h => h.Headline)">@Value.Headline</h2>
+    @if (Value.Text is not null)
+    {
+        <p @attributes="Edit(h => h.Text)">@Value.Text</p>
+    }
+    @if (UrlOf(Value.CallToAction) is { } url)
+    {
+        <a class="button" href="@url">@(Value.CallToAction!.Title ?? url)</a>
+    }
+</section>

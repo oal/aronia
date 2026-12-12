@@ -1,0 +1,27 @@
+@* An article in a listing. The heading's link covers the whole card, so a keyboard stops once per card; the page says which
+   heading level it is: <ArticleCard Article="article"><h3 class="card-title">@context</h3></ArticleCard> *@
+@inherits SiteComponent
+
+<article class="card">
+    <div class="card-media">
+        <Picture Source="Article.Entry.Hero" Preset="card" Sizes="(min-width: 64rem) 22rem, (min-width: 40rem) 45vw, 100vw" Alt="" />
+    </div>
+    <div class="card-body">
+        <p class="eyebrow">@Request.Words().Kind(Article.Entry.Kind)</p>
+        @ChildContent(@<a class="card-link" href="@UrlOf(Article)" @attributes="Edit(Article, a => a.Heading)">@Article.Entry.Heading</a>)
+        @if (Article.Entry.Summary is not null)
+        {
+            <p class="card-summary">@Article.Entry.Summary</p>
+        }
+        <p class="meta"><time datetime="@Article.Entry.PublishedOn.ToString("yyyy-MM-dd")">@Request.Words().Date(Article.Entry.PublishedOn)</time></p>
+    </div>
+</article>
+
+@code {
+    [Parameter, EditorRequired]
+    public EntryRead<Article> Article { get; set; } = null!;
+
+    /// <summary>The heading around the article's link.</summary>
+    [Parameter, EditorRequired]
+    public RenderFragment<RenderFragment> ChildContent { get; set; } = null!;
+}

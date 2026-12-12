@@ -1,0 +1,17 @@
+@* The site's document, around every page. *@
+@inject SiteRequest Request
+<!DOCTYPE html>
+<html lang="@Request.Locale">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    @* site.css is the site's own; the other one is every component's .razor.css. *@
+    <link rel="stylesheet" href="@Assets["site.css"]" />
+    <link rel="stylesheet" href="@Assets["Example.Razor.styles.css"]" />
+    <SiteHead />
+</head>
+<body>
+    <PageView DefaultLayout="typeof(MainLayout)" />
+</body>
+</html>

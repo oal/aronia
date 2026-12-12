@@ -40,7 +40,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   deliveries (`include: document`, `where`, `select`, `events.types`); M18-C the admin's System section (webhooks,
   jobs with the JSON input editor and step-up for destructive runs, event handlers; [13](docs/spec/13-admin.md#system)).
 - **Next (M19, [12](docs/spec/12-roadmap.md#the-razor-front-end-m19), ADR 0031):** the Razor front end (`Aronia.Razor`),
-  built in phases. M19-A (reading) and the package of M19-B (rendering) are done; what the spec marks "M19, planned" has no code yet.
+  built in phases. M19-A (reading) and M19-B (rendering, with the sample site in Razor) are done; what the spec marks "M19, planned" has no code yet.
 
 ## Build and test
 
@@ -124,7 +124,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
   `build-storybook`, and the
-  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`). Run the same locally before a large change.
+  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`). Run the same locally before a large change.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
@@ -519,6 +519,13 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   with a site of their own (`Site/`); a project in this repository with Razor templates sets `AroniaRazorProject=true`, which
   references the package and its analyzer (`src/Aronia.Razor.Analyzers`, `ARN0034` and `ARN0035`, packed into `Aronia.Razor`; its
   tests are `SiteAnalyzerTests` in the generator tests).
+- `samples/Example.Razor` is the sample site in Razor: the CMS, the admin and the site in one host, over `samples/Example.Cms`'
+  model, database and blobs (`dotnet run --project samples/Example.Razor`, http://localhost:5190). A change to what
+  `samples/web` shows is a change to both: `scripts/e2e-razor.sh` (checks in `scripts/razor-e2e.mjs`) fails on any difference in
+  status, headers, head, structured data, text, links or images that it doesn't name. It also drives the admin's preview pane on
+  the Razor site, on the site's origin and another, and runs the published site in Production and without its database. Ports
+  55447, 5197 and 3197 (`ARONIA_E2E_RAZOR_{PG_PORT,PORT,WEB_PORT}`); `ARONIA_E2E_RAZOR_ONLY=compare` (`look`, `preview`,
+  `production`) runs one part; pictures of both sites in `artifacts/e2e-razor/shots`.
 - Four rules of the Razor front end exist twice, on purpose: `PreviewRules` (with `HostRules`) and `@aronia-cms/preview`'s routes,
   `ImageRules` and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
   change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run

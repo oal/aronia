@@ -1,0 +1,68 @@
+@* The wordmark, the `main` menu and the language switch. *@
+@inherits SiteComponent
+
+<header class="site-header">
+    <div class="wrap header-inner">
+        <Wordmark />
+        @if (_menu.Any(Shown))
+        {
+            <nav class="main-nav" aria-label="@Request.Words().MainMenu">
+                <ul>
+                    @foreach (var item in _menu.Where(Shown))
+                    {
+                        if (item.Href is not null)
+                        {
+                            <li>@HeaderLink(item)</li>
+                        }
+                        else
+                        {
+                            <li class="main-nav-group">
+                                <details>
+                                    <summary>@item.Label</summary>
+                                    <ul>
+                                        @foreach (var child in item.Linked)
+                                        {
+                                            <li>@HeaderLink(child)</li>
+                                        }
+                                    </ul>
+                                </details>
+                            </li>
+                        }
+                    }
+                </ul>
+            </nav>
+        }
+        <nav class="language" aria-label="@Request.Words().Language">
+            <ul>
+                @foreach (var locale in Site.Scope.Site.Locales)
+                {
+                    <li>
+                        @if (locale == Request.Locale)
+                        {
+                            <span aria-current="true" lang="@locale">@locale.ToUpperInvariant()<span class="visually-hidden"> (@Words.Of(locale).LanguageName)</span></span>
+                        }
+                        else
+                        {
+                            <a href="@PageIn(locale)" hreflang="@locale" lang="@locale">@locale.ToUpperInvariant()<span class="visually-hidden"> (@Words.Of(locale).LanguageName)</span></a>
+                        }
+                    </li>
+                }
+            </ul>
+        </nav>
+    </div>
+</header>
+
+@code {
+    private IReadOnlyList<NavLink> _menu = [];
+
+    protected override async Task OnInitializedAsync() => _menu = await NavLink.MenuAsync(Request, "main");
+
+    /// <summary>An item that goes somewhere, or a heading over some that do.</summary>
+    private static bool Shown(NavLink item) => item.Href is not null || item.Linked.Any();
+
+    private RenderFragment HeaderLink(NavLink link) =>
+        @<a href="@link.Href" aria-current="@(link.IsCurrent(Request.HttpContext.Request.Path) ? "page" : null)">@link.Label</a>;
+
+    /// <summary>The page in another locale, or that locale's front page when it has none there.</summary>
+    private string PageIn(string locale) => Page?.Page.Alternates.GetValueOrDefault(locale) ?? Request.HomeOf(locale);
+}

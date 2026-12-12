@@ -1,0 +1,29 @@
+@* The section's page (the one just below the front page) and the pages below it, in the editors' order. Nothing for a section without any. *@
+@inherits SiteComponent
+
+@if (_pages.Count > 1)
+{
+    <nav class="section-nav" aria-labelledby="section-nav-title">
+        <p class="eyebrow">@Request.Words().InThisSection</p>
+        <h2 id="section-nav-title">@PageLink(_pages[0])</h2>
+        <ul>
+            @foreach (var item in _pages.Skip(1))
+            {
+                <li>@PageLink(item)</li>
+            }
+        </ul>
+    </nav>
+}
+
+@code {
+    private IReadOnlyList<TreeItem> _pages = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var section = Page!.Breadcrumbs.Count > 1 ? Page.Breadcrumbs[1].Id : Page.Page.Id;
+        _pages = (await Site.TreeAsync(section, depth: 1)).Items;
+    }
+
+    private RenderFragment PageLink(TreeItem item) =>
+        @<a href="@Request.UrlOf(item.Url, item.UrlLocale)" aria-current="@(item.Id == Page!.Page.Id ? "page" : null)">@item.Title</a>;
+}

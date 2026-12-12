@@ -411,7 +411,7 @@ loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, bui
 ## The Razor front end (M19)
 
 [ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19). Reading (M19-A) and
-rendering (M19-B) are built; the site-only host and the starter are M19-C's. A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
+rendering (M19-B) are built, with the sample site; the site-only host and the starter are M19-C's. A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
 host. It is supported like the TanStack Start and Astro adapters and proved by the same sample site. Headless use doesn't
 change, and Razor can do nothing the Query API can't.
 
@@ -532,7 +532,8 @@ app.Run();
   first plane, emoji among them, are written as references, which browsers show the same.
 - **Missing templates.** A page whose type has no template is an exception that names the type and the class to add, in
   development. Elsewhere it is the site's error page, logged once per type.
-- **Static files.** Use `MapStaticAssets()`. `UseStaticFiles()` skips a request an endpoint matched, and the site's endpoint
+- **Static files.** Use `MapStaticAssets()`. `@Assets["app.css"]` then gives a file's fingerprinted URL, from the root, since a
+  page may be at any depth. `UseStaticFiles()` skips a request an endpoint matched, and the site's endpoint
   matches every path, so it has to come before an explicit `UseRouting()`.
 
 ### Reading
@@ -596,6 +597,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   (`.Where("parent", id)`, `.OrderByDescending("publishedAt")`). Without `Take` it reads the Query API's
   default page of 50, and at most 500. `ToPageAsync` also returns `Next`, the engine's cursor, which `After(cursor)` takes to
   read the page that follows, published or in a preview (M19-B). The engine refuses what it can't do, with the Query API's own problems.
+- **The tree** (M19-B) is `TreeAsync(root, depth, limit, after)`: the Query API's [walk](06-api.md#trees) of a page and the
+  pages below it, in the editors' order, as `TreeItem`s (id, type, title, URL, depth and whether there are pages below).
+- **Plain text** (M19-B): `RichText.ToPlainText()` is `toPlainText` of `@aronia-cms/richtext`, for a description or an excerpt.
 - **Includes.** `ReadIncludes.From(...)` gathers the `[Include]`s of templates and component views. They become the
   engine's selection, the one the Query API's `select` makes:
   - A template's includes apply to the page that was resolved. A read by id, a singleton and a query name their own.
@@ -639,7 +643,9 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **404 and error pages** are components with `@inherits NotFoundTemplate` (`Gone` says something was there once) and
   `@inherits ErrorTemplate` (`TraceId`), in the site's document and layout. `NavigationManager.NotFound()` in a template gives
   the 404 page, and so does a list's cursor that no longer works. In development an exception goes to ASP.NET Core's exception
-  page; elsewhere the error page is a 500 with `no-store`. When it fails too, or there is none, the visitor gets a line of text.
+  page; elsewhere the error page is a 500 with `no-store`, or a 503 with `Retry-After` while the database is out of reach. It is in
+  the locale the path names, and its layout should read nothing, as reading may be what failed. When it fails too, or there is
+  none, the visitor gets a line of text.
 - **A page of the app's own** (search, a form's answer) is an endpoint that returns `SitePageResult<TComponent>`: the component
   in the site's document, able to read the site as a template does. It is `no-store` unless the endpoint sets `Cache-Control`.
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
@@ -652,7 +658,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **Visitors.** `options.VisitorGroups` is a function of the `HttpContext`: the groups of the signed-in user, an empty list for
   one in none, `null` for a visitor who isn't signed in. It isn't asked in a preview.
 - **`sitemap.xml`** lists each locale's pages with their alternates and last change, or the request host's locale with a host
-  per locale. `options.HiddenFromSearch` names the entries an editor hid. It holds 50 000 URLs, the format's limit, and logs a
+  per locale. `options.HiddenFromSearch` names the entries an editor hid, asked once per locale; a page that is hidden in one
+  locale isn't another's alternate either. It holds 50 000 URLs, the format's limit, and logs a
   warning over that. **`robots.txt`** refuses everything where the site isn't indexable.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
   `handlePreviewRequest`; the token is checked in process. Values carry [stega marks](#stega) only in the admin's pane, and only
@@ -664,8 +671,19 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **The overlay's script** is `@aronia-cms/preview`'s, built by `packages/razor` into `src/Aronia.Razor/bundle/overlay.js`. The
   file is committed, so a .NET build needs no Node, and `pnpm test` fails while it is stale.
 
-Two small differences from the other adapters: a redirect within a site whose locales share an origin is sent as a path, not an
-absolute URL, and there is no `Aronia-Origin` header, which is for the adapters' own page cache.
+Three small differences from the other adapters: a path with a slash at its end shows the page, whose canonical URL has none
+(TanStack Start and Astro redirect or not by their own settings); a redirect within a site whose locales share an origin is
+sent as a path, not an absolute URL; and there is no `Aronia-Origin` header, which is for the adapters' own page cache.
+
+**The sample site** (`samples/Example.Razor`) is `samples/web` in Razor: one host with the CMS, the admin and the site, over the
+same model, content and database as `samples/Example.Cms`. The two sites look the same, and `scripts/e2e-razor.sh` compares what
+they say and drives the admin's preview pane on this one ([11](11-dx-testing.md#the-razor-front-end)). It is written to be read:
+`App.razor`, then `Layouts`, `Templates` (a component per page type) and `Components`.
+
+The admin's pane frames `Aronia:Admin:PreviewUrl`, which the host's configuration names here too
+(`https://www.example.com/__aronia/preview?path=/#token={token}`). When the site and the admin have host names of their own in one
+process, the preview trusts the admin's origin by `Aronia:Identity:Issuer`, or by `Aronia:Admin:Origin` in development, where no
+issuer is needed: without either it is the host name a request came to, which is the site's.
 
 ### Where it runs
 
@@ -898,8 +916,9 @@ admin's origin and the site must let the admin frame it.
   `aronia:focus` to the admin origin the handshake confirmed (since M13-B; before, the referrer's); standing alone, or
   framed without a confirmed origin, Alt-click copies `aronia get <id> --locale <l> --path <p>` (regions outline on hover only
   in the admin's pane, or there while Alt is held, so a preview tab of its own looks like the site); the overlay's
-  styles sit in a cascade layer (`@layer aronia`), so any rule of the site's wins, and take the regions' look from custom
-  properties a site sets (`--aronia-region-color`, `--aronia-region-width`, `--aronia-region-style`,
+  styles sit in a cascade layer (`@layer aronia`), so any rule of the site's wins (but for the colour of the
+  badge's link, which a site's `a { color }` would make unreadable), and take the regions' look from custom properties
+  a site sets (`--aronia-region-color`, `--aronia-region-width`, `--aronia-region-style`,
   `--aronia-region-offset`, `--aronia-region-fade-in`, `--aronia-region-fade-out`, `--aronia-region-delay`,
   `--aronia-region-group-strength`, `--aronia-highlight-fill`); hover outlines only the innermost region under the
   pointer, after a short delay and fading in and out (not under reduced motion, and not on load), a region holding
