@@ -274,8 +274,8 @@ form changes the invariant part.
 | `blob` | An upload (asset types; [Assets](#assets)) |
 
 Every editor, built in or later a plugin's, is registered by key in one registry
-(`{ kind, format?, component }`), which the form looks up per field. A module's custom field type gets its editor the
-same way ([04](04-schema.md#field-types)); until it has one, the field shows as read-only JSON.
+(`{ kind, format?, component }`), which the form looks up per field. A module's custom field type (not built yet) will get its
+editor the same way ([04](04-schema.md#field-types)); until it has one, the field shows as read-only JSON.
 
 **The entry picker** searches entries of the allowed types in the current layer (`entries.search`, `entries.find`),
 shows title, type, status and locale, and offers **Create new**: the new entry's form opens in a dialog, writes where

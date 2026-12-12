@@ -142,7 +142,8 @@ public sealed class SeoPermission : IPermission;  // permissions are types, not 
 
   Marker interfaces expand to every type implementing them. With no rule, any page may be a child. Modules add
   rules to types they don't own with a typed host builder:
-  `cms.ConfigureModel<NewsPage>(m => m.AllowChild<PodcastEpisode>())`.
+  `cms.ConfigureModel<NewsPage>(m => m.AllowChild<PodcastEpisode>())`. Not built yet
+  ([12](12-roadmap.md#after-v1)): today the tree rules are the attributes on the model's own types.
 - **Component unions** come from the interface in `Components<T>`, or from `[AllowComponents<…>]` when the types
   share no interface.
 - **Keys** are stable identifiers. A type's key comes from its attribute (`"article"`). A field's key comes from its
@@ -174,7 +175,8 @@ public sealed class SeoPermission : IPermission;  // permissions are types, not 
 | `JsonElement` | `json` | `JsonValue` | An escape hatch. The analyzer warns and agents are told to avoid it. |
 
 Custom field types can be added by modules ([10 Platform](10-platform.md#modules)). Each provides a C# type, a
-JSON shape, a TS type, a validator and, from v2, an editor in the admin's editor registry ([13](13-admin.md#field-editors)).
+JSON shape, a TS type, a validator and, from v2, an editor in the admin's editor registry ([13](13-admin.md#field-editors)). Not built
+yet ([12](12-roadmap.md#after-v1)): today a field has one of the kinds above, and any other type is `ARN0001`.
 
 ### Built-in content types
 
@@ -190,7 +192,8 @@ tables. Dedicated taxonomy and navigation tables would be a second model to main
 
 ## Validation
 
-There are three layers, all in C#. Each runs in the domain core, so every surface enforces them.
+There are three layers, all in C#. Each runs in the domain core, so every surface enforces them. Layer 1 is built;
+layers 2 and 3 are not built yet ([12](12-roadmap.md#after-v1)).
 
 1. **Declarative attributes:**
    - `[MaxLength]`, `[MinLength]`, `[Range]`, `[Pattern]`, `[MaxItems]`;
@@ -201,6 +204,10 @@ There are three layers, all in C#. Each runs in the domain core, so every surfac
    problems with JSON Pointers.
 3. **Changeset validators:** `IChangesetValidator`, for rules that span entries ("a campaign's landing page and
    its teaser publish together").
+
+Until then, a site's rules are the attributes of layer 1. A rule they can't express goes into a module operation
+([06](06-api.md#the-operation-catalog), [10](10-platform.md#modules)) that checks it and writes through the
+executor, but nothing stops other writes from skipping that operation.
 
 Validation problems are structured (`path`, `code`, `message`, `severity`). They are the same in the CLI, MCP, the
 API and the admin. There is no admin-authored JavaScript validation (an embedded script engine is a lasting
@@ -221,7 +228,7 @@ These attributes don't change the data shape:
 | `[PersonalData]` | *M10-B*: the field holds personal data (an email address, a phone number, a person's name); `aronia sync pull --scrub` replaces its values when content is copied into another environment ([11](11-dx-testing.md#environment-sync)). An entry type's own fields only, not inside components or plain objects (ARN0028 otherwise); the manifest records `personalData: true` and codegen notes it in the field's comment. Marking a field changes the manifest's hash and no storage (no plan step). *M10-B2*: scrubbing only gives values that publish. An optional field becomes null (its default when it can't be null, an empty list for a list); a required text or slug field becomes `[PersonalData(Placeholder = "user-{hash}@example.invalid")]`'s placeholder when one is declared (`{hash}` is 8 hex characters, the same for the same entry and field; the manifest records `personalDataPlaceholder`), else `scrubbed-{8 hex}`. ARN0029 refuses what that wouldn't meet: a required field of another kind; a required text field with `[Pattern]`, a `[MinLength]` over 17 or a `[MaxLength]` under 17 and no placeholder; a placeholder on a field that isn't text, or one that misses the field's length, pattern or slug format; a `[Unique]` field's placeholder without `{hash}`. *M10-C1*: a placeholder is checked with `{hash}` as several values (all digits, all letters, mixed), its length counted in text elements as publishing counts it, and an empty placeholder on a required field is refused |
 | `[Filterable]`, `[Sortable]` | Allowed in Query API `where` and `sort` (REST and GraphQL); generates an index |
 | `[Computed]` | Computed properties included in published documents |
-| `[AiInstructions("…")]` | Guidance surfaced to agents in the schema description and MCP tool hints |
+| `[AiInstructions("…")]` | Guidance surfaced to agents in the schema description and MCP tool hints. Not built yet ([12](12-roadmap.md#after-v1)): today agents read `[Display]`'s descriptions in the manifest (`describe_schema` returns them) and the remote MCP server's `Aronia:Mcp:Instructions` ([08](08-agents.md#tools)) |
 
 ## The schema manifest
 
