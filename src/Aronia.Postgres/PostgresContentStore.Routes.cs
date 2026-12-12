@@ -57,12 +57,18 @@ internal sealed partial class PostgresContentStore
             "WHERE p.parent_id = $1 ORDER BY p.sort_key",
             r => r.GetGuid(0), ct, Sql.Uuid(entryId), Sql.Text(siteId), Sql.Text(locale)).ConfigureAwait(false);
 
-    public async ValueTask<(long Entries, long LastEvent)> GetResetStateAsync(CancellationToken ct)
+    public async ValueTask<(long Entries, long LastEvent, long Events)> GetResetStateAsync(bool lockForReset, CancellationToken ct)
     {
-        await using var command = await CommandAsync(ct, "SELECT (SELECT count(*) FROM entries), (SELECT coalesce(max(position), 0) FROM events)");
+        if (lockForReset)
+        {
+            // The locks the TRUNCATE takes anyway, taken before the state the confirm token binds to is read.
+            await using var lockTables = await CommandAsync(ct, "LOCK TABLE entries, events IN ACCESS EXCLUSIVE MODE");
+            await lockTables.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        await using var command = await CommandAsync(ct, "SELECT (SELECT count(*) FROM entries), (SELECT coalesce(max(position), 0) FROM events), (SELECT count(*) FROM events)");
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await reader.ReadAsync(ct).ConfigureAwait(false);
-        return (reader.GetInt64(0), reader.GetInt64(1));
+        return (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
     }
 
     public async ValueTask<long> ResetContentAsync(CancellationToken ct)

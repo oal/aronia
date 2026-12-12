@@ -266,10 +266,12 @@ internal sealed class ResetContentHandler(HostInfo? host = null, Hosting.Environ
                     "Check the connection string; for a restored copy meant for this environment, adopt it first (aronia env adopt).");
             }
             // A deployed test environment is shared, so every client confirms what the dry run counted, people included,
-            // before anything is deleted (and before the tables are locked).
-            var (count, lastEvent) = await ctx.Content.GetResetStateAsync(ct).ConfigureAwait(false);
-            ctx.Observe("entries", count.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            ctx.Observe("lastEvent", lastEvent.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            // before anything is deleted. The dry run locks nothing; the real call locks the content before it reads the
+            // state the token binds to, so no write lands between the check and the reset.
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            var (count, lastEvent, events) = await ctx.Content.GetResetStateAsync(lockForReset: !ctx.DryRun, ct).ConfigureAwait(false);
+            ctx.Observe("entries", count.ToString(invariant));
+            ctx.Observe("events", $"{lastEvent.ToString(invariant)}:{events.ToString(invariant)}");
             ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "A reset needs confirming",
                 $"Resetting the {host.Name} environment deletes all {count} entries and everything derived from them; users, tokens, sites and the schema stay.");
             if (ctx.DryRun)

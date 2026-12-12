@@ -338,10 +338,12 @@ public interface IContentStore
     ValueTask<long> ResetContentAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// What a reset would delete, read without locking anything: how many entries there are and the event log's last
-    /// position (0 when empty), which moves with every write, so a confirm token can bind to both.
+    /// What a reset would delete: how many entries there are, the event log's last position (0 when empty) and how many
+    /// events it holds, so a confirm token can bind to them (the count moves with every write, even one that commits
+    /// after a later position). A dry run reads without locks; with <paramref name="lockForReset"/> the content and the
+    /// event log are locked first, so nothing can be written between the confirmed state and the reset.
     /// </summary>
-    ValueTask<(long Entries, long LastEvent)> GetResetStateAsync(CancellationToken cancellationToken);
+    ValueTask<(long Entries, long LastEvent, long Events)> GetResetStateAsync(bool lockForReset, CancellationToken cancellationToken);
 
     /// <summary>
     /// A page of entries for <c>entries.find</c>, in one statement: filtered and sorted as <paramref name="query"/> says

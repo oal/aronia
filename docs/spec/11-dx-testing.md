@@ -140,13 +140,14 @@ Then the loop is:
   operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
   from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. There the domain core always
   asks for the confirm token from a dry run (whoever calls, people included; the token binds to the entry count and the
-  event log's last position), deletes nothing before it is confirmed, refuses a database another environment stamped
+  event log's last position and size), deletes nothing before it is confirmed (the confirmed call locks the content
+  and the event log before it reads what the token binds to, so nothing is written between the check and the reset), refuses a database another environment stamped
   (restored mode: a connection string pointing elsewhere, or a copy not yet adopted), and the host logs who reset it,
   since the event log goes with the content. A reset isn't a publish: approvals and four-eyes don't apply to it; its
   permissions (`settings.manage` and `content.delete`) are the gate. `staging` stays refused: it often holds a copy of
   production's content. Not yet handled on a deployed host: the front end isn't told (no event survives the reset, so
-  pages the seed doesn't recreate stay in its page cache until restarted), and sync cursors and webhook deliveries
-  already queued outlive the reset. Since M6, Aspire and the template apply the seed on a host's first run.
+  pages the seed doesn't recreate stay in its page cache until restarted), and sync cursors, webhook deliveries
+  already queued and vector search's chunks (`vector_chunks`, its own table) outlive the reset. Since M6, Aspire and the template apply the seed on a host's first run.
 - Aspire gives one dashboard for logs, traces and metrics across the host and the front end. This replaces hand-written dev orchestration and per-worktree port juggling.
 
 As built (M6-B):
