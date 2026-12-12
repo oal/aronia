@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
+using Aronia.Identity;
 using Aronia.Search;
 using Aronia.Testing;
 using Aronia.TestModel;
@@ -111,5 +113,92 @@ public sealed class ToolSupportTests
         // The same idempotency key creates the entry again instead of replaying a result that names a deleted entry.
         var again = (await host.Authoring.PostJson("entries", Entries.Author("Kari"), r => r.Headers.Add("Idempotency-Key", "seed-kari"))).Expect(HttpStatusCode.Created);
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1", Guid.Parse((string)again.Json["entry"]!["id"]!)));
+    }
+
+    /// <summary>A deployed host of the given environment kind, with built-in users and an administrator granted in configuration.</summary>
+    private static Task<AroniaTestHost> StartDeployedAsync(string environment) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity(), configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = environment,
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+            ["Aronia:Identity:Issuer"] = "https://cms.example.com",
+            ["Aronia:Access:Grants:ops@example.com:Roles:0"] = "admin",
+        });
+
+    [Fact]
+    public async Task A_test_environment_resets_with_a_confirm_token_and_keeps_its_users_and_tokens()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartDeployedAsync("test");
+        using var admin = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync("ops@example.com", "Ops", ["admin"], ct));
+        var kari = (string)(await admin.PostJson("entries", Entries.Author("Kari"))).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await admin.PostJson("entries", Entries.Author("Ola"))).Expect(HttpStatusCode.Created);
+
+        // A person's own call needs the token too here: the dry run counts what goes, and the real call confirms it.
+        (await admin.PostJson("system/reset", null)).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
+        var dry = (await admin.PostJson("system/reset", null, r => r.Headers.Add("Aronia-Dry-Run", "true"))).Expect(HttpStatusCode.OK);
+        Assert.Equal(2, (long)dry.Json["entries"]!);
+        Assert.Equal(2, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
+        var token = dry.Header("Aronia-Confirm-Token");
+        Assert.NotNull(token);
+
+        // Content changed after the dry run, though no more entries than it counted: its token no longer confirms the call.
+        (await admin.PatchJson($"entries/{kari}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Kari Nordmann" } })).Expect(HttpStatusCode.OK);
+        (await admin.PostJson("system/reset", null, r => r.Headers.Add("Aronia-Confirm-Token", token))).Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+        (await admin.PostJson("entries", Entries.Author("Nora"))).Expect(HttpStatusCode.Created);
+        Assert.Equal(3, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
+
+        // An invited person, who signs in with a passkey: people and their credentials outlive the content.
+        JsonObject Invite() => new() { ["email"] = "tester@example.com", ["roles"] = new JsonArray("editor"), ["delivery"] = "link" };
+        var asked = (await admin.PostJson("users", Invite(), r => r.Headers.Add("Aronia-Dry-Run", "true"))).Expect(HttpStatusCode.Created);
+        (await admin.PostJson("users", Invite(), r => r.Headers.Add("Aronia-Confirm-Token", asked.Header("Aronia-Confirm-Token")!))).Expect(HttpStatusCode.Created);
+        var users = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.users");
+        var tokens = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.api_tokens");
+        Assert.True(users > 0 && tokens > 0);
+
+        var again = (await admin.PostJson("system/reset", null, r => r.Headers.Add("Aronia-Dry-Run", "true"))).Expect(HttpStatusCode.OK);
+        var reset = (await admin.PostJson("system/reset", null, r => r.Headers.Add("Aronia-Confirm-Token", again.Header("Aronia-Confirm-Token")!))).Expect(HttpStatusCode.OK);
+        Assert.Equal(3, (long)reset.Json["entries"]!);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
+        // The user and the token stay, and the seed can go in again.
+        Assert.Equal(users, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.users"));
+        Assert.Equal(tokens, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.api_tokens"));
+        (await admin.PostJson("entries", Entries.Author("Kari"))).Expect(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task A_test_host_refuses_to_reset_a_database_another_environment_stamped()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var host = await StartDeployedAsync("test");
+        try
+        {
+            // The connection string points at production's database (or a copy not yet adopted).
+            await Database.ExecuteAsync(host, "UPDATE aronia.environment SET environment_id = $1, name = 'prod', kind = 'production'", Guid.CreateVersion7());
+            host = await host.RestartAsync();
+            using var admin = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync("ops@example.com", "Ops", ["admin"], ct));
+            (await admin.PostJson("entries", Entries.Author("Kari"))).Expect(HttpStatusCode.Created);
+            (await admin.PostJson("system/reset", null, r => r.Headers.Add("Aronia-Dry-Run", "true"))).Problem(HttpStatusCode.Forbidden, "refused", "environmentPolicy");
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData("staging")]
+    [InlineData("production")]
+    public async Task Staging_and_production_refuse_a_reset(string environment)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartDeployedAsync(environment);
+        using var admin = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync("ops@example.com", "Ops", ["admin"], ct));
+        (await admin.PostJson("entries", Entries.Author("Kari"))).Expect(HttpStatusCode.Created);
+        (await admin.PostJson("system/reset", null, r => r.Headers.Add("Aronia-Dry-Run", "true"))).Problem(HttpStatusCode.Forbidden, "refused", "environmentPolicy");
+        (await admin.PostJson("system/reset", null)).Problem(HttpStatusCode.Forbidden, "refused", "environmentPolicy");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
     }
 }

@@ -552,7 +552,7 @@ Where an entry is used (entries.whereUsed): the entries that reference it, as th
 
 ## `aronia reset`
 
-Delete all content in a development environment (system.reset) and apply the seed plan again. Refused in every other environment. Confirmed first.
+Delete all content in a development or test environment (system.reset) and apply the seed plan again. Users and tokens stay. Refused in staging and production. Confirmed first.
 
 | Option | Description |
 |---|---|

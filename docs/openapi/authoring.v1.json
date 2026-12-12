@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:aad76410f6a48fd499c61fbab0f0748029ad997e47c31742ccb975cb6577817a"
+    "x-aronia-catalog-hash": "sha256:f4dbc40359483d4bfdffa06a9ef0e21d7eba881488783879a89d5ff5b33f5f2c"
   },
   "servers": [
     {
@@ -8233,7 +8233,7 @@
     "/system/reset": {
       "post": {
         "operationId": "system.reset",
-        "summary": "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites and tokens: aronia reset, before the seed is applied again. Refused in every environment that isn't development.",
+        "summary": "Delete all content and everything derived from it (entries, versions, drafts, changesets, routes, documents, search documents, the event log and consumers' cursors, runs, idempotency keys) and keep the schema, sites, users and tokens: aronia reset, before the seed is applied again. Allowed in development and test environments, refused in staging and production; in a test environment the call needs the confirm token from its dry run.",
         "tags": [
           "system"
         ],
@@ -8315,7 +8315,8 @@
         "x-aronia-destructive": true,
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
-          "refused/environmentPolicy"
+          "refused/environmentPolicy",
+          "needs_confirmation/confirmTokenRequired"
         ]
       }
     },

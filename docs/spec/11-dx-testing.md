@@ -133,11 +133,21 @@ Then the loop is:
   developer" beside the passkey button (straight through when `Aronia:Identity:BuiltInUsers` is false), and
   invitation and recovery emails go to the host's log (the development sender).
 - **The seed is idempotent.** It is applied on first run, and `aronia seed` repairs it later. `aronia reset` drops
-  and reseeds the local database, and is refused unless the environment is `development`. As built (M5-B): `aronia
+  and reseeds the database, and is refused unless the environment is `development` or `test`. As built (M5-B): `aronia
   seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and publishes
-  nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, tokens and
-  consumers; the domain core refuses it outside `development`, and it is confirmed like any destructive operation),
-  then applies the seed again. Since M6, Aspire and the template apply the seed on a host's first run.
+  nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users and
+  tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
+  operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
+  from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. There the domain core always
+  asks for the confirm token from a dry run (whoever calls, people included; the token binds to the entry count and the
+  event log's last position and size), deletes nothing before it is confirmed (the confirmed call locks the content
+  and the event log before it reads what the token binds to, so nothing is written between the check and the reset), refuses a database another environment stamped
+  (restored mode: a connection string pointing elsewhere, or a copy not yet adopted), and the host logs who reset it,
+  since the event log goes with the content. A reset isn't a publish: approvals and four-eyes don't apply to it; its
+  permissions (`settings.manage` and `content.delete`) are the gate. `staging` stays refused: it often holds a copy of
+  production's content. Not yet handled on a deployed host: the front end isn't told (no event survives the reset, so
+  pages the seed doesn't recreate stay in its page cache until restarted), and sync cursors, webhook deliveries
+  already queued and vector search's chunks (`vector_chunks`, its own table) outlive the reset. Since M6, Aspire and the template apply the seed on a host's first run.
 - Aspire gives one dashboard for logs, traces and metrics across the host and the front end. This replaces hand-written dev orchestration and per-worktree port juggling.
 
 As built (M6-B):

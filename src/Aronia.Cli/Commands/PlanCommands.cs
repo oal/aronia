@@ -131,7 +131,7 @@ internal static class PlanCommands
     private static Command Reset(CliContext context, Func<CliOutput> output)
     {
         var noSeed = new Option<bool>("--no-seed") { Description = "Leave the database empty instead of applying the seed plan again." };
-        var command = new Command("reset", "Delete all content in a development environment (system.reset) and apply the seed plan again. Refused in every other environment. Confirmed first.") { noSeed };
+        var command = new Command("reset", "Delete all content in a development or test environment (system.reset) and apply the seed plan again. Users and tokens stay. Refused in staging and production. Confirmed first.") { noSeed };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {

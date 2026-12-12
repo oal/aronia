@@ -331,11 +331,19 @@ public interface IContentStore
     ValueTask DeletePlacementAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes all content in the session's transaction (<c>system.reset</c>, development only): entries and everything of
-    /// theirs, changesets, routes, documents, the event log, runs and content migrations. The schema, sites, tokens and
-    /// consumers stay. Returns how many entries there were.
+    /// Deletes all content in the session's transaction (<c>system.reset</c>, development and test environments): entries
+    /// and everything of theirs, changesets, routes, documents, the event log and consumers' cursors, runs and content
+    /// migrations. The schema, sites, users and tokens stay. Returns how many entries there were.
     /// </summary>
     ValueTask<long> ResetContentAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What a reset would delete: how many entries there are, the event log's last position (0 when empty) and how many
+    /// events it holds, so a confirm token can bind to them (the count moves with every write, even one that commits
+    /// after a later position). A dry run reads without locks; with <paramref name="lockForReset"/> the content and the
+    /// event log are locked first, so nothing can be written between the confirmed state and the reset.
+    /// </summary>
+    ValueTask<(long Entries, long LastEvent, long Events)> GetResetStateAsync(bool lockForReset, CancellationToken cancellationToken);
 
     /// <summary>
     /// A page of entries for <c>entries.find</c>, in one statement: filtered and sorted as <paramref name="query"/> says
