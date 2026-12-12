@@ -66,6 +66,7 @@ public static class ReasonCatalog
         Info(UsageReason.UnknownField, "A field the content type doesn't have.", "Use the field keys from the schema (GET /schema)."),
         Info(UsageReason.UnknownType, "A content type the model doesn't have.", "Use a type key from the schema (GET /schema)."),
         Info(UsageReason.BadRef, "An entry reference in a form the operation doesn't accept here (a version ref for a write, say).", "Name the entry by its id (or id:locale)."),
+        Info(UsageReason.MissingLocale, "The site serves each locale on its own host, so a path doesn't say its locale.", "Send the locale with the path (locale=nb), or resolve the full URL with GET /resolve?url=, whose host names the locale."),
         Info(UsageReason.BadPath, "A field path that doesn't address a field, an object's field or a component by key.", "Write paths like heading, seo.title or sections[k:7Hq2].headline."),
         Info(UsageReason.NotSupported, "The change isn't supported (a schema step that can't apply, an unsupported value).", "Follow the hint: often expand/contract with a content migration."),
         Info(UsageReason.ReadOnlyField, "The field is retired or computed, so it can't be written.", "Leave it out of the input; a retired field is read-only until it is pruned."),

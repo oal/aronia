@@ -14,6 +14,18 @@ internal static class Hosts
     public static Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null) =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: configuration);
 
+    /// <summary>
+    /// A host that serves main and the hosts site (each locale on its own host: en on https://www.example.com, nb on
+    /// https://www.example.no, unless the configuration says otherwise).
+    /// </summary>
+    public static Task<AroniaTestHost> StartWithHostsAsync(IReadOnlyDictionary<string, string?>? configuration = null) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<HostsSite>(), configuration: configuration ?? new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:hosts:Locales:en:Origin"] = "https://www.example.com",
+            ["Aronia:Sites:hosts:Locales:nb:Origin"] = "https://www.example.no",
+            ["Aronia:Sites:hosts:Locales:nb:Aliases:0"] = "example.no",
+        });
+
     /// <summary>A host that also serves the canonical site (fallback routing in canonical mode, field fallback on).</summary>
     public static Task<AroniaTestHost> StartWithCanonicalAsync() =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>().AddSite<CanonicalSite>());

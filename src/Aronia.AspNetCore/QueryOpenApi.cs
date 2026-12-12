@@ -164,13 +164,17 @@ public static class QueryOpenApi
         item["required"]!.AsArray().Add("depth");
         item["required"]!.AsArray().Add("hasChildren");
         var site = Object(("id", Type("string")), ("locales", Array(Type("string"))), ("defaultLocale", Type("string")),
-            ("urlStrategy", new JsonObject { ["enum"] = new JsonArray("localePrefix", "localePrefixExceptDefault", "singleLocale") }),
-            ("origin", Described(Type("string", true), "Where the site is public in this environment (scheme, host and optional port, no trailing slash): Aronia:Sites:{site}:Origin. Null when none is configured.")),
-            ("origins", Described(new JsonObject { ["type"] = "object", ["additionalProperties"] = Type("string") }, "The origin per locale (each locale's is the origin for now); empty when the site has no origin. Build a locale's absolute URLs from origins[locale].")),
+            ("urlStrategy", new JsonObject { ["enum"] = new JsonArray("localePrefix", "localePrefixExceptDefault", "hostPerLocale", "singleLocale") }),
+            ("origin", Described(Type("string", true), "Where the site is public in this environment (scheme, host and optional port, no trailing slash): Aronia:Sites:{site}:Origin, or with a host per locale the default locale's origin. Null when none is configured.")),
+            ("origins", Described(new JsonObject { ["type"] = "object", ["additionalProperties"] = Type("string") }, "The origin per locale: with a host per locale each locale's own (Aronia:Sites:{site}:Locales:{locale}:Origin; a locale without one is left out), otherwise the site's origin for every locale; empty when there is none. Build a locale's absolute URLs from origins[locale].")),
             ("indexable", Described(Type("boolean"), "Whether search engines may index the site: Aronia:Sites:{site}:Indexable, by default true only in a production environment.")));
         var redirect = Object(("kind", new JsonObject { ["const"] = "redirect" }), ("location", Type("string")), ("status", Type("integer")));
+        redirect["properties"]!["locale"] = Described(Type("string"), "When location is a path of the site: the locale it is a URL of (with a host per locale, put it on that locale's origin).");
+        var route = Object(("site", Type("string")), ("locale", Type("string")), ("path", Type("string")));
+        route["properties"]!["canonical"] = Described(Type("string"), "A fallback route served in the canonical mode: the path of the page the content is from, in canonicalLocale.");
+        route["properties"]!["canonicalLocale"] = Described(Type("string"), "The locale canonical is a URL of (with a host per locale, put it on that locale's origin).");
         var resolvedEntry = Object(("kind", new JsonObject { ["const"] = "entry" }), ("entry", Ref("EntryItem")),
-            ("route", Object(("site", Type("string")), ("locale", Type("string")), ("path", Type("string")))),
+            ("route", route),
             ("breadcrumbs", Array(Ref("Stub"))));
         var withMeta = (JsonObject schema) =>
         {

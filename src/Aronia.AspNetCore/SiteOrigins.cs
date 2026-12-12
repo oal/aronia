@@ -14,7 +14,8 @@ public sealed class AroniaSiteOptions
     /// <summary>
     /// The site's origin: a scheme, a host and an optional port, no path (<c>https://www.example.com</c>,
     /// <c>http://localhost:3000</c>). Front ends build absolute URLs from it (<c>GET /sites</c>), and
-    /// <c>GET /resolve?url=</c> picks the site by its host.
+    /// <c>GET /resolve?url=</c> picks the site by its host. A site with a host per locale has none: each locale has its
+    /// own (<see cref="Locales"/>).
     /// </summary>
     public string? Origin { get; set; }
 
@@ -30,19 +31,36 @@ public sealed class AroniaSiteOptions
     /// in a production environment, false in every other.
     /// </summary>
     public bool? Indexable { get; set; }
+
+    /// <summary>
+    /// Per locale, for a site with a host per locale (<c>UrlStrategy.HostPerLocale</c>) only: each locale's origin and
+    /// aliases (<c>Aronia:Sites:{site}:Locales:{locale}:Origin</c>, <c>:Aliases</c>), in place of the site's.
+    /// </summary>
+    public Dictionary<string, AroniaSiteLocaleOptions> Locales { get; set; } = new(StringComparer.Ordinal);
 }
 
-/// <summary>A served site a URL's host names, and whether it named it by an alias (which redirects to the origin).</summary>
-public sealed record SiteMatch(SiteDefinition Site, bool Alias);
+/// <summary>
+/// A locale's options under <c>Aronia:Sites:{site}:Locales:{locale}</c>, for a site with a host per locale: the host the
+/// locale is public on and other host names that redirect there.
+/// </summary>
+public sealed class AroniaSiteLocaleOptions
+{
+    /// <summary>The locale's origin (<c>https://www.example.no</c>): a scheme, a host and an optional port, no path.</summary>
+    public string? Origin { get; set; }
+
+    /// <summary>Other host names the locale answers on, each redirecting to the same path on the locale's origin.</summary>
+    public List<string> Aliases { get; set; } = [];
+}
 
 /// <summary>
 /// Where each served site is public in this environment (<c>Aronia:Sites:{site}:Origin</c>, <c>:Aliases</c>,
-/// <c>:Indexable</c>; docs/spec/03-content-model.md#sites), and which site a URL belongs to by its host. When no site
-/// has an origin and the host serves one site, every host is that site's.
+/// <c>:Indexable</c>, and for a host per locale <c>:Locales:{locale}:Origin</c> and <c>:Aliases</c>;
+/// docs/spec/03-content-model.md#sites), and which site (and, with a host per locale, which locale) a URL belongs to by
+/// its host. When no site has an origin and the host serves one site, every host is that site's (and names no locale).
 /// </summary>
 public sealed class SiteOrigins : IUrlSites
 {
-    private readonly List<(string Host, int? Port, SiteDefinition Site, bool Alias)> _entries = [];
+    private readonly List<(string Host, int? Port, SiteDefinition Site, bool Alias, string? Locale)> _entries = [];
     private readonly IReadOnlyList<SiteDefinition> _served;
     private readonly Dictionary<string, SiteAddress> _addresses = new(StringComparer.Ordinal);
     private readonly bool _indexableByDefault;
@@ -53,32 +71,62 @@ public sealed class SiteOrigins : IUrlSites
         ArgumentNullException.ThrowIfNull(registry);
         _served = registry.ServedSites;
         _indexableByDefault = options.Value.EnvironmentKind == EnvironmentKind.Production;
-        if (Problems(options.Value.Sites) is { Count: > 0 } problems)
-        {
-            throw new InvalidOperationException(string.Join(" ", problems));
-        }
+        // The keys a site's URL strategy doesn't take first: they say more than the checks of the values under them.
         foreach (var (siteId, site) in options.Value.Sites)
         {
             var served = registry.FindServedSite(siteId)
                 ?? throw new InvalidOperationException($"Aronia:Sites names '{siteId}', which this host doesn't serve. The served sites are: {string.Join(", ", _served.Select(s => s.Id))}.");
-            string? origin = null;
-            if (site.Origin is { } text && ParseOrigin(text) is { } parsed)
+            if (StrategyProblems(served, site, options.Value.EnvironmentKind) is { Count: > 0 } wrong)
             {
-                origin = parsed.Origin;
-                _entries.Add((parsed.Host, parsed.Port, served, false));
+                throw new InvalidOperationException(string.Join(" ", wrong));
             }
-            var aliases = new List<string>();
-            foreach (var name in site.Aliases)
-            {
-                var (host, port) = Parse(name)!.Value;
-                if (!_entries.Any(e => e.Host == host && e.Port == port))
-                {
-                    _entries.Add((host, port, served, true));
-                    aliases.Add(name.Trim());
-                }
-            }
-            _addresses[served.Id] = new SiteAddress(origin, aliases, site.Indexable ?? _indexableByDefault);
         }
+        if (Problems(options.Value.Sites) is { Count: > 0 } problems)
+        {
+            throw new InvalidOperationException(string.Join(" ", problems));
+        }
+        foreach (var served in _served)
+        {
+            var site = options.Value.Sites.GetValueOrDefault(served.Id) ?? new AroniaSiteOptions();
+            var indexable = site.Indexable ?? _indexableByDefault;
+            if (served.UrlStrategy == UrlStrategy.HostPerLocale)
+            {
+                var locales = new Dictionary<string, LocaleAddress>(StringComparer.Ordinal);
+                foreach (var locale in served.Locales)
+                {
+                    var configured = site.Locales.GetValueOrDefault(locale);
+                    locales[locale] = Add(served, locale, configured?.Origin, configured?.Aliases ?? []);
+                }
+                _addresses[served.Id] = new SiteAddress(locales[served.DefaultLocale].Origin, [], indexable) { Locales = locales, PerLocale = true };
+            }
+            else if (options.Value.Sites.ContainsKey(served.Id))
+            {
+                var address = Add(served, null, site.Origin, site.Aliases);
+                _addresses[served.Id] = new SiteAddress(address.Origin, address.Aliases, indexable);
+            }
+        }
+    }
+
+    /// <summary>Adds an origin and its aliases (a site's, or with a host per locale a locale's) to the hosts URLs are matched on.</summary>
+    private LocaleAddress Add(SiteDefinition site, string? locale, string? originText, IReadOnlyList<string> aliasNames)
+    {
+        string? origin = null;
+        if (originText is { } text && ParseOrigin(text) is { } parsed)
+        {
+            origin = parsed.Origin;
+            _entries.Add((parsed.Host, parsed.Port, site, false, locale));
+        }
+        var aliases = new List<string>();
+        foreach (var name in aliasNames)
+        {
+            var (host, port) = Parse(name)!.Value;
+            if (!_entries.Any(e => e.Host == host && e.Port == port))
+            {
+                _entries.Add((host, port, site, true, locale));
+                aliases.Add(name.Trim());
+            }
+        }
+        return new LocaleAddress(origin, aliases);
     }
 
     /// <summary>A site's origin, aliases and whether it may be indexed, as this environment configures them.</summary>
@@ -90,7 +138,10 @@ public sealed class SiteOrigins : IUrlSites
     /// <summary>The served site whose origin or aliases match the URL's host (and port), or null.</summary>
     public SiteDefinition? Find(Uri url) => Match(url)?.Site;
 
-    /// <summary>The served site whose origin or aliases match the URL's host (and port), and whether by an alias; or null.</summary>
+    /// <summary>
+    /// The served site whose origin or aliases match the URL's host (and port), whether by an alias, and with a host per
+    /// locale the locale whose host it is; or null.
+    /// </summary>
     public SiteMatch? Match(Uri url)
     {
         ArgumentNullException.ThrowIfNull(url);
@@ -106,63 +157,108 @@ public sealed class SiteOrigins : IUrlSites
         {
             entry = _entries.FirstOrDefault(e => e.Host == host && e.Port is null);
         }
-        return entry.Site is null ? null : new SiteMatch(entry.Site, entry.Alias);
+        return entry.Site is null ? null : new SiteMatch(entry.Site, entry.Alias, entry.Locale);
+    }
+
+    /// <summary>
+    /// The configuration problems that need the site's URL strategy: with a host per locale, a site-level origin or aliases
+    /// (each locale has its own), a locale the site doesn't have, and outside development and test a locale without an
+    /// origin; with any other strategy, per-locale settings.
+    /// </summary>
+    internal static List<string> StrategyProblems(SiteDefinition site, AroniaSiteOptions options, EnvironmentKind environment)
+    {
+        var problems = new List<string>();
+        var prefix = $"Aronia:Sites:{site.Id}";
+        if (site.UrlStrategy != UrlStrategy.HostPerLocale)
+        {
+            if (options.Locales.Count > 0)
+            {
+                problems.Add($"{prefix}:Locales is set, but '{site.Id}' doesn't serve each locale on its own host (its URL strategy is {System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(site.UrlStrategy.ToString())}): set {prefix}:Origin and :Aliases instead.");
+            }
+            return problems;
+        }
+        if (options.Origin is not null || options.Aliases.Count > 0)
+        {
+            problems.Add($"{prefix}:Origin and :Aliases aren't used: '{site.Id}' serves each locale on its own host. Set {prefix}:Locales:{{locale}}:Origin (and :Aliases) for each of {string.Join(", ", site.Locales)}.");
+        }
+        foreach (var locale in options.Locales.Keys.Where(l => !site.Locales.Contains(l)))
+        {
+            problems.Add($"{prefix}:Locales names '{locale}', which isn't a locale of '{site.Id}' ({string.Join(", ", site.Locales)}).");
+        }
+        if (environment is not (EnvironmentKind.Development or EnvironmentKind.Test))
+        {
+            var missing = site.Locales.Where(l => options.Locales.GetValueOrDefault(l)?.Origin is null).ToList();
+            if (missing.Count > 0)
+            {
+                problems.Add($"'{site.Id}' serves each locale on its own host, and {string.Join(", ", missing)} {(missing.Count == 1 ? "has" : "have")} none here: set {prefix}:Locales:{missing[0]}:Origin (such as https://www.example.com) for every locale outside development and test.");
+            }
+        }
+        return problems;
     }
 
     /// <summary>
     /// The configuration problems of <c>Aronia:Sites</c> that need no schema: an origin or alias that isn't one, a path in an
-    /// origin, aliases without an origin, an alias that is the origin, and a host given to two sites.
+    /// origin, aliases without an origin, an alias that is the origin, and a host given twice (to two sites, or to two
+    /// locales of a site with a host per locale).
     /// </summary>
     internal static List<string> Problems(IReadOnlyDictionary<string, AroniaSiteOptions> sites)
     {
         var problems = new List<string>();
         var taken = new Dictionary<(string Host, int? Port), string>();
-        void Take(string site, string name, string host, int? port)
+        void Take(string owner, string name, string host, int? port)
         {
             if (taken.TryGetValue((host, port), out var other))
             {
-                if (other != site)
+                if (other != owner)
                 {
-                    problems.Add($"Aronia:Sites gives the host '{name}' to both '{other}' and '{site}'.");
+                    problems.Add($"Aronia:Sites gives the host '{name}' to both '{other}' and '{owner}'.");
                 }
                 return;
             }
-            taken[(host, port)] = site;
+            taken[(host, port)] = owner;
         }
-        foreach (var (site, options) in sites)
+        void Check(string owner, string key, string? originText, IReadOnlyList<string> aliasNames)
         {
             (string Origin, string Host, int? Port)? origin = null;
-            if (options.Origin is { } text)
+            if (originText is { } text)
             {
                 origin = ParseOrigin(text);
                 if (origin is null)
                 {
                     problems.Add(Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.AbsolutePath != "/"
-                        ? $"Aronia:Sites:{site}:Origin is '{text}', which has a path ('{uri.AbsolutePath}'). An origin is a scheme, a host and an optional port: a site lives at the root of its origin."
-                        : $"Aronia:Sites:{site}:Origin is '{text}', which isn't an origin: give the scheme and the host (and a port if it isn't the scheme's), such as https://www.example.com or http://localhost:3000.");
+                        ? $"{key}:Origin is '{text}', which has a path ('{uri.AbsolutePath}'). An origin is a scheme, a host and an optional port: a site lives at the root of its origin."
+                        : $"{key}:Origin is '{text}', which isn't an origin: give the scheme and the host (and a port if it isn't the scheme's), such as https://www.example.com or http://localhost:3000.");
                 }
                 else
                 {
-                    Take(site, text.Trim(), origin.Value.Host, origin.Value.Port);
+                    Take(owner, text.Trim(), origin.Value.Host, origin.Value.Port);
                 }
             }
-            if (options.Aliases.Count > 0 && options.Origin is null)
+            if (aliasNames.Count > 0 && originText is null)
             {
-                problems.Add($"Aronia:Sites:{site}:Aliases is set, but Aronia:Sites:{site}:Origin isn't: an alias redirects to the origin. Set the origin.");
+                problems.Add($"{key}:Aliases is set, but {key}:Origin isn't: an alias redirects to the origin. Set the origin.");
             }
-            foreach (var name in options.Aliases)
+            foreach (var name in aliasNames)
             {
                 if (Parse(name) is not { } alias)
                 {
-                    problems.Add($"Aronia:Sites:{site}:Aliases has '{name}', which isn't a host name (with an optional port), such as example.com or www.example.org:8443.");
+                    problems.Add($"{key}:Aliases has '{name}', which isn't a host name (with an optional port), such as example.com or www.example.org:8443.");
                     continue;
                 }
                 if (origin is { } o && MatchesOrigin(o, alias))
                 {
-                    problems.Add($"Aronia:Sites:{site}:Aliases has '{name}', which is the origin's host ({o.Origin}): a URL on it would redirect to itself. Remove it from the aliases.");
+                    problems.Add($"{key}:Aliases has '{name}', which is the origin's host ({o.Origin}): a URL on it would redirect to itself. Remove it from the aliases.");
                     continue;
                 }
-                Take(site, name.Trim(), alias.Host, alias.Port);
+                Take(owner, name.Trim(), alias.Host, alias.Port);
+            }
+        }
+        foreach (var (site, options) in sites)
+        {
+            Check(site, $"Aronia:Sites:{site}", options.Origin, options.Aliases);
+            foreach (var (locale, localeOptions) in options.Locales)
+            {
+                Check($"{site}:{locale}", $"Aronia:Sites:{site}:Locales:{locale}", localeOptions.Origin, localeOptions.Aliases);
             }
         }
         return problems;
@@ -177,7 +273,10 @@ public sealed class SiteOrigins : IUrlSites
         origin.Host == alias.Host && (alias.Port is null || alias.Port == (origin.Port ?? new Uri(origin.Origin).Port));
 
     /// <summary>The keys a site's section takes (<c>Aronia:Sites:{site}:…</c>).</summary>
-    internal static readonly string[] SiteKeys = ["Origin", "Aliases", "Indexable"];
+    internal static readonly string[] SiteKeys = ["Origin", "Aliases", "Indexable", "Locales"];
+
+    /// <summary>The keys a locale's section takes (<c>Aronia:Sites:{site}:Locales:{locale}:…</c>).</summary>
+    internal static readonly string[] LocaleKeys = ["Origin", "Aliases"];
 
     /// <summary>
     /// The problems of <c>Aronia:Sites</c> that only the raw configuration shows: a key no site takes (a typo such as
@@ -197,6 +296,16 @@ public sealed class SiteOrigins : IUrlSites
                 else if (!SiteKeys.Contains(key.Key, StringComparer.OrdinalIgnoreCase))
                 {
                     problems.Add($"Aronia:Sites:{site.Key}:{key.Key} isn't a setting of a site. A site takes {string.Join(", ", SiteKeys)}.");
+                }
+                else if (string.Equals(key.Key, "Locales", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var locale in key.GetChildren())
+                    {
+                        foreach (var setting in locale.GetChildren().Where(k => !LocaleKeys.Contains(k.Key, StringComparer.OrdinalIgnoreCase)))
+                        {
+                            problems.Add($"Aronia:Sites:{site.Key}:Locales:{locale.Key}:{setting.Key} isn't a setting of a locale. A locale takes {string.Join(", ", LocaleKeys)}.");
+                        }
+                    }
                 }
             }
         }

@@ -601,6 +601,7 @@ internal static class ModelParser
             1 => "singleLocale",
             2 => "localePrefix",
             3 => "localePrefixExceptDefault",
+            4 => "hostPerLocale",
             _ => locales.Count <= 1 ? "singleLocale" : "localePrefix",
         };
         if (strategy == "singleLocale" && locales.Count > 1)

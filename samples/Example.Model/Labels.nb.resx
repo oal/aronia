@@ -266,4 +266,7 @@
   <data name="redirect.status" xml:space="preserve">
     <value>Statuskode</value>
   </data>
+  <data name="redirect.fromLocale" xml:space="preserve">
+    <value>Språk for adressen</value>
+  </data>
 </root>

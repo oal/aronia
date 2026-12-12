@@ -206,12 +206,15 @@ internal static class ChangesetCommands
 
     public static async Task<JsonObject> PreviewLinkAsync(Connection connection, IReadOnlyList<string> changesets, string? site, bool shared, CancellationToken ct)
     {
+        var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
         if (site is null)
         {
-            var schema = await FieldValues.SchemaAsync(connection, ct).ConfigureAwait(false);
             site = schema.Sites.Count == 1 ? schema.Sites[0].Id
                 : throw new CliProblemException(new CliProblem("usage", "badInput", "Pick a site with --site.", Hint: $"The sites are: {string.Join(", ", schema.Sites.Select(s => s.Id))}."));
         }
+        // A site with a host per locale: its paths name no locale, so the root's query names the default one.
+        var declared = schema.Sites.FirstOrDefault(s => s.Id == site);
+        var locale = declared?.UrlStrategy == "hostPerLocale" ? declared.DefaultLocale ?? declared.Locales.FirstOrDefault() : null;
         var input = new JsonObject { ["site"] = site, ["shared"] = shared, ["changesets"] = new JsonArray([.. changesets.Select(c => (JsonNode)c)]) };
         var result = await Exec.RunAsync(connection, "preview.createToken", input, new ExecOptions(), ct).ConfigureAwait(false);
         var secret = (string?)result.Data?["secret"];
@@ -223,7 +226,7 @@ internal static class ChangesetCommands
             ["expiresAt"] = result.Data?["token"]?["expiresAt"]?.DeepClone(),
             ["site"] = site,
             ["changesets"] = input["changesets"]!.DeepClone(),
-            ["query"] = new Uri(connection.BaseUrl, $"api/query/v1/sites/{site}/resolve?path=/").ToString(),
+            ["query"] = new Uri(connection.BaseUrl, $"api/query/v1/sites/{site}/resolve?path=/" + (locale is null ? "" : $"&locale={Uri.EscapeDataString(locale)}")).ToString(),
         };
     }
 

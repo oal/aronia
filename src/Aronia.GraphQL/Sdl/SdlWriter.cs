@@ -509,7 +509,7 @@ internal static class SdlWriter
                 sdl.Append("\"How search finds and ranks: full text (the default), by meaning (vector search), or both fused by reciprocal rank.\"\nenum SearchMode {\n  FTS\n  SEMANTIC\n  HYBRID\n}\n\n");
             }
             sdl.Append("type Query {\n");
-            sdl.Append("  \"The catch-all route: the entry published at a path, or a redirect.\"\n  resolve(site: String, path: String!): ResolveResult\n");
+            sdl.Append("  \"The catch-all route: the entry published at a path (in locale, required with a host per locale), or a redirect.\"\n  resolve(site: String, path: String!, locale: String): ResolveResult\n");
             sdl.Append("  \"One entry, in a locale of the site (or the first locale of its chain where it is live).\"\n  entry(id: ID!, site: String, locale: String): Entry\n");
             if (entryTypes.Count > 0)
             {
@@ -638,6 +638,8 @@ internal static class SdlWriter
           locale: String!
           path: String!
           canonical: String
+          "The locale canonical is a URL of (with a host per locale, the origin to put it on)."
+          canonicalLocale: String
         }
 
         "A path that resolved to a published entry."
@@ -651,6 +653,8 @@ internal static class SdlWriter
         type Redirect {
           location: String!
           status: Int!
+          "When location is a path of the site: the locale it is a URL of (with a host per locale, the origin to put it on)."
+          locale: String
         }
 
         "What resolve returns: an entry, or a redirect."

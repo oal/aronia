@@ -652,8 +652,9 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             {
                 var select = EntrySelection(operation, Subfields(operation, nodes, "EntryRoute", "entry"), schema.EntryTypes);
                 var path = operation.String(field, "path") ?? "";
+                var locale = operation.String(field, "locale");
                 return new Call(key, root, nodes, site, Cost(schema, select, schema.EntryTypes, 1), select.ToString(),
-                    (scope, ct) => _engine.ResolveAsync(scope, path, select, _clock.GetUtcNow(), ct), body => ProjectResolve(operation, nodes, body));
+                    (scope, ct) => _engine.ResolveAsync(scope, path, locale, select, _clock.GetUtcNow(), ct), body => ProjectResolve(operation, nodes, body));
             }
             case "entry":
             {
@@ -993,6 +994,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "__typename" => typeName,
                 "location" => body["location"]?.DeepClone(),
                 "status" => body["status"]?.DeepClone(),
+                "locale" when redirect => body["locale"]?.DeepClone(),
                 "entry" when body["entry"] is JsonObject entry => ProjectEntry(operation, fields, entry),
                 "route" when body["route"] is JsonObject route => ProjectPlain(operation, fields, route, "Route"),
                 "breadcrumbs" when body["breadcrumbs"] is JsonArray crumbs => new JsonArray([.. crumbs.OfType<JsonObject>().Select(c => (JsonNode)ProjectBreadcrumb(operation, fields, c))]),

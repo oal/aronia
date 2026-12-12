@@ -699,15 +699,31 @@ internal static class PlanExecutor
         _ => throw Fail.Usage(UsageReason.BadRef, $"'{node.ToJsonString()}' isn't a target: use {{ \"$key\": \"…\" }}, {{ \"id\": \"…\" }} or an id."),
     };
 
-    /// <summary>A step's parent: a target, or <c>{ "path": "/en/news" }</c> (a page published at that path in the step's site).</summary>
+    /// <summary>
+    /// A step's parent: a target, or <c>{ "path": "/en/news" }</c> (a page published at that path in the step's site; with
+    /// a host per locale, in <c>"locale"</c> beside the path, else in the locale that has a page there).
+    /// </summary>
     private static async ValueTask<Guid> ParentAsync(OperationContext ctx, PlanStep step, Func<string, Guid> idOf, CancellationToken ct)
     {
         if (step.Parent is JsonObject o && (string?)o["path"] is { } path)
         {
             var site = (step.Site is not null ? ctx.Schema.FindSite(step.Site) : null) ?? ctx.Registry.ServedSites.FirstOrDefault() ?? ctx.Schema.Sites[0];
             var normalized = RoutePaths.Normalize(path) ?? path;
-            var holder = (await ctx.Content.FindRouteHoldersAsync(site.Id, site.LocaleOfPath(normalized), normalized, ct).ConfigureAwait(false)).FirstOrDefault();
-            return holder?.EntryId ?? throw Fail.NotFound(NotFoundReason.Route, $"No page is published at '{path}' in '{site.Id}'.");
+            var named = (string?)o["locale"];
+            var holders = new List<Guid>();
+            foreach (var locale in named is not null && !site.PathsNameLocale ? [named] : site.LocalesOfPath(normalized))
+            {
+                if ((await ctx.Content.FindRouteHoldersAsync(site.Id, locale, normalized, ct).ConfigureAwait(false)).FirstOrDefault() is { } holder && !holders.Contains(holder.EntryId))
+                {
+                    holders.Add(holder.EntryId);
+                }
+            }
+            return holders.Count switch
+            {
+                1 => holders[0],
+                0 => throw Fail.NotFound(NotFoundReason.Route, $"No page is published at '{path}' in '{site.Id}'."),
+                _ => throw Fail.Usage(UsageReason.BadRef, $"'{path}' is a page in several locales of '{site.Id}'.", "Name the locale beside the path: { path, locale }."),
+            };
         }
         return Target(step.Parent!, idOf);
     }

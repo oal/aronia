@@ -257,21 +257,45 @@ internal static class DoctorCommand
 
             try
             {
-                // Where each site is public comes from the host's configuration per environment (Aronia:Sites:{site}:Origin);
-                // a production site without one has no absolute URLs for sitemaps and canonical links.
+                // Where each site is public comes from the host's configuration per environment (Aronia:Sites:{site}:Origin, or
+                // each locale's with a host per locale); a production site without one has no absolute URLs for sitemaps and
+                // canonical links, and a locale without its own host can't be picked by URL.
                 var sites = (await Exec.RunAsync(connection, "sites.list", [], new ExecOptions(), ct).ConfigureAwait(false)).Data?["items"]?.AsArray() ?? [];
                 var production = meta.Environment == "production";
-                var missing = sites.Where(s => s?["origin"] is null).Select(s => (string?)s!["id"]).OfType<string>().ToList();
+                var missing = new List<string>();
+                var perLocaleKeys = new List<string>();
+                foreach (var site in sites)
+                {
+                    var id = (string?)site?["id"] ?? "";
+                    if ((string?)site?["urlStrategy"] == "hostPerLocale")
+                    {
+                        var origins = site?["origins"] as JsonObject;
+                        foreach (var locale in (site?["locales"]?.AsArray() ?? []).Select(l => (string?)l).OfType<string>().Where(l => origins?[l] is null))
+                        {
+                            missing.Add($"'{id}' ({locale})");
+                            perLocaleKeys.Add($"Aronia:Sites:{id}:Locales:{locale}:Origin");
+                        }
+                    }
+                    else if (site?["origin"] is null)
+                    {
+                        missing.Add($"'{id}'");
+                        perLocaleKeys.Add($"Aronia:Sites:{id}:Origin");
+                    }
+                }
                 if (missing.Count > 0)
                 {
                     add("siteOrigin", production ? "warning" : "info",
-                        $"No origin for {string.Join(", ", missing.Select(m => $"'{m}'"))}{(production ? " on this production host" : "")}: front ends can't build absolute URLs (sitemaps, canonical links) from GET /sites.",
-                        $"set Aronia:Sites:{missing[0]}:Origin (such as https://www.example.com) in the host's configuration", name);
+                        $"No origin for {string.Join(", ", missing)}{(production ? " on this production host" : "")}: front ends can't build absolute URLs (sitemaps, canonical links) from GET /sites{(perLocaleKeys.Any(k => k.Contains(":Locales:", StringComparison.Ordinal)) ? ", and a locale served on its own host without one can't be resolved by URL (only by path with its locale)" : "")}.",
+                        $"set {perLocaleKeys[0]} (such as https://www.example.com) in the host's configuration", name);
                 }
                 else
                 {
-                    add("siteOrigin", "ok", $"Origins: {string.Join(", ", sites.Select(s => $"{(string?)s!["id"]} {(string?)s["origin"]}{((bool?)s["indexable"] == true ? "" : " (not indexable)")}"))}.", null, name);
+                    add("siteOrigin", "ok", $"Origins: {string.Join(", ", sites.Select(Described))}.", null, name);
                 }
+                static string Described(JsonNode? s) =>
+                    ((string?)s!["urlStrategy"] == "hostPerLocale" && s["origins"] is JsonObject origins
+                        ? $"{(string?)s["id"]} {string.Join(" ", origins.Select(o => $"{o.Key} {(string?)o.Value}"))}"
+                        : $"{(string?)s["id"]} {(string?)s["origin"]}") + ((bool?)s["indexable"] == true ? "" : " (not indexable)");
             }
             catch (CliProblemException e)
             {

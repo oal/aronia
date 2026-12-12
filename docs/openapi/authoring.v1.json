@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:c5b294f40b3e59692471069010385bf130bd5c5d4b39d1c2a68cf68a3ea005c9"
+    "x-aronia-catalog-hash": "sha256:aad76410f6a48fd499c61fbab0f0748029ad997e47c31742ccb975cb6577817a"
   },
   "servers": [
     {
@@ -7608,7 +7608,7 @@
     "/sites": {
       "get": {
         "operationId": "sites.list",
-        "summary": "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable).",
+        "summary": "List the sites this host serves: each one's id, locales (the first is the default), URL strategy, and where it is public in this environment: its origin, its aliases and whether it may be indexed (Aronia:Sites:{site}:Origin, :Aliases, :Indexable), and each locale's origin and aliases (its own with a host per locale, Aronia:Sites:{site}:Locales:{locale}).",
         "tags": [
           "sites"
         ],
@@ -34341,6 +34341,21 @@
                 },
                 "indexable": {
                   "type": "boolean"
+                },
+                "origins": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "localeAliases": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
                 }
               },
               "required": [
@@ -34350,7 +34365,9 @@
                 "urlStrategy",
                 "origin",
                 "aliases",
-                "indexable"
+                "indexable",
+                "origins",
+                "localeAliases"
               ]
             }
           }
@@ -38800,6 +38817,7 @@
               "maintenance",
               "methodNotAllowed",
               "migration",
+              "missingLocale",
               "missingPermission",
               "missingScope",
               "missingToken",
@@ -38943,6 +38961,12 @@
             "reason": "badRef",
             "description": "An entry reference in a form the operation doesn't accept here (a version ref for a write, say).",
             "hint": "Name the entry by its id (or id:locale)."
+          },
+          {
+            "code": "usage",
+            "reason": "missingLocale",
+            "description": "The site serves each locale on its own host, so a path doesn't say its locale.",
+            "hint": "Send the locale with the path (locale=nb), or resolve the full URL with GET /resolve?url=, whose host names the locale."
           },
           {
             "code": "usage",

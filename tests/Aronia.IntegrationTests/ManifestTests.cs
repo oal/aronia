@@ -49,12 +49,13 @@ public sealed class ManifestTests
         Assert.All(page["fields"]!.AsArray(), f => Assert.False((bool)f!["localized"]!));
 
         var sites = manifest["sites"]!.AsArray();
-        Assert.Equal(["canonical", "docs", "main", "redirecting"], sites.Select(s => (string?)s!["id"]));
+        Assert.Equal(["canonical", "docs", "hosts", "main", "redirecting"], sites.Select(s => (string?)s!["id"]));
         Assert.Equal("localePrefix", (string?)sites[1]!["urlStrategy"]);
         // The fallback options appear only on sites that set them.
         Assert.Equal("canonical", (string?)sites[0]!["fallbackRouting"]);
         Assert.True((bool)sites[0]!["fieldFallback"]!);
-        Assert.Equal("redirect", (string?)sites[3]!["fallbackRouting"]);
+        Assert.Equal("redirect", (string?)sites[4]!["fallbackRouting"]);
+        Assert.Equal("hostPerLocale", (string?)sites[2]!["urlStrategy"]);
         Assert.Null(sites[1]!["fallbackRouting"]);
     }
 

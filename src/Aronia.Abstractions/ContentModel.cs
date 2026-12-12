@@ -97,8 +97,21 @@ public sealed record SiteDefinition(string Id, IReadOnlyList<string> Locales, Ur
     public bool FieldFallback { get; init; }
 
     /// <summary>
+    /// Whether a path says its locale: true unless each locale is on its own host (<see cref="UrlStrategy.HostPerLocale"/>
+    /// with more than one locale), where every locale's paths start at <c>/</c> and a read by path names the locale.
+    /// </summary>
+    public bool PathsNameLocale => UrlStrategy != UrlStrategy.HostPerLocale || Locales.Count == 1;
+
+    /// <summary>
+    /// The locales a path may be in: the one its prefix names (<see cref="LocaleOfPath"/>), or every locale when paths
+    /// don't name one (<see cref="PathsNameLocale"/>), default first.
+    /// </summary>
+    public IReadOnlyList<string> LocalesOfPath(string path) => PathsNameLocale ? [LocaleOfPath(path)] : Locales;
+
+    /// <summary>
     /// The locale a path belongs to: the locale whose prefix it starts with, or the default locale when only the default
-    /// locale goes without one.
+    /// locale goes without one. With a host per locale a path names no locale, and this is the default locale: callers
+    /// that read by path take the locale from the host or the request instead (<see cref="PathsNameLocale"/>).
     /// </summary>
     public string LocaleOfPath(string path)
     {
@@ -126,7 +139,7 @@ public sealed record SiteDefinition(string Id, IReadOnlyList<string> Locales, Ur
 
     /// <summary>
     /// The path prefix for a locale: <c>/en</c> with a locale prefix (none for the default locale with
-    /// <see cref="UrlStrategy.LocalePrefixExceptDefault"/>), empty for a single-locale site.
+    /// <see cref="UrlStrategy.LocalePrefixExceptDefault"/>), empty for a single-locale site and with a host per locale.
     /// </summary>
     public string PathPrefix(string locale) => UrlStrategy switch
     {

@@ -23,6 +23,13 @@ public sealed partial class RedirectingSite : ISite;
 [Site("canonical", "en", "nb", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault, FallbackRouting = FallbackRouting.Canonical, FieldFallback = true)]
 public sealed partial class CanonicalSite : ISite;
 
+/// <summary>
+/// Each locale on its own host, no locale in its paths: the root page is at "/" in both, and a page live only in en is
+/// served at its en path on nb's host, with a canonical link to en's.
+/// </summary>
+[Site("hosts", "en", "nb", UrlStrategy = UrlStrategy.HostPerLocale, FallbackRouting = FallbackRouting.Canonical)]
+public sealed partial class HostsSite : ISite;
+
 /// <summary>A site's settings: where stories are mounted.</summary>
 [Entry("settings"), Singleton]
 public sealed partial record Settings : IEntry

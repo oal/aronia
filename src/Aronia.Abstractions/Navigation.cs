@@ -5,7 +5,7 @@ namespace Aronia.Navigation;
 
 /// <summary>
 /// A manual redirect in a site: requests for <see cref="From"/> (a path with the locale prefix, or a prefix ending in
-/// <c>/*</c>) get <see cref="Status"/> (301 when empty) to <see cref="To"/>. Published redirects become routes; a
+/// <c>/*</c>; with a host per locale, a path in <see cref="FromLocale"/>) get <see cref="Status"/> (301 when empty) to <see cref="To"/>. Published redirects become routes; a
 /// redirect that would loop is refused.
 /// </summary>
 [Entry("redirect")]
@@ -21,6 +21,14 @@ public sealed record Redirect : IEntry
     /// <summary>301 (the default), 302, 307 or 308.</summary>
     [Range(301, 308)]
     public int? Status { get; init; }
+
+    /// <summary>
+    /// The locale whose URLs <see cref="From"/> is among. Needed on a site with a host per locale, where a path doesn't
+    /// say its locale (the redirect answers on that locale's host); elsewhere the path's locale prefix says it, and a
+    /// locale given must be that one.
+    /// </summary>
+    [MaxLength(35)]
+    public string? FromLocale { get; init; }
 }
 
 /// <summary>A site's menu per menu key (<c>main</c>, <c>footer</c>): an ordered tree of links. Labels are per locale.</summary>

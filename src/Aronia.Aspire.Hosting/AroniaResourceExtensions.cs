@@ -173,10 +173,11 @@ public static class AroniaResourceExtensions
     /// (<c>Aronia:Webhooks:Endpoints:{name}</c> with <c>Kind=revalidate</c>, posting to <c>/__aronia/revalidate</c>,
     /// signed with the secret the front end gets as <c>ARONIA_REVALIDATE_SECRET</c>). It starts once the host is ready.
     /// With <paramref name="site"/>, the front end serves that site: its origin (<c>Aronia:Sites:{site}:Origin</c>) is the
-    /// front end's endpoint, so <c>GET /sites</c> gives the front end its absolute URLs.
+    /// front end's endpoint, so <c>GET /sites</c> gives the front end its absolute URLs. For a site with a host per locale,
+    /// name the <paramref name="locale"/> the endpoint serves too (<c>Aronia:Sites:{site}:Locales:{locale}:Origin</c>).
     /// </summary>
     public static IResourceBuilder<T> WithAronia<T>(this IResourceBuilder<T> frontEnd, AroniaResources aronia, string endpointName = "http",
-        IResourceBuilder<ParameterResource>? readToken = null, string revalidatePath = "/__aronia/revalidate", string? site = null)
+        IResourceBuilder<ParameterResource>? readToken = null, string revalidatePath = "/__aronia/revalidate", string? site = null, string? locale = null)
         where T : IResourceWithEnvironment, IResourceWithEndpoints, IResourceWithWaitSupport
     {
         ArgumentNullException.ThrowIfNull(frontEnd);
@@ -191,7 +192,7 @@ public static class AroniaResourceExtensions
             .WithEnvironment("Aronia__Mcp__PreviewUrl", ReferenceExpression.Create($"{endpoint}/__aronia/preview?path=/#token={{token}}"));
         if (site is not null)
         {
-            aronia.Host.WithEnvironment($"Aronia__Sites__{site}__Origin", ReferenceExpression.Create($"{endpoint}"));
+            aronia.Host.WithEnvironment(locale is null ? $"Aronia__Sites__{site}__Origin" : $"Aronia__Sites__{site}__Locales__{locale}__Origin", ReferenceExpression.Create($"{endpoint}"));
         }
         frontEnd
             .WithEnvironment("ARONIA_URL", aronia.Endpoint)

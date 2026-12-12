@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:e219fde6e22232ab0e85d1d5c10a22f2fc19da3464318fab01f64bde163c4320",
+  "hash": "sha256:d104727e059948038625ef29a106b5480347ab9fb9ae0e71d01a35cd5d6b6a55",
   "sites": [
     {
       "id": "canonical",
@@ -15,6 +15,13 @@
       "locales": ["en", "nb"],
       "defaultLocale": "en",
       "urlStrategy": "localePrefix"
+    },
+    {
+      "id": "hosts",
+      "locales": ["en", "nb"],
+      "defaultLocale": "en",
+      "urlStrategy": "hostPerLocale",
+      "fallbackRouting": "canonical"
     },
     {
       "id": "main",
@@ -1236,6 +1243,19 @@
           "constraints": {
             "min": 301,
             "max": 308
+          },
+          "builtIn": false
+        },
+        {
+          "key": "fromLocale",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 35
           },
           "builtIn": false
         }
