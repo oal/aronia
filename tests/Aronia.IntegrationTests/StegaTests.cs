@@ -191,6 +191,7 @@ public sealed class StegaTests
             ["fields"] = new JsonObject
             {
                 ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["keywords"] = new JsonArray("red", "green"),
+                ["links"] = new JsonArray(new JsonObject { ["key"] = "docs", ["fields"] = new JsonObject { ["label"] = "Docs" } }),
                 ["body"] = Doc(Block("codeBlock", "dotnet run", new JsonObject { ["language"] = "sh" }), Block("paragraph", "After the code.")),
                 ["content"] = Doc(Block("paragraph", "Intro."),
                     new JsonObject { ["type"] = "component", ["attrs"] = new JsonObject { ["componentType"] = "hero", ["key"] = "top", ["fields"] = new JsonObject { ["headline"] = "Big" } } },
@@ -219,6 +220,9 @@ public sealed class StegaTests
         var fields = (await host.Query.GetJson($"entries/{page}?site=main", Marked(token))).Expect(HttpStatusCode.OK).Json["fields"]!;
         // A list of text: each item with the list's path (its items have no keys).
         Assert.All(fields["keywords"]!.AsArray(), item => Assert.Equal($"{page}:en:keywords", Stega.Decode((string)item!)));
+        // A top-level keyed list of objects: each item's fields by its key.
+        Assert.Equal($"{page}:en:links[k:docs].label", Stega.Decode((string)fields["links"]![0]!["fields"]!["label"]!));
+        Assert.Equal("docs", (string?)fields["links"]![0]!["key"]);
         // Rich text: a code block carries no mark, the next block does; inside a quote, code stays unmarked too.
         Assert.Equal("dotnet run", (string?)fields["body"]!["content"]![0]!["content"]![0]!["text"]);
         Assert.Equal($"{page}:en:body", Stega.Decode((string)fields["body"]!["content"]![1]!["content"]![0]!["text"]!));

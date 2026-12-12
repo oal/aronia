@@ -656,7 +656,8 @@ cd samples/web && ARONIA_URL=http://localhost:5180 pnpm start   # the production
 
 It renders whatever is published. Seed the sample content from `samples/`:
 `dotnet run --project ../src/Aronia.Cli -- login` then `dotnet run --project ../src/Aronia.Cli -- seed` (pages, articles,
-authors, tags, settings and a menu; applying it again changes nothing). The first page is the site root `/`.
+authors, tags, the site settings, the `main` and `footer` menus and redirects; applying it again changes nothing). The
+first page is the site root `/`.
 
 ## Ground rules
 

@@ -138,6 +138,41 @@ public sealed class SchemaPlanTests
     }
 
     [Fact]
+    public async Task A_retired_list_of_objects_is_served_read_only()
+    {
+        await using var host = await StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        await Database.ExecuteAsync(host,
+            """UPDATE aronia.versions SET data = data || '{"links":[{"key":"blog","fields":{"label":"Blog","target":{"kind":"external","href":"https://example.com/blog"}}}]}' WHERE entry_id = $1::uuid AND locale = ''""",
+            author);
+        await PretendAppliedAsync(host, m => Field(m, "author", "links").Remove("retired"));
+
+        var retire = Step(await PlanAsync(host), "retire", "links");
+        Assert.True((bool)retire["consumerSafe"]!);
+        Assert.False((bool)retire["destructive"]!);
+        await ApplyAsync(host);
+
+        var read = (await host.Authoring.GetJson($"entries/{author}")).Expect(HttpStatusCode.OK).Json["fields"]!["links"]!;
+        Assert.Equal("Blog", (string?)read[0]!["fields"]!["label"]);
+        var changed = read.DeepClone();
+        changed[0]!["fields"]!["label"] = "Journal";
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["links"] = changed } }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "readOnlyField");
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["links"] = new JsonArray() } }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "readOnlyField");
+        // Writing back what was read is fine.
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["links"] = read.DeepClone(), ["name"] = "Kari N" } }))
+            .Expect(HttpStatusCode.OK);
+
+        // Still served (marked deprecated in GraphQL), after publishing the edit too.
+        await Routes.PublishAsync(host, author);
+        var served = (await host.Query.GetJson($"entries/{author}?site=main")).Expect(HttpStatusCode.OK).Json["fields"]!;
+        Assert.Equal("Kari N", (string?)served["name"]);
+        Assert.Equal("blog", (string?)served["links"]![0]!["key"]);
+        Assert.Equal("Blog", (string?)served["links"]![0]!["fields"]!["label"]);
+    }
+
+    [Fact]
     public async Task A_removed_field_with_no_stored_values_is_pruned_without_asking()
     {
         await using var host = await StartAsync();

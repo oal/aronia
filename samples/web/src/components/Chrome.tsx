@@ -25,28 +25,52 @@ function Wordmark({ locale }: { locale: Locale }) {
   );
 }
 
+/** A link in the header, marked when it is the current page or a page below it. */
+function HeaderLink({ link, path }: { link: NavLink & { href: string }; path: string }) {
+  return (
+    <a href={link.href} {...(isCurrent(link, path) ? { "aria-current": "page" as const } : {})}>
+      {link.label}
+    </a>
+  );
+}
+
 /**
  * The page's header: the wordmark, the `main` menu's top level (the current page's item marked), and the language
- * switcher. `alternates` are the page's own URLs in the other locales (`sys.alternates`); a locale without
- * one links to that locale's front page.
+ * switcher. A top-level item without a link of its own but with items under it is a group: a native disclosure
+ * (`details`, opened with Enter or Space) holding its links. `alternates` are the page's own URLs in the other locales
+ * (`sys.alternates`); a locale without one links to that locale's front page.
  */
 export function SiteHeader({ chrome, locale, path, alternates }: { chrome: SiteChrome | null; locale: Locale; path: string; alternates: Record<string, string> }) {
   const words = wordsOf(locale);
-  const links = linked(chrome?.main ?? []);
+  const items = (chrome?.main ?? []).filter((item) => item.href !== null || linked(item.children).length > 0);
   return (
     <header className="site-header">
       <div className="wrap header-inner">
         <Wordmark locale={locale} />
-        {links.length > 0 && (
+        {items.length > 0 && (
           <nav className="main-nav" aria-label={words.mainMenu}>
             <ul>
-              {links.map((link) => {
-                const current = isCurrent(link, path);
+              {items.map((item) => {
+                if (item.href !== null) {
+                  return (
+                    <li key={item.key}>
+                      <HeaderLink link={{ ...item, href: item.href }} path={path} />
+                    </li>
+                  );
+                }
+                const children = linked(item.children);
                 return (
-                  <li key={link.key}>
-                    <a href={link.href} {...(current ? { "aria-current": "page" as const } : {})}>
-                      {link.label}
-                    </a>
+                  <li key={item.key} className="main-nav-group">
+                    <details>
+                      <summary>{item.label}</summary>
+                      <ul>
+                        {children.map((child) => (
+                          <li key={child.key}>
+                            <HeaderLink link={child} path={path} />
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   </li>
                 );
               })}

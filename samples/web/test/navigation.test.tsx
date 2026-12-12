@@ -57,6 +57,21 @@ describe("menus", () => {
     expect(html).toContain('<ul class="footer-group"><li><a href="https://help.example.com/">Hjelp</a></li></ul>');
     expect(html).not.toContain("Kladd");
   });
+
+  it("render a main menu item without a link but with children as a disclosure holding its links", () => {
+    const main = menuLinks([
+      item("journal", "Journal", internal("j", "/journal")),
+      item("about", "About", null, [item("team", "Team", internal("t", "/about/team")), item("draft", "Draft", internal("d", null))]),
+      item("empty", "Empty", null, [item("gone", "Gone", internal("g", null))]),
+    ]);
+    const header = renderToStaticMarkup(<SiteHeader chrome={{ main, footer: [], journal: null }} locale="en" path="/about/team" alternates={{}} />);
+    expect(header).toContain(
+      '<li class="main-nav-group"><details><summary>About</summary><ul><li><a href="/about/team" aria-current="page">Team</a></li></ul></details></li>',
+    );
+    expect(header).toContain('<li><a href="/journal">Journal</a></li>');
+    expect(header).not.toContain("Draft");
+    expect(header).not.toContain("Empty");
+  });
 });
 
 const about: LandingPage = {

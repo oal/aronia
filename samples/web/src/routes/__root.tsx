@@ -7,24 +7,25 @@ import { siteChrome, type SiteChrome } from "../server/site";
 import styles from "../styles.css?raw";
 
 /**
- * The last menu the browser saw per locale. The root loader runs again in the browser when the preview refreshes the
- * page after an edit (`router.invalidate()`, for any entry in the preview stack, the site settings included), so it reads
- * the menu again each time; a read that fails there (a refresh cut short by a full-page navigation, say) keeps the menu
- * the page already shows instead of dropping it.
+ * The last header and footer the browser saw per locale. The root loader runs again in the browser when the preview
+ * refreshes the page after an edit (`router.invalidate()`, for any entry in the preview stack, the menus included), so it
+ * reads the menus again each time; a read that fails there (a refresh cut short by a full-page navigation, say) keeps the
+ * menus the page already shows instead of dropping them.
  */
 const lastChromes = new Map<Locale, SiteChrome>();
 const inBrowser = typeof window !== "undefined";
 
 export const Route = createRootRoute({
-  // The header and footer's menu, from the site settings in the address's locale (the 404 page has them too).
+  // The header and footer's menus (the `main` and `footer` menus) and the journal's URL, in the address's locale (the
+  // 404 page has them too).
   loader: async ({ location }) => {
     const locale = localeOfPath(location.pathname);
     let chrome: SiteChrome | null = null;
     try {
       chrome = await siteChrome({ data: locale });
     } catch {
-      // A CMS that can't answer leaves the page without a menu (the page's own loader reports the outage), unless the
-      // browser already shows one.
+      // A CMS that can't answer leaves the page without menus (the page's own loader reports the outage), unless the
+      // browser already shows them.
       chrome = inBrowser ? (lastChromes.get(locale) ?? null) : null;
     }
     if (inBrowser && chrome !== null) lastChromes.set(locale, chrome);

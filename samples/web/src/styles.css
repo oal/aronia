@@ -83,6 +83,15 @@ pre { overflow-x: auto; padding: 1rem; background: var(--surface); border: 1px s
 .main-nav a { display: inline-block; padding: 0.35rem 0; color: var(--ink); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; }
 .main-nav a:hover { color: var(--accent); }
 .main-nav a[aria-current="page"] { border-bottom-color: var(--accent); }
+/* A group without a link of its own: a disclosure whose links drop below it (in the flow on narrow screens). */
+.main-nav-group { position: relative; }
+.main-nav-group summary { padding: 0.35rem 0; color: var(--ink); font-weight: 500; cursor: pointer; }
+.main-nav-group summary:hover { color: var(--accent); }
+.main-nav-group details > ul { display: block; padding: 0.25rem 0 0 0.75rem; }
+@media (min-width: 40.01rem) {
+  .main-nav-group details > ul { position: absolute; z-index: 10; top: 100%; left: 0; min-width: 12rem; padding: 0.5rem 1rem;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+}
 .language ul { gap: 0.15rem; font-size: 0.85rem; font-weight: 600; letter-spacing: 0.06em; }
 .language a, .language [aria-current] { display: inline-block; min-width: 2.75rem; padding: 0.35rem 0.6rem; text-align: center; border-radius: var(--radius); }
 .language a { color: var(--muted); text-decoration: none; }
