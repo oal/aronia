@@ -58,7 +58,8 @@ const MAX_PAGE = 500;
  * the compact syntax. The typed builder (`client.q`) produces them; nothing parses URLs.
  */
 export interface QueryArgs {
-  resolve: { site: string; path: string; select?: string };
+  /** `locale` names the locale the path is in; a site with a host per locale needs it (its paths have no locale prefix). */
+  resolve: { site: string; path: string; locale?: string; select?: string };
   /** A full URL, its site picked by the host (`GET /resolve?url=`; the host's configured host names). */
   resolveUrl: { url: string; select?: string };
   entries: {
@@ -126,8 +127,9 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
   const params: Record<string, string> = {};
   switch (query.kind) {
     case "resolve": {
-      const { site, path, select } = query.args;
+      const { site, path, locale, select } = query.args;
       set(params, "path", path);
+      set(params, "locale", locale);
       set(params, "select", select);
       return { path: `/sites/${enc(site)}/resolve`, params };
     }
@@ -320,6 +322,11 @@ interface SiteOption<S extends SchemaShape> {
 }
 
 export interface ResolveQueryOptions<S extends SchemaShape, X> extends SiteOption<S> {
+  /**
+   * The locale the path is in. Required on a site with a host per locale (`hostPerLocale`: no locale in its paths, so
+   * "/" is every locale's root); elsewhere the path's prefix says it. The adapters pass the request host's locale.
+   */
+  locale?: S["sites"][keyof S["sites"]]["locales"] & string;
   /** What to return of the page (any page type's fields); references expanded when selected. Default: every field. */
   select?: X;
 }
@@ -676,7 +683,7 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
 
   const q: QueryBuilder<S> = {
     resolve(path, options) {
-      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path: withoutMarks(path), select: select(pageTypes(), options?.select) }) };
+      return { kind: "resolve", args: args<QueryArgs["resolve"]>({ site: siteFor(options?.site), path: withoutMarks(path), locale: options?.locale, select: select(pageTypes(), options?.select) }) };
     },
     resolveUrl(url, options) {
       return { kind: "resolveUrl", args: args<QueryArgs["resolveUrl"]>({ url: withoutMarks(url), select: select(pageTypes(), options?.select) }) };

@@ -31,6 +31,9 @@ export const TwoSites: Story = {};
 /** A site without an origin: front ends can't build absolute addresses, and the page says what to set. */
 export const WithoutAnOrigin: Story = { parameters: { fakeHost: settingsHost({ twoSites: true, noEventsOrigin: true }) } };
 
+/** A site with each locale on its own host: each locale's origin and aliases, and a warning for the locale without one. */
+export const HostPerLocale: Story = { parameters: { fakeHost: settingsHost({ twoSites: true, hostPerLocale: true }) } };
+
 /** One site. */
 export const OneSite: Story = { parameters: { fakeHost: settingsHost() } };
 

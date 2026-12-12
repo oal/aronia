@@ -17,9 +17,10 @@ export interface TagCacheOptions {
   /** The most query-string variants kept per path; further variants are rendered but not kept. Default 8. */
   maxVariantsPerPath?: number;
   /**
-   * The cache key of a URL. Default: the path and the query string sorted, without tracking parameters (`utm_*`,
-   * `gclid`, `fbclid`, `msclkid`). Return the same key for URLs the app renders the same, e.g. `url.pathname` to
-   * ignore the query string entirely.
+   * The cache key of a URL. Default: the host, the path and the query string sorted, without tracking parameters
+   * (`utm_*`, `gclid`, `fbclid`, `msclkid`); the host because a site with a host per locale serves a different page at
+   * "/" on each. Return the same key for URLs the app renders the same, e.g. `url.pathname` to ignore the host and the
+   * query string entirely.
    */
   key?: (url: URL) => string;
   /** The response header that carries the page's cache tags. Default `Cache-Tag`. */
@@ -67,12 +68,13 @@ function siteOf(tags: readonly string[]): string | null {
 
 const TRACKING = /^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid)$/i;
 
-/** The default key: the path and its query string sorted, tracking parameters dropped. */
+/** The default key: the host, the path and its query string sorted, tracking parameters dropped. */
 export function defaultCacheKey(url: URL): string {
   const params = [...url.searchParams].filter(([name]) => !TRACKING.test(name));
   params.sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0));
   const query = new URLSearchParams(params).toString();
-  return query.length > 0 ? `${url.pathname}?${query}` : url.pathname;
+  const path = url.host.toLowerCase() + url.pathname;
+  return query.length > 0 ? `${path}?${query}` : path;
 }
 
 /** The header names a response varies on (lower case), or null for `Vary: *`. */
@@ -172,7 +174,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         return response;
       }
       const storeKey = fullKey(base, vary, request);
-      const variants = byPath.get(url.pathname);
+      const variants = byPath.get(url.host + url.pathname);
       const known = pages.has(storeKey);
       const length = Number(response.headers.get("Content-Length") ?? "0");
       if ((!known && variants !== undefined && variants.size >= maxVariants) || length > maxBytes / 4) {
@@ -187,7 +189,7 @@ export function createTagCache(options: TagCacheOptions = {}): TagCache {
         // Learnt vary lists are hints: forgetting them only costs a miss, so they are bounded by clearing.
         if (varyByKey.size >= maxEntries * 2) varyByKey.clear();
         varyByKey.set(base, vary);
-        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.pathname });
+        keep(storeKey, { body, status: response.status, headers, tags, site: siteOf(tags), storedAt: now(), path: url.host + url.pathname });
       }
       return new Response(body.slice(0), { status: response.status, headers: fresh });
     },

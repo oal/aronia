@@ -4,9 +4,10 @@ import { seoHead } from "../src/index.js";
 
 const headers = new Map<string, string>();
 let cookie: string | undefined;
+let requestUrl = "https://www.example.com/";
 vi.mock("@tanstack/react-start/server", () => ({
   getRequestHeader: (name: string) => (name === "cookie" ? cookie : undefined),
-  getRequestUrl: () => new URL("https://www.example.com/"),
+  getRequestUrl: () => new URL(requestUrl),
   getResponseHeader: (name: string) => headers.get(name),
   setResponseHeader: (name: string, value: string) => void headers.set(name, value),
 }));
@@ -63,7 +64,7 @@ describe("loadPage", () => {
     const { page, preview } = await loadPage(client, "/", options);
     expect(page.entry.fields.heading).toBe("Home");
     expect(preview).toBeNull();
-    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
+    expect(headers.get("Cache-Tag")).toBe("r:main:en,e:0195-home");
     expect(headers.get("Cache-Control")).toContain("s-maxage");
   });
 
@@ -109,6 +110,70 @@ describe("loadPage and a site that can't be read", () => {
   });
 });
 
+describe("loadPage on a site with a host per locale", () => {
+  const site = {
+    id: "hosts", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "hostPerLocale",
+    origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" }, indexable: true,
+  };
+  const asked: (string | null)[] = [];
+  const hosts: typeof fetch = async (input, init) => {
+    const url = new URL(new Request(input, init).url);
+    if (url.pathname === "/api/query/v1/sites/hosts") return Response.json(site);
+    if (url.pathname === "/api/query/v1/preview") return Response.json({ kind: "preview", site: "hosts", changesets: [], shared: true, expiresAt: null });
+    const locale = url.searchParams.get("locale");
+    asked.push(locale);
+    const path = url.searchParams.get("path");
+    if (path === "/guide" && locale === "nb") return Response.json({ kind: "redirect", location: "/guide", status: 301, locale: "en", meta: { cacheTags: ["r:hosts:nb"] } });
+    if (path === "/veiledning" && locale === "nb") return Response.json({ kind: "redirect", location: "/rettledning", status: 301, locale: "nb", meta: { cacheTags: ["r:hosts:nb"] } });
+    const entry = { id: "0195-home", type: "landingPage", locale, sys: { ...sys, site: "hosts", alternates: {} }, fields: { heading: locale === "nb" ? "Hjem" : "Home" } };
+    return Response.json({ kind: "entry", entry, route: { site: "hosts", locale, path: "/" }, breadcrumbs: [], meta: { cacheTags: ["e:0195-home"] } });
+  };
+  interface HostsSchema {
+    types: { landingPage: Page };
+    pageTypes: "landingPage";
+    sites: { hosts: { locales: "en" | "nb" } };
+  }
+  const hostsClient = createClient<HostsSchema>({ baseUrl: "https://cms.example.com", site: "hosts", fetch: hosts });
+  const hostsOptions = { baseUrl: "https://cms.example.com", fetch: hosts };
+
+  beforeEach(() => {
+    headers.clear();
+    cookie = undefined;
+    asked.length = 0;
+  });
+
+  it("resolves in the locale whose origin the request is on, and sends a redirect to another locale's origin", async () => {
+    requestUrl = "https://www.example.no/";
+    try {
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Hjem");
+      requestUrl = "https://www.example.com/";
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Home");
+      // A host that is no locale's origin reads the default locale.
+      requestUrl = "http://localhost:3000/";
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Home");
+      expect(asked).toEqual(["nb", "en", "en"]);
+      requestUrl = "https://www.example.no/guide";
+      await expect(loadPage(hostsClient, "/guide", hostsOptions)).rejects.toMatchObject({ options: { href: "https://www.example.com/guide", statusCode: 301 } });
+      requestUrl = "https://www.example.no/veiledning";
+      await expect(loadPage(hostsClient, "/veiledning", hostsOptions)).rejects.toMatchObject({ options: { href: "/rettledning", statusCode: 301 } });
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+
+  it("in the admin's pane, reads the locale its link named and keeps a redirect on the pane's origin", async () => {
+    cookie = `aronia_preview=${token}`;
+    requestUrl = "http://localhost:3000/?aronia_locale=nb";
+    try {
+      expect((await loadPage(hostsClient, "/", hostsOptions)).page.entry.fields.heading).toBe("Hjem");
+      requestUrl = "http://localhost:3000/guide?aronia_locale=nb";
+      await expect(loadPage(hostsClient, "/guide", hostsOptions)).rejects.toMatchObject({ options: { href: "/guide?aronia_locale=en" } });
+    } finally {
+      requestUrl = "https://www.example.com/";
+    }
+  });
+});
+
 describe("withRequest", () => {
   beforeEach(() => {
     headers.clear();
@@ -132,10 +197,10 @@ describe("withRequest", () => {
   it("merges the tags of every server function a page calls, and private, no-store wins", async () => {
     await loadPage(client, "/", options);
     await withRequest(client, async (c) => c.resolve("/missing").catch(() => null), options);
-    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
+    expect(headers.get("Cache-Tag")).toBe("r:main:en,e:0195-home");
     headers.set("Cache-Tag", "l:main:article:en");
     await loadPage(client, "/", options);
-    expect(headers.get("Cache-Tag")).toBe("l:main:article:en,e:0195-home,r:main:en");
+    expect(headers.get("Cache-Tag")).toBe("l:main:article:en,r:main:en,e:0195-home");
     headers.set("Cache-Control", "private, no-store");
     await loadPage(client, "/", options);
     expect(headers.get("Cache-Control")).toBe("private, no-store");
@@ -160,7 +225,7 @@ describe("withRequest and GraphQL", () => {
     await loadPage(graphqlClient, "/", options);
     const data = await withRequest(graphqlClient, async (c) => (await c.graphql(HomeQuery, { id: "0195-home" })).data, options);
     expect(data.entry?.heading).toBe("Home");
-    expect(headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en,e:0195-author");
+    expect(headers.get("Cache-Tag")).toBe("r:main:en,e:0195-home,e:0195-author");
     expect(headers.get("Cache-Control")).toContain("s-maxage");
 
     headers.clear();

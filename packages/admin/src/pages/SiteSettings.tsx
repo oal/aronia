@@ -11,6 +11,7 @@ const STRATEGIES: { readonly [strategy: string]: PlainKey } = {
   localePrefix: "settings.sites.strategy.localePrefix",
   localePrefixExceptDefault: "settings.sites.strategy.localePrefixExceptDefault",
   singleLocale: "settings.sites.strategy.singleLocale",
+  hostPerLocale: "settings.sites.strategy.hostPerLocale",
 };
 
 /** The sites the host serves, as configured in this environment. */
@@ -26,6 +27,9 @@ export function SiteSettings() {
       </Notice>
       {sites.map((site) => {
         const strategy = STRATEGIES[site.urlStrategy];
+        // Each locale on its own host: its origin and aliases are its own (Aronia:Sites:{site}:Locales:{locale}).
+        const perLocale = site.urlStrategy === "hostPerLocale";
+        const missing = perLocale ? site.locales.filter((locale) => site.origins?.[locale] === undefined) : [];
         const headingId = `site-${site.id}-heading`;
         return (
           <section key={site.id} className="card settings-section" aria-labelledby={headingId}>
@@ -53,20 +57,39 @@ export function SiteSettings() {
                 <dt>{t("settings.sites.urlStrategy")}</dt>
                 <dd>{strategy ? t(strategy) : <span className="mono">{site.urlStrategy}</span>}</dd>
               </div>
-              <div>
-                <dt>{t("settings.sites.origin")}</dt>
-                <dd>{site.origin !== null ? <span className="mono">{site.origin}</span> : <span className="muted">{t("settings.sites.noOrigin")}</span>}</dd>
-              </div>
-              <div>
-                <dt>{t("settings.sites.aliases")}</dt>
-                <dd>
-                  {site.aliases.length > 0 ? (
-                    <span className="mono">{site.aliases.join(", ")}</span>
-                  ) : (
-                    <span className="muted">{t("settings.sites.noAliases")}</span>
-                  )}
-                </dd>
-              </div>
+              {perLocale ? (
+                site.locales.flatMap((locale) => {
+                  const origin = site.origins?.[locale] ?? null;
+                  const aliases = site.localeAliases?.[locale] ?? [];
+                  return [
+                    <div key={`${locale}-origin`}>
+                      <dt>{t("settings.sites.localeOrigin", { locale })}</dt>
+                      <dd>{origin !== null ? <span className="mono">{origin}</span> : <span className="muted">{t("settings.sites.noOrigin")}</span>}</dd>
+                    </div>,
+                    <div key={`${locale}-aliases`}>
+                      <dt>{t("settings.sites.localeAliases", { locale })}</dt>
+                      <dd>{aliases.length > 0 ? <span className="mono">{aliases.join(", ")}</span> : <span className="muted">{t("settings.sites.noAliases")}</span>}</dd>
+                    </div>,
+                  ];
+                })
+              ) : (
+                <>
+                  <div>
+                    <dt>{t("settings.sites.origin")}</dt>
+                    <dd>{site.origin !== null ? <span className="mono">{site.origin}</span> : <span className="muted">{t("settings.sites.noOrigin")}</span>}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("settings.sites.aliases")}</dt>
+                    <dd>
+                      {site.aliases.length > 0 ? (
+                        <span className="mono">{site.aliases.join(", ")}</span>
+                      ) : (
+                        <span className="muted">{t("settings.sites.noAliases")}</span>
+                      )}
+                    </dd>
+                  </div>
+                </>
+              )}
               <div>
                 <dt>{t("settings.sites.indexable")}</dt>
                 <dd>
@@ -74,7 +97,15 @@ export function SiteSettings() {
                 </dd>
               </div>
             </dl>
-            {site.origin === null ? (
+            {perLocale ? (
+              missing.length > 0 ? (
+                <Notice tone="warning">
+                  {missing.map((locale) => (
+                    <p key={locale}>{t("settings.sites.localeOriginMissing", { locale, key: `Aronia:Sites:${site.id}:Locales:${locale}:Origin` })}</p>
+                  ))}
+                </Notice>
+              ) : null
+            ) : site.origin === null ? (
               <Notice tone="warning">
                 <p>{t("settings.sites.originMissing", { key: `Aronia:Sites:${site.id}:Origin` })}</p>
               </Notice>

@@ -7,9 +7,12 @@ import {
   createClient,
   createTagCollector,
   isProblem,
+  localeFromHost,
   localeFromPath,
   nestTree,
+  redirectLocation,
   robots,
+  routesByLocale,
   siteOrigin,
   sitemap,
   unwrap,
@@ -431,6 +434,65 @@ describe("SEO and i18n helpers", () => {
     expect(localeFromPath("/news/hello", site)).toEqual({ locale: "en", path: "/news/hello" });
     expect(localeFromPath("/en/news", { ...site, urlStrategy: "localePrefix" })).toEqual({ locale: "en", path: "/news" });
     expect(localeFromPath("/nb", { locales: ["nb"], defaultLocale: "nb", urlStrategy: "singleLocale" })).toEqual({ locale: "nb", path: "/nb" });
+  });
+
+  describe("with a host per locale", () => {
+    const site = {
+      locales: ["en", "nb"],
+      defaultLocale: "en",
+      urlStrategy: "hostPerLocale",
+      origin: "https://www.example.com",
+      origins: { en: "https://www.example.com", nb: "https://www.example.no" },
+      indexable: true,
+    };
+    const routes = [
+      { path: "/", locale: "en", id: "1", type: "article", lastModified: "2027-03-01T09:00:00Z", alternates: { nb: "/" } },
+      { path: "/guide", locale: "en", id: "2", type: "article", lastModified: "2027-03-01T09:00:00Z", alternates: { nb: "/veiledning" } },
+      { path: "/", locale: "nb", id: "1", type: "article", lastModified: "2027-03-01T09:00:00Z", alternates: { en: "/" } },
+      { path: "/veiledning", locale: "nb", id: "2", type: "article", lastModified: "2027-03-01T09:00:00Z", alternates: { en: "/guide" } },
+    ];
+
+    it("reads the locale from the request's host, never from the path", () => {
+      expect(localeFromHost("https://www.example.no/veiledning", site)).toBe("nb");
+      expect(localeFromHost(new URL("http://WWW.example.com:8080/"), site)).toBe("en");
+      expect(localeFromHost("https://example.no/", site)).toBeNull();
+      expect(localeFromHost("http://localhost:3000/", { origins: { en: "http://localhost:3000", nb: "http://localhost:3001" } })).toBe("en");
+      expect(localeFromHost("http://localhost:3001/", { origins: { en: "http://localhost:3000", nb: "http://localhost:3001" } })).toBe("nb");
+      expect(localeFromPath("/nb/x", site, { url: "https://www.example.no/nb/x" })).toEqual({ locale: "nb", path: "/nb/x" });
+      expect(localeFromPath("/x", site)).toEqual({ locale: "en", path: "/x" });
+    });
+
+    it("puts alternates and the canonical link on each locale's own origin", () => {
+      const page = { locale: "nb", sys: { url: "/veiledning", alternates: { en: "/guide" } } };
+      expect(alternateLinks(page, { site, xDefault: "en" })).toEqual([
+        { hreflang: "en", href: "https://www.example.com/guide" },
+        { hreflang: "nb", href: "https://www.example.no/veiledning" },
+        { hreflang: "x-default", href: "https://www.example.com/guide" },
+      ]);
+      expect(canonicalUrl(page, { site })).toBe("https://www.example.no/veiledning");
+      // Served on nb's host from en's content: canonical to en's origin.
+      const fallback = { entry: { locale: "en", sys: { url: "/only-en" } }, route: { path: "/only-en", canonical: "/only-en", canonicalLocale: "en" } };
+      expect(canonicalUrl(fallback, { site })).toBe("https://www.example.com/only-en");
+    });
+
+    it("writes a sitemap per origin with alternates across hosts, and robots.txt per host", () => {
+      expect(Object.keys(routesByLocale(routes))).toEqual(["en", "nb"]);
+      expect(routesByLocale(routes)["nb"]!.map((r) => r.path)).toEqual(["/", "/veiledning"]);
+      const nb = sitemap(routes, { site, locale: "nb" });
+      expect(nb).toContain("<loc>https://www.example.no/veiledning</loc>");
+      expect(nb).not.toContain("<loc>https://www.example.com/");
+      expect(nb).toContain('<xhtml:link rel="alternate" hreflang="en" href="https://www.example.com/guide"/>');
+      expect(nb.match(/<url>/g)).toHaveLength(2);
+      expect(robots(site, { sitemap: "/sitemap.xml", locale: "nb" })).toContain("Sitemap: https://www.example.no/sitemap.xml");
+      expect(robots(site, { sitemap: "/sitemap.xml" })).toContain("Sitemap: https://www.example.com/sitemap.xml");
+    });
+
+    it("sends a redirect to another locale's origin", () => {
+      expect(redirectLocation({ location: "/guide", locale: "en" }, { site, locale: "nb" })).toBe("https://www.example.com/guide");
+      expect(redirectLocation({ location: "/rettledning", locale: "nb" }, { site, locale: "nb" })).toBe("/rettledning");
+      expect(redirectLocation({ location: "https://example.org/x" }, { site, locale: "nb" })).toBe("https://example.org/x");
+      expect(redirectLocation({ location: "/guide", locale: "en" }, { site: null, locale: "nb" })).toBe("/guide");
+    });
   });
 });
 

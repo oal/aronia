@@ -83,7 +83,7 @@ describe("aroniaMiddleware and resolvePage", () => {
     const context = contextFor(new Request("https://www.example.com/"));
     const response = (await middleware(context, () => page(context))) as Response;
     expect(await response.text()).toBe("<h1>Home</h1>");
-    expect(response.headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
+    expect(response.headers.get("Cache-Tag")).toBe("r:main:en,e:0195-home");
     expect(response.headers.get("Cache-Control")).toContain("s-maxage");
     expect(context.locals.aronia?.preview).toBeNull();
   });
@@ -203,6 +203,47 @@ describe("aroniaMiddleware and resolvePage", () => {
 
   it("tells a page that runs without the middleware what is missing", async () => {
     await expect(resolvePage(contextFor(new Request("https://www.example.com/")))).rejects.toThrow(/aroniaMiddleware/);
+  });
+});
+
+describe("resolvePage on a site with a host per locale", () => {
+  const site = {
+    id: "hosts", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "hostPerLocale",
+    origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.no" }, indexable: true,
+  };
+  const hosts: typeof fetch = async (input, init) => {
+    const url = new URL(new Request(input, init).url);
+    if (url.pathname === "/api/query/v1/sites/hosts") return Response.json(site);
+    if (url.pathname === "/api/query/v1/preview") return Response.json({ kind: "preview", site: "hosts", changesets: [], shared: true, expiresAt: null });
+    const locale = url.searchParams.get("locale");
+    if (url.searchParams.get("path") === "/guide" && locale === "nb") return Response.json({ kind: "redirect", location: "/guide", status: 301, locale: "en", meta: { cacheTags: [] } });
+    const entry = { id: "0195-home", type: "landingPage", locale, sys: { ...sys, site: "hosts", alternates: {} }, fields: { heading: locale === "nb" ? "Hjem" : "Home" } };
+    return Response.json({ kind: "entry", entry, route: { site: "hosts", locale, path: "/" }, breadcrumbs: [], meta: { cacheTags: ["e:0195-home"] } });
+  };
+  interface HostsSchema {
+    types: { landingPage: Page };
+    pageTypes: "landingPage";
+    sites: { hosts: { locales: "en" | "nb" } };
+  }
+  const hostsClient = createClient<HostsSchema>({ baseUrl: "https://cms.example.com", site: "hosts", fetch: hosts });
+  const middleware = aroniaMiddleware(hostsClient, { baseUrl: "https://cms.example.com", fetch: hosts, revalidateSecret: "", cache: null });
+  const render = async (url: string, headers: Record<string, string> = {}) => {
+    const context = { request: new Request(url, { headers }), url: new URL(url), locals: {}, isPrerendered: false } as unknown as APIContext & { locals: { aronia?: AroniaLocals<HostsSchema> } };
+    return (await middleware(context, async () => {
+      const result = await resolvePage(context);
+      return result.kind === "page" ? new Response(result.page.entry.fields.heading) : result.response;
+    })) as Response;
+  };
+
+  it("resolves in the locale whose origin the request's host is, and redirects to another locale's origin", async () => {
+    expect(await (await render("https://www.example.no/")).text()).toBe("Hjem");
+    expect(await (await render("https://www.example.com/")).text()).toBe("Home");
+    expect(await (await render("http://localhost:4321/")).text()).toBe("Home");
+    const moved = await render("https://www.example.no/guide");
+    expect(moved.status).toBe(301);
+    expect(moved.headers.get("Location")).toBe("https://www.example.com/guide");
+    // In the admin's pane (one origin), the link's locale.
+    expect(await (await render("http://localhost:4321/?aronia_locale=nb", { cookie: `aronia_preview=${token}` })).text()).toBe("Hjem");
   });
 });
 

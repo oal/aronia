@@ -153,6 +153,15 @@ describe("the tag cache", () => {
     expect(cache.size).toBe(0);
   });
 
+  it("keeps each host's page apart (a site with a host per locale serves a different page at / on each)", async () => {
+    const cache = createTagCache();
+    await cache.handle(new Request("https://www.example.com/"), page("e:1,r:hosts:en", "en"));
+    const nb = await cache.handle(new Request("https://www.example.no/"), page("e:1,r:hosts:nb", "nb"));
+    expect(await nb.text()).toBe("nb");
+    expect(await (await cache.handle(new Request("https://WWW.example.com/"), page("e:1", "other"))).text()).toBe("en");
+    expect(cache.size).toBe(2);
+  });
+
   it("never keeps private, untagged, failed or cookie-setting responses, nor bypassed requests", async () => {
     const cache = createTagCache({ bypass: (r) => r.headers.has("cookie") });
     await cache.handle(new Request("https://www.example.com/a"), page("e:1", "x", { headers: { "Cache-Control": "private, no-store" } }));

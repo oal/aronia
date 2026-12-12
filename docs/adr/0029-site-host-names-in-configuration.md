@@ -35,5 +35,8 @@ host names. Configuration belongs to the environment, so each one names its own 
 - `GET /sites` changes only on restart, so it is cached like other configuration reads.
 - A restored or synced database needs nothing done to its sites: the host it runs under already names its own.
 - `aronia doctor` warns when a production host serves a site without an origin.
-- Per-locale origins (a host per locale) extend the same configuration (`Aronia:Sites:{site}:Origins:{locale}`) and
-  `GET /sites` already answers with `origins` per locale, so adding them breaks nothing.
+- Per-locale origins (the `hostPerLocale` URL strategy) extend the same configuration
+  (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:Aliases`, a section per locale so a locale can have aliases
+  too), and `GET /sites` answers with `origins` per locale as it already did, so the shape a front end reads didn't
+  change. A site with a host per locale refuses the site-level `Origin` and `Aliases`, and other sites refuse
+  `Locales`, so a setting can't be ignored silently.

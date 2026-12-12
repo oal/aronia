@@ -642,7 +642,8 @@ leaves open:
 - **The token** is made for the form's layer (`{ site, shared: true }`, or `{ site, changesets: [id] }`) when the pane
   opens, and made again 45 seconds before it expires (preview tokens end with the session token that made them, 15
   minutes); the pane keeps the page it was showing (the overlay's `aronia:ready` names it), so a renewal doesn't take
-  the person back to the entry's page. The link is the preview URL's template with `{token}` and `path`, plus
+  the person back to the entry's page. The link is the preview URL's template with `{token}` and `path` (and, for a
+  site with a host per locale, `locale`: the form's, [07](07-frontend.md#the-admin-preview-pane)), plus
   `admin=<the admin page's origin>` in the fragment; **Open in a new tab** opens the same page without `admin`.
 - **The entry's page** is `sys.url` (the published route in the form's locale), else its place in the layer's tree
   (`sites.tree` rooted at the entry, depth 0, which a page never published has once it has a parent and slug: the
@@ -1111,8 +1112,10 @@ and Connections (each kind, none), on `settingsHost`.
 default marked), how its addresses carry the locale, its origin, its aliases and whether search engines may index it,
 headed by the origin's host. A note says these come from the host's configuration in this environment, not from
 content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
-without an origin gets a warning naming the key to set. The slug field's prefix shows the origin's host. Stories: two
-sites, a site without an origin, one site, a phone.
+without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
+aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
+`Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the host of the form's locale's origin.
+Stories: two sites, a site without an origin, a host per locale, one site, a phone.
 
 ## Permissions in the admin
 

@@ -883,7 +883,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | Endpoint | Purpose |
 |---|---|
 | `GET /sites` and `GET /sites/{site}` | The served sites ([below](#sites)): locales, URL strategy, the **origin** (per locale too) and whether search engines may index each, from the environment's configuration |
-| `GET /sites/{site}/resolve?path=/en/news/hello` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }` or `{ kind: "redirect", location, status }`; a missing route is a 404 problem. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
+| `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }` or `{ kind: "redirect", location, status }`; a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
 | `GET /entries/{id}?site=&locale=&select=` | One entry |
 | `GET /entries?site=&type=&locale=&where=&sort=&limit=&cursor=&select=&count=` | Listings |
 | `GET /sites/{site}/tree?root=&depth=&limit=&cursor=&select=` | Navigation trees, a page of a depth-first walk at a time |
@@ -1037,7 +1037,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   turns an unescaped `+` into a space; send `%2B` there for a literal plus (neither is changed: both follow their
   standards). An origin or aliases naming a site the host doesn't serve, malformed ones, one host given to two sites,
   an alias that is the origin itself (its host on the origin's port, which would redirect to itself), the renamed
-  `Hosts` key or any other key a site doesn't take fail at startup. `batch` resolves by site and path only. Assets, the transform policy and the preview handshake check
+  `Hosts` key or any other key a site doesn't take fail at startup. On a site with a host per locale, the host names
+  the locale too (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:Aliases`): the path resolves in that locale, and
+  an alias redirects to its own locale's origin, with `locale` in the answer. `batch` resolves by site, path and locale only. Assets, the transform policy and the preview handshake check
   are M6-A's, the preview stream M6-B's (below).
 
 ### Sites
@@ -1058,12 +1060,17 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
 }
 ```
 
+and with a host per locale (`"urlStrategy": "hostPerLocale"`), each locale's own:
+`"origin": "https://www.example.com", "origins": { "en": "https://www.example.com", "nb": "https://www.example.no" }`.
+
 `origin` is `Aronia:Sites:{site}:Origin` as front ends need it (scheme, lower-case host, a port only when it isn't the
 scheme's, no trailing slash), or null when the environment configures none. `origins` gives each locale's origin, so a
-front end builds a locale's absolute URLs from `origins[locale]`: every locale's is `origin` today, and a host per
-locale will fill it in without changing the shape (empty when there is no origin). `indexable` is
+front end builds a locale's absolute URLs from `origins[locale]`: every locale's is `origin`, except with a host per
+locale, where each is `Aronia:Sites:{site}:Locales:{locale}:Origin` and `origin` is the default locale's (a locale
+without one is left out; empty when there is no origin). `indexable` is
 `Aronia:Sites:{site}:Indexable`, by default true only in a production environment. Aliases are never listed: they are
-the host's business (`resolve?url=` redirects from them), and `sites.list` on the Authoring API shows them. The
+the host's business (`resolve?url=` redirects from them), and `sites.list` on the Authoring API shows them (with a host
+per locale, `origins` and `localeAliases` per locale). The
 answer changes only when the host restarts: it carries an ETag and the usual `Cache-Control` (public with `s-maxage`
 without a token), no cache tags, and `Aronia-Schema`. Since nothing purges it (configuration isn't content, so no
 publish names it), a cache may serve the old answer for up to `s-maxage` plus `stale-while-revalidate` after a

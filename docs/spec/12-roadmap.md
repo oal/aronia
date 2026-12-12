@@ -161,7 +161,6 @@ ends with a verifier whose findings go into the next, and each records screensho
 | Real-time co-editing | Edit leases and conflict markers |
 | `aronia upgrade` (every Aronia package to one version, with release notes) | `dotnet outdated`/`dotnet add package` and `npm install` at the one version every package shares; the template pins it |
 | `dotnet new aronia --starter blog\|docs\|marketing` | The blank starter, and the sample site as an example model |
-| A host per locale (`Aronia:Sites:{site}:Origins:{locale}`, the "host per locale" URL strategy) | One origin per site; `GET /sites` already answers with `origins` per locale |
 | Native binaries for macOS on Intel (osx-x64) | `dotnet tool install -g Aronia.Cli`; GitHub's Intel macOS runners are being retired |
 
 Not cut from v1, though they look like extras:

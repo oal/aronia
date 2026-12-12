@@ -56,7 +56,11 @@ Example/
   `aronia.WithOidc(authority, clientId, secret)` in the AppHost names an identity provider instead. `WithAronia` also
   sets the host's `Aronia:Mcp:PreviewUrl` to the front end's preview route, and with `site:` (the starter passes
   `"main"`) the site's origin (`Aronia:Sites:{site}:Origin`) to the front end's address, so the head's canonical and
-  `hreflang` links are absolute; `aronia dev` does the same for a model with exactly one site. The template E2E checks `.mcp.json` and the
+  `hreflang` links are absolute; `aronia dev` does the same for a model with exactly one site. For a site with a host
+  per locale both set the default locale's origin (`Aronia:Sites:{site}:Locales:{locale}:Origin`; `WithAronia` takes
+  `locale:`), since one front end on one port is one host: the other locales resolve by path with their locale, and
+  get an origin of their own in configuration (another port, or a name such as `nb.localhost` that resolves to the
+  same machine). The template E2E checks `.mcp.json` and the
   401 challenge and metadata of `/mcp`.
 
   As built, `aronia.json` also has `dev`: `{ "host": "Example.Cms", "web": "web", "webPort": 5181 }`, what
@@ -201,8 +205,9 @@ a token from an earlier project on the same URL (tokens are kept per URL, and ev
 `http://localhost:5180`), with the fix `aronia login --env <name>`; on a development host over loopback the CLI has
 already replaced it with the local developer's, and the `signedInAgain` finding (`info`) says so. The `siteOrigin`
 finding reads `sites.list`: a site without an origin (`Aronia:Sites:{site}:Origin`) is a `warning` on a production
-host (front ends can't build absolute URLs for sitemaps and canonical links) and `info` elsewhere; otherwise it lists
-each site's origin and whether it may be indexed. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
+host (front ends can't build absolute URLs for sitemaps and canonical links) and `info` elsewhere, and so is a site
+with a host per locale with a locale missing from its `origins` (the finding names
+`Aronia:Sites:{site}:Locales:{locale}:Origin`); otherwise it lists each site's origin and whether it may be indexed. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
 exit code is 5 when one is an error.
 
 ## Testing

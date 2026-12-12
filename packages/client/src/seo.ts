@@ -1,7 +1,7 @@
 // SEO and i18n helpers (docs/spec/07-frontend.md#seo-and-i18n-helpers): framework-free, from what the Query API
 // returns (an entry's `sys.url` and `sys.alternates`, `resolve`'s route, the `routes` listing, the site from `sites`).
 
-import type { RouteItem } from "./types.js";
+import type { ResolvedRedirect, RouteItem } from "./types.js";
 
 /**
  * The parts of a site (`cms.site()`, `GET /sites/{site}`) the helpers read: its origin, per locale where it has them.
@@ -63,20 +63,28 @@ export function alternateLinks(entry: PageLike, options: BaseOptions & { xDefaul
 
 /**
  * The canonical URL of a resolved page: the route's `canonical` (a locale served from its fallback's content points
- * there), else the page's own URL. Null when the page has no path. Absolute with `baseUrl` or a `site` with an origin.
+ * there, on its locale's origin: `canonicalLocale`), else the page's own URL. Null when the page has no path. Absolute
+ * with `baseUrl` or a `site` with an origin.
  */
 export function canonicalUrl(
-  page: PageLike | { entry: PageLike; route: { path: string; canonical?: string } },
+  page: PageLike | { entry: PageLike; route: { path: string; canonical?: string; canonicalLocale?: string } },
   options: BaseOptions = {},
 ): string | null {
   if ("entry" in page) {
-    return absolute(page.route.canonical ?? page.entry.sys.url ?? page.route.path, baseFor(options, page.entry.locale));
+    if (page.route.canonical !== undefined) {
+      return absolute(page.route.canonical, baseFor(options, page.route.canonicalLocale ?? page.entry.locale));
+    }
+    return absolute(page.entry.sys.url ?? page.route.path, baseFor(options, page.entry.locale));
   }
   return page.sys.url === null ? null : absolute(page.sys.url, baseFor(options, page.locale));
 }
 
-/** `sitemap`'s options: the site (its origin per locale) or an explicit `baseUrl`; sitemaps need absolute URLs. */
-export type SitemapOptions = BaseOptions;
+/**
+ * `sitemap`'s options: the site (its origin per locale) or an explicit `baseUrl`; sitemaps need absolute URLs. With a
+ * host per locale, each origin serves its own sitemap: `locale` keeps that locale's routes (their alternates still
+ * point at the other origins).
+ */
+export type SitemapOptions = BaseOptions & { locale?: string };
 
 function requireBase(options: BaseOptions, locale: string | undefined, what: string): string {
   const base = baseFor(options, locale);
@@ -101,6 +109,7 @@ export function sitemap(routes: readonly RouteItem[], options: SitemapOptions): 
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
   ];
   for (const route of routes) {
+    if (options.locale !== undefined && route.locale !== options.locale) continue;
     lines.push("  <url>");
     lines.push(`    <loc>${escapeXml(absolute(route.path, requireBase(options, route.locale, "A sitemap")))}</loc>`);
     lines.push(`    <lastmod>${escapeXml(route.lastModified)}</lastmod>`);
@@ -117,16 +126,29 @@ export function sitemap(routes: readonly RouteItem[], options: SitemapOptions): 
   return lines.join("\n") + "\n";
 }
 
+/** The routes by locale, in the order given: with a host per locale, one sitemap per origin (`sitemap(routes, { site, locale })`). */
+export function routesByLocale(routes: readonly RouteItem[]): Record<string, RouteItem[]> {
+  const byLocale: Record<string, RouteItem[]> = {};
+  for (const route of routes) (byLocale[route.locale] ??= []).push(route);
+  return byLocale;
+}
+
 /**
  * A `robots.txt` for a site (`cms.site()`): everything disallowed when the site isn't indexable (by default every
  * environment but production, so a staging copy never gets indexed), else everything allowed, with a `Sitemap:` line
- * when `sitemap` names one (a path is made absolute on the site's origin, or on `baseUrl`).
+ * when `sitemap` names one (a path is made absolute on the site's origin, or on `baseUrl`). With a host per locale,
+ * each origin serves its own: `locale` is the request host's (default: the site's default locale).
  */
-export function robots(site: SiteOrigin & { readonly indexable: boolean; readonly defaultLocale?: string }, options: { sitemap?: string; baseUrl?: string } = {}): string {
+export function robots(
+  site: SiteOrigin & { readonly indexable: boolean; readonly defaultLocale?: string },
+  options: { sitemap?: string; baseUrl?: string; locale?: string } = {},
+): string {
   if (!site.indexable) return "User-agent: *\nDisallow: /\n";
   const lines = ["User-agent: *", "Allow: /"];
   if (options.sitemap !== undefined) {
-    const base = /^[a-z][a-z0-9+.-]*:/i.test(options.sitemap) ? undefined : requireBase({ ...options, site }, site.defaultLocale, "robots.txt's Sitemap line");
+    const base = /^[a-z][a-z0-9+.-]*:/i.test(options.sitemap)
+      ? undefined
+      : requireBase({ ...options, site }, options.locale ?? site.defaultLocale, "robots.txt's Sitemap line");
     lines.push(`Sitemap: ${absolute(options.sitemap, base)}`);
   }
   return lines.join("\n") + "\n";
@@ -136,16 +158,49 @@ export function robots(site: SiteOrigin & { readonly indexable: boolean; readonl
  * The locale of a path under a site's URL strategy (from the generated `schema.sites`), and the path without its
  * locale prefix. `localePrefix` sites start every path with the locale; `localePrefixExceptDefault` all but the
  * default locale's; single-locale sites never. A path whose first segment isn't a locale is the default locale's.
+ * With a host per locale (`hostPerLocale`) no path names one: the request's host does (pass `url` and a site with its
+ * `origins`, `cms.site()`; see `localeFromHost`), else it is the default locale's.
  */
 export function localeFromPath(
   path: string,
-  site: { readonly locales: readonly string[]; readonly defaultLocale: string; readonly urlStrategy?: string },
+  site: { readonly locales: readonly string[]; readonly defaultLocale: string; readonly urlStrategy?: string; readonly origins?: Readonly<Record<string, string>> },
+  options: { url?: string | URL } = {},
 ): { locale: string; path: string } {
   const strategy = site.urlStrategy ?? (site.locales.length > 1 ? "localePrefix" : "singleLocale");
   if (strategy === "singleLocale") return { locale: site.defaultLocale, path };
+  if (strategy === "hostPerLocale") {
+    const fromHost = options.url !== undefined && site.origins !== undefined ? localeFromHost(options.url, { origins: site.origins }) : null;
+    return { locale: fromHost ?? site.defaultLocale, path };
+  }
   const [, first = "", ...rest] = path.split("/");
   if (site.locales.includes(first) && (strategy !== "localePrefixExceptDefault" || first !== site.defaultLocale)) {
     return { locale: first, path: `/${rest.join("/")}` };
   }
   return { locale: site.defaultLocale, path };
+}
+
+/**
+ * The locale whose origin a URL is on (a request's URL; with a host per locale each locale has its own), from the
+ * site's `origins` (`cms.site()`): the scheme doesn't matter, nor does the port where the origin names none. Null when
+ * the URL is on none of them (an alias the host redirects, or a host the site isn't configured for here).
+ */
+export function localeFromHost(url: string | URL, site: { readonly origins: Readonly<Record<string, string>> }): string | null {
+  const target = typeof url === "string" ? new URL(url) : url;
+  for (const [locale, origin] of Object.entries(site.origins)) {
+    const parsed = new URL(origin);
+    if (parsed.hostname.toLowerCase() !== target.hostname.toLowerCase()) continue;
+    if (parsed.port !== "" && parsed.port !== target.port) continue;
+    return locale;
+  }
+  return null;
+}
+
+/**
+ * Where a redirect `resolve` returned sends the browser: its `location` as is, unless it is a path in a locale other
+ * than the request's on a site with a host per locale, which is made absolute on that locale's origin (`site.origins`).
+ */
+export function redirectLocation(redirect: Pick<ResolvedRedirect, "location" | "locale">, options: { site?: SiteOrigin | null; locale?: string } = {}): string {
+  if (redirect.locale === undefined || redirect.locale === options.locale || !redirect.location.startsWith("/")) return redirect.location;
+  const origin = options.site?.origins?.[redirect.locale];
+  return origin === undefined ? redirect.location : absolute(redirect.location, origin);
 }

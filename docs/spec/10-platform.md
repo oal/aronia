@@ -159,7 +159,9 @@ As built (M6-A):
   `entry.deleted`, `changeset.published`, `schema.applied`, `entry.moved`, any event with cache tags); the entry events
   of a changeset publish are left out, because the changeset's event carries every tag of the publish. More than
   `Aronia:Webhooks:MaxTagsPerDelivery` (default 250) tags are sent in parts. The adapter verifies the signature, then
-  purges or revalidates every tag (`s:{site}` means the whole site).
+  purges or revalidates every tag (`s:{site}` means the whole site). A site with a host per locale needs nothing else:
+  the route tags already name the locale (`r:{site}:{locale}`), and the page cache keys pages by host and path, so a
+  purge reaches each locale's host's pages.
 
 ## Jobs
 

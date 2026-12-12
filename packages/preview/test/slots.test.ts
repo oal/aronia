@@ -139,6 +139,32 @@ describe("a slot per request", () => {
     assign.mockRestore();
   });
 
+  it("with a locale (a site with a host per locale), fetches and full-page navigations name it beside the slot", async () => {
+    sessionStorage.setItem("aronia:preview", JSON.stringify({ slot: "SlotA1234", secure: false, locale: "nb" }));
+    const original = window.fetch;
+    const seen: Headers[] = [];
+    window.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers));
+      return new Response("ok");
+    }) as typeof fetch;
+    const assigned: string[] = [];
+    const assign = vi.spyOn(window.location, "assign").mockImplementation((url: string | URL) => void assigned.push(String(url)));
+    const uninstall = installSlotTransport(document);
+    await window.fetch("/_serverFn/loadPage");
+    expect(seen[0]!.get("aronia-preview-slot")).toBe("SlotA1234");
+    expect(seen[0]!.get("aronia-preview-locale")).toBe("nb");
+    const stay = (e: Event) => e.preventDefault();
+    window.addEventListener("click", stay);
+    document.body.innerHTML = `<a id="plain" href="/veiledning">Guide</a>`;
+    document.getElementById("plain")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    expect(assigned).toEqual([`${location.origin}/veiledning?aronia_slot=SlotA1234&aronia_locale=nb`]);
+    uninstall();
+    window.removeEventListener("click", stay);
+    assign.mockRestore();
+    window.fetch = original;
+    sessionStorage.removeItem("aronia:preview");
+  });
+
   it("forms carry the slot, a reload names it, and the admin never sees it", () => {
     sessionStorage.setItem("aronia:preview", JSON.stringify({ slot: "SlotA1234", secure: false }));
     const uninstall = installSlotTransport(document);

@@ -631,7 +631,8 @@ A site is declared in code, with:
 - fallback chains;
 - a URL strategy:
   - a locale prefix (`/en/…`, optionally with no prefix for the default locale);
-  - a host per locale (not built yet, below);
+  - a host per locale (`UrlStrategy.HostPerLocale`, `hostPerLocale` in the manifest: each locale on its own origin,
+    no locale in its paths, below);
   - or one locale only;
 - a fallback-routing mode (below).
 
@@ -645,16 +646,38 @@ by environment sync, keeps the environment's own addresses.
 | `Aronia:Sites:{site}:Aliases` | Other host names the site answers on (`example.com`, `www.example.org:8443`): a URL on one resolves to a redirect (308) to the same path and query on the origin. Aliases need an origin. |
 | `Aronia:Sites:{site}:Indexable` | Whether search engines may index the site (front ends write `robots.txt` and `noindex` from it). Unset, it is true only when `Aronia:Environment` is `production`, so a staging copy is never indexed. |
 
+With a host per locale, each locale has its own origin and aliases instead, and the site's own `Origin` and `Aliases`
+are refused:
+
+| Setting | Used for |
+|---|---|
+| `Aronia:Sites:{site}:Locales:{locale}:Origin` | The locale's origin (`https://www.example.no`): its pages' absolute URLs, and the host `GET /resolve?url=` picks the site and the locale by. Required for every locale outside development and test. |
+| `Aronia:Sites:{site}:Locales:{locale}:Aliases` | The locale's other host names: a URL on one redirects to the same path on the locale's origin. |
+
+A site with another URL strategy refuses `Locales`. In development and test a locale may go without an origin: its
+pages resolve by path with the locale (`resolve?path=/&locale=nb`) but no URL names them, and `aronia doctor` reports
+it. `GET /sites` answers with every configured locale's origin in `origins`, and the default locale's as `origin`
+([06](06-api.md#sites)).
+
 A host name without a port matches its host on any port; one with a port only that port (the scheme's default when
 the URL has none); a name with a port wins over the same name without one. Startup stops with a clear message on an
 origin that isn't one (or has a path, a query or a user), an alias that isn't a host name, aliases without an origin,
 an alias that is the origin's host (without a port, or on the port the origin is on: it would redirect to itself), a
-host given to two sites, a site the host doesn't serve, the old `Hosts` key (renamed to `Origin` and `Aliases`), or a
-key a site doesn't take (a typo such as `Orgin`).
+host given to two sites (or two locales), a site the host doesn't serve, the old `Hosts` key (renamed to `Origin` and
+`Aliases`), a key a site or a locale doesn't take (a typo such as `Orgin`), a locale the site doesn't have, or the keys
+of the other URL strategies (above). The checks are the same for a locale's origin and aliases as for a site's.
 
-Not built yet: an origin per locale (the "host per locale" URL strategy: `Aronia:Sites:{site}:Origins:{locale}`
-beside `Origin`; `GET /sites` already answers with `origins` per locale, each the site's origin for now, so adding it
-changes no front end), a separate **preview** origin per site (today the front end's preview route is
+**A host per locale, as built.** The locale prefix is empty, so the root page is at `/` in every locale and two locales
+may share a path. A path alone doesn't say which locale it is in, so everything that takes a path takes the locale with
+it: resolving by path needs `locale` (`missingLocale` without one, [06](06-api.md#resolve)), a URL's host names it, a
+redirect's result carries the locale its path is in, and a canonical link names its locale (`route.canonicalLocale`)
+so a front end puts it on that locale's origin. Route history is per locale as everywhere. A manual redirect (the
+built-in `redirect` type) names the locale its `from` path is in with `fromLocale`, required on such a site (on a site
+with prefixes it must agree with the prefix, and may be left out). An entry named by path (`--parent`, `entries.get`
+with a path, plans) takes `site:locale:/path` or a URL; a bare `site:/path` works when every locale with that path has
+the same page there, and is refused as ambiguous otherwise.
+
+Not built yet: a separate **preview** origin per site (today the front end's preview route is
 `Aronia:Admin:PreviewUrl` and `Aronia:Mcp:PreviewUrl`), and a **media** host per site (today `Aronia:Media:BaseUrl`
 puts every asset URL on another origin, recommended so uploads never run on the site's origin,
 [09 Security](09-security.md#content-and-upload-safety)).

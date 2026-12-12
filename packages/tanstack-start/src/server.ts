@@ -21,7 +21,9 @@ import {
   previewSessionOf,
   previewTokenOfRequest,
   previewWantsStega,
+  localeOfRequest,
   readsPreviewSelector,
+  redirectOfRequest,
   requestedPreviewSlot,
   type PreviewSession,
 } from "@aronia-cms/preview";
@@ -145,11 +147,15 @@ export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path
     cms,
     async (client, preview) => {
       try {
-        // The site is only for the head: a host that can't say leaves the page without absolute URLs and `noindex`
-        // (seoHead fails closed on a null site), not broken.
-        const [result, site] = await Promise.all([client.resolve(path), readSite(client)]);
+        // The site is for the head (a host that can't say leaves the page without absolute URLs and `noindex`:
+        // seoHead fails closed on a null site) and, with a host per locale, for the request's locale. It is kept a
+        // minute (cms.site()), so reading it first costs a round trip only then.
+        const site = await readSite(client);
+        const request = { url: getRequestUrl().href, headers: { get: (name: string) => getRequestHeader(name) ?? null } };
+        const locale = localeOfRequest(site, request, preview !== null);
+        const result = await client.resolve(path, locale === undefined ? undefined : { locale: locale as S["sites"][keyof S["sites"]]["locales"] & string });
         if (result.kind === "redirect") {
-          throw redirect({ href: result.location, statusCode: result.status });
+          throw redirect({ href: redirectOfRequest(result, site, locale, preview !== null), statusCode: result.status });
         }
         return { page: result, preview, site };
       } catch (error) {

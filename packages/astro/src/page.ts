@@ -1,5 +1,5 @@
 import { isAroniaError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
-import type { PreviewSession } from "@aronia-cms/preview";
+import { localeOfRequest, redirectOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, type AroniaLocals } from "./locals.js";
 
 /** The page `resolvePage` resolved with the select `X`: what a layout or component that takes the page declares. */
@@ -32,10 +32,11 @@ async function readSite<S extends SchemaShape>(client: AroniaClient<S>): Promise
   }
 }
 
-/** What `resolvePage` needs of `Astro`: its locals (set by the middleware) and URL. */
+/** What `resolvePage` needs of `Astro`: its locals (set by the middleware), URL and request (for its headers). */
 export interface PageContext<S extends SchemaShape> {
   locals: { aronia?: AroniaLocals<S> };
   url: URL;
+  request?: { headers: { get(name: string): string | null } };
 }
 
 /**
@@ -50,6 +51,8 @@ export interface PageContext<S extends SchemaShape> {
  * ---
  * ```
  *
+ * On a site with a host per locale the request's host picks the locale (the default locale on a host that is no
+ * locale's origin; in the admin's pane, the locale its link named), and a redirect to another locale goes to its origin.
  * A redirect comes back as its response (its status and `Location`, absolute or not); a path with nothing published as an empty 404,
  * which Astro renders with `src/pages/404.astro`. `select` picks what comes back, per page type where a template needs
  * more than the page's own fields: `{ "*": true, "...post": { authors: { name: true } } }` returns every field of every
@@ -61,14 +64,19 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
 ): Promise<PageResult<S, X>> {
   const aronia = aroniaOf(astro.locals);
   try {
-    // The site is only for the head: a host that can't say leaves the page without absolute URLs and `noindex`
-    // (seoHead fails closed on a null site), not broken.
-    const [result, site] = await Promise.all([
-      aronia.client.resolve(options.path ?? astro.url.pathname, options.select === undefined ? undefined : { select: options.select }),
-      readSite(aronia.client),
-    ]);
+    // The site is for the head (a host that can't say leaves the page without absolute URLs and `noindex`: seoHead
+    // fails closed on a null site) and, with a host per locale, for the request's locale. It is kept a minute
+    // (cms.site()), so reading it first costs a round trip only then.
+    const site = await readSite(aronia.client);
+    const inPreview = aronia.preview !== null;
+    const locale = localeOfRequest(site, { url: astro.url.href, headers: astro.request?.headers ?? { get: () => null } }, inPreview);
+    const result = await aronia.client.resolve(options.path ?? astro.url.pathname, {
+      ...(options.select === undefined ? {} : { select: options.select }),
+      ...(locale === undefined ? {} : { locale }),
+    } as Parameters<AroniaClient<S>["resolve"]>[1]);
     if (result.kind === "redirect") {
-      return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: result.location } }) };
+      const location = redirectOfRequest(result, site, locale, inPreview);
+      return { kind: "redirect", response: new Response(null, { status: result.status, headers: { Location: location } }) };
     }
     return { kind: "page", page: result as ResolvedEntry<Selected<S, PageKeyOf<S>, X>>, preview: aronia.preview, site, client: aronia.client };
   } catch (error) {

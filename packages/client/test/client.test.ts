@@ -134,6 +134,13 @@ describe("resolve", () => {
     }
   });
 
+  it("sends the locale the path is in (a site with a host per locale needs it)", async () => {
+    const { impl, calls } = fakeFetch([() => json(resolved)]);
+    const cms = createClient<Schema>({ baseUrl: "http://cms.example.com/", schema, fetch: impl });
+    await cms.resolve("/", { locale: "en" });
+    expect(calls[0]!.url).toBe("http://cms.example.com/api/query/v1/sites/main/resolve?locale=en&path=%2F");
+  });
+
   it("resolves a full URL by its host, typed like resolve, and never batches it", async () => {
     const { impl, calls } = fakeFetch([() => json(resolved)]);
     const cms = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });

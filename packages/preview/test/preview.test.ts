@@ -14,6 +14,7 @@ import {
   previewSessionOf,
   previewSessionOfRequest,
   previewTokenFrom,
+  requestedPreviewLocale,
   requestedPreviewSlot,
   MAX_PREVIEW_SLOTS,
   safeRedirectPath,
@@ -233,6 +234,19 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
     expect((await previewSessionOfRequest(at("https://www.example.com/en"), opts))?.token).toBe(other);
   });
 
+  it("a link's locale (a site with a host per locale) goes along in the URL and its requests name it", async () => {
+    const entered = await enter({ token, slot: "SlotA1234", path: "/veiledning", locale: "nb" });
+    expect(entered.headers.get("location")).toBe("/veiledning?aronia_locale=nb&aronia_slot=SlotA1234");
+    // A value that isn't a locale is dropped.
+    expect((await enter({ token, slot: "SlotA1234", path: "/", locale: "../x" })).headers.get("location")).toBe("/?aronia_slot=SlotA1234");
+    const at = (url: string, headers: Record<string, string> = {}) => new Request(url, { headers });
+    expect(requestedPreviewLocale(at("https://www.example.com/_serverFn/x", { "aronia-preview-locale": "nb" }))).toBe("nb");
+    expect(requestedPreviewLocale(at("https://www.example.com/x?aronia_locale=nb"))).toBe("nb");
+    expect(requestedPreviewLocale(at("https://www.example.com/_serverFn/x", { referer: "https://www.example.com/x?aronia_locale=nb" }))).toBe("nb");
+    expect(requestedPreviewLocale(at("https://www.example.com/_serverFn/x", { referer: "https://evil.example.net/?aronia_locale=nb" }))).toBeNull();
+    expect(requestedPreviewLocale(at("https://www.example.com/x"))).toBeNull();
+  });
+
   it("the pane's first load names its slot in the URL, and entering a slot expires the oldest slots beyond eight", async () => {
     const entered = await enter({ token, slot: "SlotA1234", path: "/en/news?page=2" });
     expect(entered.headers.get("location")).toBe("/en/news?page=2&aronia_slot=SlotA1234");
@@ -253,7 +267,7 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
   });
 
   it("the bootstrap gives a link without a slot a random one of its own, so a new tab's preview is that tab's only", () => {
-    const run = (hash: string) => {
+    const run = (hash: string, search = "?path=/en") => {
       const posted: Record<string, string>[] = [];
       const stored: string[] = [];
       const fields: { name: string; value: string }[] = [];
@@ -265,8 +279,8 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
         },
       };
       const fn = new Function("location", "history", "sessionStorage", "document", "crypto", "URLSearchParams", bootstrapScript());
-      fn({ hash, pathname: "/__aronia/preview", search: "?path=/en" }, { replaceState: () => {} }, { setItem: (_: string, v: string) => stored.push(v) }, doc, globalThis.crypto, URLSearchParams);
-      return { form: posted[0]!, stored: JSON.parse(stored[0]!) as { slot: string } };
+      fn({ hash, pathname: "/__aronia/preview", search }, { replaceState: () => {} }, { setItem: (_: string, v: string) => stored.push(v) }, doc, globalThis.crypto, URLSearchParams);
+      return { form: posted[0]!, stored: JSON.parse(stored[0]!) as { slot: string; locale: string | null } };
     };
     const named = run(`#token=${token}&slot=SlotA1234`);
     expect(named.form.slot).toBe("SlotA1234");
@@ -277,11 +291,18 @@ describe("slots: a token per frame, not per cookie jar (M14-A)", () => {
     expect(a.stored.slot).toBe(a.form.slot);
     expect(b.form.slot).not.toBe(a.form.slot);
     expect(a.form.path).toBe("/en");
+    expect(a.form.locale).toBe("");
+    expect(a.stored.locale).toBeNull();
+    // A link's locale (a site with a host per locale) is posted and kept for the frame's later requests.
+    const nb = run(`#token=${token}&slot=SlotA1234`, "?path=/veiledning&locale=nb");
+    expect(nb.form.locale).toBe("nb");
+    expect(nb.stored.locale).toBe("nb");
+    expect(run(`#token=${token}`, "?path=/&locale=%3Cx%3E").form.locale).toBe("");
   });
 
   it("the bootstrap posts the fragment's slot and leaves it, with the cookie flavour, in the tab's storage", () => {
     expect(bootstrapScript()).toContain('["slot",id]');
-    expect(bootstrapScript()).toContain('sessionStorage.setItem("aronia:preview",JSON.stringify({slot:id,secure:true}))');
+    expect(bootstrapScript()).toContain('sessionStorage.setItem("aronia:preview",JSON.stringify({slot:id,secure:true,locale:l||null}))');
     expect(bootstrapScript("/__aronia/preview", false)).toContain("secure:false");
   });
 });

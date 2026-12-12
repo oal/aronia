@@ -143,6 +143,8 @@ export interface ResolvedRoute {
   path: string;
   /** With canonical fallback routing: the URL of the locale whose content is served at this path. */
   canonical?: string;
+  /** The locale `canonical` is in (with a host per locale, it says which origin the canonical URL is on). */
+  canonicalLocale?: string;
 }
 
 /** `resolve` found a page. */
@@ -157,8 +159,14 @@ export interface ResolvedEntry<E extends AnyEntry> {
 /** `resolve` found a redirect. Redirects are returned, not followed: the front end owns the response. */
 export interface ResolvedRedirect {
   kind: "redirect";
+  /** A path on the site, or an absolute URL (an external target, or an alias redirected to its origin). */
   location: string;
   status: 301 | 302 | 303 | 307 | 308;
+  /**
+   * The locale a path `location` is in: with a host per locale it says which origin the path is on (`redirectUrl`
+   * makes it absolute when that isn't the request's). Absent for an absolute `location`.
+   */
+  locale?: string;
 }
 
 /**
@@ -238,16 +246,20 @@ export interface Tree<E> {
 /**
  * A served site as `GET /sites` returns it: its locales, URL strategy and, from the host's configuration in this
  * environment (`Aronia:Sites:{site}`), where it is public and whether search engines may index it. Build absolute URLs
- * from `origins[locale]` (each locale's origin; today every locale's is `origin`), or pass the site to the SEO helpers.
+ * from `origins[locale]` (each locale's origin: the site's `origin` for every locale, or each locale's own with a host
+ * per locale), or pass the site to the SEO helpers.
  */
 export interface Site {
   id: string;
   locales: string[];
   defaultLocale: string;
-  urlStrategy: "localePrefix" | "localePrefixExceptDefault" | "singleLocale";
-  /** The site's origin (`https://www.example.com`, no trailing slash), or null when the host has none configured. */
+  urlStrategy: "localePrefix" | "localePrefixExceptDefault" | "singleLocale" | "hostPerLocale";
+  /**
+   * The site's origin (`https://www.example.com`, no trailing slash), or null when the host has none configured. With
+   * a host per locale, the default locale's.
+   */
   origin: string | null;
-  /** The origin per locale; empty when the site has no origin. */
+  /** The origin per locale (a locale without one is left out); empty when the site has no origin. */
   origins: Record<string, string>;
   /** Whether search engines may index the site (by default only in a production environment). */
   indexable: boolean;
