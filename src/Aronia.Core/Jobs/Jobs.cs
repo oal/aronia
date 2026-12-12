@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Aronia.Operations;
 using Aronia.Storage;
@@ -24,6 +27,12 @@ public sealed record JobDefinition(string Name, string? Schedule)
     public int MaxAttempts { get; init; } = 3;
 
     public string Description { get; init; } = "";
+
+    /// <summary>
+    /// For a job with typed input (<see cref="IJob{TInput}"/>): whether it runs without input too. A scheduled run passes
+    /// none, so a job with input and a schedule must say so; a job whose input is required has no plain "run now".
+    /// </summary>
+    public bool InputOptional { get; init; }
 }
 
 /// <summary>
@@ -38,25 +47,216 @@ public interface IJob
     Task<JsonNode?> RunAsync(JobContext context, CancellationToken cancellationToken);
 }
 
-/// <summary>What a running job gets: its run, the clock, storage, and a heartbeat that keeps its lease.</summary>
-public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage storage, Func<CancellationToken, Task> heartbeat)
+/// <summary>
+/// A job that takes typed input (docs/spec/10-platform.md#jobs-with-input-m18-a), registered with
+/// <c>cms.AddJob&lt;TJob, TInput&gt;()</c> and queued from code with <see cref="IJobQueue"/>. The input is a record in a
+/// source-generated JSON serializer context (<see cref="InputType"/>), stored on the run; its JSON schema is what
+/// <c>jobs.run</c> checks input from the CLI and the admin against. A scheduled run passes none
+/// (<see cref="JobDefinition.InputOptional"/>).
+/// </summary>
+public interface IJob<TInput> where TInput : class
+{
+    static abstract JobDefinition Definition { get; }
+
+    /// <summary>The input's contract, from a source-generated <c>JsonSerializerContext</c>.</summary>
+    static abstract JsonTypeInfo<TInput> InputType { get; }
+
+    /// <summary>Does the work with the run's input (null only when <see cref="JobDefinition.InputOptional"/>). The result is recorded with the run.</summary>
+    Task<JsonNode?> RunAsync(JobContext context, TInput? input, CancellationToken cancellationToken);
+}
+
+/// <summary>What a running job gets: its run, the clock, storage, a heartbeat that keeps its lease, and operations to run as itself.</summary>
+public sealed class JobContext(JobRunRow run, TimeProvider clock, IStorage storage, Func<CancellationToken, Task> heartbeat, IServiceProvider? services = null)
 {
     public JobRunRow Run { get; } = run;
 
     public TimeProvider Clock { get; } = clock;
 
+    /// <summary>Storage, for Aronia's built-in jobs. A site's jobs change content only through <see cref="ExecuteAsync{TResult}"/>.</summary>
     public IStorage Storage { get; } = storage;
+
+    /// <summary>The services of the run's scope.</summary>
+    public IServiceProvider Services { get; } = services ?? EmptyServices.Instance;
 
     /// <summary>Extends the run's lease; long jobs call it between batches (the scheduler also beats on a timer).</summary>
     public Task HeartbeatAsync(CancellationToken cancellationToken) => heartbeat(cancellationToken);
+
+    /// <summary>
+    /// Runs an operation as the job (<c>system:{job name}</c>, holding only what <c>Aronia:Access:Grants</c> gives that id,
+    /// and reading content), with every rule applying as for any caller. Pass an idempotency key (the run's id, say) when
+    /// a retry of the run must not repeat it.
+    /// </summary>
+    public Task<TResult> ExecuteAsync<TResult>(Operations.IOperation<TResult> operation, CancellationToken cancellationToken, string? idempotencyKey = null) =>
+        CodeActors.ExecuteAsync(Services, Run.Job, operation, idempotencyKey, cancellationToken, Operations.Actor.OriginOf(Run.Actor));
+
+    private sealed class EmptyServices : IServiceProvider
+    {
+        public static readonly EmptyServices Instance = new();
+
+        public object? GetService(Type serviceType) => null;
+    }
 }
 
-/// <summary>A job the host has: its declaration and its type (resolved from DI when it runs).</summary>
+/// <summary>Runs operations as the site's own code (<see cref="Operations.Actor.ForCode"/>): event handlers and jobs.</summary>
+internal static class CodeActors
+{
+    public static async Task<TResult> ExecuteAsync<TResult>(IServiceProvider services, string name, Operations.IOperation<TResult> operation, string? idempotencyKey,
+        CancellationToken cancellationToken, string? origin = null)
+    {
+        var executor = services.GetRequiredService<OperationExecutor>();
+        var access = services.GetService<Operations.Access.AccessOptions>() ?? new Operations.Access.AccessOptions();
+        var actor = Actor.ForCode(name, access, origin);
+        return await executor.ExecuteAsync(operation, new ExecutionOptions(actor) { IdempotencyKey = idempotencyKey }, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// A job the host has: its declaration, its type (resolved from DI when it runs), and for a job with typed input the
+/// input's contract and JSON schema.
+/// </summary>
 public sealed record JobRegistration(JobDefinition Definition, Type Type)
 {
     public JobSchedule? Schedule { get; } = Definition.Schedule is { } text ? JobSchedule.Parse(text) : null;
 
     public string ConcurrencyKey => Definition.ConcurrencyKey ?? Definition.Name;
+
+    /// <summary>The input's contract (null: the job takes none).</summary>
+    public JsonTypeInfo? InputType { get; init; }
+
+    /// <summary>The input's JSON schema (null: the job takes none).</summary>
+    public JsonElement? InputSchema { get; init; }
+
+    /// <summary>Whether a run needs input (a job with input that isn't <see cref="JobDefinition.InputOptional"/>).</summary>
+    public bool InputRequired => InputType is not null && !Definition.InputOptional;
+
+    /// <summary>Resolves the job and runs it (the input already checked against its contract).</summary>
+    internal Func<IServiceProvider, JobContext, CancellationToken, Task<JsonNode?>> Invoke { get; init; } =
+        (services, context, ct) => ((IJob)services.GetRequiredService(Type)).RunAsync(context, ct);
+
+    /// <summary>A job without input.</summary>
+    public static JobRegistration For<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TJob>()
+        where TJob : class, IJob => new(TJob.Definition, typeof(TJob));
+
+    /// <summary>A job with typed input.</summary>
+    public static JobRegistration For<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TJob, TInput>()
+        where TJob : class, IJob<TInput> where TInput : class
+    {
+        var definition = TJob.Definition;
+        if (definition.Schedule is not null && !definition.InputOptional)
+        {
+            throw new InvalidOperationException($"Aronia: the job '{definition.Name}' has a schedule and typed input, so it must set InputOptional: a scheduled run passes none.");
+        }
+        var info = TJob.InputType;
+        return new JobRegistration(definition, typeof(TJob))
+        {
+            InputType = info,
+            InputSchema = OperationCatalog.SchemaOf(info),
+            Invoke = (services, context, ct) =>
+                services.GetRequiredService<TJob>().RunAsync(context, context.Run.Input is { } input ? input.Deserialize(info) : null, ct),
+        };
+    }
+
+    /// <summary>
+    /// Checks input for a run against the job's contract: the errors (with pointers) when it doesn't fit, none when it
+    /// does. Input for a job that takes none, or none for a job that needs it, is an error too.
+    /// </summary>
+    public IReadOnlyList<Problems.ProblemError> CheckInput(JsonNode? input)
+    {
+        if (InputType is null)
+        {
+            return input is null ? [] : [new Problems.ProblemError("/input", "badInput", $"The job '{Definition.Name}' takes no input.")];
+        }
+        if (input is null)
+        {
+            return InputRequired ? [new Problems.ProblemError("/input", "badInput", $"The job '{Definition.Name}' needs input.")] : [];
+        }
+        var errors = InputBinding.Validate(InputSchema!.Value, input);
+        if (errors.Count > 0)
+        {
+            return [.. errors.Select(e => e with { Pointer = "/input" + e.Pointer })];
+        }
+        try
+        {
+            _ = input.Deserialize(InputType);
+            return [];
+        }
+        catch (JsonException ex)
+        {
+            return [new Problems.ProblemError("/input" + (ex.Path is { Length: > 1 } path ? "/" + path.TrimStart('$', '.').Replace('.', '/') : ""), "badInput", ex.Message)];
+        }
+    }
+}
+
+/// <summary>How a run queued from code waits and runs (docs/spec/10-platform.md#jobs-with-input-m18-a).</summary>
+public sealed record JobQueueOptions
+{
+    /// <summary>Deduplicates: while a run of the job with this key waits to start, queueing again returns that run.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>One running run per key: this one's, else the definition's, else the job's name.</summary>
+    public string? ConcurrencyKey { get; init; }
+
+    /// <summary>Not before this time.</summary>
+    public DateTimeOffset? NotBefore { get; init; }
+}
+
+/// <summary>A run queued from code: its id, and whether it was a run already waiting with the same key.</summary>
+public sealed record QueuedJobRun(Guid Run, string Job, bool Existing);
+
+/// <summary>
+/// Queues job runs from code (trigger <c>code</c>). In an event handler (<c>EventHandlerContext.Jobs</c>) or an operation
+/// (<c>OperationContext.Jobs</c>) it joins that transaction, so a rollback (or a dry run) queues nothing; resolved from DI
+/// it queues in its own.
+/// </summary>
+public interface IJobQueue
+{
+    /// <summary>Queues a run of a job with typed input.</summary>
+    Task<QueuedJobRun> QueueAsync<TJob, TInput>(TInput input, JobQueueOptions? options = null, CancellationToken ct = default)
+        where TJob : IJob<TInput> where TInput : class;
+
+    /// <summary>Queues a run of a job without input.</summary>
+    Task<QueuedJobRun> QueueAsync<TJob>(JobQueueOptions? options = null, CancellationToken ct = default) where TJob : IJob;
+}
+
+/// <summary>The job queue, in a session's transaction or (without one) in its own.</summary>
+public sealed class JobQueue(JobScheduler scheduler, IStorage storage, IStorageSession? session = null, Action<Action>? onCommitted = null, ActorRef? queuedBy = null) : IJobQueue
+{
+    /// <summary>
+    /// A queue that joins <paramref name="session"/>'s transaction (a rollback, or a dry run's, queues nothing);
+    /// <paramref name="onCommitted"/> registers a callback for its commit (to wake the scheduler then), and
+    /// <paramref name="queuedBy"/> is recorded as the runs' actor (an event handler's, so its loop guard knows the jobs' events).
+    /// </summary>
+    public JobQueue In(IStorageSession session, Action<Action>? onCommitted = null, ActorRef? queuedBy = null) => new(scheduler, storage, session, onCommitted, queuedBy);
+
+    public Task<QueuedJobRun> QueueAsync<TJob, TInput>(TInput input, JobQueueOptions? options = null, CancellationToken ct = default)
+        where TJob : IJob<TInput> where TInput : class
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return QueueAsync(TJob.Definition.Name, JsonSerializer.SerializeToNode(input, TJob.InputType), options, ct);
+    }
+
+    public Task<QueuedJobRun> QueueAsync<TJob>(JobQueueOptions? options = null, CancellationToken ct = default) where TJob : IJob =>
+        QueueAsync(TJob.Definition.Name, null, options, ct);
+
+    private async Task<QueuedJobRun> QueueAsync(string name, JsonNode? input, JobQueueOptions? options, CancellationToken ct)
+    {
+        var job = scheduler.Find(name) ?? throw new InvalidOperationException($"Aronia: the job '{name}' isn't registered. Add it with cms.AddJob<…>().");
+        if (job.CheckInput(input) is [var error, ..])
+        {
+            throw new ArgumentException($"The input for the job '{name}' doesn't fit its contract: {error.Pointer} {error.Message}", nameof(input));
+        }
+        if (session is not null)
+        {
+            var (run, existing) = await scheduler.QueueFromCodeAsync(session, job, input, options, ct, queuedBy).ConfigureAwait(false);
+            onCommitted?.Invoke(scheduler.Wake);
+            return new QueuedJobRun(run.Id, name, existing);
+        }
+        await using var own = await storage.BeginAsync(ct).ConfigureAwait(false);
+        var (queued, was) = await scheduler.QueueFromCodeAsync(own, job, input, options, ct).ConfigureAwait(false);
+        await own.CommitAsync(ct).ConfigureAwait(false);
+        scheduler.Wake();
+        return new QueuedJobRun(queued.Id, name, was);
+    }
 }
 
 /// <summary>Scheduler settings (<c>Aronia:Jobs</c>).</summary>
@@ -73,6 +273,9 @@ public sealed class JobOptions
 
     /// <summary>How long a claimed run's lease lasts between heartbeats (default 1 minute).</summary>
     public TimeSpan Lease { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>The most runs one worker runs at once (default 4).</summary>
+    public int MaxConcurrent { get; set; } = 4;
 }
 
 /// <summary>The telemetry of the worker loops: the <c>Aronia.Workers</c> activity source and meter.</summary>
@@ -85,6 +288,10 @@ public static class WorkerTelemetry
     public static readonly Counter<long> JobRuns = Meter.CreateCounter<long>("aronia.job.runs", description: "Job runs finished, by job and outcome");
 
     public static readonly Histogram<double> JobDuration = Meter.CreateHistogram<double>("aronia.job.duration", "ms", "How long job runs take, by job and outcome");
+
+    public static readonly Counter<long> HandlerEvents = Meter.CreateCounter<long>("aronia.handler.events", description: "Events event handlers handled, by handler");
+
+    public static readonly Histogram<double> HandlerDuration = Meter.CreateHistogram<double>("aronia.handler.duration", "ms", "How long event handlers take per event, by handler");
 
     public static readonly Counter<long> WebhookDeliveries = Meter.CreateCounter<long>("aronia.webhook.deliveries", description: "Webhook delivery attempts, by outcome");
 
@@ -156,23 +363,53 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             if (schedules.GetValueOrDefault(job.Definition.Name) is { } due && due <= now
                 && await session.Platform.TakeScheduledSlotAsync(job.Definition.Name, now, job.Schedule!.Next(now), cancellationToken).ConfigureAwait(false))
             {
-                await session.Platform.InsertJobRunAsync(NewRun(job, "schedule", null, now), cancellationToken).ConfigureAwait(false);
+                await session.Platform.InsertJobRunAsync(NewRun(job, JobRunTriggers.Schedule, null, now), cancellationToken).ConfigureAwait(false);
             }
         }
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         _ensured = true;
     }
 
-    /// <summary>Queues a run by hand (<c>jobs.run</c>), in the operation's transaction.</summary>
-    public async Task<JobRunRow> QueueAsync(IStorageSession session, JobRegistration job, ActorRef actor, CancellationToken cancellationToken)
+    /// <summary>Queues a run by hand (<c>jobs.run</c>), with input already checked, in the operation's transaction.</summary>
+    public async Task<JobRunRow> QueueAsync(IStorageSession session, JobRegistration job, ActorRef actor, JsonNode? input, CancellationToken cancellationToken)
     {
-        var run = NewRun(job, "manual", actor, clock.GetUtcNow());
+        ArgumentNullException.ThrowIfNull(session);
+        var run = NewRun(job, JobRunTriggers.Manual, actor, clock.GetUtcNow()) with { Input = input?.DeepClone() };
         await session.Platform.InsertJobRunAsync(run, cancellationToken).ConfigureAwait(false);
         return run;
     }
 
     /// <summary>
-    /// Queues a run of a job for work a request left behind (trigger <c>request</c>: the recovery emails), in the caller's
+    /// Queues a run from code (trigger <c>code</c>) in the caller's transaction: with <see cref="JobQueueOptions.Key"/>, a
+    /// run of the job with that key waiting to start is returned instead. Workers are woken when the transaction commits.
+    /// </summary>
+    public async Task<(JobRunRow Run, bool Existing)> QueueFromCodeAsync(IStorageSession session, JobRegistration job, JsonNode? input, JobQueueOptions? options,
+        CancellationToken cancellationToken, ActorRef? queuedBy = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(job);
+        var now = clock.GetUtcNow();
+        var run = NewRun(job, JobRunTriggers.Code, queuedBy, now) with
+        {
+            Input = input?.DeepClone(),
+            Key = options?.Key,
+            ConcurrencyKey = options?.ConcurrencyKey ?? job.ConcurrencyKey,
+            NotBefore = options?.NotBefore is { } notBefore && notBefore > now ? notBefore : now,
+        };
+        var result = run.Key is null ? (run, false) : await session.Platform.InsertKeyedJobRunAsync(run, cancellationToken).ConfigureAwait(false);
+        if (run.Key is null)
+        {
+            await session.Platform.InsertJobRunAsync(run, cancellationToken).ConfigureAwait(false);
+        }
+        if (!result.Item2)
+        {
+            await session.Platform.NotifyAsync(WakeChannels.Jobs, cancellationToken).ConfigureAwait(false);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Queues a run of a job for work a request left behind (trigger <c>code</c>: the recovery emails), in the caller's
     /// transaction, unless a run of it is queued already (that one will do the work). Workers on other replicas are woken
     /// when the transaction commits; call <see cref="Wake"/> after the commit for this one. False when the job isn't declared.
     /// </summary>
@@ -183,7 +420,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         {
             return false;
         }
-        if (await session.Platform.InsertJobRunUnlessQueuedAsync(NewRun(job, "request", null, clock.GetUtcNow()), cancellationToken).ConfigureAwait(false))
+        if (await session.Platform.InsertJobRunUnlessQueuedAsync(NewRun(job, JobRunTriggers.Code, null, clock.GetUtcNow()), cancellationToken).ConfigureAwait(false))
         {
             await session.Platform.NotifyAsync(WakeChannels.Jobs, cancellationToken).ConfigureAwait(false);
         }
@@ -193,7 +430,10 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
     private JobRunRow NewRun(JobRegistration job, string trigger, ActorRef? actor, DateTimeOffset now) =>
         new(Guid.CreateVersion7(now), job.Definition.Name, job.ConcurrencyKey, trigger, JobRunStates.Queued, actor, 0, now, null, null, null, null, null, null, now);
 
-    /// <summary>Runs queued runs until none is runnable. Returns how many finished (succeeded, failed or requeued for a retry).</summary>
+    /// <summary>
+    /// Runs queued runs until none is runnable, at most <see cref="JobOptions.MaxConcurrent"/> at once. Returns how many
+    /// finished (succeeded, failed or requeued for a retry).
+    /// </summary>
     public async Task<int> RunPendingAsync(CancellationToken cancellationToken = default)
     {
         var finished = 0;
@@ -202,23 +442,35 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             // A restored database runs no job (queued runs wait; adopting fails them) until it is adopted.
             return 0;
         }
+        var running = new List<Task>();
+        var max = Math.Max(1, options.MaxConcurrent);
         while (!cancellationToken.IsCancellationRequested)
         {
-            JobRunRow? run;
-            await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+            JobRunRow? run = null;
+            if (running.Count < max)
             {
+                await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
                 var now = clock.GetUtcNow();
                 run = await session.Platform.ClaimJobRunAsync(now, now + options.Lease, cancellationToken).ConfigureAwait(false);
                 await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
-            if (run is null)
+            if (run is not null)
+            {
+                running.Add(ExecuteAsync(run, cancellationToken));
+                continue;
+            }
+            if (running.Count == 0)
             {
                 return finished;
             }
-            await ExecuteAsync(run, cancellationToken).ConfigureAwait(false);
+            // Full, or nothing more to claim now: wait for a run to finish (it may free a concurrency key), then look again.
+            var done = await Task.WhenAny(running).ConfigureAwait(false);
+            running.Remove(done);
+            await done.ConfigureAwait(false);
             finished++;
         }
-        return finished;
+        await Task.WhenAll(running).ConfigureAwait(false);
+        return finished + running.Count;
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A failing job is recorded on its run and retried; the scheduler keeps going.")]
@@ -269,8 +521,8 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         string outcome;
         try
         {
-            var instance = (IJob)(services.GetService(job.Type) ?? throw new InvalidOperationException($"The job type {job.Type.Name} isn't registered."));
-            var result = await instance.RunAsync(new JobContext(run, clock, storage, Heartbeat), timeout.Token).ConfigureAwait(false);
+            await using var scope = services.CreateAsyncScope();
+            var result = await job.Invoke(scope.ServiceProvider, new JobContext(run, clock, storage, Heartbeat, scope.ServiceProvider), timeout.Token).ConfigureAwait(false);
             await beating.CancelAsync().ConfigureAwait(false);
             await beater.ConfigureAwait(false);
             await FinishAsync(run, JobRunStates.Succeeded, result, null, null, cancellationToken).ConfigureAwait(false);

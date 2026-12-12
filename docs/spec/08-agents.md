@@ -787,3 +787,4 @@ These go into the skill and the MCP instructions. The server enforces what matte
 5. Address entries by id and components by key, never by position.
 6. Use `select` and `--select` to keep responses small. Ask for full rich text only when it is needed.
 7. You can't approve. Where publishing needs a person's approval (production, by default, for agents), request a review (`request_review`, `aronia cs review`) and give the user the approval page it returns; publish only after a person approved it there, and ask again if an edit dropped the approval.
+8. When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`).

@@ -3,6 +3,7 @@ using Aronia.AspNetCore;
 using Aronia.Mcp;
 using Aronia.Media.NetVips;
 using Aronia.Postgres;
+using AroniaStarter.Cms.Reactions;
 using AroniaStarter.Model;
 
 // The Aronia host. `aspire run` (or `aronia dev`) starts it with Postgres, the seed and the front end. At startup the
@@ -33,6 +34,9 @@ builder.AddAronia(cms => cms
     // and use .UseS3Blobs() or .UseAzureBlobs() here, configured under Aronia:Blobs:S3 or Aronia:Blobs:Azure.
     .UseFileSystemBlobs(builder.Configuration["Blobs:Root"] ?? Path.Combine(builder.Environment.ContentRootPath, "data", "blobs"))
     .UseNetVips()
+    // Reacting to events: a handler decides (quickly, after a publish commits), a job does the work. See Reactions/.
+    .AddEventHandler<OnPagePublished>()
+    .AddJob<AnnouncePage, AnnouncePageInput>()
     .AddMcp()
     .AddAdmin());
 

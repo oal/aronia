@@ -1,0 +1,215 @@
+// The System section (M18-C, docs/spec/13-admin.md#system): tabs by permission, the webhook form checked by dry runs
+// with refusals under their fields, the secret shown once, redeliver, jobs with input and the step-up round trip for a
+// destructive run, and the handlers' replay and confirmed skip.
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { AroniaError } from "@aronia-cms/client";
+import { systemHost, webhooks } from "../testing/fixtures.js";
+import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
+import { errorsByField, groupEvents, onlyEntryEvents, type EventType } from "../src/pages/system/Webhooks.js";
+import { axeViolations, fakeHost, renderAt } from "./harness.js";
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
+
+const BASE = "/api/authoring/v1";
+
+describe("the System section", () => {
+  it("shows a tab for each permission held, and the sidebar entry only with one", async () => {
+    renderAt("/system/handlers", fakeHost(systemHost({ permissions: ["handlers.manage"] })));
+    const tabs = await screen.findByRole("navigation", { name: /System sections/ });
+    await waitFor(() => expect(within(tabs).getAllByRole("link").map((a) => a.textContent)).toEqual(["Event handlers"]));
+    expect(screen.getAllByRole("link", { name: "System" }).length).toBeGreaterThan(0);
+    cleanup();
+    renderAt("/", fakeHost(systemHost({ permissions: [] })));
+    await screen.findAllByRole("link", { name: "Home" });
+    expect(screen.queryByRole("link", { name: "System" })).toBeNull();
+  });
+
+  it("lists webhooks with their state and passes axe", async () => {
+    renderAt("/system/webhooks", fakeHost(systemHost()));
+    const list = await screen.findByTestId("webhook-list");
+    expect(within(list).getByText("search-index")).toBeTruthy();
+    expect(within(list).getByText("Failing")).toBeTruthy();
+    expect(within(list).getByText("Disabled")).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("offers documents only for entry events, and shows the core's refusal under the field it points at", async () => {
+    const host = fakeHost(systemHost());
+    renderAt("/system/webhooks", host);
+    fireEvent.click(await screen.findByTestId("webhook-new"));
+    const dialog = await screen.findByTestId("webhook-dialog");
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Changeset created/ }));
+    expect(within(dialog).queryByTestId("webhook-documents")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Changeset created/ }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Entry published/ }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Send each entry/ }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /where/ }), { target: { value: '{"nosuchfield": 1}' } });
+    await waitFor(() => expect(within(dialog).getByText(/No type the webhook gets has the field 'nosuchfield'/)).toBeTruthy(), { timeout: 3000 });
+    const dry = host.calls.filter((c) => c.method === "POST" && c.path.startsWith(`${BASE}/webhooks?dryRun=true`));
+    expect(dry.length).toBeGreaterThan(0);
+    expect(dry.at(-1)?.body).toMatchObject({ include: "document", where: { nosuchfield: 1 }, events: ["entry.published"] });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says when the filter isn't JSON without asking the core", async () => {
+    renderAt("/system/webhooks", fakeHost(systemHost()));
+    fireEvent.click(await screen.findByTestId("webhook-new"));
+    const dialog = await screen.findByTestId("webhook-dialog");
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Entry published/ }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Send each entry/ }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /where/ }), { target: { value: "{nope" } });
+    expect(await within(dialog).findByText("This isn't valid JSON yet.")).toBeTruthy();
+    expect((within(dialog).getByTestId("webhook-save") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the secret once after creating", async () => {
+    const host = fakeHost(systemHost());
+    renderAt("/system/webhooks", host);
+    fireEvent.click(await screen.findByTestId("webhook-new"));
+    const dialog = await screen.findByTestId("webhook-dialog");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "crm" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Address" }), { target: { value: "https://crm.example.com/in" } });
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Entry published/ }));
+    fireEvent.click(within(dialog).getByTestId("webhook-save"));
+    const secret = (await screen.findByTestId("webhook-secret-value")) as HTMLInputElement;
+    expect(secret.value).toBe("whsec_9f8e7d6c5b4a39281706f5e4d3c2b1a0");
+    const created = host.calls.find((c) => c.method === "POST" && c.path === `${BASE}/webhooks`);
+    expect(created?.body).toEqual({ name: "crm", url: "https://crm.example.com/in", kind: "events", events: ["entry.published"] });
+  });
+
+  it("redelivers a delivery from a webhook's page", async () => {
+    const host = fakeHost(systemHost());
+    renderAt(`/system/webhooks/${webhooks.search.id}`, host);
+    const table = await screen.findByTestId("delivery-list");
+    fireEvent.click(within(table).getAllByTestId("delivery-redeliver")[2]!);
+    expect(await screen.findByTestId("webhook-done")).toBeTruthy();
+    expect(host.calls.some((c) => c.path === `${BASE}/webhooks/deliveries/0195f3a2-1111-7000-8000-000000000003/redeliver`)).toBe(true);
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("jobs", () => {
+  it("runs a job with input after the core's dry run accepts it", async () => {
+    const host = fakeHost(systemHost());
+    renderAt("/system/jobs", host);
+    const row = (await screen.findByTestId("job-list")).querySelector('[data-job="demo.report"]') as HTMLElement;
+    fireEvent.click(within(row).getByTestId("job-run"));
+    const dialog = await screen.findByTestId("job-dialog");
+    const input = within(dialog).getByRole("textbox", { name: "Input" });
+    fireEvent.change(input, { target: { value: '{"count": 2}' } });
+    await waitFor(() => expect(within(dialog).getByText("/title is required")).toBeTruthy(), { timeout: 3000 });
+    fireEvent.change(input, { target: { value: '{"title": "Weekly"}' } });
+    await waitFor(() => expect(within(dialog).queryByText("/title is required")).toBeNull(), { timeout: 3000 });
+    fireEvent.click(within(dialog).getByTestId("job-run-confirm"));
+    expect(await screen.findByTestId("job-queued")).toBeTruthy();
+    expect(host.calls.find((c) => c.method === "POST" && c.path === `${BASE}/jobs/demo.report/run`)?.body).toEqual({ input: { title: "Weekly" } });
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("sends a destructive run to the step-up page and runs it once on the way back", async () => {
+    const host = fakeHost(systemHost({ needsStepUp: true }));
+    renderAt("/system/jobs", host);
+    const row = (await screen.findByTestId("job-list")).querySelector('[data-job="versions.prune"]') as HTMLElement;
+    fireEvent.click(within(row).getByTestId("job-run"));
+    const dialog = await screen.findByTestId("job-dialog");
+    expect(within(dialog).getByTestId("job-destructive")).toBeTruthy();
+    fireEvent.click(within(dialog).getByTestId("job-run-confirm"));
+    await waitFor(() => expect(host.navigated.length).toBe(1));
+    const target = new URL(host.navigated[0]!, "https://cms.example.com");
+    expect(target.pathname).toBe("/auth/step-up");
+    const back = target.searchParams.get("return") ?? "";
+    expect(back).toMatch(/^\/admin\/system\/jobs\?resume=[0-9a-f]{32}$/);
+    cleanup();
+
+    const stepped = fakeHost(systemHost());
+    renderAt(back.replace("/admin", ""), stepped);
+    expect(await screen.findByText(/You confirmed it's you: versions.prune is queued/)).toBeTruthy();
+    expect(stepped.calls.filter((c) => c.path === `${BASE}/jobs/versions.prune/run`).map((c) => c.body)).toEqual([{ allowDestructive: true }]);
+  });
+
+  it("keeps an intent for one use, for its own nonce, while recent", () => {
+    const intent = saveRunIntent("versions.prune", "", 1_000);
+    expect(takeRunIntent("other", 1_000)).toBeNull();
+    const again = saveRunIntent("versions.prune", "", 1_000);
+    expect(takeRunIntent(again.nonce, 1_000 + 16 * 60_000)).toBeNull();
+    const fresh = saveRunIntent("versions.prune", '{"a":1}', 1_000);
+    expect(takeRunIntent(fresh.nonce, 2_000)).toMatchObject({ job: "versions.prune", input: '{"a":1}' });
+    expect(takeRunIntent(fresh.nonce, 2_000)).toBeNull();
+    expect(intent.nonce).not.toBe(fresh.nonce);
+  });
+
+  it("says a restored database holds jobs back", async () => {
+    renderAt("/system/jobs", fakeHost(systemHost({ restored: true })));
+    expect(await screen.findByTestId("jobs-restored")).toBeTruthy();
+  });
+});
+
+describe("event handlers", () => {
+  it("replays a parked event and skips a waiting one with the dry run's confirm token", async () => {
+    const host = fakeHost(systemHost());
+    renderAt("/system/handlers", host);
+    const list = await screen.findByTestId("handler-list");
+    const mirror = list.querySelector('[data-handler="search.mirror"]') as HTMLElement;
+    await waitFor(() => expect(within(mirror).getAllByTestId("handler-replay").length).toBe(2));
+    fireEvent.click(within(mirror).getAllByTestId("handler-replay")[0]!);
+    expect(await screen.findByTestId("handlers-done")).toBeTruthy();
+    expect(host.calls.find((c) => c.path === `${BASE}/handlers/search.mirror/replay`)?.body).toEqual({ event: "0195f3a2-3333-7000-8000-000000000001" });
+
+    const ledger = list.querySelector('[data-handler="audit.ledger"]') as HTMLElement;
+    fireEvent.click(within(ledger).getByTestId("handler-skip"));
+    const dialog = await screen.findByTestId("handler-dialog");
+    expect(await within(dialog).findByText(/It failed on this changeset.published event 6 times/)).toBeTruthy();
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("handler-confirm"));
+    await waitFor(() => expect(host.calls.filter((c) => c.path.startsWith(`${BASE}/handlers/audit.ledger/skip`)).map((c) => c.confirmToken)).toEqual([null, "ct_skip"]));
+  });
+});
+
+describe("the event picker's rules", () => {
+  const types = [
+    { name: "entry.published", retention: "", document: "published", entry: true, label: { en: "", nb: "" } },
+    { name: "changeset.entryAdded", retention: "", document: "draft", entry: true, label: { en: "", nb: "" } },
+    { name: "changeset.created", retention: "", document: "none", entry: false, label: { en: "", nb: "" } },
+    { name: "webhook.test", retention: "", document: "none", entry: false, label: { en: "", nb: "" } },
+  ] as unknown as EventType[];
+
+  it("allows documents only when every chosen pattern matches entry events alone", () => {
+    expect(onlyEntryEvents(["entry.published"], types)).toBe(true);
+    expect(onlyEntryEvents(["entry.*", "changeset.entryAdded"], types)).toBe(true);
+    expect(onlyEntryEvents(["changeset.*"], types)).toBe(false);
+    expect(onlyEntryEvents(["*"], types)).toBe(false);
+    expect(onlyEntryEvents([], types)).toBe(false);
+  });
+
+  it("groups events by their first word, the rest under Other", () => {
+    expect(groupEvents(types).map((g) => [g.id, g.items.map((e) => e.name)])).toEqual([
+      ["entries", ["entry.published"]],
+      ["changesets", ["changeset.entryAdded", "changeset.created"]],
+      ["other", ["webhook.test"]],
+    ]);
+  });
+});
+
+describe("the webhook form's field errors", () => {
+  const problem = (detail: string, errors: { pointer: string; code: string; message: string }[]) =>
+    new AroniaError({ title: "Invalid input", status: 400, code: "usage", reason: "badInput", detail, hint: null, fix: null, errors });
+
+  it("shows each error's own message under its field when a problem names several", () => {
+    const found = errorsByField(problem("The webhook's filters don't fit the model.", [
+      { pointer: "/where/nosuchfield", code: "badInput", message: "No type the webhook gets has the field 'nosuchfield'." },
+      { pointer: "/select", code: "badInput", message: "There is no field 'nope' to select." },
+      { pointer: "/where/other", code: "badInput", message: "A second one under where." },
+    ]));
+    expect(found).toEqual({ where: "No type the webhook gets has the field 'nosuchfield'.", select: "There is no field 'nope' to select." });
+  });
+
+  it("shows the problem's detail when it is about its one error", () => {
+    expect(errorsByField(problem("An events webhook needs the event types it gets.", [{ pointer: "/events", code: "required", message: "missing" }])))
+      .toEqual({ events: "An events webhook needs the event types it gets." });
+    expect(errorsByField(new Error("no"))).toEqual({});
+  });
+});

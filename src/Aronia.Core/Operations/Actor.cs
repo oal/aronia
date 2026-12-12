@@ -44,6 +44,43 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
             Permissions = Access.AccessRules.Effective(access.GrantedTo(userId), scopes),
         };
 
+    /// <summary>
+    /// The site's own code acting through operations (docs/spec/10-platform.md#event-handlers): an event handler or a job,
+    /// as <c>system:{name}</c>. It holds what <c>Aronia:Access:Grants</c> gives that id (a grant whose user is
+    /// <c>system:{name}</c>), and reading content always; every rule applies to it as to any caller, and it is not
+    /// <see cref="IsAronia"/> (no approval, lease or confirmation is waived for it).
+    /// </summary>
+    public static Actor ForCode(string name, Access.AccessOptions access, string? origin = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(access);
+        var id = CodePrefix + name;
+        var granted = access.GrantedTo(id).Append(Access.Permissions.ContentRead).Distinct(StringComparer.Ordinal).ToList();
+        return new(ActorKind.System, id, name, null, ["*"]) { Permissions = Access.AccessRules.Effective(granted, ["*"]), Origin = origin };
+    }
+
+    /// <summary>
+    /// For the site's own code: the event handler (or the code) whose queued job this actor is, directly or through jobs
+    /// that queued jobs. Its events carry it, so that handler's loop guard skips what the jobs it queued did.
+    /// </summary>
+    public string? Origin { get; init; }
+
+    /// <summary>
+    /// The origin a job run's actor carries: the origin of the code actor that queued the run, else that actor's name
+    /// (a handler queuing through its context); null for a run a person or Aronia queued.
+    /// </summary>
+    public static string? OriginOf(ActorRef? queuedBy) =>
+        queuedBy is { Kind: ActorKind.System } q && q.Id.StartsWith(CodePrefix, StringComparison.Ordinal) ? q.Origin ?? q.Id[CodePrefix.Length..] : null;
+
+    /// <summary>The id prefix of the site's own code acting (<see cref="ForCode"/>).</summary>
+    public const string CodePrefix = "system:";
+
+    /// <summary>
+    /// Whether this is Aronia itself (<see cref="System"/>: startup work, the scheduled publisher), which is trusted as
+    /// stored; the site's own code (<c>system:{name}</c>) is a system actor too but isn't.
+    /// </summary>
+    public bool IsAronia => Kind == ActorKind.System && Id == "system";
+
     /// <summary>The user id of the local developer identity.</summary>
     public const string LocalDeveloperId = "local-developer";
 
@@ -78,11 +115,16 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     public Guid? SessionId { get; init; }
 
     /// <summary>The actor as recorded in the event log and on versions.</summary>
-    public ActorRef ToRef() => new(Kind, Id, Client);
+    public ActorRef ToRef() => new(Kind, Id, Client) { Origin = Origin };
 }
 
 /// <summary>An actor as recorded in storage: who, and through which client.</summary>
-public sealed record ActorRef(ActorKind Kind, string Id, string? Client);
+public sealed record ActorRef(ActorKind Kind, string Id, string? Client)
+{
+    /// <summary>The site's own code: the event handler whose queued job acted (<see cref="Actor.Origin"/>); left out otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Origin { get; init; }
+}
 
 /// <summary>
 /// An actor as a view shows it: the stored reference (<see cref="ActorRef"/>'s fields) and the display name Aronia knows
@@ -109,6 +151,7 @@ public sealed class ActorNames
     /// <summary>The name of the actor with this id, if Aronia knows one.</summary>
     public string? NameOf(ActorKind kind, string id) => kind switch
     {
+        ActorKind.System when id.StartsWith(Actor.CodePrefix, StringComparison.Ordinal) => id[Actor.CodePrefix.Length..],
         ActorKind.System => "Aronia",
         _ when id == Actor.LocalDeveloperId => "Local developer",
         _ when _names.TryGetValue(id, out var name) => name,

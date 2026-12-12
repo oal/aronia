@@ -34,7 +34,10 @@ public static class StoredActors
         ArgumentNullException.ThrowIfNull(actor);
         if (actor.Kind == ActorKind.System)
         {
-            return actor;
+            // Aronia acts as stored; the site's own code (system:{name}) with what its grants give it now.
+            return actor.IsAronia || !actor.Id.StartsWith(Actor.CodePrefix, StringComparison.Ordinal)
+                ? actor
+                : Actor.ForCode(actor.Id[Actor.CodePrefix.Length..], access);
         }
         if (actor.Id == Actor.LocalDeveloperId)
         {

@@ -127,11 +127,13 @@ As built (M6-A):
 - **Two kinds.** An `events` webhook gets each event whose type it subscribes to (`entry.published`, a prefix such
   as `entry.*`, or `*`), filtered by site, type and locale when it names any; its body is
   `{ "type": "<event type>", "timestamp", "data": { "id", "type", "at", "entryId", "changesetId", "actor", "payload",
-  "cacheTags" } }` (the event as the log has it; `include: document` is not built). A `revalidate` webhook gets the
+  "cacheTags" } }` (the event as the log has it; since M18-B `include: document` adds `locale`, `document` and
+  `documentReason`, [below](#documents-in-deliveries-m18-b)). A `revalidate` webhook gets the
   cache tags of every publish (below), for framework adapters and CDN purges.
 - **Where they come from.** `webhooks.create` (and `list`, `get`, `update`, `delete`, `test`, `deliveries`,
   `redeliver`; permission `webhooks.manage`) or configuration: `Aronia:Webhooks:Endpoints:{name}` with `Url`,
-  `Secret`, `Kind` and `Events`, kept in step with the `webhooks` table at startup and read-only through the API
+  `Secret`, `Kind` and `Events` (since M18-B also `Sites`, `Types`, `Locales`, `Include`, `Where` as JSON text and
+  `Select`), kept in step with the `webhooks` table at startup and read-only through the API
   (`refused`/`configuredInCode`; enabling a disabled one again is allowed). A secret is `whsec_` and base64 of at least
   24 bytes; one is generated when none is given and returned once. Secrets are stored as given in v0 (encrypted at
   rest with v1's data protection).
@@ -179,7 +181,7 @@ As built (M6-A):
 
 ### Documents in deliveries (M18-B)
 
-Decided in M18's design (not built yet):
+Decided in M18's design, built in M18-B (as-built notes and deviations after the list):
 
 - **The document follows the state the event is about.** Each event type declares a document source:
   - *published*: `entry.published`, `entry.moved`, and `entry.restored` of a published entry: the published document;
@@ -214,10 +216,79 @@ Decided in M18's design (not built yet):
 - **`events.types`** (a read operation) lists every event type with its document source, retention class and a label
   (en and nb), for the admin's webhook form and the CLI.
 
+As built (M18-B):
+
+- **Where it lives.** `EventCatalog` (core, `Events/EventCatalog.cs`) holds every event type's document source,
+  whether it is an entry event, and its labels; a new event type needs a row there (`EventCatalog.All` throws, and
+  `WebhookDocumentTests` checks it). `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
+  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them, and
+  `aronia webhooks events` prints them.
+- **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
+  drops `where` and `select`), `where` (the JSON form; `{}` removes it on `update`) and `select` (an empty string removes
+  it). `WebhookDocuments.Check` refuses with the Query API's own typed reasons: `where`/`select` without `include`, an
+  `include` on a revalidate webhook or on a pattern matching any event that isn't an entry event (`*`, `changeset.*`,
+  `user.*`) are `badInput`; an unknown type `unknownType`; `where` and `select` are parsed by the query engine against
+  the webhook's `types` as a listing's `type` (`notFilterable`, `tooComplex`, `notSupported`, `badSelect`). Without
+  `types`, `where` takes system fields only, as a listing without a type does. Configuration webhooks are checked the
+  same way at startup, and a mistake stops the host. The CLI's `aronia webhooks create` and `update` take `--include`,
+  `--where`, `--select` beside the URL, events and filters.
+- **Whose rights, as built.** The reader is whoever last saved the webhook's settings through the API (the creator, or
+  the last to update anything but `enabled`): changing a URL never sends documents with someone else's rights. It is
+  stored whole (`webhooks.reader`) and checked with `StoredActors.RecheckAsync` once per webhook per batch. Field
+  permissions in the codebase are edit permissions (`[RequiresPermission<T>]`); there are no read-side site or type
+  grants yet. So the closest rule: a field whose permission the reader lacks is left out of the body (at any depth of
+  the body's documents, expanded references included); a `where` naming such a field, a reader without `content.read`,
+  or a reader who can't act any more (a revoked token, a deleted or disabled user) withholds the document
+  (`documentWithheld`; the event still goes out, ids only) and sets the webhook's `documentWarning` (with
+  `documentWarningAt`) until documents are read again. Reading drafts needs `content.read` as reading published
+  documents does. A webhook from configuration reads as the system.
+- **Locales.** The locales an event names are its `locale`, its parts' and routes' locales, and, when a publish wrote
+  the invariant part, every locale the entry is live in. An event that names none (an invariant part alone, a
+  delete) is delivered for every locale of the entry's sites, narrowed by the webhook's `locales`. The site is the
+  entry's; a shared entry is read in the first site (of the webhook's `sites`, if any) that has the locale. The
+  webhook's `sites` and `types` filters are checked against the entry itself, not only the payload (a draft save
+  names neither).
+- **The delivery.** `data` gains `locale`, `document` (`source`, `layer`: null for published, `shared` or the
+  changeset id for drafts, `version`: the document's `sys.version`, the published version's id (null for a draft
+  never published), `locale`, `body`) and, when the source has no document, `documentReason`: `documentGone` (nothing
+  in that source and locale when it was dispatched) or `documentWithheld`. A *none* event carries `document: null`
+  without a reason. With no document to check the `where` against, the event goes out (ids only); with one, an event
+  whose document doesn't match isn't delivered. Message ids are `msg_{eventId:N}_{locale}` for webhooks with
+  `include`; others keep `msg_{eventId:N}`.
+- **Reading at dispatch, in bulk.** `WebhookDocumentReader` reads, per batch of events, the entries' heads in one
+  query and then the documents in one query per webhook, source, layer, site and locale (two with a `where`: every
+  document, then those that match), through `QueryEngine.DeliveryDocumentsAsync` (`DocumentQuery.EntryIds`, the
+  listing's SQL with `entry_id = ANY`); a draft is read as a preview stack of its one layer reads it. Nothing is read
+  per event, and the read happens at dispatch, as decided above, so a delivery may carry a newer state than its event.
+- **Verification fixes (M18-C).** A document is read with its reader's rights, so nothing else hands it on with
+  them: each delivery records its reader (`webhook_deliveries.reader`: kind, id and token); `webhooks.deliveries` with
+  `payloads` shows a stored document only as the caller may read it (gated fields stripped, no document without
+  `content.read`, then `documentWithheld`); a settings save that changes the reader withholds the documents of that
+  webhook's undelivered deliveries (`document: null`, `documentWithheld`), and `webhooks.redeliver` does the same to a
+  delivery read by someone other than the current reader, since either may now go to a URL the new reader chose.
+  The dispatcher reads a webhook before it reads documents and inserts deliveries, so a save in between can leave a
+  delivery read by the previous reader; the sender checks each claimed delivery's reader against the webhook's current
+  one (`WebhookDocuments.CurrentReaderKey`: none without `include`, the system for a webhook from configuration, else its
+  reader) and withholds a document read by another before it posts, in the claim's transaction. A document with no
+  recorded reader (stored before readers were) counts as another's.
+  Retention keeps a revoked OAuth token's row while a webhook's reader names it (`PruneOAuthTokensSql`), so the recheck
+  keeps refusing it. Events of an entry whose row is gone by dispatch (a created entry removed, its changeset abandoned)
+  go out with ids only and `documentGone`; the webhook's `types` and `sites` filters use what the batch's events say of
+  the entry (its creation names its type and site; a draft save names neither, so with a type filter and no creation in
+  the same batch such an event is not delivered). A `where` field is gated when it is gated on any of the webhook's
+  types. The `sys` values derived from a gated field are nulled in the body and every document or stub in it
+  (`sys.title` from a gated title field; `sys.url` and `sys.alternates` from a gated slug or a field the route names).
+  `webhooks.update` refuses `where` or `select` (non-empty) on a webhook without `include` (`badInput`, pointer
+  `/where` or `/select`) instead of dropping them. Deliveries of a batch are inserted in event order (ids within a
+  millisecond are still random, so the sender's order within one is not guaranteed). Known limits, kept: reads are not
+  shared across webhooks with the same source, layer, site and locale (each webhook's `where` and `select` shape its
+  own read); `entry.restored` of an entry never published reads the published source (there is none, so
+  `documentGone`); `entry.moved` of an unplaced page names no route, so it fans out to every locale of its site.
+
 ## Jobs
 
 A small Postgres-backed scheduler, with no external dependency.
-
+ The admin's form needed refusals it can place: a delivery's `types`, `where` and `select` refused by the query engine now carry a pointer to that field (`/types`, `/where…`, `/select`), and a webhook says since when it fails (`failingSince`, set with the first failure in a row and cleared by a success).
 - **Jobs are declared in code** with a name, a schedule (cron or interval), a timeout, a concurrency key and
   **`Destructive: true|false`**. As built, the declaration is a static member, so registering a job reads no attributes
   at run time (`cms.AddJob<PruneVersions>()`):
@@ -246,7 +317,11 @@ A small Postgres-backed scheduler, with no external dependency.
   is cancelled; a failure is retried after 30 s, doubling, up to the job's attempts (default 3); a worker that died
   leaves its run to be taken over when the lease runs out. `jobs.list`, `jobs.get`, `jobs.run` (202, queued; a
   destructive job needs `allowDestructive: true`) and `jobs.getRun` need `jobs.run`; `aronia jobs ls|show|run` wraps
-  them. Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
+  them. *M18-C*: a destructive run from a session-bound token (the admin's) also needs a step-up within
+  `Aronia:Approvals:StepUpWindow`, as approving does (`stepUpRequired`, with `stepUp` naming the step-up page that
+  returns to `/admin/system/jobs`); a token without a session isn't asked, and a session can't mint one to get past it
+  (`tokens.create`, `clients.create` and `clients.rotateSecret` from a session need the step-up too, [09](09-security.md#approvals)). `jobs.list` says whether a restored database
+  holds jobs back (`restored`), beside `schedulerOn` ([13](13-admin.md#system)). Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
   nothing until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
   Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
@@ -269,8 +344,8 @@ A small Postgres-backed scheduler, with no external dependency.
 
 ### Jobs with input (M18-A)
 
-Decided in M18's design (not built yet). A job is no longer only maintenance: it is any work declared in code that the
-worker's scheduler runs, on a schedule or queued.
+Built in M18-A. A job is no longer only maintenance: it is any work declared in code that the worker's scheduler runs,
+on a schedule or queued.
 
 - **Typed input.** A job that takes input implements `IJob<TInput>`; the input is a record in a JSON serializer context
   (source-generated, so the core stays AOT-safe), stored on the run (`job_runs.input jsonb`), and its JSON schema is in
@@ -282,8 +357,9 @@ worker's scheduler runs, on a schedule or queued.
       new() { Key = $"pdf:{entryId}", ConcurrencyKey = $"pdf:{entryId}", NotBefore = later }, ct);
   ```
 
-  Inside an event handler or an operation it joins that transaction, so a rollback queues nothing; elsewhere it uses
-  its own. `Key` deduplicates: while a run of the job with that key is queued, queueing again returns that run (this
+  Inside an event handler (`context.Jobs`) or an operation (`ctx.Jobs` on the `OperationContext`, for a module's
+  operations) it joins that transaction, so a rollback or a dry run queues nothing; the `IJobQueue` resolved from DI
+  uses its own. A run queued in a handler or an operation records who queued it as the run's actor. `Key` deduplicates: while a run of the job with that key is queued, queueing again returns that run (this
   generalises the `request` trigger, which becomes `code`). `NotBefore` delays it.
 - **Concurrency per run.** `ConcurrencyKey` can be given per run, falling back to the definition's key and then the
   job's name; `Aronia:Jobs:MaxConcurrent` (default 4) caps the running runs per worker.
@@ -295,10 +371,22 @@ worker's scheduler runs, on a schedule or queued.
 - **Changing content.** A site's jobs change content only through operations: `JobContext.ExecuteAsync` runs one as
   `system:{job name}`, an actor holding only what `Aronia:Access:Grants` gives it (reading content by default), with
   every rule applying as for any caller. Built-in jobs keep their direct storage access.
+- **As built (M18-A).** A job with input is registered with `cms.AddJob<TJob, TInput>()` and declares
+  `static JsonTypeInfo<TInput> InputType` (its JSON schema comes from that contract, as operations' do); a job with a
+  schedule and input sets `InputOptional = true`. `IJobQueue` is in DI (its own transaction) and is
+  `EventHandlerContext.Jobs` in a handler (the handler's); input that doesn't fit the contract throws there, and
+  `jobs.run` refuses it with `badInput` and the errors under `/input`. `Key` deduplicates only against a run that is
+  queued and was never attempted (`job_runs_waiting_key`), so a run being retried or running doesn't swallow new work.
+  `job_runs` has `input jsonb` and `key text`; the trigger is `schedule`, `manual` or `code` (rows that said `request`
+  became `code`). `Aronia:Jobs:MaxConcurrent` (default 4) runs that many at once in `RunPendingAsync` too. `jobs.get`
+  shows `inputSchema` and `inputRequired`, a run its `input`, `key`, `concurrencyKey` and `notBefore`. Deviation:
+  `aronia sync pull` carries no job runs, so there is nothing to scrub there; instead adopting a restored database
+  (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` runs
+  an operation as `system:{job}` in its own transaction (`Actor.ForCode`).
 
 ## Event handlers
 
-Decided in M18's design (not built yet; [ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)). An **event
+Built in M18-A ([ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)). An **event
 handler** is the site's own code reacting to events after they commit. It never runs before a write and can't veto or
 change one: rules stay in the core.
 
@@ -343,11 +431,41 @@ public sealed class NotifySlack : IEventHandler
   that today names `webhooks` only).
 - **Changing content.** Only through operations: `EventHandlerContext.ExecuteAsync` runs one as `system:{handler name}`,
   holding only what `Aronia:Access:Grants` gives it (reading content by default). A handler skips events its own actor
-  caused unless its definition sets `IncludeOwnEvents`, so a handler that edits on publish can't feed itself.
+  caused unless its definition sets `IncludeOwnEvents`, so a handler that edits on publish can't feed itself. The
+  same goes for the recommended pattern, a job that does the edit: a run queued through the handler's context records
+  the handler as its actor, the job then acts as `system:{job}` with the handler as its **origin** (the actor's
+  `origin`, carried on through jobs it queues in turn), and the handler skips events whose actor has it as origin. A
+  handler and a job can't share a name (they would be one actor): the host refuses to start.
 - **Operations.** `handlers.list` (definitions, cursor, lag), `handlers.failures`, `handlers.replay` (one parked event or
   all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission
   `handlers.manage`; the CLI's `aronia handlers ls|failures|replay|skip|forget`. No curated MCP tool.
 - **Tests** run them like the other loops: `EventHandlers.RunAsync()` on an `AroniaTestHost`, or the `worker` role.
+  As built: `host.RunEventHandlersAsync()` waits until every committed event is below the consumers' horizon
+  (`host.WaitForEventsAsync()`; under a parallel test run another test's open transaction holds it back) and then
+  runs them, so a test can assert right after.
+- **As built (M18-A).** `src/Aronia.Core/Events/EventHandlers.cs`; the worker loop wakes on the event log's
+  notifications and polls every `Aronia:EventHandlers:Interval` (5 s; `Enabled`, `BatchSize` 100 and `SlowAfter` 5 s
+  are there too). Each event is one transaction: the handler's consumer claimed with a transaction-scoped advisory
+  lock, its cursor read, the event handled in the session, the cursor moved, committed; a failure rolls that back and
+  records it (`handler_failures`, re-checking the cursor didn't move) in a transaction of its own. Backoff is 30 s
+  doubling, at most an hour; a blocking handler never parks. A replay marks parked rows `replay`; they are handled
+  first, out of order, and their rows go with that commit. `EventFilters.Matches` is the one filter webhooks and
+  handlers share. A handler's consumer is created at startup at the end of the log (or its beginning with
+  `StartAt = Beginning`); restored mode and adoption treat every handler without `RunsWhenRestored` as outbound, beside
+  `webhooks`. `system:{name}` actors (`Actor.ForCode`) take their grants from `Aronia:Access:Grants` under that id, and
+  are not Aronia itself (`Actor.IsAronia`: no approval, lease or confirmation is waived for them); `StoredActors`
+  derives them again. Deviations: an operation a handler runs through `ExecuteAsync` commits in its own transaction
+  (the executor owns one per operation), so it is at least once, not tied to the cursor; `context.IdempotencyKey`
+  (`{handler}:{event id}`) is the key to pass for writes that must happen once, and queueing a job (which does join
+  the handler's transaction) stays the exactly-once way. `handlers.skip` parks the event it passes (it stays
+  replayable) rather than dropping it. `handlers.forget` is `POST handlers/{handler}/forget` (no operation is a
+  `DELETE`). Doctor reports parked events, a handler waiting on a failing event, and handlers no longer declared.
+  Verification fixes: a handler's transaction sets `statement_timeout` to its timeout, and a timed-out attempt whose
+  session can't roll back (a statement still running) has its connection ended (`IStorageSession.AbortAsync`) before
+  the failure is recorded, so the claim is free for it; a retrying row the cursor passes (an event the handler stopped
+  matching) is dropped, and "waiting on" counts only rows after the cursor; `system.reset` truncates
+  `handler_failures`, and adoption deletes the outbound handlers' failures with their cursors; `handlers.replay`
+  counts only what it marked and refuses a handler no longer declared; a replay that fails is recorded under the claim.
 
 ## Search
 

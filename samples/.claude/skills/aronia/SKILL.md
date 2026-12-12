@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:192668681b3524073b4fb35bb052b901
+aronia-skill-hash: sha256:b2e6027260b19e4367703658cbb69a15
 ---
 # Aronia
 
@@ -17,6 +17,7 @@ This project's content lives in an Aronia host. Change it only through `aronia` 
 5. Address entries by id and components by key, never by position.
 6. Use `select` and `--select` to keep responses small. Ask for full rich text only when it is needed.
 7. You can't approve. Where publishing needs a person's approval (production, by default, for agents), request a review (`request_review`, `aronia cs review`) and give the user the approval page it returns; publish only after a person approved it there, and ask again if an edit dropped the approval.
+8. When writing site code that reacts to events, a handler decides, a job does: an event handler (`IEventHandler`) only decides and queues a job through `context.Jobs` (which commits with its cursor, exactly once); slow or outbound work such as HTTP calls and emails goes in the job (`IJob<TInput>`), and content changes only through operations (`context.ExecuteAsync`).
 
 ## How to work
 
@@ -74,6 +75,11 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia get`: Read an entry as the Authoring API sees it (entries.get): the shared draft over what is published, or a changeset's view.
 - `aronia graphql ls`: List the trusted documents, newest first, each checked against the schema the host serves now (graphql.listDocuments): one a schema change broke shows invalid.
 - `aronia graphql register`: Register trusted documents with the host (graphql.registerDocuments): each is checked against its schema and stored by the SHA-256 of its text; registering one again changes nothing.
+- `aronia handlers failures`: The events handlers failed on: parked (the handler moved on), retrying (it waits) or waiting to be replayed, with the error (handlers.failures).
+- `aronia handlers forget`: Remove the cursor and parked events of an event handler that is no longer declared (handlers.forget).
+- `aronia handlers ls`: List the event handlers: events, cursor and lag, parked events, the failing event one waits on, and handlers no longer declared (handlers.list).
+- `aronia handlers replay`: Replay a handler's parked events (one, or all): the worker handles them again before the events at its cursor (handlers.replay).
+- `aronia handlers skip`: Move a handler past the failing event it waits on (a blocking handler's above all); the event is parked, so it can still be replayed.
 - `aronia history`: An entry's history (entries.versions), newest first: published versions and draft checkpoints (saves, the autosave history) with who and when.
 - `aronia jobs ls`: List the declared jobs: schedule, whether destructive, the next run and the latest (jobs.list).
 - `aronia jobs run`: Queue a run of a job now and follow it to its end (jobs.run, then jobs.getRun); a worker runs it.
@@ -118,9 +124,12 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia users recover`: Make a recovery link for someone who can't sign in (users.recover; you need every permission they hold): opening it registers a new passkey.
 - `aronia users set-roles`: Set the roles assigned to a user (users.setRoles; needs roles.manage).
 - `aronia users show`: A user: state, roles and where each comes from, sign-in methods and times (users.get).
+- `aronia webhooks create`: Register a webhook (webhooks.create): its URL, the events it gets and its filters, optionally with documents.
 - `aronia webhooks deliveries`: A webhook's recent deliveries: state, attempts, the last response (webhooks.deliveries).
+- `aronia webhooks events`: The event types a webhook can get: each one's label, retention and the document its deliveries carry with --include document (events.types).
 - `aronia webhooks ls`: List the webhooks: kind, URL, events, whether enabled (webhooks.list).
 - `aronia webhooks test`: Send a signed webhook.test message to a webhook now and show the receiver's response (webhooks.test).
+- `aronia webhooks update`: Change a webhook (webhooks.update): only the options given change.
 - `aronia whoami`: Who you are signed in as in an environment: the actor, its scopes and permissions, the environment's kind, and the server's version (GET /meta).
 
 ## This project

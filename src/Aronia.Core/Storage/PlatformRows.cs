@@ -49,7 +49,22 @@ public sealed record JobRunRow(
     DateTimeOffset? FinishedAt,
     JsonNode? Result,
     string? Error,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt)
+{
+    /// <summary>The run's input (a job with typed input; null for none), shown only to holders of <c>jobs.run</c>.</summary>
+    public JsonNode? Input { get; init; }
+
+    /// <summary>The key that deduplicates runs queued from code: one run of the job per key waits to start.</summary>
+    public string? Key { get; init; }
+}
+
+/// <summary>How a run was queued: by its schedule, by hand (<c>jobs.run</c>), or from code (<c>IJobQueue</c>, or work a request left).</summary>
+public static class JobRunTriggers
+{
+    public const string Schedule = "schedule";
+    public const string Manual = "manual";
+    public const string Code = "code";
+}
 
 public static class JobRunStates
 {
@@ -77,7 +92,31 @@ public sealed record WebhookRow(
     string? DisabledReason,
     DateTimeOffset CreatedAt,
     ActorRef? CreatedBy,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt)
+{
+    /// <summary><c>document</c>: deliveries carry the document the event is about (an events webhook on entry events); null: ids only.</summary>
+    public string? Include { get; init; }
+
+    /// <summary>The Query API's <c>where</c> (JSON form) a document must match for the event to be delivered.</summary>
+    public JsonObject? Where { get; init; }
+
+    /// <summary>The Query API's <c>select</c> that shapes the document's body.</summary>
+    public string? Select { get; init; }
+
+    /// <summary>
+    /// Whose rights read documents: the actor who last saved the webhook's settings through the API, checked again at
+    /// dispatch (<c>StoredActors.RecheckAsync</c>). Null for a webhook from configuration (code: it reads as the system).
+    /// </summary>
+    public Actor? Reader { get; init; }
+
+    /// <summary>Why the last delivery went out without its document (<c>documentWithheld</c>), until one is read again.</summary>
+    public string? DocumentWarning { get; init; }
+
+    public DateTimeOffset? DocumentWarningAt { get; init; }
+
+    /// <summary>When its current run of failed attempts began (null while its last attempt succeeded); read only, the store keeps it.</summary>
+    public DateTimeOffset? FailingSince { get; init; }
+}
 
 /// <summary>One delivery of one message to one webhook (<c>webhook_deliveries</c>).</summary>
 public sealed record DeliveryRow(
@@ -95,7 +134,11 @@ public sealed record DeliveryRow(
     string? LastResponse,
     string? LastError,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? DeliveredAt);
+    DateTimeOffset? DeliveredAt)
+{
+    /// <summary>The key of whose rights read the document the delivery carries (<c>WebhookDocuments.ReaderKey</c>); null for none.</summary>
+    public string? Reader { get; init; }
+}
 
 public static class DeliveryStates
 {
@@ -194,6 +237,12 @@ public interface IPlatformStore
     ValueTask<bool> InsertJobRunUnlessQueuedAsync(JobRunRow run, CancellationToken ct);
 
     /// <summary>
+    /// Inserts a run with a <see cref="JobRunRow.Key"/>, unless a run of its job with that key waits to start (queued, never
+    /// attempted): then that run is returned and nothing is inserted.
+    /// </summary>
+    ValueTask<(JobRunRow Run, bool Existing)> InsertKeyedJobRunAsync(JobRunRow run, CancellationToken ct);
+
+    /// <summary>
     /// Claims the next runnable run (queued and due, or running with an expired lease) whose concurrency key has no other
     /// run under a live lease, with <c>FOR UPDATE SKIP LOCKED</c>: it becomes running, its attempts go up by one, and it holds a lease.
     /// </summary>
@@ -218,6 +267,9 @@ public interface IPlatformStore
 
     ValueTask UpdateWebhookAsync(WebhookRow webhook, CancellationToken ct);
 
+    /// <summary>Sets (or, with null, clears) each webhook's document warning, writing only those that change.</summary>
+    ValueTask SetWebhookDocumentWarningsAsync(IReadOnlyDictionary<Guid, string?> warnings, DateTimeOffset at, CancellationToken ct);
+
     ValueTask<bool> DeleteWebhookAsync(Guid id, CancellationToken ct);
 
     ValueTask<WebhookRow?> GetWebhookAsync(Guid id, CancellationToken ct);
@@ -240,6 +292,13 @@ public interface IPlatformStore
 
     /// <summary>Sends a delivery again: pending now, its attempts kept (redelivery is a new attempt of the same message).</summary>
     ValueTask<bool> RequeueDeliveryAsync(Guid id, DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>
+    /// Withholds the documents of deliveries read with other rights than <paramref name="reader"/>'s (<c>document</c> null,
+    /// <c>documentReason</c> <c>documentWithheld</c>), a document without a recorded reader included: a webhook's undelivered
+    /// ones (<paramref name="delivery"/> null) or one delivery. Returns how many changed.
+    /// </summary>
+    ValueTask<int> WithholdDeliveryDocumentsAsync(Guid webhookId, Guid? delivery, string? reader, CancellationToken ct);
 
     /// <summary>
     /// Counts a webhook's consecutive failures (or resets them on success); disables it when they reach
@@ -296,7 +355,7 @@ public interface IPlatformStore
     /// disabled (their URLs are the other environment's), deliveries not sent are dropped, the webhook consumer moves to
     /// the end of the log, queued or running job runs fail. Returns how many webhooks, deliveries and runs it touched.
     /// </summary>
-    ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, DateTimeOffset now, CancellationToken ct);
+    ValueTask<(int Webhooks, int Deliveries, int Runs, int RecoveryRequests)> QuietRestoredOutboundAsync(string reason, IReadOnlyList<string> outboundConsumers, DateTimeOffset now, CancellationToken ct);
 
     /// <summary>
     /// Drops the webhook deliveries not yet sent (pending, or sending under a lease): they end as dead with

@@ -257,6 +257,44 @@ internal static class DoctorCommand
 
             try
             {
+                // The site's event handlers (docs/spec/10-platform.md#event-handlers): parked events wait for someone to
+                // replay them, a failing event holds its handler back, and a handler no longer declared keeps its cursor.
+                var handlers = (await Exec.RunAsync(connection, "handlers.list", [], new ExecOptions(), ct).ConfigureAwait(false)).Data?["items"]?.AsArray() ?? [];
+                var problems = 0;
+                foreach (var handler in handlers)
+                {
+                    var handlerName = (string?)handler!["name"] ?? "";
+                    if ((bool?)handler["declared"] != true)
+                    {
+                        problems++;
+                        add("handlers", "warning", $"The event handler '{handlerName}' is no longer declared; its cursor and parked events remain.",
+                            Invocation.Command($"handlers forget {handlerName}"), name);
+                    }
+                    if ((int?)handler["parked"] is > 0 and var parked)
+                    {
+                        problems++;
+                        add("handlers", "warning", $"The event handler '{handlerName}' parked {parked} event(s) it failed on.",
+                            Invocation.Command($"handlers failures {handlerName}") + $"  # then {Invocation.Prefix} handlers replay {handlerName}", name);
+                    }
+                    if (handler["waitingOn"] is JsonObject waiting)
+                    {
+                        problems++;
+                        add("handlers", "warning", $"The event handler '{handlerName}' waits on a failing event ({(int?)waiting["attempts"]} attempt(s)): {(string?)waiting["error"]}",
+                            Invocation.Command($"handlers failures {handlerName}"), name);
+                    }
+                }
+                if (problems == 0)
+                {
+                    add("handlers", "ok", $"{handlers.Count} event handler(s), none failing.", null, name);
+                }
+            }
+            catch (CliProblemException e)
+            {
+                add("handlers", "info", e.Problem.Message, null, name);
+            }
+
+            try
+            {
                 // Where each site is public comes from the host's configuration per environment (Aronia:Sites:{site}:Origin, or
                 // each locale's with a host per locale); a production site without one has no absolute URLs for sitemaps and
                 // canonical links, and a locale without its own host can't be picked by URL.

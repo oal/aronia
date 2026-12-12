@@ -16,8 +16,10 @@ namespace Aronia.Postgres;
 /// </summary>
 internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, string schema) : IEventLog
 {
-    private const string Select = """
-        SELECT position, tx_id, id, type, retention, entry_id, changeset_id, actor::text, payload::text, cache_tags, at
+    internal const string Columns = "position, tx_id, id, type, retention, entry_id, changeset_id, actor::text, payload::text, cache_tags, at";
+
+    private const string Select = $"""
+        SELECT {Columns}
         FROM events
         WHERE tx_id < pg_snapshot_xmin(pg_current_snapshot())
           AND (tx_id, position) > ($1::xid8, $2::bigint)
@@ -114,19 +116,25 @@ internal sealed class PostgresEventLog(NpgsqlDataSource dataSource, string schem
         var result = new List<LoggedEvent>();
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            var record = new EventRecord(
-                reader.GetGuid(2),
-                reader.GetString(3),
-                reader.GetString(4) == "audit" ? EventRetention.Audit : EventRetention.Draft,
-                reader.GetUuid(5),
-                reader.GetUuid(6),
-                JsonSerializer.Deserialize(reader.GetString(7), AroniaJson.Context.ActorRef)!,
-                JsonNode.Parse(reader.GetString(8))!.AsObject(),
-                reader.GetFieldValue<string[]>(9),
-                reader.GetTime(10));
-            result.Add(new LoggedEvent(reader.GetInt64(0), reader.GetFieldValue<ulong>(1), record));
+            result.Add(Map(reader));
         }
         return result;
+    }
+
+    /// <summary>An event row read with <see cref="Columns"/>.</summary>
+    internal static LoggedEvent Map(NpgsqlDataReader reader)
+    {
+        var record = new EventRecord(
+            reader.GetGuid(2),
+            reader.GetString(3),
+            reader.GetString(4) == "audit" ? EventRetention.Audit : EventRetention.Draft,
+            reader.GetUuid(5),
+            reader.GetUuid(6),
+            JsonSerializer.Deserialize(reader.GetString(7), AroniaJson.Context.ActorRef)!,
+            JsonNode.Parse(reader.GetString(8))!.AsObject(),
+            reader.GetFieldValue<string[]>(9),
+            reader.GetTime(10));
+        return new LoggedEvent(reader.GetInt64(0), reader.GetFieldValue<ulong>(1), record);
     }
 
     private sealed class Batch(NpgsqlConnection connection, NpgsqlTransaction transaction, string consumer, EventCursor from, IReadOnlyList<LoggedEvent> events) : IEventBatch

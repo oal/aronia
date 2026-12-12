@@ -548,7 +548,7 @@ public sealed partial class RemoteMcpTests
         // The job sends the links outside the request: the failure is its run's (logged), not the person's answer.
         await host.Services.GetRequiredService<Jobs.JobScheduler>().RunPendingAsync(Ct);
         var run = Assert.Single((await host.Authoring.GetJson("jobs/users.recovery")).Expect(HttpStatusCode.OK).Json["runs"]!.AsArray())!;
-        Assert.Equal("request", (string?)run["trigger"]);
+        Assert.Equal("code", (string?)run["trigger"]);
         Assert.Equal("failed", (string?)run["state"]);
         Assert.Contains("1 recovery email", (string?)run["error"], StringComparison.Ordinal);
 

@@ -202,6 +202,13 @@ public sealed class AroniaPostgres : IAsyncDisposable
         {
             await provider.GetRequiredService<AroniaInitializer>().InitializeAsync(CancellationToken.None).ConfigureAwait(false);
         }
+        // A template carries no event handler's cursor: each test host gives its own handlers theirs when it starts.
+        await using (var connection = new NpgsqlConnection(connectionString))
+        {
+            await connection.OpenAsync().ConfigureAwait(false);
+            await using var command = new NpgsqlCommand("DELETE FROM aronia.consumers WHERE name LIKE 'handler:%'", connection);
+            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
         return name;
     }
 

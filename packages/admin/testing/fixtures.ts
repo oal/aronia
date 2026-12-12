@@ -1121,3 +1121,284 @@ export function schemaHost(options: { approved?: boolean; upToDate?: boolean } =
     return library(call);
   };
 }
+
+// System (M18-C): webhooks with their deliveries, jobs with runs, event handlers with parked events.
+
+export interface SystemOptions {
+  /** Which System permissions the actor holds (all three by default). */
+  permissions?: readonly ("webhooks.manage" | "jobs.run" | "handlers.manage")[];
+  /** No webhooks, no handlers. */
+  empty?: boolean;
+  /** A restored database: jobs and handlers held back. */
+  restored?: boolean;
+  /** The session hasn't stepped up: a destructive run is refused with stepUpRequired. */
+  needsStepUp?: boolean;
+  /** The receiver of "Send test" answers 500. */
+  testFails?: boolean;
+}
+
+const systemOperations = [...operations, "webhooks.list", "webhooks.get", "webhooks.create", "webhooks.update", "webhooks.delete", "webhooks.test", "webhooks.deliveries", "webhooks.redeliver", "events.types", "jobs.list", "jobs.get", "jobs.run", "jobs.getRun", "handlers.list", "handlers.failures", "handlers.replay", "handlers.skip", "handlers.forget"];
+
+export const eventTypes: Json = {
+  items: [
+    ["entry.created", "draft", true, "Entry created", "Oppføring opprettet"],
+    ["entry.draftSaved", "draft", true, "Draft saved", "Utkast lagret"],
+    ["entry.published", "published", true, "Entry published", "Oppføring publisert"],
+    ["entry.unpublished", "none", true, "Entry unpublished", "Oppføring avpublisert"],
+    ["entry.deleted", "none", true, "Entry deleted", "Oppføring slettet"],
+    ["changeset.created", "none", false, "Changeset created", "Endringssett opprettet"],
+    ["changeset.published", "none", false, "Changeset published", "Endringssett publisert"],
+    ["schema.planApproved", "none", false, "Schema plan approved", "Skjemaplan godkjent"],
+    ["user.invited", "none", false, "Person invited", "Person invitert"],
+  ].map(([name, document, entry, en, nb]) => ({ name: name as string, retention: "30 days", document: document as string, entry: entry as boolean, label: { en: en as string, nb: nb as string } })),
+};
+
+const webhookBase = {
+  sites: [] as string[],
+  types: [] as string[],
+  locales: [] as string[],
+  headers: [] as string[],
+  enabled: true,
+  failures: 0,
+  disabledReason: null,
+  createdAt: ago(60 * 24 * 30),
+  updatedAt: ago(60 * 24 * 2),
+  include: null,
+  where: null,
+  select: null,
+  reader: null,
+  documentWarning: null,
+  documentWarningAt: null,
+  failingSince: null,
+};
+
+export const webhooks = {
+  search: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000001", name: "search-index", kind: "events", source: "api", url: "https://search.example.com/hooks/aronia", events: ["entry.published", "entry.unpublished"], types: ["article"], include: "document", where: { category: "news" }, select: "title,summary", reader: { kind: "user", id: "ola@example.com", client: null } },
+  frontend: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000002", name: "front-end", kind: "revalidate", source: "config", url: "https://www.example.com/api/revalidate", events: ["*"], headers: ["X-Api-Key"] },
+  slack: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000003", name: "chat-notices", kind: "events", source: "api", url: "https://chat.example.com/hooks/T0001", events: ["changeset.*"], failures: 4, failingSince: ago(90) },
+  old: { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000004", name: "old-archive", kind: "events", source: "api", url: "https://archive.example.org/in", events: ["*"], enabled: false, failures: 20, disabledReason: "Disabled after 20 failed deliveries in a row (the last: HTTP 410)." },
+} satisfies { [name: string]: Json };
+
+export function deliveryList(webhook: string): Json {
+  const d = (n: number, type: string, state: string, attempts: number, status: number | null, error: string | null, response: string | null, minutes: number): Json => ({
+    id: `0195f3a2-1111-7000-8000-00000000000${n}`,
+    webhook,
+    messageId: `msg_0195f3a2${n}5b1c7d2e8f3a4b5c6d7e8f9${n}_en`,
+    type,
+    state,
+    attempts,
+    nextAttemptAt: state === "pending" ? inHours(0.1) : null,
+    lastStatus: status,
+    lastError: error,
+    lastResponse: response,
+    createdAt: ago(minutes),
+    deliveredAt: state === "succeeded" ? ago(minutes) : null,
+  });
+  return {
+    items: [
+      d(1, "entry.published", "succeeded", 1, 200, null, '{"ok":true}', 4),
+      d(2, "entry.published", "pending", 2, 503, null, "Service Unavailable", 12),
+      d(3, "entry.unpublished", "dead", 8, null, "Connection refused (search.example.com:443)", null, 60 * 26),
+    ],
+  };
+}
+
+export const jobs = {
+  prune: { name: "versions.prune", schedule: "0 3 * * *", description: "Removes old versions and checkpoints past the history's limits.", destructive: true, timeoutSeconds: 600, nextRunAt: inHours(9), inputSchema: null, inputRequired: false },
+  retention: { name: "retention.expired", schedule: "*/15 * * * *", description: "Removes expired tokens, sessions and finished runs.", destructive: false, timeoutSeconds: 300, nextRunAt: inHours(0.2), inputSchema: null, inputRequired: false },
+  report: {
+    name: "demo.report",
+    schedule: null,
+    description: "Writes a short report of the newest articles.",
+    destructive: false,
+    timeoutSeconds: 60,
+    nextRunAt: null,
+    inputSchema: { type: "object", properties: { title: { type: "string" }, count: { type: ["integer", "null"] } }, required: ["title"] },
+    inputRequired: true,
+  },
+} satisfies { [name: string]: Json };
+
+function runOf(job: string, n: number, state: string, minutes: number, extra: { [key: string]: Json } = {}): Json {
+  return {
+    id: `0195f3a2-2222-7000-8000-00000000000${n}`,
+    job,
+    trigger: "manual",
+    state,
+    attempts: 1,
+    actor: { kind: "user", id: "ola@example.com", client: null },
+    createdAt: ago(minutes),
+    startedAt: state === "queued" ? null : ago(minutes),
+    finishedAt: state === "succeeded" || state === "failed" ? ago(minutes - 0.5) : null,
+    result: null,
+    error: null,
+    input: null,
+    key: null,
+    concurrencyKey: job,
+    notBefore: ago(minutes),
+    ...extra,
+  };
+}
+
+function jobRow(job: { [key: string]: Json }, lastRun: Json): Json {
+  return { ...job, lastRun };
+}
+
+export const handlers = {
+  mirror: {
+    name: "search.mirror",
+    declared: true,
+    description: "Mirrors published articles into the search service.",
+    events: ["entry.published", "entry.unpublished"],
+    sites: [],
+    types: ["article"],
+    locales: [],
+    onFailure: "park",
+    startAt: "now",
+    maxAttempts: 5,
+    timeoutSeconds: 30,
+    runsWhenRestored: false,
+    includeOwnEvents: false,
+    cursor: "981.2",
+    cursorUpdatedAt: ago(1),
+    pending: 0,
+    oldestPendingAt: null,
+    parked: 2,
+    retrying: 0,
+    replaying: 0,
+    waitingOn: null,
+  },
+  ledger: {
+    name: "audit.ledger",
+    declared: true,
+    description: "Writes every publish into the audit ledger.",
+    events: ["entry.published", "changeset.published"],
+    sites: [],
+    types: [],
+    locales: [],
+    onFailure: "block",
+    startAt: "beginning",
+    maxAttempts: null,
+    timeoutSeconds: 30,
+    runsWhenRestored: false,
+    includeOwnEvents: false,
+    cursor: "975.1",
+    cursorUpdatedAt: ago(40),
+    pending: 14,
+    oldestPendingAt: ago(42),
+    parked: 0,
+    retrying: 1,
+    replaying: 0,
+    waitingOn: { handler: "audit.ledger", event: "0195f3a2-3333-7000-8000-000000000009", eventType: "changeset.published", state: "retrying", attempts: 6, error: "The ledger answered 409: entry 'ledger-41' exists.", firstFailedAt: ago(42), lastFailedAt: ago(2), nextAttemptAt: inHours(0.05) },
+  },
+  removed: {
+    name: "chat.articles",
+    declared: false,
+    description: null,
+    events: [],
+    sites: [],
+    types: [],
+    locales: [],
+    onFailure: null,
+    startAt: null,
+    maxAttempts: null,
+    timeoutSeconds: null,
+    runsWhenRestored: false,
+    includeOwnEvents: false,
+    cursor: "602.4",
+    cursorUpdatedAt: ago(60 * 24 * 9),
+    pending: 0,
+    oldestPendingAt: null,
+    parked: 1,
+    retrying: 0,
+    replaying: 0,
+    waitingOn: null,
+  },
+} satisfies { [name: string]: Json };
+
+export const parkedFailures: Json = {
+  items: [
+    { handler: "search.mirror", event: "0195f3a2-3333-7000-8000-000000000001", eventType: "entry.published", state: "parked", attempts: 5, error: "Search service answered 400: field 'summary' too long.", firstFailedAt: ago(60 * 5), lastFailedAt: ago(60 * 4), nextAttemptAt: null },
+    { handler: "search.mirror", event: "0195f3a2-3333-7000-8000-000000000002", eventType: "entry.unpublished", state: "parked", attempts: 5, error: "Timed out after 30 seconds.", firstFailedAt: ago(60 * 3), lastFailedAt: ago(60 * 2), nextAttemptAt: null },
+    { handler: "chat.articles", event: "0195f3a2-3333-7000-8000-000000000003", eventType: "entry.published", state: "parked", attempts: 3, error: "HTTP 404 from chat.example.com", firstFailedAt: ago(60 * 24 * 10), lastFailedAt: ago(60 * 24 * 10), nextAttemptAt: null },
+  ],
+};
+
+/** The System section's host: webhooks, jobs and handlers as an administrator sees them. */
+export function systemHost(options: SystemOptions = {}): Handler {
+  const library = libraryHost();
+  const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage"];
+  const steppedUp = !options.needsStepUp;
+  return (call: Call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    const dry = url.searchParams.get("dryRun") === "true";
+    const body = (call.body ?? {}) as { [key: string]: Json };
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: systemOperations, permissions: ["content.read", "content.write", ...permissions] }));
+    if (path === `${BASE}/events/types`) return ok(eventTypes);
+    // Webhooks
+    if (path === `${BASE}/webhooks` && call.method === "GET") return ok({ items: options.empty ? [] : Object.values(webhooks) });
+    if (path === `${BASE}/webhooks` && call.method === "POST") {
+      if (body["where"] !== undefined && typeof body["where"] === "object" && body["where"] !== null && "nosuchfield" in body["where"])
+        return problemOf(400, "bad_input", "badInput", "No type the webhook gets has the field 'nosuchfield'.", "Check the field names.", { errors: [{ pointer: "/where", code: "unknownField", message: "nosuchfield" }] });
+      const made = { ...webhookBase, id: "0195f3a2-0000-7000-8000-000000000009", name: typeof body["name"] === "string" ? body["name"] : "new", kind: "events", source: "api", url: typeof body["url"] === "string" ? body["url"] : "", events: Array.isArray(body["events"]) ? body["events"] : [] };
+      return dry ? ok({ webhook: made, secret: null }) : { status: 201, body: { webhook: made, secret: "whsec_9f8e7d6c5b4a39281706f5e4d3c2b1a0" } };
+    }
+    const hook = Object.values(webhooks).find((w) => path.startsWith(`${BASE}/webhooks/${w.id}`));
+    if (hook) {
+      if (path.endsWith("/deliveries")) return ok(deliveryList(hook.id));
+      if (path.endsWith("/test"))
+        return ok({
+          ...((deliveryList(hook.id) as { items: Json[] }).items[0] as { [key: string]: Json }),
+          type: "webhook.test",
+          ...(options.testFails ? { state: "dead", lastStatus: 500, lastResponse: "Internal Server Error" } : {}),
+        });
+      if (call.method === "PATCH") return ok({ ...hook, ...body, enabled: body["enabled"] === true ? true : hook.enabled });
+      if (path.endsWith("/delete")) return ok({ webhook: hook.id, deliveries: 3 });
+      return ok(hook);
+    }
+    if (path.startsWith(`${BASE}/webhooks/deliveries/`) && path.endsWith("/redeliver")) return ok({ ...((deliveryList(webhooks.search.id) as { items: Json[] }).items[2] as { [key: string]: Json }), state: "pending" });
+    // Jobs
+    const list = [jobRow(jobs.prune, runOf("versions.prune", 1, "succeeded", 60 * 21, { trigger: "schedule", actor: null, result: { versions: 142, checkpoints: 37 } })), jobRow(jobs.retention, runOf("retention.expired", 2, "succeeded", 9, { trigger: "schedule", actor: null })), jobRow(jobs.report, null)];
+    if (path === `${BASE}/jobs`) return ok({ items: list, schedulerOn: true, restored: options.restored === true });
+    const run = /^\/api\/authoring\/v1\/jobs\/([^/]+)\/run$/.exec(path);
+    if (run) {
+      const name = decodeURIComponent(run[1] ?? "");
+      const job = Object.values(jobs).find((j) => j.name === name);
+      if (!job) return problemOf(404, "not_found", "job", `There is no job '${name}'.`, "List the jobs.");
+      if (job.destructive && !steppedUp)
+        return problemOf(403, "refused", "stepUpRequired", `Running '${name}' removes data, so from a session it needs a step-up.`, "Confirm it's you, then run it again.", { stepUp: "/auth/step-up?return=%2Fadmin%2Fsystem%2Fjobs" });
+      if (job.inputRequired) {
+        const input = body["input"];
+        if (typeof input !== "object" || input === null || Array.isArray(input) || typeof (input as { [key: string]: Json })["title"] !== "string")
+          return problemOf(400, "bad_input", "badInput", `The input for the job '${name}' is invalid: /title is required`, "See the job's input schema.", { errors: [{ pointer: "/title", code: "required", message: "is required" }] });
+      }
+      return { status: dry ? 200 : 202, body: runOf(name, 7, "queued", 0, { input: body["input"] ?? null }) };
+    }
+    const one = /^\/api\/authoring\/v1\/jobs\/([^/]+)$/.exec(path);
+    if (one && one[1] !== "runs") {
+      const job = Object.values(jobs).find((j) => j.name === decodeURIComponent(one[1] ?? ""));
+      if (!job) return problemOf(404, "not_found", "job", "There is no such job.", "List the jobs.");
+      return ok({
+        job: jobRow(job, null),
+        runs:
+          job.name === "demo.report"
+            ? [runOf(job.name, 3, "running", 0.2, { input: { title: "Weekly" } }), runOf(job.name, 4, "succeeded", 60, { input: { title: "Daily", count: 3 }, result: { title: "Daily", count: 3 } }), runOf(job.name, 5, "failed", 120, { input: { title: "x" }, error: "The report service timed out." })]
+            : [runOf(job.name, 1, "succeeded", 60 * 21, { trigger: "schedule", actor: null, result: { versions: 142, checkpoints: 37 } })],
+      });
+    }
+    // Event handlers
+    if (path === `${BASE}/handlers`) return ok({ items: options.empty ? [] : Object.values(handlers), runnerOn: true, restored: options.restored === true });
+    if (path === `${BASE}/handlers/failures`) return ok(options.empty ? { items: [] } : parkedFailures);
+    const act = /^\/api\/authoring\/v1\/handlers\/([^/]+)\/(replay|skip|forget)$/.exec(path);
+    if (act) {
+      const name = decodeURIComponent(act[1] ?? "");
+      if (act[2] === "replay") return ok({ handler: name, replaying: body["event"] ? 1 : 2 });
+      if (act[2] === "skip") {
+        const skipped = { ...handlers.ledger.waitingOn, state: "parked", nextAttemptAt: null };
+        return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_skip" }, body: { handler: name, skipped, cursor: "975.1" } } : ok({ handler: name, skipped, cursor: "975.2" });
+      }
+      return ok({ handler: name, cursor: true, failures: 1 });
+    }
+    return library(call);
+  };
+}

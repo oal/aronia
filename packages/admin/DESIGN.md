@@ -254,7 +254,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
   teal edge) or `closed` (a 3 px amber edge and an alert line under it). A page may fold the sidebar to a 76 px icon
   rail (`useFoldedRail`, `data-rail="folded"`); the entry editor's Canvas does.
 - **Phone (820 px and below):** the sidebar becomes a bottom tab bar (Home, Content, Assets, Changesets, More); More
-  opens a sheet with the site switcher, People, Settings and the person. "Edits go to" is hidden visually.
+  opens a sheet with the site switcher, People, System (when held), Settings and the person. "Edits go to" is hidden visually.
 - **Content:** the index of types as a column beside the page; the tree as a grid with column headers (Page, Locales,
   On the site, Open by) in one hairline panel.
 - **The entry editor** (`editor/EntryEditor.tsx`, `EditorHeader.tsx`, `preview/PreviewPane.tsx`): a two-row header
@@ -355,6 +355,15 @@ by the text, `spark` among them.
   Copy button that turns to Copied with a check; a status line under it says Copied, or that the field is selected to
   copy by hand when the clipboard refuses. Then until when it works, and a warning notice that whoever opens it signs in
   as the person. The dialog's only action is then Done.
+- **A secret shown once** (`SecretDialog`, a new webhook's signing secret): `HandedLink`'s field, Copy and status line,
+  with one action, "I have copied it".
+- **The System section's dialogs** (`SystemDialog` in `pages/system/Webhooks.tsx`): the People dialogs' frame; a
+  destructive one (a job that removes data, Skip, Forget) is an alert dialog with a danger action. Wide (`.modal-wide`)
+  for the webhook form and a job with input. A JSON editor is the plain textarea in `--font-mono`, its refusal under it
+  as any field's; a schema or a receiver's answer in `.json-block` (`--surface-2`, a hairline, at most 16 rem, scrolling).
+- **The event picker** (`.event-picker`): one fieldset; each group (`.event-group`, a hairline box) titled in `--text-2`
+  600, its prefix's `*` pattern first, then the types in a grid of columns at least 16 rem, each label followed by its
+  name in `--font-mono` `--text-xs` `--text-3`.
 - **A choice of how something reaches a person** (`DeliveryChoice`): compact radio cards (`.radio-card.radio-compact`)
   under a field label, each with its consequence as the description.
 

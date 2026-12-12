@@ -57,17 +57,67 @@ public sealed class AroniaBuilder
     /// <summary>Declares a job (docs/spec/10-platform.md#jobs): the worker's scheduler runs it on its schedule, and <c>jobs.run</c> by hand.</summary>
     public AroniaBuilder AddJob<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TJob>() where TJob : class, Jobs.IJob
     {
-        var definition = TJob.Definition;
+        AddJob(Jobs.JobRegistration.For<TJob>());
+        Services.TryAddTransient<TJob>();
+        return this;
+    }
+
+    /// <summary>
+    /// Declares a job with typed input (docs/spec/10-platform.md#jobs-with-input-m18-a): queued from code with
+    /// <see cref="Jobs.IJobQueue"/>, by hand with <c>jobs.run</c> and input, and on its schedule (without input) if it has one.
+    /// </summary>
+    public AroniaBuilder AddJob<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] TJob, TInput>()
+        where TJob : class, Jobs.IJob<TInput> where TInput : class
+    {
+        AddJob(Jobs.JobRegistration.For<TJob, TInput>());
+        Services.TryAddTransient<TJob>();
+        return this;
+    }
+
+    private void AddJob(Jobs.JobRegistration registration)
+    {
+        var definition = registration.Definition;
         if (_jobNames.Contains(definition.Name))
         {
             throw new InvalidOperationException($"Aronia: two jobs are named '{definition.Name}'.");
         }
-        _ = definition.Schedule is { } schedule ? Jobs.JobSchedule.Parse(schedule) : null;
+        if (_handlerNames.Contains(definition.Name))
+        {
+            throw new InvalidOperationException(SharedName(definition.Name));
+        }
         _jobNames.Add(definition.Name);
-        Services.AddSingleton(new Jobs.JobRegistration(definition, typeof(TJob)));
-        Services.TryAddTransient<TJob>();
+        Services.AddSingleton(registration);
+    }
+
+    /// <summary>
+    /// Declares an event handler (docs/spec/10-platform.md#event-handlers): the site's own code reacting to events after
+    /// they commit, with its own cursor in the event log, run by the worker. What it writes in its context's session (above
+    /// all a job it queues) commits with its cursor moving past the event.
+    /// </summary>
+    public AroniaBuilder AddEventHandler<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicConstructors)] THandler>()
+        where THandler : class, Events.IEventHandler
+    {
+        var definition = THandler.Definition;
+        Events.EventHandlerDefinition.Validate(definition);
+        if (!_handlerNames.Add(definition.Name))
+        {
+            throw new InvalidOperationException($"Aronia: two event handlers are named '{definition.Name}'.");
+        }
+        if (_jobNames.Contains(definition.Name))
+        {
+            throw new InvalidOperationException(SharedName(definition.Name));
+        }
+        Services.AddSingleton(new Events.EventHandlerRegistration(definition, typeof(THandler)));
+        Services.TryAddScoped<THandler>();
         return this;
     }
+
+    // A handler and a job act as system:{name} alike, so one name for both would make them one actor (and the handler's
+    // loop guard would skip the job's events as its own).
+    private static string SharedName(string name) =>
+        $"Aronia: an event handler and a job are both named '{name}'. They act as system:{{name}}, so they need different names.";
+
+    private readonly HashSet<string> _handlerNames = new(StringComparer.Ordinal);
 
     private readonly HashSet<string> _jobNames = new(StringComparer.Ordinal);
 
@@ -142,6 +192,11 @@ public sealed class AroniaBuilder
         Services.TryAddSingleton(new Operations.Entries.LeaseOptions());
         Services.TryAddSingleton(new Content.RichTextOptions());
         Services.TryAddSingleton<Jobs.JobScheduler>();
+        Services.TryAddSingleton(sp => new Jobs.JobQueue(sp.GetRequiredService<Jobs.JobScheduler>(), sp.GetRequiredService<IStorage>()));
+        Services.TryAddSingleton<Jobs.IJobQueue>(sp => sp.GetRequiredService<Jobs.JobQueue>());
+        Services.TryAddSingleton(new Events.EventHandlerOptions());
+        Services.TryAddSingleton<Events.EventHandlers>();
+        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Events.EventHandlerStartup>());
         Services.TryAddSingleton<IWakeSignals, NoWakeSignals>();
         Services.TryAddSingleton(new Webhooks.WebhookOptions());
         Services.TryAddSingleton(new Media.MediaOptions());

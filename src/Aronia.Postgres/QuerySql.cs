@@ -168,7 +168,9 @@ internal sealed class QuerySql
         // Built with the column's qualifier directly: type keys are inlined literals, so rewriting the clause afterwards
         // would rewrite them too (a type named 'prototype').
         string SiteCondition(string q) => query.SiteScopedOnly ? $"{q}site_id = {site}" : $"({q}site_id = {site} OR {q}site_id IS NULL)";
-        string Types(string q) => query.Types is { Count: > 0 } list ? $" AND {q}type IN (" + string.Join(", ", list.Select(Literal)) + ")" : "";
+        var ids = query.EntryIds is { } entryIds ? Param(Sql.UuidArray(entryIds)) : null;
+        string Types(string q) => (query.Types is { Count: > 0 } list ? $" AND {q}type IN (" + string.Join(", ", list.Select(Literal)) + ")" : "")
+            + (ids is null ? "" : $" AND {q}entry_id = ANY({ids})");
         if (query.Chain.Count == 1)
         {
             var locale = Param(Sql.Text(query.Chain[0]));

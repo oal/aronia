@@ -162,6 +162,74 @@ const schemaPlan = createRoute({
   },
 });
 
+/** The System section loads when first opened (its own chunk). */
+const SystemLayout = lazy(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemLayout })));
+const SystemIndex = lazy(() => import("./pages/system/System.js").then((m) => ({ default: m.SystemIndex })));
+const WebhooksPage = lazy(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhooksPage })));
+const WebhookPage = lazy(() => import("./pages/system/Webhooks.js").then((m) => ({ default: m.WebhookPage })));
+const JobsPage = lazy(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobsPage })));
+const JobPage = lazy(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobPage })));
+const HandlersPage = lazy(() => import("./pages/system/Handlers.js").then((m) => ({ default: m.HandlersPage })));
+
+const system = createRoute({
+  getParentRoute: () => root,
+  path: "/system",
+  component: function SystemRoute() {
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <SystemLayout />
+      </Suspense>
+    );
+  },
+});
+
+const systemIndex = createRoute({ getParentRoute: () => system, path: "/", component: () => <Suspense fallback={null}><SystemIndex /></Suspense> });
+
+const webhooks = createRoute({ getParentRoute: () => system, path: "/webhooks", component: () => <Suspense fallback={<EditorLoading />}><WebhooksPage /></Suspense> });
+
+const webhook = createRoute({
+  getParentRoute: () => system,
+  path: "/webhooks/$id",
+  component: function WebhookRoute() {
+    const { id } = webhook.useParams();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <WebhookPage id={id} />
+      </Suspense>
+    );
+  },
+});
+
+/** `?resume=<nonce>`: back from the step-up page, run the destructive job this tab asked to run. */
+const jobs = createRoute({
+  getParentRoute: () => system,
+  path: "/jobs",
+  validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
+  component: function JobsRoute() {
+    const { resume } = jobs.useSearch();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <JobsPage resume={resume ?? null} />
+      </Suspense>
+    );
+  },
+});
+
+const job = createRoute({
+  getParentRoute: () => system,
+  path: "/jobs/$name",
+  component: function JobRoute() {
+    const { name } = job.useParams();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <JobPage name={name} />
+      </Suspense>
+    );
+  },
+});
+
+const handlers = createRoute({ getParentRoute: () => system, path: "/handlers", component: () => <Suspense fallback={<EditorLoading />}><HandlersPage /></Suspense> });
+
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsLayout });
 
 const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
@@ -172,7 +240,7 @@ const connections = createRoute({ getParentRoute: () => settings, path: "/connec
 
 const siteSettings = createRoute({ getParentRoute: () => settings, path: "/sites", component: SiteSettings });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, entry, people, schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, entry, people, system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {
