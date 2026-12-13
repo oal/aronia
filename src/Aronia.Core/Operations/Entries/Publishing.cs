@@ -298,6 +298,22 @@ internal static class Publishing
     public static IReadOnlyList<string> StubTags(Guid entryId, IReadOnlyList<DocumentStub> before, IReadOnlyList<DocumentStub> after, IEnumerable<ReferenceRow> referrers) =>
         SameStubs(before, after) ? [] : [.. referrers.Select(r => r.FromEntryId).Where(id => id != entryId).Distinct().Order().Select(id => $"e:{id}")];
 
+    /// <summary>
+    /// The listing tags (<c>l:{site}:{type}:{locale}</c>, as the query engine and <c>SiteReader</c> tag a list) of the
+    /// lists an entry's documents can be in: for each document, its site (every site of the model for a shared entry,
+    /// which every site lists, whichever host serves it) in each locale whose fallback chain reaches the document's locale (a list in nb shows an entry live
+    /// only in en). A type without variants has a document in every locale it is live in, so it is tagged in each.
+    /// </summary>
+    public static IEnumerable<string> ListTags(ContentSchema schema, string type, IEnumerable<DocumentStub> documents)
+    {
+        IEnumerable<SiteDefinition> Sites(string? siteId) =>
+            siteId is null ? schema.Sites : schema.FindSite(siteId) is { } site ? [site] : [];
+        return documents
+            .SelectMany(d => Sites(d.SiteId).SelectMany(s => s.Locales.Where(l => s.FallbackChain(l).Contains(d.Locale)).Select(l => $"l:{s.Id}:{type}:{l}")))
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal);
+    }
+
     private static bool SameStubs(IReadOnlyList<DocumentStub> before, IReadOnlyList<DocumentStub> after)
     {
         static string Key(DocumentStub s) => $"{s.SiteId}|{s.Locale}|{s.Title}|{s.Url}";

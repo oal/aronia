@@ -1035,10 +1035,14 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   components) add `e:{id}`; stubs add none (their anchored URLs add `a:{anchorRouteId}`); listings add
   `l:{site}:{type}:{locale}` per queried type (every type without `type`); trees, routes and resolve misses
   `r:{site}:{locale}`; singletons `s:{site}`. Over `Aronia:Cache:MaxTags` (200) the response carries `s:{site}` alone.
-  A publish emits `r:{site}:{locale}` when a path in the locale changes, and when a tree page's placement changes (its
-  parent or its place among its siblings) for every locale it is or was live in, so a move among siblings, which
-  changes no path, purges the trees that show the old order. Tree versions (`meta.treeVersion`) count the same
-  `r:` tags.
+  Every publish of an entry (published, unpublished, deleted, moved) emits `l:{site}:{type}:{locale}` for the lists
+  it is or was live in: its site's (every site of the model for a shared entry) in each locale whose fallback chain
+  reaches a locale it is or was live in, so a type without variants has them in every locale of its site. A list
+  doesn't name an entry it doesn't show yet, and its `where` and `sort` may read any field, so an edit emits them too,
+  not only coming live or going. A publish emits `r:{site}:{locale}` when a path in the locale changes, and when a
+  tree page's placement changes (its parent or its place among its siblings) for every locale it is or was live in, so
+  a move among siblings, which changes no path, purges the trees that show the old order. Tree versions
+  (`meta.treeVersion`) count the same `r:` tags.
   Every GET has a strong `ETag` over the body and answers `If-None-Match` with 304; responses carry
   `Vary: Authorization`, are `private` when they include restricted content or were read with a token (read tokens,
   and so every read of a private site; M4-B), `private, no-store` with a preview token, and the feed is `no-store`. A problem
@@ -1502,7 +1506,9 @@ into content. *Since M17-C*: a rich-text text node that held nothing but marks i
   body (`meta.cacheTags`), so an SSR framework can merge the tags of every fetch a page made:
   - `e:{id}` for each entry whose fields the response includes: the entry itself, selected references and shared
     components;
-  - `l:{site}:{type}:{locale}` for listings of a type;
+  - `l:{site}:{type}:{locale}` for listings of a type; every publish of an entry emits it for each list the entry is
+    or was in (its site's lists, every site's for a shared entry, in each locale whose fallback chain reaches one it is
+    live in), because a list's filter and sort can depend on any field and a list never names an entry it doesn't show;
   - `r:{site}:{locale}` for route sets (resolve misses, trees, sitemaps and the routes listing); a publish emits it when a
     path in the locale changes or a tree page's placement does (a new parent, or a new place among its siblings);
   - `a:{anchorRouteId}` (as built, M2-E) for a page whose route hangs off an anchor (a mount or a reference prefix), and
