@@ -973,9 +973,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         float[]? embedding = null;
         var fallback = false;
         var key = await CursorKeyAsync(ct).ConfigureAwait(false);
+        // A prefix search finds more than a whole-word one: its cursors are its own.
+        var prefix = request.Prefix == true ? SearchPrefix.Of(text) : null;
+        var kind = prefix is null ? "search" : "search+prefix";
         string FingerprintOf(SearchMode m) => m == SearchMode.Fts
-            ? QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, "search")
-            : QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, "search", m.ToString());
+            ? QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind)
+            : QueryCursor.Fingerprint(site.Id, locale, string.Join(",", typeKeys ?? []), text, kind, m.ToString());
         KeysetPosition DecodeCursor(string cursor, string fingerprint) =>
             QueryCursor.Decode(cursor, fingerprint, key, 1, (_, value) => float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float _));
         if (mode != SearchMode.Fts && request.Cursor is { Length: > 0 } continued && QueryCursor.Matches(continued, FingerprintOf(SearchMode.Fts)))
@@ -1002,6 +1005,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             Vector = vector,
             After = request.Cursor is { Length: > 0 } cursor ? DecodeCursor(cursor, fingerprint) : null,
             Snippet = request.Snippet == true,
+            Prefix = prefix,
         };
         var page = await Store.SearchAsync(query, ct).ConfigureAwait(false);
         var hits = page.Items.Take(limit).ToList();
@@ -1012,7 +1016,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             for (var i = 0; i < items.Count; i++)
             {
-                items[i]["meta"] = new JsonObject { ["snippet"] = hits[i].Snippet is { } marked ? SearchSnippets.ToJson(marked) : null };
+                items[i]["meta"] = new JsonObject { ["snippet"] = hits[i].Snippet is { } marked ? SnippetOf(hits[i], marked, query.Fields) : null };
             }
         }
         var tags = new List<string>(shaper.Tags);
@@ -1021,6 +1025,18 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             tags.Add($"l:{site.Id}:{type}:{locale}");
         }
         return new QueryResult(new JsonObject { ["items"] = new JsonArray([.. items]), ["next"] = next }, tags, shaper.Restricted) { Cacheable = !fallback, SearchFallback = fallback };
+    }
+
+    /// <summary>A hit's snippet as the Query API returns it, with the section its first match is in when it has one (<see cref="SearchSections"/>).</summary>
+    private static JsonObject SnippetOf(DocumentHit hit, string marked, IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
+    {
+        var snippet = SearchSnippets.ToJson(marked);
+        if (fields.TryGetValue(hit.Type, out var searchable) && searchable.Any(f => f.RichText) && JsonNode.Parse(hit.DocumentJson) is JsonObject document
+            && SearchSections.Find(document, searchable, snippet) is { } section)
+        {
+            snippet["section"] = section;
+        }
+        return snippet;
     }
 
     /// <summary>Each entry type's search document fields: its <c>[Searchable]</c> fields with their weights.</summary>
@@ -1095,7 +1111,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         ["tree"] = ["site", "root", "depth", "locale", "select", "limit", "cursor"],
         ["singleton"] = ["site", "type", "key", "locale", "select"],
         ["routes"] = ["site", "locale", "limit", "cursor"],
-        ["search"] = ["site", "q", "type", "locale", "mode", "select", "limit", "cursor", "snippet"],
+        ["search"] = ["site", "q", "type", "locale", "mode", "select", "limit", "cursor", "snippet", "prefix"],
     };
 
     private static (string Kind, JsonObject Args) BatchArguments(string name, JsonNode? value)
@@ -1168,7 +1184,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 return await SearchAsync(scope, new SearchRequest
                 {
                     Q = Text(args, "q"), Type = Text(args, "type"), Locale = Text(args, "locale"), Mode = Text(args, "mode"), Select = Text(args, "select"),
-                    Limit = Int(args, "limit"), Cursor = Text(args, "cursor"), Snippet = Bool(args, "snippet"),
+                    Limit = Int(args, "limit"), Cursor = Text(args, "cursor"), Snippet = Bool(args, "snippet"), Prefix = Bool(args, "prefix"),
                 }, ct).ConfigureAwait(false);
         }
     }
@@ -1450,6 +1466,9 @@ public sealed record SearchRequest
 
     /// <summary>Whether each item carries <c>meta.snippet</c>: an excerpt of its searchable text with the matches marked.</summary>
     public bool? Snippet { get; init; }
+
+    /// <summary>Search as you type: the last word of <see cref="Q"/>, when the query doesn't end in a space, also finds the words it begins (<see cref="SearchPrefix"/>).</summary>
+    public bool? Prefix { get; init; }
 }
 
 /// <summary>One sub-query's outcome in a batch: its name, its result (body or problem, with cache tags), and the scope it ran in (null when it failed before).</summary>

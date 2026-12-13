@@ -557,6 +557,13 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             _ => throw new GraphQLError($"The argument '{name}' must be an integer.", "badInput"),
         };
 
+        public bool? Bool(FieldNode field, string name) => Argument(field, name) switch
+        {
+            null => null,
+            JsonValue v when v.TryGetValue<bool>(out var b) => b,
+            _ => throw new GraphQLError($"The argument '{name}' must be a boolean.", "badInput"),
+        };
+
         public List<string>? Strings(FieldNode field, string name) => Argument(field, name) switch
         {
             null => null,
@@ -690,6 +697,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                     Snippet = Selects(operation, hits, "SearchHit", "snippet"),
                     Q = operation.String(field, "q"),
                     Mode = operation.String(field, "mode")?.ToLowerInvariant(),
+                    Prefix = operation.Bool(field, "prefix"),
                     Type = types is null ? null : string.Join(",", types),
                     Locale = operation.String(field, "locale"),
                     Limit = operation.Int(field, "first"),
@@ -1067,6 +1075,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "__typename" => "SearchSnippet",
                 "text" => snippet["text"]?.DeepClone(),
                 "matches" => new JsonArray([.. (snippet["matches"] as JsonArray ?? []).OfType<JsonObject>().Select(m => (JsonNode)ProjectPlain(operation, fields, m, "SnippetMatch"))]),
+                "section" => snippet["section"] is JsonObject section ? ProjectPlain(operation, fields, section, "SnippetSection") : null,
                 _ => null,
             };
         }

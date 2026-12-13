@@ -597,6 +597,12 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   (`.Where("parent", id)`, `.OrderByDescending("publishedAt")`). Without `Take` it reads the Query API's
   default page of 50, and at most 500. `ToPageAsync` also returns `Next`, the engine's cursor, which `After(cursor)` takes to
   read the page that follows, published or in a preview (M19-B). The engine refuses what it can't do, with the Query API's own problems.
+- **Search** (0.1.0-preview.5) is `Search<T>(text)`: the Query API's [search](06-api.md#search) of the entries of a type or
+  an interface in the locale, with `AsYouType()` (`prefix=true`), `WithSnippets()`, `Include`, `Take` (1 to 50, 20
+  without it), `After(cursor)`, `ToListAsync` and `ToPageAsync`. A hit is a `SearchHit<T>`: the `EntryRead<T>`, and with
+  snippets the excerpt (`Snippet`), its matches as `Range`s (`hit.Snippet[match]`) and the `SnippetSection` above the
+  first match (field, the heading's position among the field's top-level headings, text and level), for a link to
+  that heading's anchor. Its cache tags are the Query API's (`e:` per hit, `l:` per searched type).
 - **The tree** (M19-B) is `TreeAsync(root, depth, limit, after)`: the Query API's [walk](06-api.md#trees) of a page and the
   pages below it, in the editors' order, as `TreeItem`s (id, type, title, URL, depth and whether there are pages below).
 - **Plain text** (M19-B): `RichText.ToPlainText()` is `toPlainText` of `@aronia-cms/richtext`, for a description or an excerpt.

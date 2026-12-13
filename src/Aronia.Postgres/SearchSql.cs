@@ -65,11 +65,11 @@ internal static class SearchSql
         }
         var site = Param(Sql.Text(query.SiteId));
         var locale = Param(Sql.Text(query.Locale));
-        var text = Param(Sql.Text(query.Text));
+        var tsquery = TsQuery(query, locale, Param);
         var types = query.Types is { Count: > 0 } list ? " AND d.type IN (" + string.Join(", ", list.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")" : "";
         var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
         var candidates = Param(Sql.Int(MaxCandidates));
-        var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, text, types, visibility, candidates);
+        var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, tsquery, types, visibility, candidates);
         var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, Param);
         // h: the ranked hits (entry_id, site_id, locale, type, visibility, doc, rank).
         var from = query.Mode switch
@@ -102,7 +102,7 @@ internal static class SearchSql
         var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \""));
         var marks = Param(Sql.Text(new string([SearchSnippets.Start, SearchSnippets.Stop])));
         var headline = $"ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), 'simple'::regconfig), " +
-            $"translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, ''), websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), 'simple'::regconfig), {text}), {options})";
+            $"translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, ''), {tsquery}, {options})";
         var sql = $"""
             SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text, d.rank::text, {headline}
             FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.rank FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
@@ -146,13 +146,27 @@ internal static class SearchSql
     }
 
     /// <summary>
+    /// The query as a tsquery in the locale's configuration: web-search syntax, and with <see cref="SearchQuery.Prefix"/>
+    /// the last word as its own <c>to_tsquery</c> (a prefix, or a shortening as a whole word) joined with AND. The locale
+    /// names the configuration once (a constant for the planner, so the GIN index applies).
+    /// </summary>
+    private static string TsQuery(SearchQuery query, string locale, Func<NpgsqlParameter, string> param)
+    {
+        var config = $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), 'simple'::regconfig)";
+        if (query.Prefix is not { } prefix)
+        {
+            return $"websearch_to_tsquery({config}, {param(Sql.Text(query.Text))})";
+        }
+        var last = $"to_tsquery({config}, {param(Sql.Text(prefix.Last))})";
+        return prefix.Head.Length == 0 ? last : $"(websearch_to_tsquery({config}, {param(Sql.Text(prefix.Head))}) && {last})";
+    }
+
+    /// <summary>
     /// Full-text matches of the source in the site and locale, with their rank. A published document is matched through
     /// its search document (the GIN index); a stack's drafted ones by the vector computed from them.
     /// </summary>
-    private static string FullText(SearchQuery query, string site, string locale, string text, string types, string visibility, string candidates)
+    private static string FullText(SearchQuery query, string site, string locale, string tsquery, string types, string visibility, string candidates)
     {
-        // The query's locale names the configuration once (a constant for the planner, so the GIN index applies).
-        var tsquery = $"websearch_to_tsquery(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), 'simple'::regconfig), {text})";
         var vector = query.Source is PublishedSource
             ? "s.tsv"
             : $"(CASE WHEN d.priority = 0 THEN s.tsv ELSE {Vector(query.Fields)} END)";

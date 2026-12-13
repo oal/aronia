@@ -208,6 +208,12 @@ public sealed record SearchQuery(
 
     /// <summary>Whether each hit carries an excerpt of its searchable text with the matches marked (<see cref="DocumentHit.Snippet"/>).</summary>
     public bool Snippet { get; init; }
+
+    /// <summary>
+    /// Search as you type: the last word of <see cref="Text"/> also finds the words it begins (<see cref="SearchPrefix"/>);
+    /// null to match it as a whole word.
+    /// </summary>
+    public SearchPrefix.Split? Prefix { get; init; }
 }
 
 /// <summary>How a search finds and ranks its hits (docs/spec/06-api.md#search).</summary>

@@ -190,6 +190,17 @@ public sealed class SiteReader
     public SiteQuery<T> Query<T>() where T : class => new(this, Model.EntryTypes(typeof(T), Scope.Site));
 
     /// <summary>
+    /// A full-text search of the site's entries of a type (or of every type with an interface) in the locale:
+    /// <c>reader.Search&lt;DocPage&gt;(q).AsYouType().WithSnippets().Take(8).ToListAsync()</c>.
+    /// </summary>
+    /// <param name="text">What to search for, in web-search syntax: words, <c>"phrases"</c>, <c>or</c>, <c>-word</c>.</param>
+    public SiteSearch<T> Search<T>(string text) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return new(this, Model.EntryTypes(typeof(T), Scope.Site), text);
+    }
+
+    /// <summary>
     /// Pages in the order the editors gave them: a page and those below it, depth first (docs/spec/06-api.md#trees). For
     /// navigation that follows the tree; a menu that editors choose is a <c>Menu</c> singleton, and a listing by date a
     /// <see cref="Query{T}"/>. Pages that aren't live in the locale are left out with what is below them.
@@ -214,6 +225,16 @@ public sealed class SiteReader
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
         var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
         return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"]);
+    }
+
+    internal async Task<SearchPage<T>> SearchAsync<T>(SearchRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,
+        CancellationToken cancellationToken) where T : class
+    {
+        var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
+        var result = Track(await _engine.SearchAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
+        var items = result.Body!["items"]!.AsArray().OfType<JsonObject>()
+            .Select(item => new SearchHit<T>(Read<T>(item, selection, query: true), item["meta"]?["snippet"] as JsonObject));
+        return new SearchPage<T>([.. items], (string?)result.Body["next"]);
     }
 
     /// <summary>What every entry carries (its title, its URL), and no fields.</summary>
