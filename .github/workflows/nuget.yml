@@ -103,3 +103,15 @@ jobs:
         run: >
           dotnet nuget push "nupkgs/*.nupkg" --api-key "$NUGET_API_KEY"
           --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+      # Aronia.Admin.Demo is the website's (getaronia.com's editor demo), not Aronia's users': unlisted,
+      # so it stays out of search while a pinned version still restores. On nuget.org `delete` unlists.
+      # The push has succeeded by now: if this key may not unlist, warn rather than fail, and unlist it on nuget.org.
+      - name: Unlist Aronia.Admin.Demo
+        continue-on-error: true
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: >
+          dotnet nuget delete Aronia.Admin.Demo "$VERSION" --api-key "$NUGET_API_KEY"
+          --source https://api.nuget.org/v3/index.json --non-interactive
+          || { echo "::warning::Couldn't unlist Aronia.Admin.Demo $VERSION: unlist it on nuget.org."; exit 1; }

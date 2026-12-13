@@ -97,6 +97,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - `dotnet build` needs Node (22.13 or later) and pnpm: `src/Aronia.Admin` embeds the build of `packages/admin`, and `src/Aronia.Razor` the
   build of `packages/razor`. `src/EmbeddedUi.targets` makes both, only when the package's `dist` is missing or older than the sources
   under `packages/`, and through `scripts/build-embedded-ui.mjs`, whose lock makes builds that run at once take turns over pnpm.
+  `src/Aronia.Admin.Demo` uses the same targets for the admin demonstration (below), shipped as static web assets.
   `-p:BuildEmbeddedUi=false` embeds a `dist` built elsewhere. Never commit built files.
 - The review UI is `packages/admin` (private). Its tests are Vitest with Testing Library
   on happy-dom against a fake host (`packages/admin/test/harness.tsx`); keep it free of `any`, and of rules (it calls
@@ -121,7 +122,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   router on the fake host, answered by `demo/host.ts` from content kept in memory (the editor on an article in a
   changeset, with a preview page in `demo/public/preview` fed over a BroadcastChannel, and an agent's changeset to
   review and approve). `pnpm --filter @aronia-cms/admin build:demo` writes static files with relative URLs to
-  `artifacts/admin-demo` (its own Vite config; `dist/` is untouched). The app never imports `demo/`;
+  `artifacts/admin-demo` (its own Vite config; `dist/` is untouched). `src/Aronia.Admin.Demo` packs that build as static
+  web assets under `/admin-demo/` (`MapStaticAssets` serves them), for the site to take at Aronia's version; nuget.yml
+  unlists it, since it is the site's, not Aronia's users'. The app never imports `demo/`;
   `pnpm test` typechecks it. A change to an operation the editor or review page calls may need its answer there too.
 - The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
   model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer.

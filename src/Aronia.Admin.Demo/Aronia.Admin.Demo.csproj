@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Admin.Demo</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <!-- Not for Aronia's users: the website's editor demo and docs figures. Published unlisted (nuget.yml). -->
+    <Description>The Aronia admin on a fake host with demonstration content, for getaronia.com: static files served at /admin-demo/ by MapStaticAssets. Not part of Aronia; nothing here runs on a real host.</Description>
+    <StaticWebAssetBasePath>admin-demo</StaticWebAssetBasePath>
+    <AddRazorSupportForMvc>false</AddRazorSupportForMvc>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../packages/admin/src/fonts/OFL.txt" Pack="true" PackagePath="licenses/Figtree-OFL.txt" Visible="false" />
+  </ItemGroup>
+
+  <!-- packages/admin's demonstration build (demo/), made here and shipped as static web assets. -->
+  <PropertyGroup>
+    <EmbeddedUiPackage>admin</EmbeddedUiPackage>
+    <EmbeddedUiScript>build:demo</EmbeddedUiScript>
+    <EmbeddedUiDist>$(RepoRoot)artifacts/admin-demo/</EmbeddedUiDist>
+    <EmbeddedUiEntry>index.html</EmbeddedUiEntry>
+    <EmbeddedUiAs>StaticWebAssets</EmbeddedUiAs>
+  </PropertyGroup>
+  <Import Project="../EmbeddedUi.targets" />
+</Project>
