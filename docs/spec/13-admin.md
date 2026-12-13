@@ -554,6 +554,20 @@ dismissible notice, "Your work is in a changeset now", linking to the changeset 
 notice says the same while it is open ("The shared draft is in the changeset …, but it hasn't been sent for review
 yet"); nothing else explained the emptied shared draft before.
 
+### Visibility (M20, planned)
+
+Who may read an entry ([09](09-security.md#visibility-m20-planned)) sits beside its placement in the editor's page panel:
+
+- **The editor** shows the entry's own visibility (everyone, signed-in visitors, or groups by their labels), what it
+  inherits and from where ("Members, from /members"), and the type's minimum. Changing it is a dry run of
+  `entries.setVisibility`: narrowing applies, widening asks for confirmation naming how many pages become readable to
+  whom. Without `content.visibility` it is read-only. A drafted change shows as a change, like a drafted move.
+- **The tree** marks restricted pages with a lock (and a drafted change like a drafted place), the media library
+  restricted assets.
+- **Changeset review** shows a visibility change as its own row, and widening is highlighted ("makes 14 pages readable
+  by everyone").
+- Previewing as a visitor in a given group comes later; a preview shows every visibility.
+
 ## Edit leases
 
 An open form holds an **edit lease** on the parts it edits, so others see who is editing
@@ -1197,6 +1211,10 @@ per site and content type so grant limits fit in when they come ([09](09-securit
 environment's policy lets the actor publish directly. The admin uses it to hide or disable what would be refused; field
 permissions come from the manifest's `requiresPermission`. It is a convenience: the core checks every call, and publish
 and approval decisions still come from dry runs. The CLI and agents can use it to explain what they can't do.
+
+*M21, planned* ([09](09-security.md#grant-limits-m21-planned)): with grant limits, `access.mine` fills the per-site and
+per-type lists from them and adds the subtrees and locales each permission is limited to; the tree shows pages outside an
+actor's subtrees read-only, and People shows and edits each grant's limits (only within the editor's own).
 
 *As built (M11-A)*: `access.mine` (`GET /access`) asks the executor's own policy (`IOperationPolicy`, without an input)
 for each operation in the catalog and lists those it allows (`operations`); an input can need more (a field's

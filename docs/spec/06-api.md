@@ -127,6 +127,7 @@ The catalog today:
 | `entries.restore` | Write | `POST /entries/{entry}/restore` |
 | `entries.whereUsed` | Read | `GET /entries/{entry}/references` (*M14-B*: `changeset`, `limit`, `cursor`, and each item's `summary`; [Where used](#where-used)) |
 | `entries.move` | Publish | `POST /entries/{entry}/move` (`parent`, `root`, `after`, `before`, `changeset`, `target`). *M14-A2*: `after`/`before` may name an unpublished sibling (its draft sort key); moving a published page in the shared draft needs the dry run's confirm token (`needs_confirmation`/`confirmTokenRequired`), and the result's `moved` (`routes`: `entry`, `site`, `locale`, `from`, `to`, the first 100; `total`) lists the addresses that change, each old one redirecting; an unplaced page (a new drafted parent and draft key) or a move recorded in a changeset needs none. *M14-A3*: the token binds to the pages that move with it, their routes and the target parent's routes, and the key it lands at, so a child published under the page or the target parent renamed and published after the dry run makes it stale (`conflict`/`approvalStale`); a neighbour that shares its sort key with other siblings has them re-keyed instead of a `noRoomBetween` ([03](03-content-model.md#entries)) |
+| `entries.setVisibility` | Write | *M20, planned*: `POST /entries/{entry}/visibility` (`visibility`: `public`, `signedIn` or group names; `changeset`, `target`). Drafted into the shared draft or a changeset like a move; needs `content.visibility`. The dry run lists the entries whose effective visibility changes (the page's subtree); widening needs its confirm token ([09](09-security.md#visibility-m20-planned)). `entries.create` takes `visibility` too |
 | `entries.singleton` | Read | `GET /singletons/{type}` (`site`, `key`, `locale`, `changeset`) |
 | `drafts.resolveConflicts` | Write | `POST /entries/{entry}/conflicts` |
 | `changesets.create` | Write | `POST /changesets` (201, `Location`) |
@@ -886,8 +887,22 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | Token | Prefix | Use |
 |---|---|---|
 | none | – | Allowed when the site's published content is public; returns entries with visibility `public` only |
-| Read token | `arr_` | Read-only and site-scoped. It can unlock visibility groups (members-only content) and private sites. It is meant for servers, never browsers. |
+| Read token | `arr_` | Read-only and site-scoped. It can unlock visibility groups (members-only content) and private sites. It is meant for servers, never browsers. *M20, planned*: a request can narrow its groups to the visitor's with `Aronia-Visitor-Groups` (below). |
 | Preview token | `arp_` | Short-lived and signed. It names a stack (changesets, optionally the shared drafts), a site and an expiry, and turns on the preview overlay and `Cache-Control: private, no-store`. |
+
+*M20, planned* ([09](09-security.md#visibility-m20-planned)):
+
+- **`Aronia-Visitor-Groups: members, staff`** narrows a read token's groups to a visitor's for one request: a subset of
+  the token's groups (`usage`/`badInput` otherwise), an empty value for a signed-in visitor in no group. Without it the
+  token reads with all its groups. The response is `private` with `Vary: Authorization, Aronia-Visitor-Groups`.
+- **`restricted`.** `resolve` and reading an entry by id or path answer a problem with the reason `restricted` when the
+  entry is live but the reader isn't admitted (`unauthenticated`, 401, without a token or visitor groups; `refused`,
+  403, otherwise), with the visibility it needs (`visibility: ["members"]`). Everything else leaves the entry out as
+  now. GraphQL reports it as an error with `extensions.code: "restricted"` and the same `visibility`.
+- **Fields with a visibility** are left out of documents for readers they don't admit, at every path (expanded
+  references, batch, GraphQL, typed reads); `where` and `sort` on one are `usage`/`fieldHidden` for such a reader, and
+  `select` leaves it out. In the GraphQL schema such a field is nullable.
+- **Restricted assets' URLs** in answers are signed and expire ([09](09-security.md#visibility-m20-planned)).
 
 ### Endpoints
 

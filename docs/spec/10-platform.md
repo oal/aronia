@@ -285,6 +285,12 @@ As built (M18-B):
   own read); `entry.restored` of an entry never published reads the published source (there is none, so
   `documentGone`); `entry.moved` of an unplaced page names no route, so it fans out to every locale of its site.
 
+**Visibility (M20, planned)** ([09](09-security.md#visibility-m20-planned)): every entry event carries the entry's
+effective `visibility` (`public`, `signedIn` or groups), so a receiver building a public index can drop the rest. A
+webhook with `include: document` and `visibility: public` withholds documents of entries that aren't public (their
+events go out with ids only, as `documentWithheld`) and leaves fields with a visibility out of the rest. Without it,
+bodies carry everything the webhook's reader reads, as today.
+
 ## Jobs
 
 A small Postgres-backed scheduler, with no external dependency.

@@ -395,6 +395,7 @@ below). The principles below hold in both.
 |---|---|
 | `content.read` | Reading drafts, versions and history through the Authoring API |
 | `content.write` | Creating entries and writing drafts (field-level `[RequiresPermission]` narrows it) |
+| `content.visibility` | *M20, planned:* changing an entry's visibility ([below](#visibility-m20-planned)); `editor` and `admin` have it, covered by the `content:write` scope |
 | `content.publish` | Publishing and scheduling changesets, unpublishing |
 | `content.delete` | Deleting and restoring entries |
 | `changesets.approve` | Approving changesets (see [Approvals](#approvals)) |
@@ -473,6 +474,40 @@ fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every
   true` personal access token), so the per-client changeset comes from the token, not the flag; `aronia mcp` always
   uses the agent token. v0 keeps CLI tokens in a user-only file; the OS keychain comes with the v1 native binaries
   ([08 Agents](08-agents.md#install-and-connect)).
+
+### Grant limits (M21, planned)
+
+Designed with M20 ([ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-layer-written.md), research in
+[subtree-access.md](../research/subtree-access.md)); nothing of it is built. A grant's limits narrow the role it gives:
+
+- **What the limits narrow.** A **site** limit narrows everything the grant gives, reading included. The **subtree**,
+  **types**, **locales** and **own entries** limits narrow what the grant lets its holder *change*: writing drafts,
+  creating, moving, deleting, setting visibility, publishing and approving. Reading stays across the site, so a person
+  limited to `/blog` still sees the rest of the tree (read-only in the admin), picks references outside it, and a
+  translator reads the source locale.
+- **Combining.** Within one grant every limit applies (and). Across grants rights add up (or). There is no deny.
+  An author of the blog who also keeps the authors and tags has two grants: `author` under `/blog`, and `author` for the
+  types `Author` and `Tag`.
+- **A subtree** names a page by id (so moving or renaming it takes the limit along) and covers the page, its
+  descendants, and the entries whose routes are anchored under one of them: a collection mounted there, or a reference
+  anchor whose page is in the subtree. Entries without a route (authors, tags, settings) are never in a subtree; a
+  types limit covers them. A subtree of the media library works the same over folders.
+- **Where a page is** is decided by the layer written, as it stands when the operation runs: a write into the shared
+  draft takes the page's drafted place, else its published placement; a write into a changeset takes its place in that
+  changeset; publishing takes each entry's place after the publish. That is what `sites.tree` shows for the layer.
+- **Moves are checked at both ends.** `entries.move`, a create's parent, and a change to a reference that anchors a
+  route (an article's category) need the right at the entry's place and at the new one. Descendants come along
+  unchecked; they are inside the source already.
+- **Changesets.** Each write into a changeset is checked per entry (others may hold entries in it the writer can't
+  change). Publishing a changeset needs the right for every entry at its place after the publish
+  (`refused`/`missingPermission` naming the entries), and approving needs the right for every entry, so four-eyes
+  never means "approved the part I could see".
+- **No escalation.** Giving a grant needs `roles.manage`, every permission the role grants, and a grant of your own
+  that covers those permissions with limits no narrower than the new grant's.
+- **One check.** The executor's policy decides limits, from one function over the entry's place in the layer; every
+  authoring path that writes or decides goes through it (the research's advisories were endpoints that checked the
+  section and not the page). `access.mine` reports the limits in the shape it already has. The property suite runs
+  limited actors through its programs, moves into and out of subtrees included.
 
 ## Environments and policies
 
@@ -630,7 +665,8 @@ so production can't be mistaken for anything else.
 
 ## Who can read published content
 
-- An entry has a **visibility**: `public` (the default), `signedIn`, or named groups.
+- An entry has a **visibility**: `public` (the default), `signedIn`, or named
+  [visibility groups](#visibility-m20-planned). Setting it is designed for M20 below; the read side is built.
 - A Query API request without a token sees `public` entries only. A read token carries the visibility groups it
   unlocks.
   Authenticating site visitors is the front end's job: it uses a server-side read token for members-only
@@ -664,6 +700,69 @@ so production can't be mistaken for anything else.
   visibility groups they may read ([07](07-frontend.md#requests)). The query engine enforces them as it does a read token's, and
   a page read with them is `private`. `ReadRequest.VisitorGroups` is trusted as given, so
   only code that has authenticated the visitor may set it, while `ReadRequest.PreviewToken` is always checked.
+
+### Visibility (M20, planned)
+
+Designed after looking at fifteen other CMSs ([read-access.md](../research/read-access.md),
+[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)); nothing of it is built. The read side above
+(the engine's visibility check, read tokens with groups, `VisitorGroups`, private sites) stays as it is and gains these:
+
+- **Visibility is content.** An entry's visibility is a system property drafted and published like its placement: it
+  goes into the shared draft or a changeset, is reviewed, approved, scheduled and versioned, and applies when it
+  publishes. It is one value per entry, the same in every locale and site; the read model keeps a column per document,
+  projected from it. A visibility is `public`, `signedIn`, or a list of groups (any of them admits a reader).
+- **It narrows down the tree.** A tree page's effective visibility is its own and every ancestor's: a reader must be
+  admitted by each level. A page can never be more public than its parent, so a page created under a members-only
+  section is members-only without anyone remembering to set it. Publishing a page's visibility or a move recomputes its
+  subtree's effective visibility, as publishing recomputes its paths; a preview stack shows the change. Entries outside
+  the tree (a mounted collection, shared entries) don't inherit.
+- **A type can declare a minimum** in code (`[Visibility("members")]` on the type), a level above each of its entries:
+  an entry can narrow it, never widen it.
+- **Groups are declared in the model** (`[VisibilityGroup("members")]` with en/nb labels; [04](04-schema.md#visibility-groups-m20-planned)) and recorded
+  in the manifest. Read tokens' groups, the visitor-groups header and Razor's `VisitorGroups` are checked against them.
+  A schema plan renames a group (`[RenamedFrom]`) and refuses to remove one that entries or field rules still name,
+  listing them, so a schema change never makes content more public.
+- **Fields can have a visibility**, declared in code on the field (`[Visibility("members")]`), never set by editors.
+  A reader the field's visibility doesn't admit gets the entry **without** the field: omitted, never `null`, so a hidden
+  field can't be mistaken for an empty one. In GraphQL such a field is nullable. `select` naming it leaves it out;
+  `where` or `sort` on it is refused (`usage`/`fieldHidden`; the schema is public anyway, and matching nothing would
+  hide a front end's bug). Fields with a visibility are never indexed for search (full text or vector), so a search
+  can't find a public entry by a hidden value. The strictest form, no reader on the Query API, is
+  `[Visibility(Visibility.Nobody)]`: the field exists for authoring only.
+- **A required reference's target must be readable by everyone who can read the referrer.** Publishing refuses a
+  required reference from an entry to one with a narrower effective visibility (`validation`/`referenceRestricted`), as it
+  refuses one to an entry that isn't live ([03](03-content-model.md#references)). Optional references stay `null` for
+  readers who can't see the target.
+- **Changing visibility** is `entries.setVisibility` (and `visibility` on `entries.create`), drafted like
+  `entries.move`. It needs the permission `content.visibility` (the built-in `editor` and `admin` roles have it, `author`
+  doesn't; the scope `content:write` covers it, so an agent can propose a change in its changeset and a person approves).
+  Its dry run names the pages whose effective visibility changes (the subtree), and widening (anyone gaining access)
+  needs the dry run's confirm token. Narrowing needs none.
+- **One read token serves every visitor.** A read token carries the groups it may unlock; a request narrows them to the
+  visitor's with `Aronia-Visitor-Groups: members, staff` (a subset of the token's; an empty header is a signed-in visitor
+  in no group; without the header the token reads as it does now). The engine filters, so the front end doesn't
+  have to; responses stay `private`. `@aronia-cms/client` takes `visitor: { groups }`; the token remains a server secret.
+- **A direct read says `restricted`.** `resolve` and reading an entry by id or path answer a typed problem with
+  the reason `restricted` (`unauthenticated`, 401, for a reader without a token or visitor groups; `refused`, 403, for one
+  the visibility doesn't admit), naming the visibility it needs, so a front end can ask the visitor
+  to sign in instead of showing a 404. The visitor already had the URL, so little is revealed. Listings, search, trees,
+  routes, breadcrumbs and the feed still leave restricted entries out, and references to them stay `null` (no stub: the
+  reference leak is the one the research found most, Umbraco's CVE-2026-69197). In GraphQL it is an error with
+  `extensions.code: "restricted"`.
+- **Asset files follow their asset's visibility.** A restricted asset's file is served only on a signed URL: the
+  signature covers the file and an expiry rounded to the hour, valid until the end of the next hour, so a URL stays the
+  same across reads within the hour and a leaked one dies within two. The engine signs it only in answers to readers who
+  can see the asset; the response is `private`. It reuses the preview asset URL's design (a key derived from the media
+  signing key). Public assets keep their plain URLs.
+- **Webhooks** keep reading as their reader (an authoring actor, who sees everything): bodies carry restricted
+  documents as before, and every entry event carries the entry's effective `visibility`, so a receiver building a public
+  index can drop what isn't public. A webhook can be told to withhold them (`include: document` with
+  `visibility: public`: restricted entries' events go out with ids only).
+- **Caching and the feed.** A visibility change publishes like any change: its event, its cache tags (`e:`, listings,
+  `r:` when tree pages change), and `upsert`/`remove` in the feed for the readers it changes.
+- **Checks.** The property suite's `NoteModel` gets visibility, and the read-model invariants check that no restricted
+  document, field or file reaches a reader it doesn't admit on any read path (REST, batch, GraphQL, search, trees,
+  routes, the feed, typed reads).
 
 ## Content and upload safety
 

@@ -384,7 +384,8 @@ A named set of permissions that is granted to users.
 _Avoid_: Group (fine for identity-provider groups that map to roles)
 
 **Grant**:
-The assignment of a role to a user, optionally limited to a site, a subtree, content types or locales. Given in
+The assignment of a role to a user, optionally limited to a site, a subtree, content types, locales or their own
+entries. A site limit narrows what the role lets them read and change; the others narrow only what they change. Given in
 configuration, by hand, or by an identity provider's role mapping.
 _Avoid_: ACL entry, access right
 
@@ -420,8 +421,15 @@ counterpart is a service token.
 _Avoid_: Application, machine user, API key
 
 **Visibility**:
-Who may read an entry through the Query API: everyone, signed-in visitors, or named groups.
-_Avoid_: Audience, access level
+Who may read an entry, or a field, through the Query API: everyone, signed-in visitors, or named visibility groups.
+An entry's visibility is part of its content: drafted, reviewed and published like the rest of it, and the same in
+every locale and site. A field's is declared in the model.
+_Avoid_: Audience, access level, permission (for reading published content)
+
+**Visibility group**:
+A named set of site visitors, declared in the model, that visibility can name. A read token or the front end says which
+groups a reader is in; Aronia doesn't keep the visitors themselves.
+_Avoid_: Member group, role (an authoring concept), audience
 
 **Environment**:
 A deployment of the system with its own database and a declared kind: development, test, staging or production.

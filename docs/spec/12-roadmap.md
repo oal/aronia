@@ -179,6 +179,32 @@ verifier whose findings go into the next; the milestone is one pull request.
 
 TanStack Start stays the template's default; that is looked at again once a real site runs on Razor.
 
+## Members-only content (M20)
+
+Who may read published content: visibility set by editors, inherited down the tree and published with the content,
+fields and files for some readers only, and one read token for every visitor
+([09](09-security.md#visibility-m20-planned), [ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md),
+research in [read-access.md](../research/read-access.md)). The engine's read side (visibility, read tokens with groups,
+`VisitorGroups`) is built; nothing could set it. Planned. Each phase ends with a verifier whose findings go into the next.
+
+| # | Phase | Contents | Done when |
+|---|---|---|---|
+| M20-A | **Entry visibility** | Groups declared in the model and the manifest; visibility as a drafted system property, published with the entry; effective visibility down the tree, recomputed on publish and moves; a type's minimum; `entries.setVisibility` with `content.visibility`, the dry run's affected pages and confirmation for widening; required references' rule; `Aronia-Visitor-Groups`; `restricted` on direct reads (REST, GraphQL, typed reads); the client's `visitor` option and `RestrictedError`, the adapters' and Razor's handling, Astro's static skip; schema plan steps for groups and type minimums; `NoteModel` and the read invariants with visibility | A page set members-only in a changeset stays public until the changeset publishes, then its subtree is hidden from anonymous readers on every read path and readable with one read token naming the visitor's group; a new page under it is members-only; the property suite holds |
+| M20-B | **Field visibility** | `[Visibility]` on fields: left out for readers it doesn't admit at every path, `fieldHidden` on `where`/`sort`, nullable in GraphQL and codegen, out of the search indexes; webhook events' `visibility` and `visibility: public` deliveries | A public article's members-only field never reaches an anonymous reader through REST, batch, GraphQL, typed reads, search or a `visibility: public` webhook, and does reach a member |
+| M20-C | **Restricted files** | Signed, hour-stable URLs for restricted assets' files, given only to readers who can see them; `private` responses; transforms included | A members-only PDF's URL from a member's read works for two hours at most, the file's plain URL is refused, and an anonymous reader never gets a URL |
+| M20-D | **The admin** | Visibility in the editor's page panel with what it inherits, the tree's locks, the review's widening rows, the media library ([13](13-admin.md#visibility-m20-planned)); stories, en and nb, axe | An editor makes a section members-only in a changeset, sees the pages it covers, and a reviewer sees the widening when it is made public again, in `scripts/e2e-admin.sh` |
+
+## Grant limits (M21)
+
+Limits on what a grant lets its holder change: a site, a subtree, content types, locales, their own entries
+([09](09-security.md#grant-limits-m21-planned), [ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-layer-written.md),
+research in [subtree-access.md](../research/subtree-access.md)). Designed with M20, built after it. Planned.
+
+| # | Phase | Contents | Done when |
+|---|---|---|---|
+| M21-A | **Limits in the core** | `grants` limits (site, subtree by page id, types, locales, own entries) from configuration and storage; the one check over an entry's place in the layer written, in the executor's policy; moves and route-anchoring references at both ends; changeset publish and approval for every entry; no escalation when giving grants; `access.mine` filled in; the authorization matrix and the property suite with limited actors | An author limited to `/blog` writes, moves and publishes there and in mounted collections under it, and is refused moving a page out, publishing a changeset holding a page outside it, approving one, or giving a wider grant, through every surface |
+| M21-B | **The admin** | Read-only pages outside an actor's limits in the tree and the editor; grant limits in People | An administrator limits an author to a subtree from People, and the author sees the rest of the tree read-only |
+
 ## After v1
 
 | After v1 | v1 instead |
