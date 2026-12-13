@@ -1174,7 +1174,10 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `fp` is the spec's focal-point parameter as `x,y` (each 0–1). *M14-A*: `preview`, a grant bound to a preview token,
   serves an asset that isn't published: a read through a preview token appends it to every asset URL it returns, and
   the endpoint serves the blob it names, under the same policy, `private, no-store`, while the token is live; an
-  invalid, altered, expired or revoked grant is `not_found`/`asset` ([07](07-frontend.md#images-in-a-preview)).
+  invalid, altered, expired or revoked grant is `not_found`/`asset` ([07](07-frontend.md#images-in-a-preview)). *M20-C*:
+  `access`, a restricted asset's signature: a read by a reader who sees the asset appends it to the asset's URL, and the
+  file and its transforms are served only with it, `private` until it expires; without it, or with one that doesn't verify
+  or has expired, the file is `refused`/`signatureRequired` (403) ([09](09-security.md#visibility-m20)).
 - `GET /media/policy` returns the transform policy: the unsigned set (`widths`, `formats` webp and jpeg, `dpr` 1–2,
   `enlarge: false`, `presets` with name, width, height, fit and formats), `defaultQuality`, `maxDimension`, and
   `signed` (the parameters, formats, fits, quality range and `dpr` a signature allows, and how to sign). An unsigned

@@ -107,12 +107,21 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         ArgumentNullException.ThrowIfNull(access);
         registry.EnsureReadable();
         var bound = urls;
+        RestrictedAssetSigner? restricted = null;
         if (access.PreviewToken is { } grant && (urls ?? assets) is { } own && server is not null)
         {
             var key = PreviewAssets.DeriveKey(await server.SigningKeyAsync(cancellationToken).ConfigureAwait(false));
             bound = new PreviewAssetUrls(own, key, grant);
         }
-        return new ReadScope(access.Source, site, access.Reader) { Personal = access.Personal, AssetUrls = bound, Stega = stega && preview?.Stega != false };
+        else if (server is not null && !access.Reader.Visibility.SetEquals([Reader.PublicVisibility]))
+        {
+            // A reader who sees more than public content gets signed URLs for the restricted assets it sees (M20-C).
+            restricted = await server.RestrictedSignerAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return new ReadScope(access.Source, site, access.Reader)
+        {
+            Personal = access.Personal, AssetUrls = bound, RestrictedAssets = restricted, Stega = stega && preview?.Stega != false,
+        };
     }
 
     /// <summary>

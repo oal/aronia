@@ -81,7 +81,11 @@ public static class ReferenceResolver
 /// is in: with a host per locale, the origin it is on), whether it is live (has a published document in the locale's
 /// fallback chain), and its published fields (for shared components and asset stubs).
 /// </summary>
-public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string? Url, bool Live, JsonObject? Fields, string? UrlLocale = null);
+public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string? Url, bool Live, JsonObject? Fields, string? UrlLocale = null)
+{
+    /// <summary>The effective visibility of the document read: a restricted asset's stub gets a signed URL (M20-C).</summary>
+    public string Visibility { get; init; } = Query.Reader.PublicVisibility;
+}
 
 /// <summary>How references are returned.</summary>
 /// <param name="DropNotLive">
@@ -89,7 +93,11 @@ public sealed record ReferencedEntry(Guid Id, string Type, string? Title, string
 /// reads keep every reference, with a null URL.
 /// </param>
 /// <param name="Assets">Builds asset stubs' URLs (null: no URLs).</param>
-public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = null);
+public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = null)
+{
+    /// <summary>Signs restricted assets' stub URLs (M20-C); null leaves them plain (a preview, or no assets served).</summary>
+    public Media.RestrictedAssetSigner? RestrictedAssets { get; init; }
+}
 
 /// <summary>
 /// Turns stored references into their wire form when a value is read: reference stubs (<c>{ id, type, sys: { title,
@@ -202,7 +210,7 @@ public static class ReferenceExpander
             switch (site.Field.Kind)
             {
                 case FieldKind.Ref or FieldKind.Asset when IsStored(site.Value) && known.TryGetValue(Id(site.Value!), out var target):
-                    site.Parent[key] = !target.Live && options.DropNotLive ? null : Stub(target, site.Field.Kind == FieldKind.Asset, site.Value, options.Assets);
+                    site.Parent[key] = !target.Live && options.DropNotLive ? null : Stub(target, site.Field.Kind == FieldKind.Asset, site.Value, options);
                     changed = true;
                     break;
                 case FieldKind.Refs when site.Value is JsonArray items && items.Any(IsStored):
@@ -414,7 +422,7 @@ public static class ReferenceExpander
     }
 
     /// <summary>A reference stub: enough to render a link. An asset stub adds what an image needs.</summary>
-    private static JsonObject Stub(ReferencedEntry entry, bool asset, JsonNode? stored, Media.IAssetUrls? assets = null)
+    private static JsonObject Stub(ReferencedEntry entry, bool asset, JsonNode? stored, ExpandOptions? options = null)
     {
         var stub = new JsonObject
         {
@@ -426,7 +434,8 @@ public static class ReferenceExpander
         {
             // What rendering the file needs, from the asset's published blob value (null until it has one).
             var blob = entry.Live ? entry.Fields?["blob"] as JsonObject : null;
-            stub["url"] = blob is null ? null : assets?.File(entry.Id, blob);
+            var url = blob is null ? null : options?.Assets?.File(entry.Id, blob);
+            stub["url"] = options?.RestrictedAssets is { } signer ? signer.Bind(url, entry.Id, blob, entry.Visibility) : url;
             stub["mediaType"] = blob?["mediaType"]?.DeepClone();
             stub["width"] = blob?["width"]?.DeepClone();
             stub["height"] = blob?["height"]?.DeepClone();

@@ -690,7 +690,7 @@ decompression-bomb checks):
   renders larger than the source (the whole box shrinks by one factor, so a crop keeps its aspect; a 64×64 upload asked
   for at `w=3840&dpr=2` comes back 64×64). Everything else (`h`, `fit`, `q`, `fp`, `png`, `dpr=3`, enlarging) needs
   `sig`: base64url of the first 16 bytes of HMAC-SHA256 over `{assetId}?{the other parameters sorted by name, as
-  name=value joined by &}`, keyed by `Aronia:Media:SigningKey` (base64) or a key the system keeps in `system_keys`
+  name=value joined by &}` (leaving out `preview` and, since M20-C, `access`, which grant the file rather than the transform), keyed by `Aronia:Media:SigningKey` (base64) or a key the system keeps in `system_keys`
   (`media.signing`). A missing or wrong signature is `refused`/`signatureRequired`. `GET /api/query/v1/media/policy`
   publishes the unsigned set (`widths`, `formats`, `dpr`, `enlarge: false`, `presets`, `defaultQuality`,
   `maxDimension`) and what a signature adds (`signed`: parameters, formats, fits, the quality range, `dpr`, `enlarge`,

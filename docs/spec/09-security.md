@@ -703,8 +703,8 @@ so production can't be mistaken for anything else.
 ### Visibility (M20)
 
 Designed after looking at fifteen other CMSs ([read-access.md](../research/read-access.md),
-[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility) and M20-B (field
-visibility) are built, as below; restricted files (M20-C) and the admin (M20-D) are planned. The read side above
+[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility), M20-B (field
+visibility) and M20-C (restricted files) are built, as below; the admin (M20-D) is planned. The read side above
 (the engine's visibility check, read tokens with groups, `VisitorGroups`, private sites) stays as it is and gains these:
 
 - **Visibility is content.** An entry's visibility is a system property drafted and published like its placement: it
@@ -868,6 +868,45 @@ fix (`M20AFixTests`):
   semantic search finds the group's entries without waiting for them to be indexed again.
 - **The EF Core bridge admits combined visibilities** with `visibility_admits`, after the fallback chain, as the Query
   API does (before, a document visible to `members|staff` was left out for a member).
+
+*As built (M20-C)*, restricted files, with these differences from the design above:
+
+- **The URL.** A restricted asset's URL is the one it always had with `&access={expiry}~{mac}` appended: in its stub, in
+  the `blob` value of the asset read whole, and so in its presets' URLs (the URL with `&preset=`). The expiry is the end of
+  the hour after the one the read was made in (Unix seconds, whole UTC hours), the same for every URL of one answer. The
+  MAC is the first 16 bytes (base64url) of HMAC-SHA256 over `{asset id}~{blob SHA-256}~{expiry}`, keyed with a key derived
+  from the media signing key for this use only (`RestrictedAssets.DeriveKey`, as the preview asset URL's). It covers the
+  file, not the transform, so `@aronia-cms/client`'s and Razor's image helpers, which append their parameters to the stub's
+  URL, keep it in every `srcset`, preset and format without knowing about it (a case in `tests/fixtures/images` pins that);
+  a transform outside the unsigned policy still needs `sig`, computed without `access` (or `preview`).
+- **Who gets one.** `ReadScopes` gives every read whose reader sees more than public content (a read token, a visitor's
+  groups over the header, Razor's `VisitorGroups`, typed reads) a signer, and the engine binds the URL of each asset whose
+  effective visibility isn't `public`. Only assets the reader sees reach an answer at all, so no one else gets a URL: a
+  hidden asset is `null` as before. That covers REST, batch, GraphQL, typed reads and the Razor components built on them.
+  Authoring reads (`entries.get` and the rest, whose readers see everything) sign their stubs too, so the admin shows
+  restricted files. A preview keeps its token-bound URLs instead. Rich text has no image node: an image in rich text is a
+  component with an asset field, whose stub is signed like any other.
+- **Serving.** The asset endpoint takes `access` out of the query before reading the transform. When any published
+  document of the asset isn't `public`, the file and every transform of it (presets, widths, AVIF and WebP included) need
+  a valid `access` for the current blob: without one, or with one altered, for another asset or blob, expired, or reaching
+  beyond the end of the next hour, the answer is `refused`/`signatureRequired` (403, the reason an unsigned transform gets),
+  checked before anything else about the file is read. With one it is served `private, max-age=` the seconds left (an
+  AVIF fallback stays `no-store`). A public asset's URLs and caching are unchanged; with an `access` it is served
+  `private, max-age=3600` (a URL given while it was restricted), so a shared cache never keeps a signed URL.
+- **Site-only hosts** sign and verify with the key derived from `media.signing`, a shared system key the host with the CMS
+  makes (`SystemKeys.Shared`), and write nothing for it (`SiteOnlyDatabaseTests`).
+- **Not done:** webhook bodies read as an authoring actor through the preview reader, without a signer, so a restricted
+  asset's URL in a delivery is its plain one (refused): a stored, retried delivery shouldn't carry a two-hour capability, and
+  a receiver reads the file through the Query API. URLs an external transformer makes aren't signed; it fetches the plain
+  URL, which a restricted asset refuses, so they fail closed. A URL already given keeps working until it expires after its
+  reader loses access (a revoked read token, a narrowed group): that is the two-hour bound.
+- **Checks.** `RestrictedFileTests` (a members-only PDF: no URL for an anonymous reader or a visitor not admitted, the
+  member's URL the same across reads in the hour, working until the end of the next hour under the fake clock and refused
+  after, the plain URL, tampered, moved and stretched signatures refused; every transform of a restricted image needs the
+  signature; public assets unchanged). The visibility sweep adds a members-only image on a members-only article and
+  follows every signed URL each reader got: anonymous readers and visitors who aren't signed in never get the file, a
+  signed-in visitor does, and the plain URL never serves it. `SiteOnlyDatabaseTests` serves a member's Razor page with a
+  signed `<img>` from a host whose database user may only read.
 
 ## Content and upload safety
 
