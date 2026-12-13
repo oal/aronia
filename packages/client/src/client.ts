@@ -1,5 +1,5 @@
 import { withoutMarks } from "./marks.js";
-import { AroniaError, toProblem, type ProblemDetails } from "./errors.js";
+import { AroniaError, problemError, toProblem, type ProblemDetails } from "./errors.js";
 import { isProduction } from "./env.js";
 import { nestTree } from "./navigation.js";
 import {
@@ -269,6 +269,13 @@ export interface ClientOptions<S extends SchemaShape> {
   site?: SiteOf<S>;
   /** A read token (`arr_…`). Optional for public sites. Server-only: never ship it to a browser. */
   token?: string;
+  /**
+   * The visitor a request reads for (docs/spec/07-frontend.md#members-only-content), sent as `Aronia-Visitor-Groups`:
+   * a signed-in visitor's visibility groups (a subset of the read token's), or `null` for a visitor who isn't signed in
+   * (public content only). Without it the token reads with all its groups. Usually given per request (or with
+   * `withVisitor`), from the front end's own sign-in.
+   */
+  visitor?: Visitor | null;
   /** The generated `schema` constant. A typed `select` needs it (field kinds decide the wire syntax). */
   schema?: SchemaInfo;
   /** A fetch implementation. Defaults to the global `fetch`. */
@@ -300,6 +307,22 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** A token for this request only, such as a preview token (`arp_…`). Overrides the client's token. */
   token?: string;
+  /** The visitor this request reads for (their groups, or `null`: not signed in); overrides the client's. Needs a read token. */
+  visitor?: Visitor | null;
+}
+
+/** A signed-in visitor: the visibility groups they are in (none: signed in, in no group). */
+export interface Visitor {
+  groups: readonly string[];
+}
+
+/**
+ * The `Aronia-Visitor-Groups` value for a visitor: their groups, `signedIn` for one in no group (an empty header may not
+ * be sent), or `public` for a visitor who isn't signed in (`null`).
+ */
+export function visitorHeader(visitor: Visitor | null): string {
+  if (visitor === null) return "public";
+  return visitor.groups.length === 0 ? "signedIn" : visitor.groups.join(", ");
 }
 
 /** `graphql`'s options: a request's, and whether to send this document by id (default: the client's `trustedDocuments`). */
@@ -426,7 +449,7 @@ export function isProblem(value: unknown): value is BatchProblem {
 
 /** A batch result's value, or the AroniaError its problem describes. */
 export function unwrap<T>(value: T | BatchProblem): T {
-  if (isProblem(value)) throw new AroniaError(value);
+  if (isProblem(value)) throw problemError(value);
   return value;
 }
 
@@ -564,6 +587,12 @@ export interface AroniaClient<S extends SchemaShape> {
    * the session has a confirmed admin origin; a published read ignores it.
    */
   withStega(on: boolean): AroniaClient<S>;
+  /**
+   * A client that reads for a visitor (sent as `Aronia-Visitor-Groups`): a signed-in one's groups, `null` for one who
+   * isn't signed in (public content only), or `undefined` for nobody in particular (the token reads with all its groups).
+   * The engine filters what the read token's groups unlock down to the visitor's.
+   */
+  withVisitor(visitor: Visitor | null | undefined): AroniaClient<S>;
 }
 
 /**
@@ -579,7 +608,7 @@ export interface AroniaClient<S extends SchemaShape> {
  * ```
  */
 export function createClient<S extends SchemaShape>(options: ClientOptions<S>): AroniaClient<S> {
-  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false }, new Map());
+  return makeClient<S>(normalize(options), new Map(), { collector: null, token: options.token ?? null, stega: false, visitor: options.visitor !== undefined ? visitorHeader(options.visitor) : null }, new Map());
 }
 
 /**
@@ -630,6 +659,8 @@ interface Scope {
   token: string | null;
   /** Whether requests ask for stega marks. */
   stega: boolean;
+  /** The visitor's groups header, when requests read for a signed-in visitor. */
+  visitor: string | null;
 }
 
 /** A finished response, read once and shared by every caller of a de-duplicated request. */
@@ -687,6 +718,7 @@ function args<T extends object>(base: Record<string, unknown>, options?: object,
 const staleReported = new WeakMap<TrustedDocuments, Set<string>>();
 
 function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string, Promise<Fetched>>, scope: Scope, sitesKept: Map<string, KeptSite>): AroniaClient<S> {
+  const visitorOf = (options: RequestOptions | undefined): string | null => (options?.visitor !== undefined ? visitorHeader(options.visitor) : scope.visitor);
   const siteFor = (site: string | undefined): string => {
     const id = site ?? config.site;
     if (!id) {
@@ -805,11 +837,11 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       body = canonicalJson(query.args.queries);
     }
     const token = options?.token ?? scope.token;
-    const fetched = await send(config, inFlight, url, body, token, options?.signal, "application/json", scope.stega);
+    const fetched = await send(config, inFlight, url, body, token, options?.signal, "application/json", scope.stega, visitorOf(options));
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
 
     if (!fetched.ok) {
-      throw new AroniaError(toProblem(fetched.status, fetched.body), { cacheTags: fetched.tags });
+      throw problemError(toProblem(fetched.status, fetched.body), { cacheTags: fetched.tags });
     }
     if (fetched.parseError !== null) {
       throw new AroniaError(
@@ -925,7 +957,7 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       });
     }
     const token = options?.token ?? scope.token;
-    let fetched = await send(config, inFlight, url, body, token, options?.signal, GRAPHQL_ACCEPT, scope.stega);
+    let fetched = await send(config, inFlight, url, body, token, options?.signal, GRAPHQL_ACCEPT, scope.stega, visitorOf(options));
     if (fetched.status === 404 && byId !== null && resolved.query !== null && isUnknownDocument(fetched.body)) {
       // The host doesn't know the id (the documents weren't registered with it): send the text once instead, as automatic
       // persisted queries do. A development host runs it; elsewhere the host refuses ad-hoc documents, and that is the error.
@@ -935,8 +967,8 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       const retryUrl = `${endpoint}?${retry.toString()}`;
       fetched =
         retryUrl.length > config.batchGetLimit
-          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, GRAPHQL_ACCEPT, scope.stega)
-          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, GRAPHQL_ACCEPT, scope.stega);
+          ? await send(config, inFlight, endpoint, JSON.stringify({ query: resolved.query, operationName: resolved.operationName, variables }), token, options?.signal, GRAPHQL_ACCEPT, scope.stega, visitorOf(options))
+          : await send(config, inFlight, retryUrl, undefined, token, options?.signal, GRAPHQL_ACCEPT, scope.stega, visitorOf(options));
     }
     if (scope.collector && fetched.tags.length > 0) scope.collector.add(fetched.tags);
     if (!fetched.ok || fetched.parseError !== null || typeof fetched.body !== "object" || fetched.body === null) {
@@ -947,6 +979,9 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
       // Nothing ran (application/json answers that with 200 too).
       throw graphqlProblem(fetched.status === 200 ? 400 : fetched.status, response, fetched.tags);
     }
+    // A restricted read (a page the visitor isn't admitted to) throws, as REST's does, so a front end can ask them to sign in.
+    const restricted = response.errors?.find((e) => e.extensions?.code === "restricted");
+    if (restricted !== undefined) throw graphqlProblem(fetched.status, { errors: [restricted] }, fetched.tags);
     return { data: response.data, errors: response.errors ?? [], cacheTags: fetched.tags };
   }
 
@@ -1010,6 +1045,9 @@ function makeClient<S extends SchemaShape>(config: Config, inFlight: Map<string,
     withStega(on) {
       return makeClient<S>(config, inFlight, { ...scope, stega: on }, sitesKept);
     },
+    withVisitor(visitor) {
+      return makeClient<S>(config, inFlight, { ...scope, visitor: visitor !== undefined ? visitorHeader(visitor) : null }, sitesKept);
+    },
   };
 }
 
@@ -1031,16 +1069,17 @@ async function send(
   signal: AbortSignal | undefined,
   accept = "application/json",
   stega = false,
+  visitor: string | null = null,
 ): Promise<Fetched> {
   // Identical GETs in flight at the same time share one request. A caller's own signal opts out, so aborting one
   // caller never fails another; a POST is never shared.
   if (signal || body !== undefined) {
-    return read(config, await fetchWithRetries(config, url, body, token, signal, accept, stega));
+    return read(config, await fetchWithRetries(config, url, body, token, signal, accept, stega, visitor));
   }
-  const key = `${token ?? ""} ${stega ? "stega " : ""}${url}`;
+  const key = `${token ?? ""} ${stega ? "stega " : ""}${visitor === null ? "" : `visitor:${visitor} `}${url}`;
   let shared = inFlight.get(key);
   if (!shared) {
-    shared = fetchWithRetries(config, url, undefined, token, undefined, accept, stega)
+    shared = fetchWithRetries(config, url, undefined, token, undefined, accept, stega, visitor)
       .then((response) => read(config, response))
       .finally(() => inFlight.delete(key));
     inFlight.set(key, shared);
@@ -1079,11 +1118,14 @@ async function fetchWithRetries(
   signal: AbortSignal | undefined,
   accept = "application/json",
   stega = false,
+  visitor: string | null = null,
 ): Promise<Response> {
   const headers: Record<string, string> = { accept, ...config.headers };
   if (token) headers["authorization"] = `Bearer ${token}`;
   // Only a preview token's read is marked; the header means nothing without one, so it goes only with a token.
   if (stega && token) headers["aronia-stega"] = "1";
+  // A visitor's groups narrow a read token's; without a token the header means nothing, so it goes only with one.
+  if (visitor !== null && token) headers["aronia-visitor-groups"] = visitor;
   if (body !== undefined) headers["content-type"] = "application/json";
   const method = body === undefined ? "GET" : "POST";
   // Only GETs are retried.

@@ -59,6 +59,9 @@ public enum UsageReason
 
     /// <summary>A read by path on a site with a host per locale names no locale: the path alone doesn't say which locale's it is.</summary>
     MissingLocale,
+
+    /// <summary>A Query API <c>where</c> or <c>sort</c> names a field whose visibility doesn't admit the reader (M20-B).</summary>
+    FieldHidden,
 }
 
 public enum UnauthenticatedReason
@@ -67,6 +70,9 @@ public enum UnauthenticatedReason
     InvalidToken,
     TokenExpired,
     TokenRevoked,
+
+    /// <summary>The entry is live, but its visibility admits only signed-in readers; the reader has no read token or visitor groups (M20).</summary>
+    Restricted,
 }
 
 public enum RefusedReason
@@ -117,6 +123,9 @@ public enum RefusedReason
 
     /// <summary>GraphQL introspection is answered in development only.</summary>
     IntrospectionOff,
+
+    /// <summary>The entry is live, but its visibility doesn't admit the reader (M20).</summary>
+    Restricted,
 
     /// <summary>Preferences belong to a user: a service, Aronia itself, or a user id without a stored user has none.</summary>
     UserRequired,
@@ -312,6 +321,9 @@ public enum ValidationReason
 
     /// <summary>Singletons can't be deleted.</summary>
     Singleton,
+
+    /// <summary>A required reference points to an entry fewer readers may read than the referrer (its effective visibility is narrower; M20).</summary>
+    ReferenceRestricted,
 }
 
 public enum UnavailableReason
@@ -372,6 +384,23 @@ public static class Fail
     public static ProblemException Refused(RefusedReason reason, string detail, string? hint, ProblemFix? fix, System.Text.Json.Nodes.JsonObject? extensions) =>
         Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint, null, extensions, fix);
 
+    /// <summary>
+    /// A direct read of a live entry the reader isn't admitted to (docs/spec/09-security.md#visibility): 401 for a reader
+    /// who isn't signed in (no read token, or one narrowed to no visitor), 403 otherwise, with the effective visibility it
+    /// needs as <c>visibility</c> (its requirements, each a list of names any of which admits a reader).
+    /// </summary>
+    public static ProblemException Restricted(bool signedIn, IReadOnlyList<IReadOnlyList<string>> visibility, string detail)
+    {
+        var extensions = new System.Text.Json.Nodes.JsonObject
+        {
+            ["visibility"] = new System.Text.Json.Nodes.JsonArray([.. visibility.Select(r => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonArray([.. r.Select(n => (System.Text.Json.Nodes.JsonNode)System.Text.Json.Nodes.JsonValue.Create(n))]))]),
+        };
+        return signedIn
+            ? Create(ProblemCode.Refused, nameof(RefusedReason.Restricted), "The content is restricted", detail,
+                "The reader isn't in a group the content's visibility admits.", null, extensions)
+            : Create(ProblemCode.Unauthenticated, nameof(UnauthenticatedReason.Restricted), "The content is restricted", detail,
+                "Sign the visitor in and read with a read token that names their groups.", null, extensions);
+    }
     /// <summary>A refusal naming what it refuses, one error each (the entries outside a grant's limits).</summary>
     public static ProblemException Refused(RefusedReason reason, string detail, string? hint, IReadOnlyList<ProblemError> errors) =>
         Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint, errors);

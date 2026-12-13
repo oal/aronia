@@ -237,6 +237,24 @@ public interface IContentStore
 
     ValueTask SetLifecycleAsync(Guid id, string lifecycle, CancellationToken cancellationToken);
 
+    /// <summary>Sets the entry's own visibility as the shared draft has it (<see cref="EntryRow.Visibility"/>).</summary>
+    ValueTask SetEntryVisibilityAsync(Guid id, string visibility, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets entries' effective visibility (<see cref="EntryRow.EffectiveVisibility"/>), and with it their published and
+    /// search documents' <c>visibility</c>. A write whose result nothing reads.
+    /// </summary>
+    ValueTask SetEffectiveVisibilityAsync(IReadOnlyCollection<(Guid Entry, string Visibility)> entries, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The placed descendants of the given tree pages (not the pages themselves), parents before children: what their
+    /// effective visibility is computed from (<see cref="VisibilityTreeRow"/>).
+    /// </summary>
+    ValueTask<IReadOnlyList<VisibilityTreeRow>> GetVisibilityTreeAsync(IReadOnlyCollection<Guid> roots, CancellationToken cancellationToken);
+
+    /// <summary>The stored effective visibility of each entry that exists (<see cref="EntryRow.EffectiveVisibility"/>).</summary>
+    ValueTask<IReadOnlyDictionary<Guid, string>> GetEffectiveVisibilitiesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
+
     /// <summary>Sets (or clears, for a deleted keyed singleton) the key a singleton holds within its site.</summary>
     ValueTask SetSingletonKeyAsync(Guid id, string? key, CancellationToken cancellationToken);
 
@@ -567,6 +585,12 @@ public interface IContentStore
     /// <summary>Reference rows pointing to an entry: published ones only, or drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The published reference rows pointing to any of these entries, in one statement (a visibility change's referrers:
+    /// their cached responses show the entries' stubs, and a required one must stay readable, docs/spec/09-security.md#visibility-m20).
+    /// </summary>
+    ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 
@@ -816,6 +840,31 @@ public interface IContentStore
 
     /// <summary>Removes the documents, drafts and routes left by a type's (deleted) entries.</summary>
     ValueTask PruneTypeAsync(string type, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Active entries whose visibility names a visibility group: their own (as the shared draft has it), their effective
+    /// one, or a changeset's recorded visibility change. The first <paramref name="limit"/> ids, and how many there are.
+    /// </summary>
+    ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, CancellationToken cancellationToken);
+
+    /// <summary>The distinct stored visibility values that name a group (entries, versions, documents, recorded changes).</summary>
+    ValueTask<IReadOnlyList<string>> GetVisibilityValuesNamingAsync(string group, CancellationToken cancellationToken);
+
+    /// <summary>Replaces a stored visibility value wherever it is stored (a group's rename, value by value).</summary>
+    ValueTask ReplaceVisibilityValueAsync(string from, string to, CancellationToken cancellationToken);
+
+    /// <summary>Renames a group in read tokens' groups.</summary>
+    /// <summary>
+    /// Removes the search documents (published, draft and vector chunks) of entries of these types (M20-B: a field's
+    /// visibility changed, so what the index holds of them must not outlive the change); indexed again after
+    /// <c>schema.applied</c>.
+    /// </summary>
+    ValueTask DropSearchDocumentsAsync(IReadOnlyCollection<string> types, CancellationToken cancellationToken);
+
+    ValueTask RenameTokenGroupAsync(string from, string to, CancellationToken cancellationToken);
+
+    /// <summary>Entries of a type with their placement and visibility, for recomputing effective visibility.</summary>
+    ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken cancellationToken);
 
     /// <summary>Sets the singleton keys of entries (null clears them) in one statement.</summary>
     ValueTask SetSingletonKeysAsync(IReadOnlyList<Guid> entries, IReadOnlyList<string?> keys, CancellationToken cancellationToken);

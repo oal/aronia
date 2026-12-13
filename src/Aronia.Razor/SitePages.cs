@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -61,6 +62,9 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                     request.Page = page;
                     request.Body = (TemplateFor(page), new Dictionary<string, object?> { ["Entry"] = page.Page.Entry });
                     await RenderAsync(context, request, StatusCodes.Status200OK).ConfigureAwait(false);
+                    break;
+                case ResolvedRestricted restricted:
+                    await RestrictedAsync(context, request, restricted).ConfigureAwait(false);
                     break;
                 case ResolvedNothing when methods.Allowed(context) is { } allowed:
                     // The app has something here for other methods: what ASP.NET Core answers without a site behind it.
@@ -193,6 +197,39 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         request.Body = (template, new Dictionary<string, object?> { [nameof(NotFoundTemplate.Gone)] = gone });
         await RenderAsync(context, request, StatusCodes.Status404NotFound).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A members-only page the visitor isn't admitted to (M20): the app's <see cref="RazorSiteOptions.OnRestricted"/>, else
+    /// the visitors' scheme's challenge (not signed in) or forbid. Never kept by a cache.
+    /// </summary>
+    private async Task RestrictedAsync(HttpContext context, SiteRequest request, ResolvedRestricted restricted)
+    {
+        request.Page = null;
+        var response = context.Response;
+        response.Headers.CacheControl = "private, no-store";
+        response.Headers.AppendCommaSeparatedValues("Vary", "Cookie");
+        if (options.OnRestricted is { } answer)
+        {
+            response.StatusCode = restricted.SignedIn ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
+            await answer(context, restricted).ConfigureAwait(false);
+            return;
+        }
+        var scheme = options.VisitorScheme;
+        if (scheme is null)
+        {
+            response.StatusCode = restricted.SignedIn ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
+            await PlainAsync(context, restricted.SignedIn ? "Forbidden" : "Sign in to read this").ConfigureAwait(false);
+            return;
+        }
+        if (restricted.SignedIn)
+        {
+            await context.ForbidAsync(scheme).ConfigureAwait(false);
+        }
+        else
+        {
+            await context.ChallengeAsync(scheme).ConfigureAwait(false);
+        }
     }
 
     private void Redirect(HttpContext context, SiteRequest request, string location, int status)

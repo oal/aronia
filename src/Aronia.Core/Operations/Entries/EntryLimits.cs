@@ -94,6 +94,34 @@ internal static class EntryLimits
     }
 
     /// <summary>
+    /// Making content more public (docs/spec/09-security.md#grant-limits-m21): <c>content.visibility</c> where each widening
+    /// entry will be once the publish leaves it, a moved page judged under its new parent (the root of a granted subtree
+    /// doesn't take its grant along).
+    /// </summary>
+    public static async ValueTask RequireWideningAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        IReadOnlyList<string> permissions = [Permissions.ContentVisibility];
+        if (outcomes.Count == 0 || Unlimited(ctx, permissions))
+        {
+            return;
+        }
+        var places = new List<EntryPlace>();
+        foreach (var outcome in outcomes)
+        {
+            var after = await PlaceAsync(ctx, outcome.After, [null], ct).ConfigureAwait(false);
+            if (outcome.Before.CurrentParent != outcome.After.CurrentParent || outcome.Plan.Move is not null)
+            {
+                after = after with
+                {
+                    Chain = outcome.After.CurrentParent is { } parent ? await ChainAsync(ctx, parent, outcome.After.Layer, ct).ConfigureAwait(false) : [],
+                };
+            }
+            places.Add(after);
+        }
+        Decide(ctx, places, permissions);
+    }
+
+    /// <summary>
     /// Refuses unless the actor may create an entry of a type with these first values: a tree page by its parent, an
     /// anchored page by its anchor (a mount's page, or the entry its route reference names), anything else by itself.
     /// </summary>
@@ -247,7 +275,7 @@ internal static class EntryLimits
 
     /// <summary>The content permissions <see cref="RightsAsync"/> reports.</summary>
     public static IReadOnlyList<string> Reported { get; } =
-        [Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ChangesetsApprove];
+        [Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility, Permissions.ChangesetsApprove];
 
     /// <summary>
     /// What the actor's grants let it do with an entry where the layer read has it (docs/spec/13-admin.md#permissions-in-the-admin,

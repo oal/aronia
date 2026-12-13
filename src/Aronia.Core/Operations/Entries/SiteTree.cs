@@ -89,6 +89,20 @@ public sealed record SiteTreeNode(
     public string? Layer { get; init; }
 
     /// <summary>
+    /// Who may read the page once the view publishes (docs/spec/09-security.md#visibility-m20): its own visibility as the
+    /// view has it, its type's minimum and its parent's in the view, as requirements that must all hold (each a list of
+    /// names, one of which admits a reader); empty for public. A page under a section a changeset makes members-only shows
+    /// it in that changeset's view.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<string>> EffectiveVisibility { get; init; } = [];
+
+    /// <summary>The entry's own visibility as the view has it; null when it is public.</summary>
+    public IReadOnlyList<string>? Visibility { get; init; }
+
+    /// <summary>True when the view's changeset changes the page's own visibility (like <see cref="SiteTreeNode.Moved"/>).</summary>
+    public bool VisibilityChanged { get; init; }
+
+    /// <summary>
     /// What the reader's grants let it do with the page where the view has it (M21-B), as <c>entries.get</c>'s
     /// <c>sys.rights</c>: only for an actor with a limited grant, left out otherwise.
     /// </summary>
@@ -279,6 +293,29 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
         var unprobed = ids.Where(id => !childless.Contains(id) && !batches.ContainsKey(id)).ToList();
         var parents = unprobed.Count == 0 ? new HashSet<Guid>() : await ctx.Content.GetTreeParentsAsync(site.Id, unprobed, excluded, ct).ConfigureAwait(false);
         var leases = await EditLeases.LoadAsync(ctx, ids, ct).ConfigureAwait(false);
+        // Each page's effective visibility in the view: its parent's first (the walk emits parents before children); a
+        // parent above the page (a root, a cursor's path) is read with its own ancestors, a statement per level at most.
+        var viewVisibility = new Dictionary<Guid, string>();
+        async ValueTask<string?> ViewVisibilityAsync(Guid id, LoadedEntry? known)
+        {
+            if (viewVisibility.TryGetValue(id, out var cached))
+            {
+                return cached;
+            }
+            LoadedEntry? entry = known;
+            if (entry is null)
+            {
+                var read = await ctx.Content.GetEntryInputsAsync([id], ct).ConfigureAwait(false);
+                if (!read.TryGetValue(id, out var input))
+                {
+                    return null;
+                }
+                entry = FindEntriesHandler.LoadForSummaryWithLayer(ctx, input, layer).Layer;
+            }
+            var parentId = overrides.TryGetValue(id, out var moved) ? moved.Parent : entry.CurrentParent;
+            var above = entry.Type.IsTreePage && parentId is { } p ? await ViewVisibilityAsync(p, null).ConfigureAwait(false) : null;
+            return viewVisibility[id] = Visibilities.Effective(entry.Type, entry.Visibility, above).Encoded;
+        }
         var items = new List<SiteTreeNode>();
         var chains = new Dictionary<Guid, IReadOnlyList<Guid>>();
         foreach (var (row, depth, parent) in page)
@@ -292,11 +329,23 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
             var summary = FindEntriesHandler.Summarize(ctx, shown, locale, RoutesOf(row.EntryId, shared));
             var hasChildren = parents.Contains(row.EntryId) || overrideParents.Contains(row.EntryId)
                 || (batches.TryGetValue(row.EntryId, out var children) && children.Rows.Count > 0);
+            if (parent is { } placedUnder && !viewVisibility.ContainsKey(row.EntryId))
+            {
+                // The walk's parent is the view's: say so before the page's own is computed.
+                await ViewVisibilityAsync(placedUnder, null).ConfigureAwait(false);
+            }
+            var effective = viewVisibility.TryGetValue(row.EntryId, out var known) ? known
+                : Visibilities.Effective(loaded.Type, loaded.Visibility, parent is { } up ? viewVisibility.GetValueOrDefault(up)
+                    : depth == 0 && op.Root is not null && loaded.CurrentParent is { } rootParent ? await ViewVisibilityAsync(rootParent, null).ConfigureAwait(false) : null).Encoded;
+            viewVisibility[row.EntryId] = effective;
             items.Add(new SiteTreeNode(summary.Id, summary.Type, summary.Locale, summary.Title, summary.Status, summary.Statuses, summary.Locales,
                 depth == 0 && op.Root is not null ? loaded.CurrentParent : parent, summary.Url, summary.UpdatedAt, depth, hasChildren, overrides.ContainsKey(row.EntryId))
             {
                 Leases = [.. leases[row.EntryId]],
                 Layer = shared ? FindEntriesHandler.SharedLayerName : null,
+                EffectiveVisibility = VisibilityRule.Parse(effective).Requirements,
+                Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } ownRule ? ownRule.ToNames() : null,
+                VisibilityChanged = loaded.VisibilityChange is { } change && change != loaded.Entry.Visibility,
                 Rights = await EntryLimits.RightsAsync(ctx, loaded, summary.Locale, ct, chains).ConfigureAwait(false),
             });
         }

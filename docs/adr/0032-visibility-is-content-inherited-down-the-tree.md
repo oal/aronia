@@ -1,7 +1,7 @@
 # Visibility is content, inherited down the tree, and never wider than its parent
 
 An entry's **visibility** decides who may read it on the Query API: everyone, signed-in visitors, or named visibility
-groups ([09](../spec/09-security.md#visibility-m20-planned)). It is designed for M20 after reading how fifteen other CMSs
+groups ([09](../spec/09-security.md#visibility-m20)). It is designed for M20 after reading how fifteen other CMSs
 do it ([read-access.md](../research/read-access.md)). Three parts are hard to reverse once sites depend on them.
 
 1. **Visibility is part of the content.** It is a system property of the entry, drafted into the shared draft or a
@@ -31,7 +31,9 @@ do it ([read-access.md](../research/read-access.md)). Three parts are hard to re
 - Publishing a page's visibility change, or a move, recomputes its subtree's effective visibility, as publishing already
   recomputes paths. A preview stack shows it.
 - Narrowing never needs a confirmation. Widening needs the dry run's confirm token and its own permission
-  (`content.visibility`). A schema plan never widens on its own: removing a group that content still names is refused.
+  (`content.visibility`), however it comes about: a visibility change, a move into a more public section, or a
+  changeset whose recorded value has become wider than what is published (checked when it publishes). A schema plan
+  never widens on its own: removing a group that content still names is refused.
 - A required reference's target must be readable by everyone who can read the referrer, or publishing refuses it.
   Otherwise "required" would mean `null` for some readers.
 - A visibility change in a changeset doesn't protect anything until the changeset publishes. That is how changesets

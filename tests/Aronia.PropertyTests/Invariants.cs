@@ -111,6 +111,11 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
             ) d
             WHERE NOT EXISTS (SELECT 1 FROM aronia.draft_documents dd WHERE dd.entry_id = d.entry_id AND dd.layer_id = d.layer)
             """);
+        // M20-A: every live document carries its entry's effective visibility (what every publish path writes).
+        await ZeroAsync(connection, ids, "every live document carries its entry's effective visibility", """
+            SELECT count(*) FROM aronia.published_documents pd JOIN aronia.entries e ON e.id = pd.entry_id
+            WHERE pd.entry_id = ANY($1) AND pd.visibility <> e.effective_visibility
+            """);
     }
 
     /// <summary>

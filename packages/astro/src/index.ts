@@ -17,7 +17,8 @@ export type { RichTextComponents, RichTextNodes, RichTextSegment } from "./richt
 export { editableFor } from "./editable.js";
 export type { Editable } from "./editable.js";
 export { createTagCache, pictureOf } from "@aronia-cms/client";
-export type { TagCache } from "@aronia-cms/client";
+export { RestrictedError, isRestrictedError } from "@aronia-cms/client";
+export type { TagCache, Visitor } from "@aronia-cms/client";
 export type { PreviewSession } from "@aronia-cms/preview";
 export { stegaClean, stegaDecode, stegaEncode, stegaSplit } from "@aronia-cms/preview";
 export type { StegaSegment } from "@aronia-cms/preview";

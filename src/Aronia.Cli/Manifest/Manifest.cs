@@ -160,6 +160,12 @@ internal sealed record ManifestField
     /// <summary>What scrubbing puts in its place (<c>[PersonalData(Placeholder = …)]</c>).</summary>
     public string? PersonalDataPlaceholder { get; init; }
 
+    /// <summary>
+    /// <c>[Visibility]</c> on the field (M20-B): who reads it on the Query API (<c>signedIn</c>, group keys or
+    /// <c>nobody</c>); other readers get the entry without it, so codegen makes it optional.
+    /// </summary>
+    public List<string>? Visibility { get; init; }
+
     /// <summary>For <c>number</c>: <c>int32</c>, <c>int64</c> or <c>float64</c>; for <c>text</c>, the <c>[Format]</c> hint (<c>email</c>, <c>url</c>, <c>color</c>).</summary>
     public string? Format { get; init; }
 

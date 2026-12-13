@@ -637,7 +637,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                    r.entry_id, d.type, d.published_at AS last_modified
             FROM routes r
             JOIN LATERAL (SELECT d.type, d.published_at FROM published_documents d WHERE d.site_id = r.site_id AND d.entry_id = r.entry_id AND d.locale = r.locale
-                          AND ($3::text[] IS NULL OR d.visibility = ANY($3)) LIMIT 1) d ON true
+                          AND ($3::text[] IS NULL OR d.visibility = ANY($3) OR visibility_admits(d.visibility, $3)) LIMIT 1) d ON true
             LEFT JOIN LATERAL (SELECT a.path FROM routes a WHERE a.id = r.anchor_route_id) a ON true
             WHERE r.kind = 'canonical' AND r.site_id = $1 AND {range}
             """;
@@ -665,7 +665,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                             CASE WHEN d.priority = 0 THEN d.published_at ELSE coalesce((d.doc -> 'sys' ->> 'updatedAt')::timestamptz, d.published_at) END
                      FROM {RouteSql.StackOwn(stack)} r
                      JOIN LATERAL (SELECT d.type, d.published_at, d.priority, d.doc FROM {QuerySql.Relation(stack)} d
-                                   WHERE d.site_id = r.site_id AND d.entry_id = r.entry_id AND d.locale = r.locale AND ($3::text[] IS NULL OR d.visibility = ANY($3)) LIMIT 1) d ON true
+                                   WHERE d.site_id = r.site_id AND d.entry_id = r.entry_id AND d.locale = r.locale AND ($3::text[] IS NULL OR d.visibility = ANY($3) OR visibility_admits(d.visibility, $3)) LIMIT 1) d ON true
                      WHERE r.site_id = $1 AND {range}
                      ORDER BY r.locale, r.entry_id LIMIT $5)
                 ) s

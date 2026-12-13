@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:642d02178b177dd5928257b0300fc7bbb59a2cb19526c6c1a150a503f2e32690",
+  "hash": "sha256:dc564d35c0ef021faa2bdbc650d0c1d9e495ed4992396e0cf9f3aa2ecb369214",
   "sites": [
     {
       "id": "canonical",
@@ -233,6 +233,46 @@
           "default": null,
           "constraints": {},
           "builtIn": false
+        },
+        {
+          "key": "memberNote",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "filterable": true,
+          "sortable": true,
+          "searchable": "C",
+          "visibility": ["members"]
+        },
+        {
+          "key": "editorNote",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "visibility": ["nobody"]
+        },
+        {
+          "key": "memberFile",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["file"],
+          "visibility": ["members"]
         }
       ]
     },
@@ -280,6 +320,18 @@
           "builtIn": false,
           "targets": ["image"],
           "interface": "IImage"
+        },
+        {
+          "key": "attachment",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["file"]
         },
         {
           "key": "email",
@@ -461,6 +513,50 @@
           "required": true,
           "nullable": false,
           "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "file",
+      "name": "File",
+      "kind": "asset",
+      "localized": true,
+      "titleField": "title",
+      "route": null,
+      "assetKind": "file",
+      "fields": [
+        {
+          "key": "blob",
+          "kind": "blob",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "description",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
           "default": null,
           "constraints": {},
           "builtIn": false
@@ -1522,6 +1618,18 @@
       "kind": "component",
       "types": ["faq", "hero"],
       "fields": []
+    }
+  ],
+  "visibilityGroups": [
+    {
+      "key": "members",
+      "label": "Members",
+      "description": "Signed-in members",
+      "renamedFrom": ["subscribers"]
+    },
+    {
+      "key": "staff",
+      "label": "Staff"
     }
   ]
 }

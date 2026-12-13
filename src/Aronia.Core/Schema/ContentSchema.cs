@@ -53,11 +53,31 @@ public enum ContentTypeKind
 /// <summary>A field as the domain core uses it, parsed from the manifest.</summary>
 public sealed class FieldSchema
 {
+    /// <summary>The name a field's visibility gives for no reader on the Query API (<c>Visibility.Nobody</c>).</summary>
+    public const string NobodyName = "nobody";
+
+    /// <summary>
+    /// Who reads the field on the Query API (M20-B, docs/spec/09-security.md#visibility), or null for every reader. A
+    /// reader it doesn't admit gets the entry without the field (<see cref="Admits"/>).
+    /// </summary>
+    public Content.VisibilityRule? Visibility { get; }
+
+    /// <summary>
+    /// Whether a Query API reader gets the field: every reader when it has no visibility; never with <c>nobody</c> (a
+    /// preview's reader included); a preview's reader (who sees every visibility) for groups; else the rule's.
+    /// </summary>
+    public bool Admits(Query.Reader reader)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        return Visibility is not { } rule || reader.SeesAuthoringFields || (!rule.Names.Contains(NobodyName) && (reader.SeesEverything || rule.Admits(reader.Visibility)));
+    }
+
     internal FieldSchema(ManifestField field, string owner)
     {
         Manifest = field;
         Key = field.Key;
         Owner = owner;
+        Visibility = field.Visibility is { Count: > 0 } names ? Content.VisibilityRule.Of(names) : null;
         Kind = field.Kind switch
         {
             "text" => FieldKind.Text,
@@ -510,6 +530,14 @@ public sealed class ContentTypeSchema : IFieldSet
     /// <summary>A retired type: its entries are served, but no new ones are created.</summary>
     public bool Retired => Manifest.Retired;
 
+    /// <summary>
+    /// The type's minimum visibility (<c>[Visibility]</c>), a level above each of its entries: an entry narrows it, never
+    /// widens it (docs/spec/09-security.md#visibility). Public when the type declares none.
+    /// </summary>
+    public Content.VisibilityRule MinimumVisibility => _minimum ??= Manifest.Visibility is { Count: > 0 } names ? Content.VisibilityRule.Of(names) : Content.VisibilityRule.Public;
+
+    private Content.VisibilityRule? _minimum;
+
     /// <summary>Whether <paramref name="key"/> is an earlier key of one of the type's fields (and not a field itself).</summary>
     public bool IsEarlierKey(string key) => FindField(key) is null && Fields.Any(f => f.EarlierKeys.Contains(key) || f.NewerKeys.Contains(key));
 
@@ -828,6 +856,37 @@ public sealed class ContentSchema
     public ContentTypeSchema? FindType(string key) => _types.GetValueOrDefault(key);
 
     public SiteDefinition? FindSite(string id) => _sites.GetValueOrDefault(id);
+
+    /// <summary>The visibility groups the model declares (<c>[assembly: VisibilityGroup]</c>).</summary>
+    public IReadOnlySet<string> VisibilityGroups => _groups ??= new HashSet<string>((Manifest.VisibilityGroups ?? []).Select(g => g.Key), StringComparer.Ordinal);
+
+    private HashSet<string>? _groups;
+
+    /// <summary>
+    /// Checks an own visibility's names (<c>public</c>, <c>signedIn</c>, or declared groups) and returns it; a name the
+    /// model doesn't declare is <c>usage</c>/<c>badInput</c> at <paramref name="pointer"/>.
+    /// </summary>
+    public Content.VisibilityRule ParseVisibility(IReadOnlyList<string> names, string pointer)
+    {
+        Content.VisibilityRule rule;
+        try
+        {
+            rule = Content.VisibilityRule.Of(names);
+        }
+        catch (ArgumentException ex)
+        {
+            throw Problems.Fail.Usage(Problems.UsageReason.BadInput, ex.Message, "Send [\"public\"], [\"signedIn\"] or the names of visibility groups the model declares.",
+                [new Problems.ProblemError(pointer, "badInput", ex.Message)]);
+        }
+        var unknown = rule.Names.Where(n => n != Content.VisibilityRule.SignedInName && !VisibilityGroups.Contains(n)).ToList();
+        if (unknown.Count > 0)
+        {
+            var declared = VisibilityGroups.Count == 0 ? "The model declares no visibility groups." : $"Declared groups: {string.Join(", ", VisibilityGroups.Order(StringComparer.Ordinal))}.";
+            throw Problems.Fail.Usage(Problems.UsageReason.BadInput, $"{string.Join(", ", unknown.Select(u => $"'{u}'"))} isn't a visibility group the model declares.",
+                declared + " Declare a group with [assembly: VisibilityGroup(\"name\")].", [new Problems.ProblemError(pointer, "badInput", "Not a declared visibility group")]);
+        }
+        return rule;
+    }
 
     /// <summary>Every locale of every site, in site order: the locales a shared entry can have variants in.</summary>
     public IReadOnlyList<string> AllLocales => [.. Sites.SelectMany(s => s.Locales).Distinct(StringComparer.Ordinal)];

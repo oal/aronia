@@ -4,6 +4,11 @@
   "locale": "en",
   "sys": {
     "site": "docs",
+    "visibility": [
+      "public"
+    ],
+    "effectiveVisibility": [],
+    "visibilityChanged": false,
     "version": null,
     "revision": 1,
     "status": "unpublished",
@@ -75,6 +80,9 @@
     },
     "social": null,
     "feature": null,
-    "callToAction": null
+    "callToAction": null,
+    "memberNote": null,
+    "editorNote": null,
+    "memberFile": null
   }
 }

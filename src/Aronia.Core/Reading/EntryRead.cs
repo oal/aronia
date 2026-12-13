@@ -97,6 +97,23 @@ public sealed record ResolvedNothing(Problem Problem) : ResolvedPath
     public bool Gone => Problem.Reason == "gone";
 }
 
+/// <summary>
+/// A path with a live page the reader isn't admitted to (docs/spec/09-security.md#visibility): a front end asks the visitor
+/// to sign in (<see cref="SignedIn"/> false: 401) or says they may not read it (403).
+/// </summary>
+/// <param name="Problem">The Query API's answer: <c>unauthenticated</c> or <c>refused</c>, with the reason <c>restricted</c>.</param>
+public sealed record ResolvedRestricted(Problem Problem) : ResolvedPath
+{
+    /// <summary>Whether the reader was signed in (a visitor with groups): then the page is forbidden, not a sign-in away.</summary>
+    public bool SignedIn => Problem.Code == ProblemCode.Refused;
+
+    /// <summary>The effective visibility the page needs: requirements that must all hold, each a list of names any of which admits a reader.</summary>
+    public IReadOnlyList<IReadOnlyList<string>> Visibility =>
+        Problem.Extensions?["visibility"] is System.Text.Json.Nodes.JsonArray requirements
+            ? [.. requirements.OfType<System.Text.Json.Nodes.JsonArray>().Select(r => (IReadOnlyList<string>)[.. r.Select(n => (string?)n).OfType<string>()])]
+            : [];
+}
+
 /// <summary>A piece of a site's tree.</summary>
 /// <param name="Items">The pages, depth first: each one before those below it, siblings in the editors' order.</param>
 /// <param name="Next">What <see cref="SiteReader.TreeAsync"/> takes as <c>after</c> to read on, or null at the end.</param>

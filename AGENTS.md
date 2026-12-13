@@ -42,6 +42,15 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - **The Razor front end (M19, [12](docs/spec/12-roadmap.md#the-razor-front-end-m19), ADR 0031, done):** M19-A typed reading in process
   (`Aronia.Reading`); M19-B rendering (`Aronia.Razor`, with the sample site in Razor); M19-C reserved addresses, a host name each for the site
   and the CMS, site-only hosts (`Aronia:Roles=site`) and `dotnet new aronia --frontend razor`.
+- **Members-only content (M20, [09](docs/spec/09-security.md#visibility-m20), ADR 0032):** M20-A entry visibility (done): groups declared
+  in the model (`[assembly: VisibilityGroup]`, `ARN0036`), `[Visibility]` type minimums, `entries.setVisibility` drafted like a move,
+  effective visibility down the tree, `restricted` on direct reads, `Aronia-Visitor-Groups`, the client's `visitor` and the adapters'
+  and Razor's handling. M20-B field visibility (done): `[Visibility]` on an entry type's own fields, left out for readers it
+  doesn't admit wherever `DocumentShaper` shapes (`FieldSchema.Admits`), `fieldHidden` on `where`/`sort`
+  (`QueryEngine.CheckHidden`), never in a search index (`QueryEngine.SearchFields`), `visibility: public` webhooks; sync and
+  plan steps carry an entry's own visibility. M20-C restricted files (done): signed, hour-stable `access=` URLs for restricted assets' files.
+  M20-D the admin (done): `editor/VisibilityPanel.tsx` in the Details tab, the tree's locks (`sites.tree`'s
+  `effectiveVisibility`), the media library's badge, the review's visibility row (`changesets.diff`'s `visibility`); M20 is done.
 
 ## Build and test
 
@@ -334,6 +343,24 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- Field visibility (M20-B): a new path that builds documents for a reader goes through `DocumentShaper` (which drops
+  fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
+  `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
+  answer) are the checks. A new field kind or index that holds values must leave fields with a visibility out of search.
+- Visibility (M20-A): a stored visibility is `VisibilityRule`'s text form (`public`, or requirements joined by `&`, each
+  names joined by `|`); `visibility_admits` in SQL and `Reader.Sees` are the same rule, and a read path filters with
+  `visibility_admits` (`SearchSql.VisibilityFilter` writes the clause) or `Reader.Sees`, never a plain `= ANY` alone. `entries.effective_visibility` is written by
+  publishing (`Publisher`, `Visibilities.CascadeAsync` for the subtree after a visibility change or a move) and schema
+  actions only; a new way to place or publish a tree page keeps it in step (the route programs' invariant fails
+  otherwise). A direct read of something live the reader isn't admitted to answers `QueryResult.RestrictedRead`; every
+  other read leaves it out. The visitor header's `public` is a visitor who isn't signed in: front ends that read with
+  one token for every visitor send it (`withVisitor(null)`), or the token's groups reach them.
+- Restricted files (M20-C, `Media/RestrictedAssets.cs`): a restricted asset's file is served only with `access`, which
+  the engine appends where it makes an asset URL for a reader who sees the asset (`ReadScope.RestrictedAssets`, set by
+  `ReadScopes` for any reader who sees more than public content; `ExpandOptions.RestrictedAssets` for stubs, with the
+  stub's `ReferencedEntry.Visibility`; `EntryLoader` for authoring reads). A new place that makes an asset URL binds it
+  there too. `AssetServer.ServeAsync` checks it before reading anything else (`GetPublishedFileAsync`'s `Restricted`);
+  `RestrictedFileTests`, the visibility sweep and `SiteOnlyDatabaseTests` are the checks.
 - Typed reads in process (M19-A, `src/Aronia.Core/Reading`, [07](docs/spec/07-frontend.md#reading)): `SiteReaders` →
   `SiteReader`/`SiteQuery` call `QueryEngine` and nothing else; `ReadModel` turns includes into the engine's `Selection` and
   its answers into model instances. `ReadScopes` is the one place that says what a token or a visitor's groups read; the

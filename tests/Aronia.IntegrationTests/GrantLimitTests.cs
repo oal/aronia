@@ -338,4 +338,54 @@ public sealed class GrantLimitTests
         Assert.Null((await host.Authoring.GetJson($"entries/{site.About}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]);
         Assert.DoesNotContain((await host.Authoring.GetJson("sites/main/tree")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray(), i => i!["rights"] is not null);
     }
+
+    [Fact]
+    public async Task Content_visibility_from_a_limited_grant_holds_only_under_its_subtree()
+    {
+        // M20 × M21: content.visibility is a content permission, so a grant's limits narrow it as they narrow writing
+        // (docs/spec/09-security.md#grant-limits-m21): entries.setVisibility where the entry is, and a widening move or
+        // publish where the page will be.
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:publisher:0"] = "content.read",
+            ["Aronia:Access:Roles:publisher:1"] = "content.write",
+            ["Aronia:Access:Roles:publisher:2"] = "content.publish",
+        });
+        var site = await SiteAsync(host);
+        // Writing and publishing anywhere in the site; content.visibility (the editor role) only under /blog.
+        (await host.Authoring.PostJson("users", new JsonObject
+        {
+            ["email"] = Blogger,
+            ["grants"] = new JsonArray(Grant("publisher", site: "main"), Grant("editor", site: "main", subtree: site.Blog)),
+        })).Expect(HttpStatusCode.Created);
+        using var blogger = host.CreateAuthoringClient(await TokenForAsync(host, Blogger));
+        var members = () => new JsonObject { ["visibility"] = new JsonArray("members") };
+
+        // entries.setVisibility: inside the subtree, now and in a changeset; outside it refused, naming the entry.
+        (await blogger.PostJson($"entries/{site.Post}/visibility", members())).Expect(HttpStatusCode.OK);
+        var mine = (string)(await blogger.PostJson("changesets", new JsonObject { ["title"] = "Mine" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        (await blogger.PostConfirmed($"entries/{site.Post}/visibility", new JsonObject { ["visibility"] = new JsonArray("public"), ["changeset"] = mine }))
+            .Expect(HttpStatusCode.OK);
+        RefusedFor(await blogger.PostJson($"entries/{site.About}/visibility", members()), site.About);
+        var inChangeset = members();
+        inChangeset["changeset"] = mine;
+        RefusedFor(await blogger.PostJson($"entries/{site.About}/visibility", inChangeset), site.About);
+
+        // A members-only page under /about.
+        (await host.Authoring.PostJson($"entries/{site.About}/visibility", members())).Expect(HttpStatusCode.OK);
+        var hidden = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("hidden", site: "main", parent: site.About));
+
+        // A move that makes it public: refused under the front page (outside the subtree), allowed under /blog.
+        RefusedFor(await blogger.PostConfirmed($"entries/{hidden}/move", new JsonObject { ["parent"] = site.Home, ["changeset"] = mine }), hidden);
+        (await blogger.PostConfirmed($"entries/{hidden}/move", new JsonObject { ["parent"] = site.Blog, ["changeset"] = mine })).Expect(HttpStatusCode.OK);
+
+        // Publishing a changeset someone else moved it in: the same, where the page will be.
+        var toHome = await Cs.CreateAsync(host, "To the front page");
+        (await host.Authoring.PostConfirmed($"entries/{hidden}/move", new JsonObject { ["parent"] = site.Home, ["changeset"] = toHome })).Expect(HttpStatusCode.OK);
+        RefusedFor(await blogger.PostConfirmed($"changesets/{toHome}/publish"), hidden);
+        var toBlog = await Cs.CreateAsync(host, "To the blog");
+        (await host.Authoring.PostConfirmed($"entries/{hidden}/move", new JsonObject { ["parent"] = site.Blog, ["changeset"] = toBlog })).Expect(HttpStatusCode.OK);
+        (await blogger.PostConfirmed($"changesets/{toBlog}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal("public", (await Database.ScalarTextAsync(host, "SELECT effective_visibility FROM aronia.entries WHERE id = $1::uuid", hidden))!);
+    }
 }

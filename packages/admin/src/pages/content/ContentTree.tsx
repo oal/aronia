@@ -25,6 +25,8 @@ import { NewEntryDialog } from "./NewEntry.js";
 import { LeaseAvatars, LocaleStatuses } from "./parts.js";
 import { canPlace, childTypesFor, mayPlace, moveInput, type Placed, type Placement } from "./rules.js";
 import { TOP, TreeStore, type TreeNode } from "./treeStore.js";
+import { RestrictedMark } from "../../editor/VisibilityPanel.js";
+import { restricted } from "../../model/visibility.js";
 import { limitedIn, rightsFor, writes, writesShared, type Rights } from "../../model/rights.js";
 
 /** The tree page's address: `/admin/content?deleted=1` lists the deleted pages instead. */
@@ -389,7 +391,9 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
                   <Icon name="content" />
                 </span>
                 <span className="tree-title">{titleOf(node)}</span>
+                {restricted(node.effectiveVisibility) ? <RestrictedMark requirements={node.effectiveVisibility ?? []} model={model} testId="tree-restricted" /> : null}
                 <span className="tree-type">{typeLabel(model, node.type)}</span>
+                {node.visibilityChanged ? <span className="chip chip-changeset">{t("content.tree.visibilityChangedHere")}</span> : null}
                 {node.moved ? <span className="chip chip-changeset">{t("content.tree.movedHere")}</span> : null}
                 {sharedOnly(node, scope.changeset) ? <SharedOnlyChip /> : null}
                 {cut === node.id ? <span className="chip chip-accent">{t("content.tree.cut")}</span> : null}

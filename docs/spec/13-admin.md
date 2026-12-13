@@ -554,9 +554,9 @@ dismissible notice, "Your work is in a changeset now", linking to the changeset 
 notice says the same while it is open ("The shared draft is in the changeset …, but it hasn't been sent for review
 yet"); nothing else explained the emptied shared draft before.
 
-### Visibility (M20, planned)
+### Visibility (M20)
 
-Who may read an entry ([09](09-security.md#visibility-m20-planned)) sits beside its placement in the editor's page panel:
+Who may read an entry ([09](09-security.md#visibility-m20)) sits beside its placement in the editor's page panel:
 
 - **The editor** shows the entry's own visibility (everyone, signed-in visitors, or groups by their labels), what it
   inherits and from where ("Members, from /members"), and the type's minimum. Changing it is a dry run of
@@ -567,6 +567,36 @@ Who may read an entry ([09](09-security.md#visibility-m20-planned)) sits beside 
 - **Changeset review** shows a visibility change as its own row, and widening is highlighted ("makes 14 pages readable
   by everyone").
 - Previewing as a visitor in a given group comes later; a preview shows every visibility.
+
+*As built (M20-D)*: the panel is `editor/VisibilityPanel.tsx`, in the editor's Details tab under the entry's facts (the
+Details tab is where placement lives since M16-C), for every entry type, assets included: that is where an asset's
+visibility is set, from the media library's card. It reads the pages above the entry one `entries.get` at a time in the
+editor's layer (nearest first; a requirement is named once, at the nearest page that sets it, ancestor types' minimums
+included), and shows who reads the entry on the site in the end (own, type minimum and inherited, as words: "Members or
+Staff", "Members and Signed-in visitors"). The dialog is everyone, signed-in visitors, or some of the model's groups
+(checkboxes by their labels, `visibility:{key}` translations from the manifest). Save runs the dry run; a dry run that
+doesn't widen is applied at once with its token, one that widens turns the dialog into an alert ("This makes 14 pages
+readable by everyone"; who comes from the dry run's `after` for the entry, so inherited requirements count), confirmed
+with the dry run's confirm token. Read-only is the hint from `access.mine` (`content.visibility` in the type's scoped
+permissions, else the global ones; `access.mine` left `content.visibility` out of a type's permissions until M20-D); for
+an actor with a limited grant, the entry's `sys.rights` (whether its `invariant` holds `content.visibility` where the
+entry is, [09](09-security.md#grant-limits-m21)) decides instead. A change recorded in the editor's changeset is marked "Changed in this changeset"
+from `sys.visibilityChanged` (added to `entries.get` for this; a read of the shared draft would leak another layer into
+the editor's). In the shared draft a change to a live entry applies on the site at once (through publishing, as
+`entries.setVisibility` does), so there is no drafted state to mark there; the panel says so beside the button. The
+tree (`sites.tree`) carries each page's effective visibility as the view would publish it (`effectiveVisibility`, with
+drafted changes in a changeset's view and what it inherits from pages above the page that aren't on it), its own
+`visibility` and `visibilityChanged`: the row shows a lock (its words, "Readable by Members", for screen readers and as
+a title) and a "Visibility changed in this changeset" chip like a moved page's. `entries.find`'s summaries carry the
+own `visibility` (null when public) and `visibilityChanged`; the media library shows a restricted badge from them and
+the type's minimum. Thumbnails are unaffected: the admin reads files through the Authoring API (`uploads.file`), which
+needs no signed address. `changesets.diff` carries a `visibility` object on an entry whose own visibility the changeset
+changes, or (since the M20 review) whose recorded move takes a published page under a parent readers read differently
+(`before`, `after`, `widens`, the pages whose effective visibility changes and their `count`, computed against
+what is published now as the dry run does, not when it was recorded); the review page shows it as its own row under the
+entry ("Visibility: Members → Everyone", or "Its new place changes who may read it" for a move, whose own visibility
+stays), a widening in a warning notice ("Makes 14 pages readable by everyone"), a narrowing in quiet text. A field
+with `[Visibility]` shows a lock and "Only Members" (or "Not published" for `nobody`) beside its label, described by it.
 
 ## Edit leases
 

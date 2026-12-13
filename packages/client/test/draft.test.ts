@@ -41,6 +41,10 @@ type Article = Entry<
     social: SeoMeta | null;
     feature: Hero | null;
     callToAction: Link | null;
+    // Fields with a visibility (M20-B): optional in codegen, since a Query API reader may get the entry without them.
+    memberNote?: string | null;
+    editorNote?: string | null;
+    memberFile?: AssetStub<"file"> | null;
   }
 >;
 
@@ -65,6 +69,9 @@ const draft: Draft<Article> = {
     parent: "00000000-0000-7000-8000-000000000002",
     leases: [],
     conflicts: [],
+    visibility: ["public"],
+    effectiveVisibility: [],
+    visibilityChanged: false,
   },
   fields: {
     slug: "child",
@@ -86,6 +93,9 @@ const draft: Draft<Article> = {
     social: null,
     feature: null,
     callToAction: null,
+    memberNote: null,
+    editorNote: null,
+    memberFile: null,
   },
 };
 

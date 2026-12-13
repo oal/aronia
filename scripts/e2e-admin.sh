@@ -92,7 +92,13 @@
 #      a destructive job (versions.prune) run after stepping up and coming back, the sample's demonstration handler's
 #      parked event replayed (the host runs with Example__Reactions__Enabled; the handler fails while a flag file
 #      exists); Norwegian and dark, phone width and 320 px. Screenshots in artifacts/admin-shots/m18-c/. E2E_ONLY=m18c.
-#  16. Since M21-B (scripts/admin-shots.mjs m21bFlow): grant limits. Liv invited from People as an author under one
+#  16. Since M20-D (m20dFlow): who may read a page. A published section made members-only in a changeset from the editor's
+#      Details tab (a narrowing, applied after its dry run) and marked as changed there; the tree in the changeset locks
+#      it and the three pages under it; the changeset's page shows the change as its own row; published, a visitor is
+#      refused. Made public again in another changeset: the editor asks first ("This makes 4 pages readable by
+#      everyone") and the reviewer's page highlights the widening, in English and Norwegian (dark); a members-only image
+#      marked in the media library with its thumbnail. Screenshots in artifacts/admin-shots/m20-d/. E2E_ONLY=m20d.
+#  17. Since M21-B (scripts/admin-shots.mjs m21bFlow): grant limits. Liv invited from People as an author under one
 #      section (the limited grant chosen in the dialog, the list saying where it applies); signed in, her page tree
 #      says why part of it is read-only and marks every page outside her section Read-only (no drag handle, no changes
 #      in its menu), the editor opens such a page read-only with the reason and takes no lease, her section's page is

@@ -188,7 +188,8 @@ internal static partial class TypeScriptGenerator
             {
                 w.Append("  /** ").Append(doc).Append(" */\n");
             }
-            w.Append("  ").Append(Key(field.Key)).Append(": ").Append(FieldType(owner, field, typeName)).Append(";\n");
+            // A field with a visibility is left out for readers it doesn't admit (omitted, never null): optional.
+            w.Append("  ").Append(Key(field.Key)).Append(field.Visibility is { Count: > 0 } ? "?: " : ": ").Append(FieldType(owner, field, typeName)).Append(";\n");
         }
         w.Append("}\n");
     }
@@ -287,6 +288,14 @@ internal static partial class TypeScriptGenerator
         if (field.PersonalData)
         {
             parts.Add("Personal data: replaced when synced with --scrub.");
+        }
+        if (field.Visibility is { Count: > 0 } visibility)
+        {
+            parts.Add(visibility.Contains("nobody")
+                ? "For authoring only: never in a Query API read."
+                : visibility.Contains("signedIn")
+                    ? "Only for signed-in readers: left out for others."
+                    : $"Only for readers in {string.Join(" or ", visibility)}: left out for others.");
         }
         if (field.BuiltIn)
         {

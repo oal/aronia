@@ -65,6 +65,15 @@
   <data name="article.seo" xml:space="preserve">
     <value>Søkemotorer</value>
   </data>
+  <data name="visibility:members" xml:space="preserve">
+    <value>Medlemmer</value>
+  </data>
+  <data name="visibility:members:description" xml:space="preserve">
+    <value>Lesere med medlemskap</value>
+  </data>
+  <data name="article.signedInNote" xml:space="preserve">
+    <value>Merknad for innloggede lesere</value>
+  </data>
   <data name="landingPage" xml:space="preserve">
     <value>Landingsside</value>
   </data>

@@ -121,7 +121,7 @@ public sealed class SiteReader
         var result = Track(await _engine.ResolveAsync(Scope, path, _requested, selection, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false));
         if (result.Problem is { } problem)
         {
-            return new ResolvedNothing(problem);
+            return problem.Reason == "restricted" ? new ResolvedRestricted(problem) : new ResolvedNothing(problem);
         }
         var body = result.Body!;
         if ((string?)body["kind"] == "redirect")
@@ -145,8 +145,9 @@ public sealed class SiteReader
     }
 
     /// <summary>
-    /// An entry by id, or null when the reader can't see one of type <typeparamref name="T"/> (a content type, or an
-    /// interface several have) in the locale or its fallbacks.
+    /// An entry by id, or null when there is no live one of type <typeparamref name="T"/> (a content type, or an
+    /// interface several have) in the locale or its fallbacks. A live one the reader isn't admitted to throws a
+    /// <see cref="ProblemException"/> with the reason <c>restricted</c>.
     /// </summary>
     /// <param name="id">The entry's id.</param>
     /// <param name="include">References to read whole, each a path of property names joined with dots: <c>["Author.Company", "Tags"]</c>.</param>
@@ -155,6 +156,11 @@ public sealed class SiteReader
         var types = Model.EntryTypes(typeof(T), Scope.Site);
         var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));
         var result = Track(await _engine.EntryAsync(Scope, id, Locale, selection, cancellationToken).ConfigureAwait(false));
+        if (result.Problem is { Reason: "restricted" } restricted)
+        {
+            // Live, but not for this reader: the caller can ask the visitor to sign in (docs/spec/09-security.md#visibility).
+            throw new ProblemException(restricted);
+        }
         // Another type's entry isn't a T: not found, as the id of nothing.
         return result.Body is { } body && types.Any(t => Model.ReadKey(t) == (string?)body["type"]) ? Read<T>(body, selection, query: false) : null;
     }

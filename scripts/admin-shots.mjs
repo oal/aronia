@@ -4273,6 +4273,164 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
 }
 
 /**
+ * M20-D: who may read a page, in the admin. A published section with three pages under it is made members-only in a
+ * changeset from the editor's Details tab (the dry run narrows, so it applies without asking), and marked there as
+ * changed; the tree in the changeset shows the lock on the section and on the pages it covers; the changeset's page has
+ * the change as its own row; published, the Query API refuses the pages to a visitor. Then a second changeset makes it
+ * public again: the editor asks first, naming how many pages become readable by everyone, and the reviewer's page
+ * highlights the widening. Norwegian and dark, and the media library's restricted mark; screenshots in m20-d.
+ */
+export async function m20dFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until, waitState, publish } = flowKit({ browser, host, out, asDev, written });
+  const top = (await asDev("GET", "sites/main/tree?depth=0&limit=20")).items;
+  const home = top.find((n) => n.title === "Welcome") ?? top[0] ?? fail("the site has no top-level page");
+  const section = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent: home.id, locale: "en", target: "shared", fields: { slug: "members-corner", heading: "Members' corner" } })).entry.id;
+  await asDev("POST", `entries/${section}/publish`, {});
+  const pages = [];
+  for (const [slug, heading] of [
+    ["reading-circle", "Reading circle"],
+    ["seed-swap", "Seed swap"],
+    ["pruning-class", "Pruning class"],
+  ]) {
+    const id = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent: section, locale: "en", target: "shared", fields: { slug, heading } })).entry.id;
+    await asDev("POST", `entries/${id}/publish`, {});
+    pages.push(id);
+  }
+  const membersOnly = (await asDev("POST", "changesets", { title: "Members only" })).id;
+
+  // 1. The editor's Details tab, in the changeset: Members' corner made members-only; the dry run narrows, so it applies.
+  const a = await open({ storageState, working: membersOnly });
+  await a.page.goto(`${host}/admin/entries/${section}?changeset=${membersOnly}&locale=en`);
+  await a.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  await a.page.getByRole("tab", { name: "Details" }).click();
+  const panel = a.page.getByTestId("visibility-panel");
+  await panel.waitFor({ timeout: 15_000 });
+  if ((await panel.getByTestId("visibility-own").innerText()).trim() !== "Everyone") fail(`the section's own visibility: ${await panel.innerText()}`);
+  await panel.getByTestId("visibility-change").click();
+  const dialog = a.page.getByTestId("visibility-dialog");
+  await dialog.locator(".radio-card", { hasText: "Members of some groups" }).click();
+  await dialog.locator(".checkbox", { hasText: "Members" }).first().click();
+  await check(a.page, a.errors, "visibility dialog (en, light, desktop)", { strict: true });
+  await shoot(a.page, "visibility-dialog-en-light-desktop");
+  await dialog.getByTestId("visibility-save").click();
+  await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`narrowing didn't apply at once: ${await dialog.innerText().catch(() => "")}`));
+  await panel.getByTestId("visibility-changed").waitFor({ timeout: 15_000 }).catch(async () => fail(`the panel doesn't mark the change in the changeset: ${await panel.innerText()}`));
+  if ((await panel.getByTestId("visibility-own").innerText()).trim() !== "Members") fail(`after the change: ${await panel.innerText()}`);
+  await check(a.page, a.errors, "visibility panel changed in a changeset (en, light, desktop)");
+  await shoot(a.page, "visibility-panel-changed-en-light-desktop");
+  ok("Members' corner made members-only in the changeset from the editor, applied after a narrowing dry run, marked as changed there");
+
+  // 2. The tree in the changeset: the section's lock and its "changed" chip, and the lock on each page it covers.
+  await a.page.goto(`${host}/admin/content`);
+  const tree = a.page.getByRole("treegrid");
+  const row = (title) => tree.getByRole("row", { name: title, exact: true });
+  await row(home.title).waitFor({ timeout: 15_000 });
+  if ((await row(home.title).getAttribute("aria-expanded")) !== "true") await row(home.title).getByRole("button", { name: /^Show the pages under/ }).click();
+  await row("Members' corner").waitFor({ timeout: 15_000 });
+  await row("Members' corner").getByText("Visibility changed", { exact: true }).waitFor({ timeout: 15_000 }).catch(() => fail("the tree doesn't mark the section's drafted visibility change"));
+  await row("Members' corner").getByTestId("tree-restricted").waitFor({ timeout: 15_000 }).catch(() => fail("the tree has no lock on the section"));
+  await row("Members' corner").getByRole("button", { name: /^Show the pages under/ }).click();
+  for (const title of ["Reading circle", "Seed swap", "Pruning class"]) {
+    await row(title).getByTestId("tree-restricted").waitFor({ timeout: 15_000 }).catch(() => fail(`the tree has no lock on ${title}, under the members-only section`));
+  }
+  if ((await row(home.title).getByTestId("tree-restricted").count()) !== 0) fail("the tree locks the front page");
+  const lockText = await row("Reading circle").getByTestId("tree-restricted").innerText();
+  if (!lockText.includes("Readable by Members")) fail(`the lock's words: ${lockText}`);
+  await check(a.page, a.errors, "tree with a members-only section (en, light, desktop)");
+  await shoot(a.page, "tree-members-only-en-light-desktop");
+  ok("the tree in the changeset locks the section and the three pages under it, and marks the section's change");
+
+  // 3. The changeset's page: the change as its own row; published, a visitor can't read the pages.
+  await a.page.goto(`${host}/admin/changesets/${membersOnly}`);
+  const narrowRow = a.page.getByTestId("review-visibility");
+  await narrowRow.filter({ hasText: "Everyone → Members" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the changeset's page has no visibility row naming the group: ${await narrowRow.innerText().catch(() => "")}`));
+  const narrowText = await narrowRow.innerText();
+  if (!narrowText.includes("Everyone → Members") || !narrowText.includes("4 pages become readable only by Members")) fail(`the narrowing row: ${narrowText}`);
+  if ((await narrowRow.getAttribute("data-widens")) !== null) fail("a narrowing is highlighted as a widening");
+  await check(a.page, a.errors, "changeset with a narrowing (en, light, desktop)");
+  await shoot(a.page, "changeset-narrowing-en-light-desktop", { fullPage: true });
+  await publish(a.page, membersOnly);
+  const childUrl = (await asDev("GET", `entries/${pages[0]}?locale=en`)).sys.url ?? fail("Reading circle has no address");
+  const visitor = await fetch(`${host}/api/query/v1/sites/main/resolve?path=${encodeURIComponent(childUrl)}`);
+  const visitorBody = await visitor.text();
+  if (visitor.ok || !visitorBody.includes("restricted")) fail(`a visitor read ${childUrl} after the publish: ${visitor.status} ${visitorBody.slice(0, 200)}`);
+  await a.context.close();
+  ok(`published: a visitor asking for ${childUrl} gets restricted (${visitor.status})`);
+
+  // 4. Public again in a second changeset: the editor asks first, naming the pages and who reads them.
+  const reopen = (await asDev("POST", "changesets", { title: "Open the corner" })).id;
+  const b = await open({ storageState, working: reopen });
+  await b.page.goto(`${host}/admin/entries/${section}?changeset=${reopen}&locale=en`);
+  await b.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  await b.page.getByRole("tab", { name: "Details" }).click();
+  await b.page.getByTestId("visibility-change").click();
+  const widen = b.page.getByTestId("visibility-dialog");
+  await widen.locator(".radio-card", { hasText: "Everyone" }).click();
+  await widen.getByTestId("visibility-save").click();
+  const confirm = widen.getByTestId("visibility-confirm");
+  await confirm.waitFor({ timeout: 15_000 }).catch(async () => fail(`making it public didn't ask first: ${await widen.innerText().catch(() => "")}`));
+  const asked = await widen.innerText();
+  if (!asked.includes("This makes 4 pages readable by everyone.")) fail(`the widening's question: ${asked}`);
+  await check(b.page, b.errors, "widening confirmation (en, light, desktop)", { strict: true });
+  await shoot(b.page, "visibility-widen-en-light-desktop");
+  await confirm.click();
+  await b.page.getByTestId("visibility-changed").waitFor({ timeout: 15_000 });
+  await b.context.close();
+  ok("making it public again asked first: This makes 4 pages readable by everyone");
+
+  // 5. The reviewer sees the widening, highlighted, in English and in Norwegian (dark).
+  const r = await open({ storageState });
+  await r.page.goto(`${host}/admin/changesets/${reopen}`);
+  const wideRow = r.page.getByTestId("review-visibility");
+  await wideRow.filter({ hasText: "Members → Everyone" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the reviewer sees no visibility row: ${await wideRow.innerText().catch(() => "")}`));
+  if ((await wideRow.getAttribute("data-widens")) === null) fail("the widening isn't highlighted");
+  const wideText = await wideRow.innerText();
+  if (!wideText.includes("Makes 4 pages readable by everyone")) fail(`the widening row: ${wideText}`);
+  await check(r.page, r.errors, "changeset with a widening (en, light, desktop)");
+  await shoot(r.page, "changeset-widening-en-light-desktop", { fullPage: true });
+  await r.context.close();
+  const nb = await open({ storageState, lang: "nb", theme: "dark" });
+  await nb.page.goto(`${host}/admin/changesets/${reopen}`);
+  await nb.page.getByTestId("review-visibility").filter({ hasText: "Medlemmer" }).waitFor({ timeout: 15_000 });
+  await check(nb.page, nb.errors, "changeset with a widening (nb, dark, desktop)");
+  await shoot(nb.page, "changeset-widening-nb-dark-desktop", { fullPage: true });
+  await nb.page.goto(`${host}/admin/entries/${pages[1]}?locale=en`);
+  await nb.page.locator('[data-path="heading"] input').waitFor({ timeout: 15_000 });
+  await nb.page.getByRole("tab", { name: "Detaljer" }).click();
+  await nb.page.getByTestId("visibility-inherits").filter({ hasText: "Medlemmer" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the page under the section doesn't say what it inherits: ${await nb.page.getByTestId("visibility-panel").innerText().catch(() => "")}`));
+  await check(nb.page, nb.errors, "visibility panel inherited (nb, dark, desktop)");
+  await shoot(nb.page, "visibility-panel-inherited-nb-dark-desktop");
+  await nb.context.close();
+  await asDev("POST", `changesets/${reopen}/abandon`, {});
+  ok("the reviewer's page highlights the widening (Makes 4 pages readable by everyone), in English and Norwegian, dark");
+
+  // 6. The media library: a members-only asset is marked, and its thumbnail still loads.
+  const asset = (await asDev("GET", "entries?type=image&limit=1")).items[0];
+  if (asset) {
+    await asDev("POST", `entries/${asset.id}/visibility`, { visibility: ["members"], target: "shared" });
+    const m = await open({ storageState });
+    await m.page.goto(`${host}/admin/assets`);
+    const card = m.page.getByTestId("asset-card").filter({ has: m.page.getByTestId("restricted-badge") }).first();
+    await card.waitFor({ timeout: 15_000 }).catch(() => fail("the media library doesn't mark the members-only asset"));
+    await until("the members-only asset's thumbnail didn't load", async () => card.locator("img").evaluate((img) => img.complete && img.naturalWidth > 0).catch(() => true));
+    await check(m.page, m.errors, "media library with a restricted asset (en, light, desktop)");
+    await shoot(m.page, "assets-restricted-en-light-desktop");
+    await m.context.close();
+    ok("the media library marks the members-only asset, and its thumbnail loads");
+    // Public again for what runs after: a widening, so with the dry run's confirm token.
+    const setPublic = (query, headers = {}) =>
+      fetch(`${host}/api/authoring/v1/entries/${asset.id}/visibility${query}`, { method: "POST", headers: { Authorization: `Bearer ${dev}`, "Content-Type": "application/json", ...headers }, body: JSON.stringify({ visibility: ["public"], target: "shared" }) });
+    const token = (await setPublic("?dryRun=true")).headers.get("aronia-confirm-token") ?? fail("no confirm token for making the asset public again");
+    if (!(await setPublic("", { "Aronia-Confirm-Token": token })).ok) fail("making the asset public again failed");
+  }
+  await waitState(membersOnly, "published", "at the end");
+  return written;
+}
+
+/**
  * M21-B: grant limits in the admin. Ola invites Liv from People with a limited grant (an author under one section of
  * the site, chosen in the dialog from the site's tree); People shows the limit beside her role. Liv signs in from the
  * invitation: the page tree says why part of it is read-only, marks every page outside her section Read-only (no drag

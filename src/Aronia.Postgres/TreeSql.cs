@@ -96,7 +96,7 @@ internal static class TreeSql
         string Exists(string a, string conditions) => stack
             ? $"(EXISTS (SELECT 1 FROM published_documents {a} WHERE {Pub(a)} AND {conditions}) OR (SELECT 1 FROM pg_temp.tree_stack {a} WHERE {conditions} {Ordered(a, "LIMIT 1")}) IS NOT NULL)"
             : $"EXISTS (SELECT 1 FROM published_documents {a} WHERE {Pub(a)} AND {conditions})";
-        static string Live(string a) => $"($3::text[] IS NULL OR {a}.visibility = ANY($3::text[]))";
+        static string Live(string a) => $"($3::text[] IS NULL OR {a}.visibility = ANY($3::text[]) OR visibility_admits({a}.visibility, $3::text[]))";
         var order = (string a) => $"ORDER BY {a}.sort_key, {a}.entry_id";
         // A page's first 8 children have one the reader sees.
         string Probe8(string parent) =>

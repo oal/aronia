@@ -42,6 +42,24 @@ public sealed record EntrySys
 {
     public required string? Site { get; init; }
 
+    /// <summary>
+    /// Who may read the entry once published, as this read's layer has it (M20): <c>["public"]</c>, <c>["signedIn"]</c> or
+    /// visibility groups. Its effective visibility adds its type's minimum and, for a tree page, its ancestors'.
+    /// </summary>
+    public IReadOnlyList<string> Visibility { get; init; } = [VisibilityRule.PublicName];
+
+    /// <summary>
+    /// The effective visibility its published documents carry (M20): requirements that must all hold, each a list of
+    /// names, a reader holding one of which meets it; empty for public.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<string>> EffectiveVisibility { get; init; } = [];
+
+    /// <summary>
+    /// True when this read's changeset records a change of the entry's own visibility (M20-D), as it records a move;
+    /// otherwise false. The admin marks the change with it.
+    /// </summary>
+    public bool VisibilityChanged { get; init; }
+
     /// <summary>The published version this read is based on, or null when never published.</summary>
     public required Guid? Version { get; init; }
 
@@ -183,11 +201,28 @@ public sealed record EntryWriteResult : Operations.IVersionedResult, Operations.
     /// </summary>
     public MoveInfo? Moved { get; init; }
 
+    /// <summary>For <c>entries.setVisibility</c>: the entry's own visibility before and after, and the pages whose effective visibility changes.</summary>
+    public VisibilityInfo? Visibility { get; init; }
+
     /// <summary>True when the write changed nothing (no revision, no version, no event).</summary>
     public required bool Unchanged { get; init; }
 
     public required bool DryRun { get; init; }
 }
+
+/// <summary>
+/// What a visibility change does (M20): the entry's own visibility before and after (<c>["public"]</c>, <c>["signedIn"]</c>
+/// or groups), whether it lets anyone read something they couldn't (<see cref="Widens"/>: that needs the dry run's
+/// confirm token), and the pages whose effective visibility changes (the entry and its placed subtree), the first
+/// <see cref="Operations.Entries.Visibilities.MaxListedPages"/> of <see cref="Count"/>.
+/// </summary>
+public sealed record VisibilityInfo(IReadOnlyList<string> Before, IReadOnlyList<string> After, bool Widens, IReadOnlyList<VisibilityPage> Pages, int Count);
+
+/// <summary>
+/// A page whose effective visibility a change changes: before and after, as requirements that must all hold (each a list
+/// of names, a reader holding one of which meets it; empty for public).
+/// </summary>
+public sealed record VisibilityPage(Guid Entry, IReadOnlyList<IReadOnlyList<string>> Before, IReadOnlyList<IReadOnlyList<string>> After, bool Widens);
 
 /// <summary>Where a write went: <c>shared</c> (the shared draft) or <c>changeset</c>, with the changeset's id and title.</summary>
 public sealed record WriteTarget(string Kind)

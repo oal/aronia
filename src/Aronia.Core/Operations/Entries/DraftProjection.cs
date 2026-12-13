@@ -81,6 +81,7 @@ internal static class DraftProjection
         var active = entry.Lifecycle == "active" || restored;
         var documents = new List<DraftDocumentRow>();
         var routes = new List<DraftRouteRow>();
+        string? visibility = null;
         foreach (var key in Publishing.DocumentKeys(ctx.Schema, entry))
         {
             var locale = key.Locale;
@@ -145,9 +146,22 @@ internal static class DraftProjection
             }
             var refIds = ValueWalker.References(ctx.Schema, type, fields).Select(r => r.Target).Distinct().ToList();
             documents.Add(new DraftDocumentRow(layerId, key.SiteId, entry.Id, locale, false, entry.Type, doc.ToJsonString(), refIds, [$"e:{entry.Id}"],
-                ctx.Schema.Hash, main.Part.PublishedAt));
+                ctx.Schema.Hash, main.Part.PublishedAt) { Visibility = visibility ??= await EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false) });
         }
         return (documents, routes);
+    }
+
+    /// <summary>
+    /// A draft document's effective visibility (docs/spec/09-security.md#visibility): the entry's own as the layer has it,
+    /// its type's minimum and, for a tree page, its drafted parent's published effective visibility; what the layer's
+    /// documents would be published with, so a preview stack shows a visibility change.
+    /// </summary>
+    private static async ValueTask<string> EffectiveAsync(OperationContext ctx, LoadedEntry loaded, CancellationToken ct)
+    {
+        var parent = loaded.Type.IsTreePage && loaded.CurrentParent is { } parentId
+            ? (await ctx.Content.GetEffectiveVisibilitiesAsync([parentId], ct).ConfigureAwait(false)).GetValueOrDefault(parentId)
+            : null;
+        return Visibilities.Effective(loaded.Type, loaded.Visibility, parent).Encoded;
     }
 
     /// <summary>Whether entries of a type give other pages a path prefix (a route pattern's reference segment points at it, such as a category's slug).</summary>

@@ -340,6 +340,15 @@ export interface AuthoringSys {
   leases?: EditLease[];
   /** The conflict markers a publish left on the drafts this read shows (M12-B; on `entries.get`, empty when there are none). */
   conflicts?: ConflictMarker[];
+  /**
+   * Who may read the entry on the Query API, as this read's layer has it (M20-A): `["public"]`, `["signedIn"]` or
+   * visibility groups (a reader in one of them may read it).
+   */
+  visibility?: string[];
+  /** What the published documents carry: its own, its type's minimum and its ancestors', each a list of names one of which a reader must hold; empty for public. */
+  effectiveVisibility?: string[][];
+  /** True when this read's changeset records a change of the entry's own visibility (M20-D), as it records a move. */
+  visibilityChanged?: boolean;
 }
 
 /** A live edit lease: the variant (null for an entry without variants), the layer (null for the shared draft, else a changeset's id), the holder, since when and until when unless renewed. */

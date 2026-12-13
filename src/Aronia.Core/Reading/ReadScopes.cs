@@ -71,11 +71,34 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
             }
             return await CreateAsync(site, AccessOf(row, site.Id), request.Stega, cancellationToken, request.AssetUrls).ConfigureAwait(false);
         }
+        if (request.VisitorGroups is { } visitorGroups)
+        {
+            CheckDeclared(visitorGroups);
+        }
         var access = request.VisitorGroups is { } groups
             ? new QueryAccess(Reader.WithGroups(groups), ReadSource.Published, Personal: true)
             // A private site's pages are never stored by shared caches, whoever reads them.
             : new QueryAccess(Reader.Anonymous, ReadSource.Published, Personal: options.PrivateSites.Contains(site.Id, StringComparer.Ordinal));
         return await CreateAsync(site, access, stega: false, cancellationToken, request.AssetUrls).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Visitor groups given in process must be groups the model declares (docs/spec/04-schema.md#visibility-groups), once
+    /// it declares any: a group nothing can name is a typo that would quietly read as a visitor in no group.
+    /// </summary>
+    private void CheckDeclared(IEnumerable<string> groups)
+    {
+        var declared = registry.Schema.VisibilityGroups;
+        if (declared.Count == 0)
+        {
+            return;
+        }
+        var unknown = groups.Where(g => !declared.Contains(g)).ToList();
+        if (unknown.Count > 0)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"The visitor's groups name {(unknown.Count == 1 ? "a group" : "groups")} the model doesn't declare: {string.Join(", ", unknown)}.",
+                $"Declare them with [assembly: VisibilityGroup(\"…\")], or leave them out. The model's groups: {string.Join(", ", declared.Order(StringComparer.Ordinal))}.");
+        }
     }
 
     /// <summary>The scope of what <paramref name="access"/> allows on a site. A preview's asset URLs are bound to its token, so assets that aren't published show.</summary>
@@ -84,12 +107,21 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         ArgumentNullException.ThrowIfNull(access);
         registry.EnsureReadable();
         var bound = urls;
+        RestrictedAssetSigner? restricted = null;
         if (access.PreviewToken is { } grant && (urls ?? assets) is { } own && server is not null)
         {
             var key = PreviewAssets.DeriveKey(await server.SigningKeyAsync(cancellationToken).ConfigureAwait(false));
             bound = new PreviewAssetUrls(own, key, grant);
         }
-        return new ReadScope(access.Source, site, access.Reader) { Personal = access.Personal, AssetUrls = bound, Stega = stega && preview?.Stega != false };
+        else if (server is not null && !access.Reader.Visibility.SetEquals([Reader.PublicVisibility]))
+        {
+            // A reader who sees more than public content gets signed URLs for the restricted assets it sees (M20-C).
+            restricted = await server.RestrictedSignerAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return new ReadScope(access.Source, site, access.Reader)
+        {
+            Personal = access.Personal, AssetUrls = bound, RestrictedAssets = restricted, Stega = stega && preview?.Stega != false,
+        };
     }
 
     /// <summary>
@@ -119,5 +151,48 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         }
         var groups = token.Details["groups"]?.AsArray().Select(g => (string?)g).OfType<string>() ?? [];
         return new QueryAccess(Reader.WithGroups(groups), ReadSource.Published, Personal: true);
+    }
+
+    /// <summary>The request header that narrows a read token's groups to a visitor's (docs/spec/06-api.md#tokens).</summary>
+    public const string VisitorGroupsHeader = "Aronia-Visitor-Groups";
+
+    /// <summary>
+    /// A read token's access narrowed to a visitor's groups (<c>Aronia-Visitor-Groups</c>; an empty value is a signed-in
+    /// visitor in no group, as is <c>signedIn</c>, since some HTTP clients drop an empty header; <c>public</c> alone is a
+    /// visitor who isn't signed in, who reads what a request without a token reads): each group must be one of the
+    /// token's (<c>usage</c>/<c>badInput</c> otherwise), so the header only ever narrows. A preview token's access is left
+    /// as it is (it sees everything).
+    /// </summary>
+    public static QueryAccess WithVisitorGroups(QueryAccess access, TokenRow token, string header)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        ArgumentNullException.ThrowIfNull(token);
+        ArgumentNullException.ThrowIfNull(header);
+        if (token.Kind == TokenKinds.Preview)
+        {
+            return access;
+        }
+        if (header.Trim() == Reader.PublicVisibility)
+        {
+            // A visitor who isn't signed in: the front end reads for them with its token, which a private site needs.
+            return access with { Reader = Reader.Anonymous };
+        }
+        var held = token.Details["groups"]?.AsArray().Select(g => (string?)g).OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
+        // signedIn (implied by any group) names a signed-in visitor in no group where an empty value can't be sent.
+        var named = header.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(g => g != Reader.SignedInVisibility).ToArray();
+        if (named.Contains(Reader.PublicVisibility))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"{VisitorGroupsHeader} names public with groups: public alone is a visitor who isn't signed in.",
+                "Send public alone, or the visitor's groups (signedIn for a visitor in none).",
+                [new ProblemError("/headers/" + VisitorGroupsHeader, "badInput", header)]);
+        }
+        var missing = named.Where(g => !held.Contains(g)).ToList();
+        if (missing.Count > 0)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"{VisitorGroupsHeader} names {(missing.Count == 1 ? "a group" : "groups")} the read token doesn't hold: {string.Join(", ", missing)}.",
+                $"Name only the token's groups ({(held.Count == 0 ? "it holds none" : string.Join(", ", held.Order(StringComparer.Ordinal)))}); the header narrows what the token reads, never widens it.",
+                [new ProblemError("/headers/" + VisitorGroupsHeader, "badInput", string.Join(", ", missing))]);
+        }
+        return access with { Reader = Reader.WithGroups(named) };
     }
 }

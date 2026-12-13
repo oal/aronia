@@ -276,8 +276,9 @@ public sealed class QueryApiTests
         var related = await Entries.CreateAndPublishAsync(host, Entries.Article("pointer", "Pointer", author, parent: root, extra: new JsonObject { ["related"] = children[1] }));
         var anonymous = Ids((await host.Query.GetJson("entries?site=docs&type=article&count=exact")).Expect(HttpStatusCode.OK).Json);
         Assert.DoesNotContain(children[1], anonymous);
-        (await host.Query.GetJson($"entries/{children[1]}?site=docs")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
-        (await host.Query.GetJson("sites/docs/resolve?path=/en/child-1")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        // A direct read of it says restricted (M20-A), so a front end can ask the visitor to sign in.
+        (await host.Query.GetJson($"entries/{children[1]}?site=docs")).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "restricted");
+        (await host.Query.GetJson("sites/docs/resolve?path=/en/child-1")).Problem(HttpStatusCode.Unauthorized, "unauthenticated", "restricted");
         Assert.Null((await host.Query.GetJson($"entries/{related}?site=docs")).Expect(HttpStatusCode.OK).Json["fields"]!["related"]);
 
         var member = (await host.Query.GetJson("entries?site=docs&type=article", r => Bearer(r, docsToken))).Expect(HttpStatusCode.OK);

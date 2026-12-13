@@ -23,7 +23,7 @@
     "/assets/{id}/{name}": {
       "get": {
         "operationId": "assets.get",
-        "summary": "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt webp or jpeg), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
+        "summary": "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed; a restricted asset's only with access. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt webp or jpeg), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
         "parameters": [
           {
             "name": "id",
@@ -139,6 +139,15 @@
             "in": "query",
             "required": false,
             "description": "A preview's grant, which reads through a preview token add to every asset URL: serves the blob the preview showed (published or not) while the token is live, private, no-store.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "access",
+            "in": "query",
+            "required": false,
+            "description": "A restricted asset's signature (M20-C), which reads by a reader who sees the asset add to its URL: needed for its file and every transform of it, valid until the end of the hour after it was given; private. Not part of sig.",
             "schema": {
               "type": "string"
             }
@@ -2723,6 +2732,7 @@
               "entryExists",
               "environmentPolicy",
               "fieldConflict",
+              "fieldHidden",
               "fieldInvalid",
               "gone",
               "handler",
@@ -2764,11 +2774,13 @@
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
+              "referenceRestricted",
               "referenced",
               "referencesWillBreak",
               "requiredMissing",
               "requiredRefNotLive",
               "restoredDatabase",
+              "restricted",
               "revisionMismatch",
               "route",
               "routeTaken",
@@ -2921,6 +2933,12 @@
           },
           {
             "code": "usage",
+            "reason": "fieldHidden",
+            "description": "A where or sort names a field whose visibility doesn't admit the reader (it is left out of their documents).",
+            "hint": "Filter and sort on fields every reader of the query gets, or read with a token (and visitor groups) the field admits."
+          },
+          {
+            "code": "usage",
             "reason": "notSortable",
             "description": "A sort names a field that isn't a system field or [Sortable].",
             "hint": "Sort on the fields the problem lists, or mark the field [Sortable] in the model."
@@ -3020,6 +3038,12 @@
             "reason": "tokenRevoked",
             "description": "The token was revoked.",
             "hint": "Create a new token, or ask whoever revoked it."
+          },
+          {
+            "code": "unauthenticated",
+            "reason": "restricted",
+            "description": "The entry is live, but only signed-in readers may read it; the request read as an anonymous visitor.",
+            "hint": "Sign the visitor in, then read with the site's read token naming their groups (Aronia-Visitor-Groups); visibility says which are needed."
           },
           {
             "code": "refused",
@@ -3128,6 +3152,12 @@
             "reason": "draftLeased",
             "description": "Someone else holds the edit lease on the part (an open form), and this environment makes edit leases blocking (Aronia:Leases:Blocking): only the holder writes to it.",
             "hint": "Wait until they close it (a lease lapses two minutes after its last renewal), or take it over with drafts.lease and takeOver: true."
+          },
+          {
+            "code": "refused",
+            "reason": "restricted",
+            "description": "The entry is live, but its visibility doesn't admit the reader (the read token's groups, narrowed to the visitor's).",
+            "hint": "Show the visitor that the page is for others (visibility says who); a read token or visitor groups that include one of them read it."
           },
           {
             "code": "refused",
@@ -3482,6 +3512,12 @@
             "reason": "entryDeleted",
             "description": "The entry is deleted, so its drafts can't be published.",
             "hint": "Restore it first."
+          },
+          {
+            "code": "validation",
+            "reason": "referenceRestricted",
+            "description": "A required reference points to an entry fewer readers may read than the referrer, so some would get null where the type promises a value.",
+            "hint": "Make the referenced entry at least as visible as the referrer, narrow the referrer, or make the reference optional."
           },
           {
             "code": "validation",

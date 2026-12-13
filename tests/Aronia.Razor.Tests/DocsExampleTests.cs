@@ -64,11 +64,18 @@ public sealed partial class DocsExampleTests
         }
         static string Cookies(Reply reply) => string.Join("; ", reply.Cookies.Select(c => c.Split(';')[0]));
 
-        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, "/en/jam")).Status);
+        // A members-only page: the visitors' scheme's challenge (its sign-in page), never kept by a cache.
+        var anonymous = await Send(HttpMethod.Get, "/en/jam");
+        Assert.Equal(HttpStatusCode.Redirect, anonymous.Status);
+        Assert.StartsWith("https://www.example.com/sign-in", anonymous.Header("Location"), StringComparison.Ordinal);
+        Assert.Contains("no-store", anonymous.Header("Cache-Control"), StringComparison.Ordinal);
         var signedIn = Cookies(await Send(HttpMethod.Post, "/sign-in?group=members"));
         var page = await Send(HttpMethod.Get, "/en/jam", signedIn);
         Assert.Equal((HttpStatusCode.OK, "private, max-age=0"), (page.Status, page.Header("Cache-Control")));
-        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, "/en/jam", Cookies(await Send(HttpMethod.Post, "/sign-in?group=others")))).Status);
+        // Signed in, in no group that admits them: the scheme's Forbid (its access-denied page).
+        var others = await Send(HttpMethod.Get, "/en/jam", Cookies(await Send(HttpMethod.Post, "/sign-in?group=others")));
+        Assert.Equal(HttpStatusCode.Redirect, others.Status);
+        Assert.Contains("AccessDenied", others.Header("Location"), StringComparison.Ordinal);
 
         // The form: shown, refused without its token, with a problem, and sent.
         var inbox = app.Services.GetRequiredService<Inbox>();

@@ -113,9 +113,11 @@ public sealed record CreateToken : IOperation<CreatedToken>, IValidatableOperati
         }
         foreach (var group in Groups ?? [])
         {
-            if (group is not { Length: > 0 and <= 64 } || group is "public" or "signedIn")
+            // A stored visibility joins names with | and requirements with &, and the visitor header lists names with commas:
+            // a group name holding one of them (or a space) would read as several names.
+            if (group is not { Length: > 0 and <= 64 } || group is "public" or "signedIn" || group.Any(c => c is '|' or '&' or ',' || char.IsWhiteSpace(c) || char.IsControl(c)))
             {
-                yield return new ProblemError("/groups", "badInput", $"'{group}' isn't a group name (1 to 64 characters; public and signedIn are implied)");
+                yield return new ProblemError("/groups", "badInput", $"'{group}' isn't a group name (1 to 64 characters without spaces, '|', '&' or ','; public and signedIn are implied)");
             }
         }
     }
@@ -275,6 +277,14 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
                     "Ask for an earlier expiresAt, or leave it out.");
             }
             expires = expires is { } e && e < cap ? e : cap;
+        }
+        if (op.Groups is { Count: > 0 } named && ctx.Schema.VisibilityGroups is { Count: > 0 } declared &&
+            named.Where(g => !declared.Contains(g)).ToList() is { Count: > 0 } undeclared)
+        {
+            // Groups are declared in the model (docs/spec/04-schema.md#visibility-groups): a name it doesn't declare is a typo
+            // that would unlock nothing.
+            throw Fail.Usage(UsageReason.BadInput, $"The model declares no visibility group {string.Join(", ", undeclared.Select(g => $"'{g}'"))}.",
+                $"Declared groups: {string.Join(", ", declared.Order(StringComparer.Ordinal))}.", [new ProblemError("/groups", "badInput", string.Join(", ", undeclared))]);
         }
         await Users.StepUps.RequireToMintAsync(ctx, "Creating a token", ct).ConfigureAwait(false);
         var details = new JsonObject();

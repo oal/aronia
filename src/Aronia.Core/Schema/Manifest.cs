@@ -25,6 +25,20 @@ public sealed record ManifestDocument
 
     /// <summary>The interfaces reference and component fields are declared with (<c>Ref&lt;IPage&gt;</c>, <c>Components&lt;ISection&gt;</c>), by name. Absent when there are none.</summary>
     public IReadOnlyList<ManifestInterface>? Interfaces { get; init; }
+
+    /// <summary>The visibility groups the model declares (<c>[assembly: VisibilityGroup]</c>), by key. Absent when it declares none.</summary>
+    public IReadOnlyList<ManifestVisibilityGroup>? VisibilityGroups { get; init; }
+}
+
+/// <summary>A visibility group: its key, its label and description when declared, and its earlier keys.</summary>
+public sealed record ManifestVisibilityGroup
+{
+    public required string Key { get; init; }
+    public string? Label { get; init; }
+    public string? Description { get; init; }
+
+    /// <summary>Earlier keys of the group: a schema plan rewrites stored visibility and read tokens under this one.</summary>
+    public IReadOnlyList<string>? RenamedFrom { get; init; }
 }
 
 /// <summary>
@@ -127,6 +141,9 @@ public sealed record ManifestType
 
     /// <summary>A retired type (<c>[Retired]</c>): no new entries; existing ones are still served until it is pruned.</summary>
     public bool Retired { get; init; }
+
+    /// <summary>The type's minimum visibility (<c>[Visibility]</c>): <c>signedIn</c> or group keys, any of which admits a reader. Absent for public.</summary>
+    public IReadOnlyList<string>? Visibility { get; init; }
 
     public IReadOnlyList<ManifestField> Fields { get; init; } = [];
 
@@ -231,6 +248,12 @@ public sealed record ManifestField
 
     /// <summary><c>false</c> when the field's values never carry stega marks (<c>[Stega(false)]</c>, docs/spec/07-frontend.md#stega).</summary>
     public bool? Stega { get; init; }
+
+    /// <summary>
+    /// Who reads the field on the Query API (<c>[Visibility]</c> on an entry type's own field, M20-B): <c>signedIn</c>,
+    /// group keys (any of which admits a reader) or <c>nobody</c>. Absent for every reader.
+    /// </summary>
+    public IReadOnlyList<string>? Visibility { get; init; }
 }
 
 public sealed record ManifestConstraints

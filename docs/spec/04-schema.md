@@ -281,16 +281,16 @@ These attributes don't change the data shape:
 | `[MultiLine]`, `[Format("email" \| "url" \| "color" \| …)]` | *v2 (M11)*: editing hints for text fields: a textarea, and the input's type. `[Format]` is checked on write as a warning, and refused at publish. *As built (M11-A)*: `[MultiLine]` on text; `[Format]` on text or a list of text (each item), with `TextFormats.Email` (one `@` with text on both sides, a dot in the domain, no whitespace), `TextFormats.Url` (an absolute `https` or `http` URL with a host) or `TextFormats.Color` (`#rgb` or `#rrggbb`, hexadecimal); any other value or kind is `ARN0030`. The check is a validation constraint like `[Pattern]` (`fieldInvalid`), and adding a format to a field is a checked `alterField` plan step (published values that break it stay until published again) |
 | `[Stega(false)]` | *M17-A*: the field's values never carry stega marks in the admin's preview ([07](07-frontend.md#stega)); for text a front end compares or computes with. On a field that would never be marked (not text, rich text or a list of text) it is `ARN0033`. The manifest carries `stega: false`. *As built (M17-A)*: `[Stega(true)]` writes nothing; a computed value or a list of objects with the attribute is `ARN0033` too; adding or removing it changes the manifest's hash and no storage (no plan step) |
 | `[RequiresPermission<TPermission>]` | Field-level edit permission, enforced in the core. Permissions are `IPermission` types. |
-| `[Visibility("members")]` | *M20, planned*: on a type, the least restricted visibility its entries can have (an entry narrows it, never widens it); on a field, who reads the field on the Query API (others get the entry without it; `Visibility.Nobody` for authoring only). Names `signedIn` or declared groups ([below](#visibility-groups-m20-planned), [09](09-security.md#visibility-m20-planned)) |
+| `[Visibility("members")]` | *M20; as built on types (M20-A) and fields (M20-B)*: on a type, the least restricted visibility its entries can have (an entry narrows it, never widens it); on a field, who reads the field on the Query API (others get the entry without it; `Visibility.Nobody` for authoring only). Names `signedIn` or declared groups ([below](#visibility-groups-m20), [09](09-security.md#visibility-m20)) |
 | `[Searchable(Weight)]` | Full-text weight (`SearchWeight.A`–`D`, default `B`; the title is always `A`). As built (M4-B): text, slug and rich-text fields of an entry type, not inside components or plain objects (ARN0007 otherwise); the manifest records `searchable: "B"` |
 | `[PersonalData]` | *M10-B*: the field holds personal data (an email address, a phone number, a person's name); `aronia sync pull --scrub` replaces its values when content is copied into another environment ([11](11-dx-testing.md#environment-sync)). An entry type's own fields only, not inside components or plain objects (ARN0028 otherwise); the manifest records `personalData: true` and codegen notes it in the field's comment. Marking a field changes the manifest's hash and no storage (no plan step). *M10-B2*: scrubbing only gives values that publish. An optional field becomes null (its default when it can't be null, an empty list for a list); a required text or slug field becomes `[PersonalData(Placeholder = "user-{hash}@example.invalid")]`'s placeholder when one is declared (`{hash}` is 8 hex characters, the same for the same entry and field; the manifest records `personalDataPlaceholder`), else `scrubbed-{8 hex}`. ARN0029 refuses what that wouldn't meet: a required field of another kind; a required text field with `[Pattern]`, a `[MinLength]` over 17 or a `[MaxLength]` under 17 and no placeholder; a placeholder on a field that isn't text, or one that misses the field's length, pattern or slug format; a `[Unique]` field's placeholder without `{hash}`. *M10-C1*: a placeholder is checked with `{hash}` as several values (all digits, all letters, mixed), its length counted in text elements as publishing counts it, and an empty placeholder on a required field is refused |
 | `[Filterable]`, `[Sortable]` | Allowed in Query API `where` and `sort` (REST and GraphQL); generates an index |
 | `[Computed]` | Computed properties included in published documents |
 | `[AiInstructions("…")]` | Guidance surfaced to agents in the schema description and MCP tool hints. Not built yet ([12](12-roadmap.md#after-v1)): today agents read `[Display]`'s descriptions in the manifest (`describe_schema` returns them) and the remote MCP server's `Aronia:Mcp:Instructions` ([08](08-agents.md#tools)) |
 
-### Visibility groups (M20, planned)
+### Visibility groups (M20)
 
-Visibility groups are the audiences a site's visibility can name ([09](09-security.md#visibility-m20-planned)). The
+Visibility groups are the audiences a site's visibility can name ([09](09-security.md#visibility-m20)). The
 model declares them, once per model assembly, with labels from `[Display]` and the `Labels.*.resx` files like types:
 
 ```csharp
@@ -313,6 +313,19 @@ public partial record Guide : IPage
 - Adding, removing or changing `[Visibility]` on a field changes the manifest's hash and no storage; it is an
   `alterField` plan step because it changes what the search index holds (`searchIndex`: the field's values leave the
   index, or are indexed again).
+
+*As built (M20-A)*: groups and type minimums. *As built (M20-B)*: field visibility, with its rules and plan step as
+in [09](09-security.md#visibility-m20) (the property must be nullable; a widening is `destructive`; a `[Searchable]`
+field's step drops the type's search documents, `dropSearchDocuments`; since the M20 review every field visibility step
+purges the type's cached responses in every site, `purgeType`: `s:{site}` and the type's listings).
+
+- `[assembly: VisibilityGroup("members", Label = "Members", Description = "…", RenamedFrom = ["subscribers"])]`: the
+  label and description are the group's English texts, and `Labels.*.resx` translate them under `visibility:{key}` and
+  `visibility:{key}:description`. An earlier name is on the group's own attribute (`[RenamedFrom]` takes types and
+  members).
+- `ARN0036` refuses a group name that isn't lowercase letters, digits and hyphens starting with a letter, the reserved
+  names (`public`, `signedIn`, `nobody`), a group declared twice or renamed from one still declared, and on a type: a
+  name that isn't declared, `public`, `signedIn` beside groups, or the attribute on a component.
 
 ## The schema manifest
 
@@ -418,7 +431,7 @@ that uses none of them has the same manifest as before.
 | `types[].computed` | *M2*, when declared: computed values (`[Computed]`), each with `key`, `kind`, `format`, `nullable` (and `enum` or `item`) |
 | `types[].renamedFrom` | *M2*, when declared: the type's earlier keys (`[RenamedFrom("label")]` on the class) |
 | `types[].retired` | *M2*, `true` on a `[Retired]` type: no new entries, its entries still served until it is pruned |
-| `types[].visibility` | *M20, planned*, when declared: the type's minimum visibility (`signedIn` or group names) |
+| `types[].visibility` | *As built (M20-A)*, when declared: the type's minimum visibility (`signedIn` or group names) |
 | `types[].fields[]` | Fields in declaration order. Pages start with the built-in `slug`. |
 | `fields[].key` | The property name in camelCase, the same rule as the wire's JSON naming |
 | `fields[].kind` | `text`, `number`, `boolean`, `date`, `time`, `instant`, `richText`, `slug`, and *M2* `link`, `ref`, `refs`, `asset`, `component`, `components`, `object`, `objects` (a list of plain objects), `decimal`, `enum`, `list`, `geo`, `json`, and *M6* `blob` (asset types' file) |
@@ -438,14 +451,14 @@ that uses none of them has the same manifest as before.
 | `fields[].enum` | *M2*, `enum` only: the enum's name in `enums[]` |
 | `fields[].item` | *M2*, `list` only: the items' `kind`, `format` (and `enum`) |
 | `fields[].requiresPermission` | *M2*, when declared: the `IPermission` type's name |
-| `fields[].visibility` | *M20, planned*, when declared: who reads the field on the Query API (`signedIn`, group names, or `nobody`) |
+| `fields[].visibility` | *As built (M20-B)*, when declared: who reads the field on the Query API (`signedIn`, group names, or `nobody`), sorted |
 | `fields[].renamedFrom` | *M2*, when declared: the field's earlier keys (`[RenamedFrom("title")]`); stored values under them read as the field, and the Query API and codegen serve them as deprecated aliases |
 | `fields[].retired` | *M2*, `true` on a `[Retired]` field: read-only, still served and marked deprecated, never required |
 | `fields[].filterable`, `fields[].sortable` | *M2*, `true` with `[Filterable]`/`[Sortable]`: the schema plan keeps an expression index for the field (`ARN0007` for kinds that can't be indexed) |
 | `interfaces[]` | *M9-B1*, when fields are declared with interfaces: each interface (other than `IEntry`) a `Ref<T>`, `Refs<T>`, `Asset<T>`, `Component<T>` or `Components<T>` field names, sorted by `name` (its C# name; two of one name in different namespaces is `ARN0027`), with `kind` (`entry`, or `component` for a component field's), `types` (the type keys implementing it) and `fields` (the keys every one of them has with the same kind and shape). GraphQL makes an entry interface an interface with those fields and a component interface a union. |
 | `enums[]` | *M2*: enum types used by fields, sorted by `name`, each with `values` (member keys in declaration order) and, when members were renamed, `renamedFrom` (earlier keys by current key) |
 | `objects[]` | *M2*: plain object types (records without a type key, such as `SeoMeta`), sorted by `name`, each with `name` (the C# name, unique in the model, `ARN0022`) and `fields[]` as above |
-| `visibilityGroups[]` | *M20, planned*: the declared visibility groups, sorted by `key`, each with `renamedFrom` when declared; labels as for types |
+| `visibilityGroups[]` | *As built (M20-A)*, when the model declares any (a model without groups keeps its manifest): the declared visibility groups, sorted by `key`, each with `label`, `description` and `renamedFrom` when declared |
 
 **Wire forms per kind**, used for defaults here and for values on every API:
 
@@ -550,9 +563,9 @@ applied manifest and the code's manifest.
 | Make a type a singleton | `alterType` | Records each entry's singleton key; refused while a site has more than one (the entries are listed) | Safe |
 | Change computed values or the title field | `alterType` | Projects the type's published and draft documents again | Removing a computed value is breaking |
 | Change a site's fallback-routing mode or fallback chains | `alterSite` | Recomputes the site's routes (fallback routes appear or go) | Safe |
-| Add a visibility group, rename one (`[RenamedFrom]`) | `addGroup`, `rename` | A rename rewrites entries' and read tokens' visibility under the new name | Safe |
-| Remove a visibility group | `prune` | Refused while an entry's visibility, a type, a field or a read token names it (the plan lists them); never by dropping the level, so a schema change can't make content more public | Breaking for read tokens and front ends that name it |
-| Add, change or remove a type's `[Visibility]` minimum | `alterType` | Recomputes the type's entries' effective visibility through the publishing pipeline (events, cache tags, the feed) | Narrowing is safe; widening is reported in the plan as the entries it makes readable to more readers, and needs `allowDestructive` |
+| Add a visibility group, rename one (`RenamedFrom` on `[VisibilityGroup]`) | `addGroup`, `rename` | A rename rewrites entries' and read tokens' visibility under the new name | Safe |
+| Remove a visibility group | `prune` | Refused while an entry's visibility, a type, a field or a read token names it (the plan lists them; *as built (M20-A)*: entries, through the `groupInUse` check, and a type through the generator); never by dropping the level, so a schema change can't make content more public | Breaking for read tokens and front ends that name it |
+| Add, change or remove a type's `[Visibility]` minimum | `alterType` | Recomputes the type's entries' effective visibility and their subtrees, with the events and cache tags a publish has (the `recomputeVisibility` action) | Narrowing is safe; widening is reported in the plan as the entries it makes readable to more readers, and needs `allowDestructive` |
 
 ### Expand/contract for consumers
 

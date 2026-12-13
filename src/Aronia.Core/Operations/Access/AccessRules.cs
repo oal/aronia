@@ -7,6 +7,9 @@ public static class Permissions
     public const string ContentWrite = "content.write";
     public const string ContentPublish = "content.publish";
     public const string ContentDelete = "content.delete";
+
+    /// <summary>Changes an entry's visibility (<c>entries.setVisibility</c>, <c>visibility</c> on <c>entries.create</c>; M20); covered by <c>content:write</c>.</summary>
+    public const string ContentVisibility = "content.visibility";
     public const string ChangesetsApprove = "changesets.approve";
     public const string AssetsUpload = "assets.upload";
     public const string SchemaApply = "schema.apply";
@@ -35,7 +38,7 @@ public static class Permissions
 
     public static IReadOnlyList<string> BuiltIn { get; } =
     [
-        ContentRead, ContentWrite, ContentPublish, ContentDelete, ChangesetsApprove, AssetsUpload, SchemaApply,
+        ContentRead, ContentWrite, ContentPublish, ContentDelete, ContentVisibility, ChangesetsApprove, AssetsUpload, SchemaApply,
         UsersManage, RolesManage, SettingsManage, WebhooksManage, JobsRun, HandlersManage, TokensManage, AuditRead, GraphQLRegister, SyncReadPersonalData,
     ];
 
@@ -76,7 +79,8 @@ public static class AccessRules
     public static IReadOnlyList<Role> BuiltInRoles { get; } =
     [
         new("admin", [Permissions.All]),
-        new("editor", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ChangesetsApprove, Permissions.AssetsUpload]),
+        new("editor", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility,
+            Permissions.ChangesetsApprove, Permissions.AssetsUpload]),
         new("author", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.AssetsUpload]),
         new("viewer", [Permissions.ContentRead]),
     ];
@@ -103,7 +107,7 @@ public static class AccessRules
         return permission switch
         {
             Permissions.ContentRead => scopes.Contains(Scopes.ContentRead),
-            Permissions.ContentWrite or Permissions.AssetsUpload => scopes.Contains(Scopes.ContentWrite),
+            Permissions.ContentWrite or Permissions.AssetsUpload or Permissions.ContentVisibility => scopes.Contains(Scopes.ContentWrite),
             Permissions.ContentPublish => scopes.Contains(Scopes.ContentPublish),
             Permissions.ContentDelete => scopes.Contains(Scopes.ContentDelete),
             Permissions.SchemaApply => scopes.Contains(Scopes.SchemaApply),

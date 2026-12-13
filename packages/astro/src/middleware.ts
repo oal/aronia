@@ -4,7 +4,7 @@
 // a tag collector) in Astro.locals.aronia and sets the response's Cache-Tag and Cache-Control from what was read.
 
 import type { MiddlewareHandler } from "astro";
-import { ORIGIN_HEADER, createRevalidateHandler, createTagCache, createTagCollector, type AroniaClient, type SchemaShape, type TagCache } from "@aronia-cms/client";
+import { ORIGIN_HEADER, createRevalidateHandler, createTagCache, createTagCollector, type AroniaClient, type SchemaShape, type TagCache, type Visitor } from "@aronia-cms/client";
 import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega } from "@aronia-cms/preview";
 import { setAronia } from "./locals.js";
 
@@ -44,6 +44,14 @@ export interface AroniaMiddlewareOptions {
    * can't take marked strings. Default true.
    */
   stega?: boolean;
+  /**
+   * The signed-in visitor a request reads for (docs/spec/07-frontend.md#members-only-content): their visibility groups
+   * from the app's own sign-in (a session cookie it checks), never from a request header; `null` or `undefined` for a
+   * visitor who isn't signed in, who then reads public content only (the read token's groups aren't used for them). The
+   * client needs a read token holding the groups. A signed-in visitor's requests skip the page cache and are `private`.
+   * Without the hook every request reads as a visitor who isn't signed in.
+   */
+  visitor?: (context: Parameters<MiddlewareHandler>[0]) => Visitor | null | undefined | Promise<Visitor | null | undefined>;
 }
 
 const PUBLIC = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
@@ -117,17 +125,21 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       return revalidate(request);
     }
 
+    // A visitor who isn't signed in (the hook says null, or there is no hook) reads as such, never with the token's groups:
+    // a page read with groups is the visitor's alone, and one read without them may be cached publicly.
+    const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : null;
+    const signedIn = visitor !== null;
     const render = async (): Promise<Response> => {
       const session = await previewSessionOfRequest(request, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
       const tags = createTagCollector();
-      const client = (session ? cms.withToken(session.token).withStega(previewWantsStega(session.session, options.stega)) : cms).withTags(tags);
+      const client = (session ? cms.withToken(session.token).withStega(previewWantsStega(session.session, options.stega)) : cms.withVisitor(visitor)).withTags(tags);
       const added = new Headers();
       setAronia(context.locals, { client, preview: session?.session ?? null, tags, responseHeaders: added });
       const response = await next();
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
       const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;
       const body = html ? await response.arrayBuffer() : response.body;
-      if (tags.tags.length === 0 && !session) return html ? new Response(body, response) : response;
+      if (tags.tags.length === 0 && !session && !signedIn) return html ? new Response(body, response) : response;
       const headers = new Headers(response.headers);
       // What the page added (resolvePage: Vary: Host with a host per locale, no-store for a host that is no origin).
       const vary = added.get("Vary");
@@ -140,13 +152,20 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       if (merged.length > 0) headers.set(tagHeader, merged.join(","));
       const previous = headers.get("Cache-Control");
       // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is.
-      const mine = session ? "private, no-store" : cacheableStatus(response.status) ? (options.cacheControl ?? PUBLIC) : "no-store";
+      // A page read for a signed-in visitor is theirs alone; a restricted page's 401 or 403 is never kept.
+      const mine = session
+        ? "private, no-store"
+        : !cacheableStatus(response.status)
+          ? "no-store"
+          : signedIn
+            ? "private, max-age=0"
+            : (options.cacheControl ?? PUBLIC);
       headers.set("Cache-Control", previous && /\b(private|no-store)\b/i.test(previous) ? previous : mine);
       return new Response(body, { status: response.status, statusText: response.statusText, headers });
     };
 
-    // Requests in preview never touch the cache (their responses are private, no-store anyway).
+    // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's.
     const inPreview = previewTokenOfRequest(request) !== null;
-    return cache && !inPreview ? cache.handle(request, render) : render();
+    return cache && !inPreview && !signedIn ? cache.handle(request, render) : render();
   };
 }

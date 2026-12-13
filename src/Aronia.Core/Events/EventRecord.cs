@@ -46,6 +46,7 @@ public static class EventTypes
     public static readonly EventType EntryRestored = new("entry.restored", EventRetention.Audit);
     public static readonly EventType EntryDraftRebased = new("entry.draftRebased", EventRetention.Draft);
     public static readonly EventType EntryMoved = new("entry.moved", EventRetention.Audit);
+    public static readonly EventType EntryVisibilityChanged = new("entry.visibilityChanged", EventRetention.Audit);
     public static readonly EventType EntryCheckpointSaved = new("entry.checkpointSaved", EventRetention.Draft);
     public static readonly EventType ChangesetCreated = new("changeset.created", EventRetention.Audit);
     public static readonly EventType ChangesetUpdated = new("changeset.updated", EventRetention.Audit);
@@ -94,7 +95,7 @@ public static class EventTypes
     public static IReadOnlyList<EventType> All { get; } =
     [
         EntryCreated, EntryDraftSaved, EntryVariantCreated, EntryPublished, EntryUnpublished, EntryDeleted, EntryRestored, EntryDraftRebased, EntryMoved, EntryCheckpointSaved,
-        ChangesetCreated, ChangesetUpdated, ChangesetEntryAdded, ChangesetEntryRemoved, ChangesetChangeAdded, ChangesetScheduled, ChangesetUnscheduled,
+        EntryVisibilityChanged, ChangesetCreated, ChangesetUpdated, ChangesetEntryAdded, ChangesetEntryRemoved, ChangesetChangeAdded, ChangesetScheduled, ChangesetUnscheduled,
         ChangesetPublished, ChangesetFailed, ChangesetAbandoned, ChangesetReviewRequested, ChangesetApproved, ChangesetRejected, ChangesetApprovalDropped,
         SchemaApplied, SchemaPlanApproved, OperationRefused, TokenCreated, TokenRevoked,
         AuthorizationCreated, AuthorizationRevoked, UserInvited, UserJoined, UserProvisioned, UserRolesChanged, UserPreferencesChanged, UserDisabled, UserEnabled, UserDeleted,

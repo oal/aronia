@@ -159,6 +159,15 @@ public sealed record EntrySummary(
     /// </summary>
     [System.ComponentModel.DataAnnotations.AllowedValues("shared", null)]
     public string? Layer { get; init; }
+
+    /// <summary>
+    /// The entry's own visibility as the layer has it (docs/spec/09-security.md#visibility-m20: <c>["signedIn"]</c> or group
+    /// names); null when it is public. What it inherits isn't here: the tree's nodes carry their effective visibility.
+    /// </summary>
+    public IReadOnlyList<string>? Visibility { get; init; }
+
+    /// <summary>True when the layer's changeset records a change of the entry's visibility (null otherwise).</summary>
+    public bool? VisibilityChanged { get; init; }
 }
 
 /// <summary>An asset's file: the blob's hash and name, and what the host read from it (media type, size, dimensions), and its focal point.</summary>
@@ -312,6 +321,8 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         {
             Statuses = statuses,
             Asset = type.Manifest.AssetKind is null ? null : AssetFile(type, loaded.CurrentFields(locale)),
+            Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.ToNames() : null,
+            VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility ? true : null,
         };
     }
 
