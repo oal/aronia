@@ -243,6 +243,9 @@ public sealed partial record Author : IEntry
 
     public Asset<IImage>? Portrait { get; init; }
 
+    /// <summary>A file the author shares: a built-in file asset (M20-C's members-only PDF).</summary>
+    public Asset<Aronia.Assets.File>? Attachment { get; init; }
+
     /// <summary>Personal data: sync with --scrub replaces it.</summary>
     [PersonalData]
     public string? Email { get; init; }

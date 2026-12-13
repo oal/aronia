@@ -68,6 +68,13 @@ public sealed record ReadScope(ReadSource Source, SiteDefinition Site, Reader Re
     /// </summary>
     public Media.IAssetUrls? AssetUrls { get; init; }
 
+    /// <summary>
+    /// Signs the file URLs of restricted assets this read returns (M20-C, <see cref="Media.RestrictedAssetSigner"/>): only
+    /// assets the reader sees reach the answer, so only they are signed. Null for a preview (its URLs are bound to its
+    /// token) and where the host serves no assets.
+    /// </summary>
+    public Media.RestrictedAssetSigner? RestrictedAssets { get; init; }
+
     private readonly bool _stega;
 
     /// <summary>

@@ -449,7 +449,7 @@ internal static class EntryLoader
             if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
             {
                 result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject,
-                    row.UrlLocale ?? row.Locale);
+                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility };
             }
             else
             {
@@ -499,7 +499,10 @@ internal static class EntryLoader
                 computed[c.Key] = source[c.Key]?.DeepClone();
             }
         }
-        await ReferenceExpander.ExpandAsync(ctx.Schema, type, fields, StubLoader(ctx, entry.SiteId, readLocale), new ExpandOptions(DropNotLive: false, ctx.AssetUrls), ct).ConfigureAwait(false);
+        // An authoring reader sees every asset, so a restricted one's stub carries a signed URL (M20-C).
+        var restricted = ctx.AssetUrls is not null && ctx.AssetServer is { } server ? await server.RestrictedSignerAsync(ct).ConfigureAwait(false) : null;
+        await ReferenceExpander.ExpandAsync(ctx.Schema, type, fields, StubLoader(ctx, entry.SiteId, readLocale), new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct)
+            .ConfigureAwait(false);
         foreach (var (key, value) in computed)
         {
             fields[key] = value?.DeepClone();

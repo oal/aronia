@@ -176,8 +176,12 @@ public interface IPlatformStore
     /// <summary>Removes a blob's row (and its cached transforms) when it is still unreferenced; false when something references it now.</summary>
     ValueTask<bool> DeleteUnreferencedBlobAsync(string sha256, CancellationToken ct);
 
-    /// <summary>An asset's published <c>file</c> value (the same in every locale: the field is invariant), with the entry's type; null when it isn't published.</summary>
-    ValueTask<(string Type, JsonObject? File)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct);
+    /// <summary>
+    /// An asset's published <c>file</c> value (the same in every locale: the field is invariant), with the entry's type and
+    /// whether any of its documents is restricted (an effective visibility that isn't <c>public</c>: its file needs a signed
+    /// URL, M20-C); null when it isn't published.
+    /// </summary>
+    ValueTask<(string Type, JsonObject? File, bool Restricted)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct);
 
     // The transform cache
 

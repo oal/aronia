@@ -85,8 +85,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             ComputedValues.Keep(node.Type, stored, fields);
             if (node.Type.Manifest.AssetKind is not null && fields["blob"] is JsonObject blob && (scope.AssetUrls ?? engine.AssetUrls) is { } assets)
             {
-                // An asset read whole (or expanded) carries its file's URL in its blob value.
-                blob["url"] = assets.File(node.Hit.EntryId, blob);
+                // An asset read whole (or expanded) carries its file's URL in its blob value, signed when the asset is restricted.
+                var url = assets.File(node.Hit.EntryId, blob);
+                blob["url"] = scope.RestrictedAssets is { } signer ? signer.Bind(url, node.Hit.EntryId, blob, node.Hit.Visibility) : url;
             }
             node.Fields = fields;
         }
@@ -126,7 +127,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && JsonNode.Parse(referenced) is JsonObject target)
                     {
                         known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
-                            row.UrlLocale ?? row.Locale);
+                            row.UrlLocale ?? row.Locale) { Visibility = row.Visibility };
                         if (row.Visibility != Reader.PublicVisibility)
                         {
                             Restricted = true;
@@ -162,7 +163,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     }
                 }
                 return known;
-            }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls), ct).ConfigureAwait(false);
+            }, new ExpandOptions(DropNotLive: true, scope.AssetUrls ?? engine.AssetUrls) { RestrictedAssets = scope.RestrictedAssets }, ct).ConfigureAwait(false);
         }
 
         // Nested projection, presets, and the references selected for expansion.

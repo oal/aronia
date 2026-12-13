@@ -63,7 +63,13 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             : await storage.Query.GetSystemKeyAsync(SystemKeys.MediaSigning, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<AssetResponse> ServeAsync(Guid assetId, IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken)
+    /// <summary>
+    /// A published asset's file, or a transform of it. A restricted asset's (M20-C) needs <paramref name="access"/>, the
+    /// <see cref="RestrictedAssets.Parameter"/> of a URL the engine signed for a reader who sees it: without one, or with one
+    /// that doesn't verify for the current blob or has expired, it is refused, and with one it is served <c>private</c> until
+    /// the URL expires. A public asset's file is served as always (the parameter changes nothing but the caching).
+    /// </summary>
+    public async Task<AssetResponse> ServeAsync(Guid assetId, IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken, string? access = null)
     {
         if (store is null)
         {
@@ -72,11 +78,18 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         registry.EnsureReadable();
         JsonObject blob;
         BlobRow row;
+        bool restricted;
         await using (var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var published = await session.Platform.GetPublishedFileAsync(assetId, cancellationToken).ConfigureAwait(false);
             blob = published?.File is { } value && (string?)value["sha256"] is { Length: 64 } ? value
                 : throw Fail.NotFound(NotFoundReason.Asset, $"The asset {assetId} isn't published or has no file.", "Publish the asset (with its blob) to serve it.");
+            restricted = published.Value.Restricted;
+            if (restricted)
+            {
+                // Checked before anything else is read, so a plain URL learns no more than that the file needs a signature.
+                await CheckAccessAsync(assetId, (string)blob["sha256"]!, access, cancellationToken).ConfigureAwait(false);
+            }
             row = await session.Platform.GetBlobAsync((string)blob["sha256"]!, cancellationToken).ConfigureAwait(false)
                 ?? throw Fail.NotFound(NotFoundReason.Asset, $"The asset {assetId}'s blob is gone.", "Upload the file again and publish the asset.");
         }
@@ -86,9 +99,43 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             throw Fail.NotFound(NotFoundReason.Asset, $"The asset {assetId}'s file changed since this URL was made.", "Read the asset again for its current URL.");
         }
         var name = MediaTypes.SafeName((string?)blob["name"], row.MediaType);
-        var cache = versioned ? Immutable : "public, max-age=60, s-maxage=300";
+        var cache = restricted ? RestrictedCache(clock.GetUtcNow(), access!)
+            : access is not null ? "private, max-age=3600"
+            : versioned ? Immutable : "public, max-age=60, s-maxage=300";
         var signed = query.ContainsKey("sig") && ImageTransform.Verify(await SigningKeyAsync(cancellationToken).ConfigureAwait(false), assetId, query);
         return await ServeBlobAsync(row, FocalOf(blob), name, cache, [$"e:{assetId}"], query, signed, $"The asset {assetId}'s", cancellationToken).ConfigureAwait(false);
+    }
+
+    private byte[]? _restrictedKey;
+
+    /// <summary>The key restricted asset URLs are signed with (<see cref="RestrictedAssets.DeriveKey"/>).</summary>
+    public async ValueTask<byte[]> RestrictedKeyAsync(CancellationToken cancellationToken) =>
+        _restrictedKey ??= RestrictedAssets.DeriveKey(await SigningKeyAsync(cancellationToken).ConfigureAwait(false));
+
+    /// <summary>A signer for one read's answer: every restricted asset URL in it expires at the end of the next hour.</summary>
+    public async ValueTask<RestrictedAssetSigner> RestrictedSignerAsync(CancellationToken cancellationToken) =>
+        new(await RestrictedKeyAsync(cancellationToken).ConfigureAwait(false), RestrictedAssets.ExpiryFor(clock.GetUtcNow()));
+
+    private async ValueTask CheckAccessAsync(Guid assetId, string sha256, string? access, CancellationToken cancellationToken)
+    {
+        if (access is null)
+        {
+            throw Fail.Refused(RefusedReason.SignatureRequired, $"The asset {assetId}'s file is only served on a signed URL.",
+                "Read the asset (or the entry that shows it) as a reader who may see it: its URL is signed for two hours at most.");
+        }
+        if (!RestrictedAssets.Verify(await RestrictedKeyAsync(cancellationToken).ConfigureAwait(false), assetId, sha256, access, clock.GetUtcNow()))
+        {
+            throw Fail.Refused(RefusedReason.SignatureRequired, $"This signed URL of the asset {assetId} isn't valid (anymore).",
+                "Signed asset URLs work until the end of the hour after they were given, for the file they were given for; read the asset again.");
+        }
+    }
+
+    /// <summary><c>private</c>, kept by the browser no longer than the URL works.</summary>
+    private static string RestrictedCache(DateTimeOffset now, string access)
+    {
+        var seconds = long.Parse(access.AsSpan(0, access.IndexOf('~', StringComparison.Ordinal)), System.Globalization.CultureInfo.InvariantCulture);
+        var left = Math.Max(0, seconds - now.ToUnixTimeSeconds());
+        return $"private, max-age={left.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
     private byte[]? _previewKey;

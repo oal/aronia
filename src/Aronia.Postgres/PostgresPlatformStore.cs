@@ -58,15 +58,19 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         return await ExecuteAsync($"DELETE FROM blobs b WHERE b.sha256 = $1 AND NOT {Referenced}", ct, Sql.Text(sha256)).ConfigureAwait(false) == 1;
     }
 
-    public async ValueTask<(string Type, JsonObject? File)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct)
+    public async ValueTask<(string Type, JsonObject? File, bool Restricted)?> GetPublishedFileAsync(Guid entryId, CancellationToken ct)
     {
-        await using var command = await CommandAsync(ct, "SELECT type, (doc -> 'fields' -> 'blob')::text FROM published_documents WHERE entry_id = $1 LIMIT 1", Sql.Uuid(entryId));
+        // The strictest document first: visibility is one value per entry, but a file is never served plainly while any of
+        // its documents says otherwise.
+        await using var command = await CommandAsync(ct,
+            "SELECT type, (doc -> 'fields' -> 'blob')::text, visibility <> 'public' AS restricted FROM published_documents WHERE entry_id = $1 ORDER BY restricted DESC LIMIT 1",
+            Sql.Uuid(entryId));
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             return null;
         }
-        return (reader.GetString(0), reader.IsDBNull(1) ? null : JsonNode.Parse(reader.GetString(1)) as JsonObject);
+        return (reader.GetString(0), reader.IsDBNull(1) ? null : JsonNode.Parse(reader.GetString(1)) as JsonObject, reader.GetBoolean(2));
     }
 
     private const string TransformColumns = "blob_sha256, params_hash, params, storage_key, media_type, size, created_at, last_used_at, pregenerated";

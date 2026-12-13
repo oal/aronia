@@ -804,7 +804,7 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20)):
   "sign in to read this" page for it (the starters' own, to copy), with `401` or `403`; Razor challenges (above).
 - **Astro static builds** skip restricted pages and list them in the build output, since a static page has no visitor.
 
-*As built (M20-A)*: the visitor, the typed error, the adapters and Astro's static skip; restricted files are M20-C.
+*As built (M20-A)*: the visitor, the typed error, the adapters and Astro's static skip; restricted files since M20-C.
 
 - `visitor: { groups }` is a signed-in visitor (`groups: []` for one in no group, sent as `signedIn`) and
   `visitor: null` one who isn't signed in (sent as `public`: public content only, though the token holds groups).
@@ -821,7 +821,9 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20)):
 - The starters don't have a "sign in to read this" page yet: how visitors sign in is the app's own, so they have
   nothing to link to. The adapters hand the error and status to the app's route.
 - **Restricted images and files** come with signed URLs that expire within two hours; pages that show them are `private`
-  already, so nothing caches the URL longer than the page.
+  already, so nothing caches the URL longer than the page. *As built (M20-C)*: the stub's `url` ends in `&access=…`, the
+  same for every read in the hour; the image helpers (`imageUrl`, `imageSrcSet`, `<Image>`, Razor's `<Picture>`) append
+  their parameters to it and so keep it. Nothing in a front end signs or needs to know ([09](09-security.md#visibility-m20)).
 
 ## Navigation
 
@@ -1501,6 +1503,8 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   they keep the grant without knowing about it.
 - The grant is a bearer capability for one file until the token ends (an hour at most by default), like the preview
   link itself; it never reaches a shared cache (`no-store`), and a preview page is `private, no-store` too.
+- A published restricted asset (M20-C) gets a signature of its own on published reads (`access`, [Members-only
+  content](#members-only-content)); a preview's URLs carry the preview grant instead.
 
 ## Caching and revalidation
 

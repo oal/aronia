@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:a29907683b8c329ab7fe327daab87587225cc03bd9187a86cf0dccb4abb261d7). The model build writes it; don't edit it by hand.
+# manifest (sha256:7162de55b3a42283693b21574434ed2b4569dca26a56433d29c87a2729642979). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -354,6 +354,7 @@ type Author implements Entry {
   name: String
   bio: String
   portrait: IImage
+  attachment: File
   email: String
   nickname: String @deprecated(reason: "Retired: it will be pruned.")
   links: [LinkItem!]! @deprecated(reason: "Retired: it will be pruned.")
@@ -456,6 +457,57 @@ type FaqItem {
   key: String
   question: String
   answer: RichText
+}
+
+"File: the asset type 'file'."
+type File implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  "The file's URL."
+  url: String
+  mediaType: String
+  width: Int
+  height: Int
+  focalPoint: JSON
+  "The image presets' URLs, by preset (each one asked for is returned)."
+  presets: ImagePresets
+  title: String
+  description: String
+}
+
+input FileWhere {
+  and: [FileWhere!]
+  or: [FileWhere!]
+  not: FileWhere
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum FileSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'file' entries."
+type FileConnection {
+  nodes: [File!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
 }
 
 "FolderPage: the page type 'folderPage'."
@@ -943,6 +995,7 @@ enum EntryType {
   article
   author
   category
+  file
   folderPage
   image
   landingPage
@@ -1043,6 +1096,8 @@ type Query {
   authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String): AuthorConnection
   "A listing of 'category' entries, filtered, sorted and paged."
   categories(site: String, locale: String, where: CategoryWhere, sort: [CategorySort!], first: Int, after: String): CategoryConnection
+  "A listing of 'file' entries, filtered, sorted and paged."
+  files(site: String, locale: String, where: FileWhere, sort: [FileSort!], first: Int, after: String): FileConnection
   "A listing of 'folderPage' entries, filtered, sorted and paged."
   folderPages(site: String, locale: String, where: FolderPageWhere, sort: [FolderPageSort!], first: Int, after: String): FolderPageConnection
   "A listing of 'image' entries, filtered, sorted and paged."
