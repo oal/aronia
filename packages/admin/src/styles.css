@@ -1616,6 +1616,9 @@ a.row-title:hover {
 .modal {
   width: 100%;
   max-width: 440px;
+  /* A dialog taller than the window (People's limited grants, M21-B) scrolls inside it, never off screen. */
+  max-height: 100%;
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -5249,6 +5252,11 @@ a.editor-layer:hover {
   background: var(--accent-soft);
   color: var(--accent-soft-text);
 }
+/* A page outside the actor's grant limits (M21-B): read-only, in the neutral chip's colours. */
+.chip-readonly {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
 .chip-changeset {
   background: var(--cs-soft);
   color: var(--cs-ink);
@@ -6597,6 +6605,73 @@ table.list tbody tr:hover th {
   color: var(--text-3);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+}
+/* M21-B: a role's limits beside it ("in main, under Blog"), and the limited grants in the roles and invitation dialogs. */
+.role-chip[data-limited] {
+  flex-wrap: wrap;
+}
+.role-limits {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.limited-grants {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+}
+.limited-grants > h3 {
+  margin: 0;
+}
+.grant-list,
+.grant-choice-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.grant-choice-list {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--space-1) var(--space-3);
+}
+.grant-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.grant-item .role-limits {
+  flex: 1 1 12rem;
+  font-size: var(--text-sm);
+}
+.grant-role {
+  font-weight: var(--weight-medium);
+}
+.grant-form,
+.grant-choices {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.grant-form {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.grant-form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
+}
+.grant-choices .field-description {
+  margin: 0;
 }
 .role-held {
   display: inline-flex;

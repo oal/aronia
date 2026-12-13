@@ -648,6 +648,9 @@ internal sealed class RejectChangesetHandler : IOperationHandler<RejectChangeset
         {
             throw ChangesetRules.NotOpen(changeset, "Only a changeset under review (or approved) can be rejected.");
         }
+        // A rejection voids every approval given before it: only someone who could approve every entry decides it
+        // (grant limits, docs/spec/09-security.md#grant-limits-m21; M21-B's verification).
+        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         await ctx.Content.InsertReviewAsync(new ChangesetReviewRow(ctx.NewId(), changeset.Id, ChangesetReviews.Rejected, hash, ctx.Actor, null, op.Comment.Trim(), ctx.Now), ct)
             .ConfigureAwait(false);

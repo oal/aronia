@@ -334,6 +334,11 @@ version: the version's part, with the other part as it was published at the time
 later); `sys.version` is the version read and `sys.status` is `published` only when that is what is published now.
 Every write refuses a version ref (`badRef`).
 
+For an actor with a limited grant ([09](09-security.md#grant-limits-m21), M21-B), `entries.get` adds `sys.rights`
+(`{ variant, invariant }`: which of `content.write`, `content.publish`, `content.delete` and `changesets.approve` the
+actor holds where the entry is in the layer read, for the locale read and for the shared part), and each `sites.tree`
+item carries the same `rights`. It is advice for a UI; every call is still checked.
+
 Paths and URLs are built too. The executor's JSON binding (`BindInputAsync`, used by the HTTP endpoints and the remote
 MCP server; the CLI and the stdio MCP go through HTTP) replaces each one at an entry-reference position of the
 operation's input schema with the id of the page published there, before the input is validated:

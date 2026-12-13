@@ -451,9 +451,27 @@ internal static class PlanExecutor
                 }
                 // A keyed singleton is created with its key (it is fixed once created).
                 JsonObject? fields = null;
-                if (ctx.Schema.FindType(step.Create!)?.SingletonKey is { } keyField && step.Fields?[keyField] is { } keyValue)
+                var type = ctx.Schema.FindType(step.Create!);
+                if (type?.SingletonKey is { } keyField && step.Fields?[keyField] is { } keyValue)
                 {
                     fields = new JsonObject { [keyField] = keyValue.DeepClone() };
+                }
+                // An entry whose route hangs from a reference (an article's category) is created with it: grant limits
+                // judge a create where it is (docs/spec/09-security.md#grant-limits-m21), and without its anchor it would be
+                // nowhere. A referenced entry the plan creates comes first.
+                if (type?.Route?.Reference?.Field is { } anchorField && step.Fields?[anchorField] is { } anchorValue)
+                {
+                    var anchor = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
+                    if (anchor is JsonObject reference && Guid.TryParse((string?)reference["id"], out var anchorId) && creates.TryGetValue(anchorId, out var anchorStep))
+                    {
+                        await MakeAsync(anchorStep).ConfigureAwait(false);
+                    }
+                    else if (anchor is JsonValue text && Guid.TryParse((string?)text, out var anchorText) && creates.TryGetValue(anchorText, out var anchorTextStep))
+                    {
+                        await MakeAsync(anchorTextStep).ConfigureAwait(false);
+                    }
+                    fields ??= [];
+                    fields[anchorField] = anchor;
                 }
                 made[index] = await CreateAsync(ctx, step, id, fields, changeset, IdOf, ct, place: false).ConfigureAwait(false);
             }

@@ -87,6 +87,13 @@ public sealed record SiteTreeNode(
     /// </summary>
     [System.ComponentModel.DataAnnotations.AllowedValues("shared", null)]
     public string? Layer { get; init; }
+
+    /// <summary>
+    /// What the reader's grants let it do with the page where the view has it (M21-B), as <c>entries.get</c>'s
+    /// <c>sys.rights</c>: only for an actor with a limited grant, left out otherwise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public EntryRights? Rights { get; init; }
 }
 
 /// <summary>
@@ -273,6 +280,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
         var parents = unprobed.Count == 0 ? new HashSet<Guid>() : await ctx.Content.GetTreeParentsAsync(site.Id, unprobed, excluded, ct).ConfigureAwait(false);
         var leases = await EditLeases.LoadAsync(ctx, ids, ct).ConfigureAwait(false);
         var items = new List<SiteTreeNode>();
+        var chains = new Dictionary<Guid, IReadOnlyList<Guid>>();
         foreach (var (row, depth, parent) in page)
         {
             if (!inputs.TryGetValue(row.EntryId, out var input))
@@ -289,6 +297,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
             {
                 Leases = [.. leases[row.EntryId]],
                 Layer = shared ? FindEntriesHandler.SharedLayerName : null,
+                Rights = await EntryLimits.RightsAsync(ctx, loaded, summary.Locale, ct, chains).ConfigureAwait(false),
             });
         }
         return new SiteTree(site.Id, layer, items, more && nextPath is not null ? EncodeCursor(nextPath, fingerprint) : null);

@@ -65,7 +65,8 @@ internal static class ChangesetViews
             return null;
         }
         var layer = row.State is ChangesetStates.Published or ChangesetStates.Abandoned ? (Guid?)null : row.Id;
-        if (entry.CreatedIn is { } createdIn && createdIn != layer)
+        // A site a grant's site limit leaves out: its entries' titles aren't the reader's (M21-B's verification).
+        if ((entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId))
         {
             return null;
         }
@@ -329,6 +330,13 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
             {
                 var plan = plans[id];
                 var loaded = plan.Before;
+                if (!ctx.Actor.ReadsSite(loaded.Entry.SiteId))
+                {
+                    // An entry of a site a grant's site limit leaves out: named, its type and changes not shown
+                    // (docs/spec/09-security.md#grant-limits-m21; M21-B's verification).
+                    entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, null, plan.Create, [], []));
+                    continue;
+                }
                 var parts = loaded.AllParts.Where(p => p.Draft is not null).Select(p =>
                 {
                     var fields = p.Schema.ChangedFields(p.CurrentFields, p.BaseFields);
@@ -461,6 +469,9 @@ internal sealed class UnscheduleChangesetHandler : IOperationHandler<UnscheduleC
         {
             throw ChangesetRules.NotOpen(changeset, "Only a scheduled or failed changeset can be unscheduled.");
         }
+        // Taking a publish off the schedule decides it as scheduling does: the actor may publish every entry in it (grant
+        // limits; M21-B's verification).
+        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
         if (changeset.State == ChangesetStates.Scheduled)
         {
             // Taking it out of the future published state mustn't break a later scheduled changeset that relies on it.

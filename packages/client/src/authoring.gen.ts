@@ -1715,6 +1715,10 @@ export interface ComponentsExtractResult {
           expiresAt: string;
         })[] | null;
         conflicts?: JsonValue[] | null;
+        rights?: {
+          variant: string[];
+          invariant: string[];
+        } | null;
       };
       fields: { [key: string]: JsonValue };
     };
@@ -1840,6 +1844,10 @@ export interface ComponentsInlineResult {
           expiresAt: string;
         })[] | null;
         conflicts?: JsonValue[] | null;
+        rights?: {
+          variant: string[];
+          invariant: string[];
+        } | null;
       };
       fields: { [key: string]: JsonValue };
     };
@@ -2191,6 +2199,10 @@ export interface DraftsResolveConflictsResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2313,6 +2325,10 @@ export interface EntriesAddLocaleResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2442,6 +2458,10 @@ export interface EntriesCreateResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2561,6 +2581,10 @@ export interface EntriesDeleteResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2708,6 +2732,10 @@ export interface EntriesDuplicateResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2923,6 +2951,10 @@ export interface EntriesGetResult {
       expiresAt: string;
     })[] | null;
     conflicts?: JsonValue[] | null;
+    rights?: {
+      variant: string[];
+      invariant: string[];
+    } | null;
   };
   fields: { [key: string]: JsonValue };
 }
@@ -3005,6 +3037,10 @@ export interface EntriesMoveResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3124,6 +3160,10 @@ export interface EntriesPublishResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3246,6 +3286,10 @@ export interface EntriesReplacePartResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3365,6 +3409,10 @@ export interface EntriesRestoreResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3487,6 +3535,10 @@ export interface EntriesRestoreVersionResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3686,6 +3738,10 @@ export interface EntriesSingletonResult {
       expiresAt: string;
     })[] | null;
     conflicts?: JsonValue[] | null;
+    rights?: {
+      variant: string[];
+      invariant: string[];
+    } | null;
   };
   fields: { [key: string]: JsonValue };
 }
@@ -3731,6 +3787,10 @@ export interface EntriesUnpublishResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3870,6 +3930,10 @@ export interface EntriesUpdateResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -4892,6 +4956,10 @@ export interface SitesTreeResult {
       expiresAt: string;
     })[];
     layer?: "shared" | null;
+    rights?: {
+      variant: string[];
+      invariant: string[];
+    } | null;
   })[];
   next: string | null;
 }

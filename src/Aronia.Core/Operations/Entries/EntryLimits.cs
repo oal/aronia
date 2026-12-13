@@ -165,6 +165,19 @@ internal static class EntryLimits
             }
             locales = [.. locales.Distinct()];
             var after = await PlaceAsync(ctx, outcome.After, locales, ct).ConfigureAwait(false);
+            if (outcome.Before.Type.Route?.Reference is { } reference && outcome.Before.Invariant.Part.FirstPublishedAt is not null)
+            {
+                // A publish that changes the reference a route hangs from (an article's category) moves the entry: judged
+                // where it is published too (M21-B's verification; a move is checked at both ends).
+                var siteLocale = outcome.Before.Entry.SiteId is { } site ? ctx.Schema.FindSite(site)?.DefaultLocale : null;
+                var was = RefId(Publishing.PublishedValues(outcome.Before, siteLocale ?? Storage.PartRow.Invariant)[reference.Field!]);
+                if (was is { } from && from != await UpAsync(ctx, outcome.After, ct).ConfigureAwait(false))
+                {
+                    var before = outcome.Before;
+                    places.Add(new EntryPlace(before.Entry.Id, before.Entry.SiteId, before.Type.Key, locales, before.Entry.CreatedBy.Id,
+                        [before.Entry.Id, .. await ChainAsync(ctx, from, null, ct).ConfigureAwait(false)]));
+                }
+            }
             if (outcome.Before.CurrentParent != outcome.After.CurrentParent || plan.Move is not null)
             {
                 // A move is judged where the page was, and under its new parent (that parent's chain: the root of a
@@ -178,6 +191,37 @@ internal static class EntryLimits
             places.Add(after);
         }
         return places;
+    }
+
+    /// <summary>The content permissions <see cref="RightsAsync"/> reports.</summary>
+    public static IReadOnlyList<string> Reported { get; } =
+        [Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ChangesetsApprove];
+
+    /// <summary>
+    /// What the actor's grants let it do with an entry where the layer read has it (docs/spec/13-admin.md#permissions-in-the-admin,
+    /// M21-B): the content permissions for the variant read and for the invariant part, decided by the same place and
+    /// policy the writes ask (<see cref="PlaceAsync"/>, <see cref="IOperationPolicy.AuthorizeEntries"/>). Null for an actor
+    /// without a limited grant (its permissions then hold everywhere: nothing is read). A convenience for hiding what would
+    /// be refused; every write is still checked. <paramref name="chains"/> keeps chains read for one request (a tree page's
+    /// siblings share theirs).
+    /// </summary>
+    public static async ValueTask<EntryRights?> RightsAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct,
+        Dictionary<Guid, IReadOnlyList<Guid>>? chains = null)
+    {
+        if (!ctx.Actor.Limited)
+        {
+            return null;
+        }
+        var chain = new List<Guid> { loaded.Entry.Id };
+        if (await UpAsync(ctx, loaded, ct).ConfigureAwait(false) is { } up)
+        {
+            chain.AddRange(await ChainAsync(ctx, up, loaded.Layer, ct, chains).ConfigureAwait(false));
+        }
+        var invariant = new EntryPlace(loaded.Entry.Id, loaded.Entry.SiteId, loaded.Type.Key, [null], loaded.Entry.CreatedBy.Id, chain);
+        var variant = locale is not null && loaded.Type.HasVariants ? invariant with { Locales = [locale] } : invariant;
+        IReadOnlyList<string> Allowed(EntryPlace place) =>
+            [.. Reported.Where(p => ctx.Actor.HasPermission(p) && ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, [p], [place]) is null)];
+        return new EntryRights(Allowed(variant), Allowed(invariant));
     }
 
     /// <summary>Asks the executor's policy, and throws its refusal.</summary>
@@ -205,13 +249,23 @@ internal static class EntryLimits
     /// placement, as a changeset moves it, else its drafted place), a mounted page's mount page, a reference prefix's
     /// referenced entry. An entry that can't be read in the layer ends the chain.
     /// </summary>
-    public static async ValueTask<IReadOnlyList<Guid>> ChainAsync(OperationContext ctx, Guid start, Guid? layer, CancellationToken ct)
+    public static async ValueTask<IReadOnlyList<Guid>> ChainAsync(OperationContext ctx, Guid start, Guid? layer, CancellationToken ct,
+        Dictionary<Guid, IReadOnlyList<Guid>>? known = null)
     {
+        if (known is not null && known.TryGetValue(start, out var cached))
+        {
+            return cached;
+        }
         var chain = new List<Guid>();
         var seen = new HashSet<Guid>();
         Guid? next = start;
         while (next is { } id && seen.Add(id) && chain.Count < MaxDepth)
         {
+            if (known is not null && known.TryGetValue(id, out var rest))
+            {
+                chain.AddRange(rest.Where(r => r == id || !seen.Contains(r)).Take(MaxDepth - chain.Count));
+                break;
+            }
             chain.Add(id);
             LoadedEntry loaded;
             try
@@ -223,6 +277,14 @@ internal static class EntryLimits
                 break;
             }
             next = await UpAsync(ctx, loaded, ct).ConfigureAwait(false);
+        }
+        if (known is not null)
+        {
+            // Every suffix is the chain of its first entry (in this layer, for this read).
+            for (var i = 0; i < chain.Count; i++)
+            {
+                known.TryAdd(chain[i], chain[i..]);
+            }
         }
         return chain;
     }
@@ -277,3 +339,10 @@ internal static class EntryLimits
     /// <summary>Every part of an entry: deleting, restoring or moving it touches the invariant part and every variant.</summary>
     public static IReadOnlyList<string?> All(LoadedEntry loaded) => [null, .. loaded.Variants.Keys];
 }
+
+/// <summary>
+/// The content permissions an actor's grants give for one entry where the layer read has it (M21-B): for the variant read
+/// (<see cref="Variant"/>; the same as <see cref="Invariant"/> for an entry without variants) and for its invariant part
+/// (<see cref="Invariant"/>: fields shared by every locale, its place, deleting and moving it).
+/// </summary>
+public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant);

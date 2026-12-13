@@ -245,7 +245,9 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
         {
             throw Fail.Usage(UsageReason.BadInput, $"There is no role '{unknown}'.", $"Roles: {string.Join(", ", access.AllRoles.Select(r => r.Name))}.");
         }
-        if (AccessRules.Granted(roles, access.AllRoles).FirstOrDefault(p => !actor.HasPermission(p)) is { } beyond)
+        // A service token's roles hold everywhere: a permission a grant limit narrows for the actor isn't the actor's to give
+        // (docs/spec/09-security.md#grant-limits-m21, M21-B's verification).
+        if (AccessRules.Granted(roles, access.AllRoles).FirstOrDefault(p => !actor.HasPermissionEverywhere(p)) is { } beyond)
         {
             // tokens.manage issues tokens; it doesn't make its holder an administrator through a service token's roles.
             throw Fail.Refused(RefusedReason.MissingPermission,
@@ -356,12 +358,13 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
 {
     public async ValueTask<CreatedToken> Handle(CreatePreviewToken op, OperationContext ctx, CancellationToken ct)
     {
-        if (ctx.Schema.FindSite(op.Site) is null)
+        // A site a grant's site limit leaves out isn't there for the actor (docs/spec/09-security.md#grant-limits-m21).
+        if (ctx.Schema.FindSite(op.Site) is null || !ctx.Actor.ReadsSite(op.Site))
         {
-            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Where(s => ctx.Actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
         }
         // A preview token reads drafts, so its creator must be able to read them: the site's content and every changeset
-        // in the stack (content.read; grant limits by site arrive with v1's grants, checked here too).
+        // in the stack (content.read; a site limit narrows the site, above).
         if (!ctx.Actor.HasPermission(Permissions.ContentRead))
         {
             throw Fail.Refused(RefusedReason.MissingPermission, $"Previewing '{op.Site}' needs the permission 'content.read'.", "Ask for a role that reads content.");
