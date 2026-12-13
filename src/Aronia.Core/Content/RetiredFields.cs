@@ -10,34 +10,51 @@ namespace Aronia.Content;
 public static class RetiredFields
 {
     /// <summary>
-    /// Fills in what a patch's whole values leave out: where a written object, item or component is the one the entry
-    /// holds (the same object, or an item or component with the same key and type), a retired field it doesn't mention
-    /// keeps its current value. Returns a copy of <paramref name="set"/> when it changes anything.
+    /// Keeps retired values a patch's whole values would clear: where a written object, item or component is the one the
+    /// entry holds (the same object, or an item, component or rich-text component with the same key and type), a retired
+    /// field it leaves empty (absent, null or its default) keeps its current value. Runs on the prepared (normalised)
+    /// changes, after keys are inherited, so a keyless list sent again matches its items. A change whose path is the
+    /// retired field itself carries nothing: that is a write of it, which the field rules refuse.
     /// </summary>
-    public static JsonObject? Carry(ContentSchema schema, IFieldSet type, JsonObject current, JsonObject? set)
+    public static void Carry(ContentSchema schema, JsonObject current, IEnumerable<PreparedChange> changes)
     {
-        if (set is null)
+        foreach (var change in changes)
         {
-            return null;
-        }
-        JsonObject? result = null;
-        foreach (var (path, value) in set)
-        {
-            // Only whole objects and lists hold fields; most patches write scalars, and most fields hold nothing retired.
-            if (value is not (JsonObject or JsonArray) || Locate(schema, type, current, path) is not ({ } field, var holds, var item)
-                || !HoldsRetired(schema, field, []))
+            if (change.Unset || change.Value is not (JsonObject or JsonArray) || change.Schema is not { } field || !HoldsRetired(schema, field, []))
             {
                 continue;
             }
-            var copy = value.DeepClone();
-            var changed = item ? CarryItem(schema, field, copy, holds) : CarryValue(schema, field, copy, holds);
-            if (changed)
+            var held = At(current, change.Segments);
+            if (change.Segments[^1].Key is not null)
             {
-                result ??= (JsonObject)set.DeepClone();
-                result[path] = copy;
+                CarryItem(schema, field, change.Value, held);
+            }
+            else
+            {
+                CarryValue(schema, field, change.Value, held);
             }
         }
-        return result ?? set;
+    }
+
+    /// <summary>The value a path's segments reach in <paramref name="root"/>, or null where nothing matches (a new item).</summary>
+    private static JsonNode? At(JsonObject root, IReadOnlyList<PathSegment> segments)
+    {
+        JsonNode? node = root;
+        for (var i = 0; i < segments.Count && node is not null; i++)
+        {
+            var segment = segments[i];
+            if (segment.Key is { } key)
+            {
+                node = (node as JsonArray)?.OfType<JsonObject>().FirstOrDefault(item => (string?)item["key"] == key);
+                continue;
+            }
+            if (i > 0 && segments[i - 1].HasFields)
+            {
+                node = node["fields"];
+            }
+            node = (node as JsonObject)?[segment.Field!];
+        }
+        return node;
     }
 
     /// <summary>Removes retired fields at every depth (a copy's values, or values from elsewhere for a new entry), in place.</summary>
@@ -56,97 +73,83 @@ public static class RetiredFields
         }
     }
 
-    /// <summary>The field a patch path writes, the value it holds now, and whether the path is a list item.</summary>
-    private static (FieldSchema? Field, JsonNode? Holds, bool Item) Locate(ContentSchema schema, IFieldSet type, JsonObject current, string path)
-    {
-        if (path.IndexOfAny(['.', '[']) < 0)
-        {
-            return (type.FindField(path), current[path], false);
-        }
-        var item = path.EndsWith(']');
-        var fieldPath = item ? path[..path.LastIndexOf('[')] : path;
-        foreach (var site in ValueWalker.Fields(schema, type, current))
-        {
-            if (site.Path == fieldPath)
-            {
-                if (!item)
-                {
-                    return (site.Field, site.Value, false);
-                }
-                var key = path[(path.LastIndexOf("[k:", StringComparison.Ordinal) + 3)..^1];
-                return (site.Field, (site.Value as JsonArray)?.OfType<JsonObject>().FirstOrDefault(i => (string?)i["key"] == key), true);
-            }
-        }
-        return (null, null, false);
-    }
-
     /// <summary>Whether any field a value of this field can hold is retired.</summary>
     private static bool HoldsRetired(ContentSchema schema, FieldSchema field, HashSet<string> seen)
     {
         IEnumerable<IFieldSet> inner = field.Kind switch
         {
             FieldKind.Object or FieldKind.Objects when field.Object is { } obj => [obj],
-            FieldKind.Component or FieldKind.Components => field.Components.Where(seen.Add).Select(schema.FindType).OfType<IFieldSet>(),
+            FieldKind.Component or FieldKind.Components or FieldKind.RichText => field.Components.Where(seen.Add).Select(schema.FindType).OfType<IFieldSet>(),
             _ => [],
         };
         return inner.Any(set => set.Fields.Any(f => f.Retired || HoldsRetired(schema, f, seen)));
     }
 
-    private static bool CarryValue(ContentSchema schema, FieldSchema field, JsonNode written, JsonNode? holds)
+    private static void CarryValue(ContentSchema schema, FieldSchema field, JsonNode written, JsonNode? held)
     {
         switch (field.Kind)
         {
-            case FieldKind.Object when field.Object is { } obj && written is JsonObject w && holds is JsonObject h:
-                return CarryFields(schema, obj, w, h);
-            case FieldKind.Component when written is JsonObject w && holds is JsonObject h:
-                return CarryItem(schema, field, w, h);
-            case FieldKind.Objects or FieldKind.Components when written is JsonArray w && holds is JsonArray h:
-                var changed = false;
+            case FieldKind.Object when field.Object is { } obj && written is JsonObject w && held is JsonObject h:
+                CarryFields(schema, obj, w, h);
+                break;
+            case FieldKind.Component:
+                CarryItem(schema, field, written, held);
+                break;
+            case FieldKind.Objects or FieldKind.Components when written is JsonArray w && held is JsonArray h:
                 foreach (var entry in w.OfType<JsonObject>())
                 {
-                    if ((string?)entry["key"] is { } key && h.OfType<JsonObject>().FirstOrDefault(i => (string?)i["key"] == key) is { } held)
-                    {
-                        changed |= CarryItem(schema, field, entry, held);
-                    }
+                    CarryItem(schema, field, entry, Keyed(h.OfType<JsonObject>(), entry));
                 }
-                return changed;
-            default:
-                return false;
+                break;
+            case FieldKind.RichText when written is JsonObject w && held is JsonObject h:
+                var before = ValueWalker.RichTextComponents(h, "").Select(c => c.Attrs).ToList();
+                foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(w, ""))
+                {
+                    CarryItem(schema, field, attrs, Keyed(before, attrs));
+                }
+                break;
         }
     }
 
-    /// <summary>An item of a list of objects, or a component (the same type), written whole.</summary>
-    private static bool CarryItem(ContentSchema schema, FieldSchema field, JsonNode written, JsonNode? holds)
+    private static JsonObject? Keyed(IEnumerable<JsonObject> items, JsonObject item) =>
+        (string?)item["key"] is { } key ? items.FirstOrDefault(i => (string?)i["key"] == key) : null;
+
+    /// <summary>An item of a list of objects, or a component (list, single or rich-text) of the same key and type, written whole.</summary>
+    private static void CarryItem(ContentSchema schema, FieldSchema field, JsonNode written, JsonNode? held)
     {
-        if (written is not JsonObject w || holds is not JsonObject h || w["fields"] is not JsonObject wf || h["fields"] is not JsonObject hf)
+        if (written is not JsonObject w || held is not JsonObject h || w["fields"] is not JsonObject wf || h["fields"] is not JsonObject hf
+            || (string?)w["key"] != (string?)h["key"])
         {
-            return false;
+            return;
         }
+        var type = (string?)(w["componentType"] ?? w["type"]);
         IFieldSet? set = field.Kind is FieldKind.Objects ? field.Object
-            : (string?)w["type"] is { } t && t == (string?)h["type"] ? schema.FindType(t) : null;
-        return set is not null && CarryFields(schema, set, wf, hf);
+            : type is not null && type == (string?)(h["componentType"] ?? h["type"]) ? schema.FindType(type) : null;
+        if (set is not null)
+        {
+            CarryFields(schema, set, wf, hf);
+        }
     }
 
-    private static bool CarryFields(ContentSchema schema, IFieldSet set, JsonObject written, JsonObject holds)
+    private static void CarryFields(ContentSchema schema, IFieldSet set, JsonObject written, JsonObject held)
     {
-        var changed = false;
         foreach (var field in set.Fields)
         {
             if (field.Retired)
             {
-                if (!written.ContainsKey(field.Key) && holds[field.Key] is { } value)
+                if (IsEmpty(field, written[field.Key]) && held[field.Key] is { } value && !IsEmpty(field, value))
                 {
                     written[field.Key] = value.DeepClone();
-                    changed = true;
                 }
             }
             else if (written[field.Key] is { } inner)
             {
-                changed |= CarryValue(schema, field, inner, holds[field.Key]);
+                CarryValue(schema, field, inner, held[field.Key]);
             }
         }
-        return changed;
     }
+
+    private static bool IsEmpty(FieldSchema field, JsonNode? value) => value is null || JsonNode.DeepEquals(value, field.CreateDefault());
 
     /// <summary>Calls <paramref name="visit"/> with each object of fields directly under a value (an object, items, components).</summary>
     private static void Walk(ContentSchema schema, FieldSchema field, JsonNode value, Action<IFieldSet, JsonObject> visit)
@@ -174,11 +177,17 @@ public static class RetiredFields
                     Visit(component);
                 }
                 break;
+            case FieldKind.RichText when value is JsonObject doc:
+                foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                {
+                    Visit(attrs);
+                }
+                break;
         }
 
         void Visit(JsonObject component)
         {
-            if (component["fields"] is JsonObject fields && (string?)component["type"] is { } type && schema.FindType(type) is { } set)
+            if (component["fields"] is JsonObject fields && (string?)(component["componentType"] ?? component["type"]) is { } type && schema.FindType(type) is { } set)
             {
                 visit(set, fields);
             }

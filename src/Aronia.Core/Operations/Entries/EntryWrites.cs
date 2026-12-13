@@ -19,9 +19,9 @@ internal static class EntryWrites
         string? siteId, CancellationToken ct, Guid? layer = null)
     {
         var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys };
-        // A whole value written without a retired field it holds keeps that field's value (it is read-only).
-        set = RetiredFields.Carry(ctx.Schema, type, current, set);
         var prepared = Drafts.Prepare(type, current, set, unset, normalizer);
+        // A whole value written without a retired field it holds keeps that field's value (it is read-only).
+        RetiredFields.Carry(ctx.Schema, current, prepared);
         await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, ct, layer, siteId).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
         var outcome = Drafts.Apply(current, prepared) with { Notes = normalizer.Notes };
@@ -81,7 +81,7 @@ internal static class EntryWrites
     /// </list>
     /// The rules hold for every surface because every write's patch passes here. A new item (or component) is compared
     /// with the field's default, so leaving such a field empty is accepted; removing an item writes none of its fields, and
-    /// a whole value written without a retired field keeps it (<see cref="RetiredFields.Carry"/>).
+    /// a whole value that leaves a retired field empty keeps its value (<see cref="RetiredFields.Carry"/>).
     /// </summary>
     public static void CheckFieldWrites(OperationContext ctx, ContentTypeSchema type, JsonObject before, JsonObject after, IEnumerable<string> changedFields)
     {
@@ -102,10 +102,9 @@ internal static class EntryWrites
             }
             foreach (var (path, site) in old)
             {
-                // Gone with a plain object set to null around it (not with a removed item or component): its value is
+                // Gone with plain objects set to null around it (not with a removed item or component): its value is
                 // cleared, which is a write.
-                if (Ruled(ctx, site.Field) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null)
-                    && Parent(path) is { } parent && now.TryGetValue(parent, out var holder) && holder.Field.Kind == FieldKind.Object)
+                if (Ruled(ctx, site.Field) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null) && ClearedByObject(path, old, now))
                 {
                     Refuse(ctx, type, site);
                 }
@@ -132,6 +131,26 @@ internal static class EntryWrites
             _ => [],
         };
         return inner.Any(set => set.Fields.Any(f => HasRules(ctx, f, seen)));
+    }
+
+    /// <summary>
+    /// Whether a path gone after a write went with a plain object set to null around it: the nearest enclosing field
+    /// still there is a plain object, and every one between is too (an item or component removed on the way is a removal).
+    /// </summary>
+    private static bool ClearedByObject(string path, Dictionary<string, FieldSite> old, Dictionary<string, FieldSite> now)
+    {
+        for (var parent = Parent(path); parent is not null; parent = Parent(parent))
+        {
+            if (now.TryGetValue(parent, out var holder))
+            {
+                return holder.Field.Kind == FieldKind.Object;
+            }
+            if (!old.TryGetValue(parent, out var gone) || gone.Field.Kind != FieldKind.Object)
+            {
+                return false;
+            }
+        }
+        return false;
     }
 
     /// <summary>The path of the field or item that holds a path's last field, or null at the top.</summary>

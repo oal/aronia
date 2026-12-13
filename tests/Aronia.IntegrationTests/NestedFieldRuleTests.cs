@@ -94,6 +94,16 @@ public sealed class NestedFieldRuleTests
             }),
         })).Problem(HttpStatusCode.BadRequest, "usage", "readOnlyField");
 
+        // The list sent again without keys (a seed's) matches its items by place and keeps the value; an explicit null
+        // in a whole item does too (typed plans write every property).
+        (await host.Authoring.PatchJson($"entries/{page}", Set(null, ("links", new JsonArray(
+            new JsonObject { ["fields"] = new JsonObject { ["label"] = "A" } },
+            new JsonObject { ["fields"] = new JsonObject { ["label"] = "B", ["note"] = null } }))))).Expect(HttpStatusCode.OK);
+        Assert.Equal("old", (string?)(await FieldsAsync(host, page))["links"]![0]!["fields"]!["note"]);
+        (await host.Authoring.PatchJson($"entries/{page}", Set(null, ("links[k:a]", new JsonObject { ["fields"] = new JsonObject { ["label"] = "A", ["note"] = null } }))))
+            .Expect(HttpStatusCode.OK);
+        Assert.Equal("old", (string?)(await FieldsAsync(host, page))["links"]![0]!["fields"]!["note"]);
+
         // A copy leaves it out: a retired value is never written to a new entry.
         var copy = (await host.Authoring.PostJson($"entries/{page}/duplicate")).Expect(HttpStatusCode.Created).Json["entry"]!;
         Assert.Null(copy["fields"]!["links"]![0]!["fields"]!["note"]);
@@ -148,5 +158,34 @@ public sealed class NestedFieldRuleTests
             ["locale"] = "en",
             ["ops"] = new JsonArray(new JsonObject { ["op"] = "remove", ["path"] = "sections", ["key"] = "a" }),
         })).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_retired_field_on_a_rich_text_component_is_read_only_kept_by_a_whole_document_and_left_out_of_a_copy()
+    {
+        await using var host = await Hosts.StartAsync();
+        static JsonObject Doc(params JsonObject[] fields) => new()
+        {
+            ["type"] = "doc",
+            ["attrs"] = new JsonObject { ["schemaVersion"] = 1 },
+            ["content"] = new JsonArray([.. fields.Select(f => (JsonNode)new JsonObject
+            {
+                ["type"] = "component",
+                ["attrs"] = new JsonObject { ["key"] = "h1", ["componentType"] = "hero", ["fields"] = f },
+            })]),
+        };
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("home", site: "main",
+            extra: new JsonObject { ["content"] = Doc(new JsonObject { ["headline"] = "H" }) }));
+        await Database.ExecuteAsync(host, """UPDATE aronia.drafts SET data = jsonb_set(data, '{content,content,0,attrs,fields,kicker}', '"old"') WHERE entry_id = $1::uuid AND data ? 'content'""", page);
+
+        (await host.Authoring.PatchJson($"entries/{page}", Set(null, ("content", Doc(new JsonObject { ["headline"] = "H", ["kicker"] = "new" })))))
+            .Problem(HttpStatusCode.BadRequest, "usage", "readOnlyField");
+        (await host.Authoring.PatchJson($"entries/{page}", Set(null, ("content", Doc(new JsonObject { ["headline"] = "H2" }))))).Expect(HttpStatusCode.OK);
+        var content = (await FieldsAsync(host, page))["content"]!;
+        Assert.Equal("H2", (string?)content["content"]![0]!["attrs"]!["fields"]!["headline"]);
+        Assert.Equal("old", (string?)content["content"]![0]!["attrs"]!["fields"]!["kicker"]);
+
+        var copy = (await host.Authoring.PostJson($"entries/{page}/duplicate")).Expect(HttpStatusCode.Created).Json["entry"]!;
+        Assert.Null(copy["fields"]!["content"]!["content"]![0]!["attrs"]!["fields"]!["kicker"]);
     }
 }
