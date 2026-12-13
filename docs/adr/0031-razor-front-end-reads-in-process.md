@@ -3,7 +3,7 @@
 Aronia is headless, and stays so. Teams that work only in .NET still need a Node process to render a site. The **Razor
 front end** (`Aronia.Razor`, [07](../spec/07-frontend.md#the-razor-front-end-m19)) is a third supported front end beside
 TanStack Start and Astro: static Razor components, one template per page type, in an ASP.NET Core app. It is
-built in phases (M19, [12](../spec/12-roadmap.md#the-razor-front-end-m19)); reading and rendering are done. A throwaway spike rendered the sample
+built in phases (M19, [12](../spec/12-roadmap.md#the-razor-front-end-m19)), all done. A throwaway spike rendered the sample
 content this way, with the admin's preview pane and its unchanged overlay. Three parts are hard to reverse once sites
 depend on them.
 
@@ -62,7 +62,11 @@ For where the site reads:
 - The engine's public surface grows: making a request's read scope was internal before M19-A.
 - A site that shares a host name with the admin shares its origin. Script injected into the site can then act as a
   signed-in editor who visits it. That is each developer's choice ([09](../spec/09-security.md#a-site-and-the-admin-on-one-host-name)):
-  a second host name or a site-only host separates them.
+  a second host name or a site-only host separates them. With two host names in one process each answers on its own only
+  (M19-C), since a site's page shown on the CMS's host name would be on the admin's origin again.
+- Two hosts on one database can run different versions for a while. The site-only host is the one that follows: it writes
+  nothing and applies no schema plan, and says "unavailable" where it can't know, never "not found"
+  ([02](../spec/02-architecture.md#site-only-hosts-m19)).
 - A site on the CMS's host name shares its URL space with the CMS's own addresses, so publishing at one of them is refused.
   Sharing decides it, not the front end, and the host knows it from configuration: nothing about it is in the model
   ([03](../spec/03-content-model.md#reserved-addresses-m19)).

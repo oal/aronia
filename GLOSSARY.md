@@ -281,6 +281,11 @@ What renders a site's entries as web pages. It reads published content, or a pre
 Whether it runs beside the CMS or apart from it makes no difference to the content.
 _Avoid_: Headed (for a front end running in the CMS's host), head, delivery app, theme
 
+**Site-only host**:
+A host that serves a site and nothing of the CMS, over the same database as the host that does. It changes no content and
+does no background work.
+_Avoid_: Delivery host, read replica (for the host), front-end server
+
 **Template**:
 What renders a page in a front end, one per routable content type. The project that `dotnet new` writes is the starter.
 _Avoid_: View, page component, page controller, starter (for what renders a page)

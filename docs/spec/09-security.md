@@ -772,7 +772,7 @@ so production can't be mistaken for anything else.
 
 ### A site and the admin on one host name
 
-A site and `/admin` may share a host name, in production too: with the Razor front end in the host (M19, planned,
+A site and `/admin` may share a host name, in production too: with the Razor front end in the host (M19,
 [07](07-frontend.md#the-razor-front-end-m19)), or with another front end behind a proxy that splits by path. It is simpler to
 run and fine for many smaller sites, and it is each developer's choice. Separate host names are the recommendation.
 
@@ -781,11 +781,13 @@ The risk to know: the browser then treats the site and the admin as one origin. 
 Authoring API as that person, within their rights. `HttpOnly` cookies and the admin's own CSP don't stop it. Approving and
 other actions that need a step-up still need the person, unless they stepped up a moment ago. What lowers the risk:
 
-- give the admin its own host name, from the same process;
+- give the CMS its own host name, from the same process (`Aronia:Admin:Origin`, or the issuer, beside the site's origin): each then
+  answers on its own only ([02](02-architecture.md#one-process-two-host-names-m19));
 - run the site in a [site-only host](02-architecture.md#site-only-hosts-m19);
 - send a strict `Content-Security-Policy` on the site's pages and load no third-party script there.
 
-`aronia doctor` mentions a shared host name as a note (`info`), never as a warning or an error.
+Two host names under one domain (`www.example.com` and `cms.example.com`) are enough: they are two origins, and the admin's cookies are
+the CMS's host name's alone. `aronia doctor` mentions a shared host name as a note (`info`), never as a warning or an error.
 
 ## Audit
 
@@ -834,7 +836,7 @@ other actions that need a step-up still need the person, unless they stepped up 
 | An agent works around a refusal (other ref spelling, env, token) | Refusals are checked on the server against the actor and the resource, not the spelling. Attempts are audited. |
 | Draft content leaks to the public | Separate Query API, preview tokens only, `private, no-store` for previews |
 | Stored XSS through content or uploads | AST rich text, upload sniffing and sanitizing, sandbox CSP, a separate asset host |
-| Script on a public page acts as an editor, when the site and the admin share a host name (M19, planned) | Documented, not prevented: another host name or a site-only host separates them ([above](#a-site-and-the-admin-on-one-host-name)); step-up for approvals |
+| Script on a public page acts as an editor, when the site and the admin share a host name (M19) | Documented, not prevented: another host name or a site-only host separates them ([above](#a-site-and-the-admin-on-one-host-name)); step-up for approvals |
 | SSRF through webhooks, imports or CIMD | Connect-time address checks, pinning, no private redirects |
 | Token theft | Short-lived reference tokens, rotation with reuse detection, prefixes for secret scanning, connection revocation |
 | A malicious OAuth client or a client id that points inward (as built, M7) | CIMD fetched through the SSRF guard, exact redirect matching, the client's host and loopback warnings on the consent page, tokens bound to one resource, a code or refresh token reused revokes the connection |

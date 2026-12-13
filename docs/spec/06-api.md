@@ -4,7 +4,7 @@ There are three HTTP surfaces and one definition of operations behind them.
 
 | Surface | Base path | Who | Sees |
 |---|---|---|---|
-| **Query API** | `/api/query/v1` (REST), `/api/query/v1/graphql` (from v1) | Websites, apps, static builds | Published content (or a preview overlay with a preview token). Read-only. |
+| **Query API** | `/api/query/v1` (REST; under `/__aronia` too in a host that renders a site with Razor, and only there in a [site-only host](02-architecture.md#site-only-hosts-m19)), `/api/query/v1/graphql` (from v1) | Websites, apps, static builds | Published content (or a preview overlay with a preview token). Read-only. |
 | **Authoring API** | `/api/authoring/v1` | CLI, MCP, the admin, CI, integrations | Everything the actor may see, drafts included |
 | **Auth** | `/oauth/*`, `/.well-known/*` | All clients | – |
 
@@ -181,7 +181,7 @@ M14-A2); a singleton is `usage`/`notSupported`. *M11-C2*: `[Unique]` values othe
 | `runs.get` | Read | `GET /runs/{run}` |
 | `runs.list` | Read | `GET /runs` |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` |
-| `system.status` | Read | `GET /status` (environment, roles, scheduler, schema, each event consumer's lag; `restored`: `no`, `restored`, `restoredOutboundOn` or `notChecked`, and `identity`, the database's environment identity beside the host's, M10-B) |
+| `system.status` | Read | `GET /status` (environment, roles, scheduler, schema, each event consumer's lag; `restored`: `no`, `restored`, `restoredOutboundOn` or `notChecked`, and `identity`, the database's environment identity beside the host's, M10-B; `addresses`, M19-C: `shared`, the sites that share a host name with the CMS, and `reserved`, up to 50 pages published at an address that is the CMS's there) |
 | `environment.adopt` | Write | `POST /environment/adopt` (M10-B, `settings.manage`, admin scope, idempotent): makes a restored database this environment's, [11](11-dx-testing.md#environment-sync); M10-B2: outside production it needs the confirm token from a dry run showing what it quiets (`quieted`), on a production host it only stamps the database again; before v1, outside production it revokes the copy's credentials but the caller's own (`quieted.tokens`, `connections`, `sessions`, `clientSecrets`, `keptToken`) and expires unused invitation and recovery links (`quieted.links`) unless `keepCredentials` is true |
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
 
@@ -422,7 +422,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 | `refused` | 403 | 3 | `missingPermission`, `missingScope`, `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove` (M8-B2), `serviceClient` (M8-B2), `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser` (M8-A), `lastRoleManager` (M15-B2), `draftLeased` (only when leases are blocking) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user` (M8-A), `endpoint` (content the actor can't read is also `not_found`) |
 | `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists` (M8-A), `noRoomBetween` |
-| `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `parentNotLive`, `referenced`, `liveChildren`, `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite` |
+| `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `notAllowedChild`, `parentNotLive`, `referenced`, `liveChildren`, `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` (M19-C, [03](03-content-model.md#reserved-addresses-m19)) |
 | `needs_confirmation` | 428 | 6 | `confirmTokenRequired`, `referencesWillBreak`, `destructiveSteps` |
 | `rate_limited` | 429 | 4 | `tooManyStreams`, `tooManyEmails` (M8-A), `tooManyRequests` (M10-A, [rate limits](#rate-limits)) |
 | `unavailable` | 503 | 4 | `maintenance`, `schemaPending`, `schemaAhead`, `queryTimeout`, `emailUnavailable` (M8-A), `embeddingsUnavailable` (M10-A), `databaseUnavailable`, `blobStoreUnavailable` |

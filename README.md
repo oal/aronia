@@ -44,7 +44,7 @@ site yet, and APIs may change without notice before a first release. The package
 - **Front end.** Generated TypeScript types, a typed client, rich text as ProseMirror-shaped JSON with renderers,
   `@aronia-cms/react`, `@aronia-cms/tanstack-start`, `@aronia-cms/astro`, live preview and revalidation webhooks,
   Playwright fixtures in `@aronia-cms/testing`. Or stay in .NET: the host renders the site with static Razor components
-  (`Aronia.Razor`).
+  (`Aronia.Razor`), in the CMS's process or in a site-only host of its own.
 - **Admin.** An entry editor with autosave, history and restore, rich text on TipTap, a preview pane, the page tree,
   a media library, changesets, people and roles, in English and Norwegian, checked against WCAG 2.2 AA.
 - **Identity.** Built-in users with passkeys and email invitations, OIDC providers with role mapping, tokens per actor.
@@ -117,7 +117,8 @@ cd Example && aspire run                            # or: aronia dev
 ```
 
 That starts Postgres, the host with its seed applied, `aronia codegen --watch` and the front end, with preview and
-revalidation wired up.
+revalidation wired up. `--frontend razor` (in the template here, and in the next preview) writes a project without Node instead: the host
+renders the site itself.
 
 ## A taste
 

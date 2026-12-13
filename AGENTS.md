@@ -39,8 +39,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `handlers` verbs and the starter's example handler (`AroniaStarter.Cms/Reactions`); M18-B documents in webhook
   deliveries (`include: document`, `where`, `select`, `events.types`); M18-C the admin's System section (webhooks,
   jobs with the JSON input editor and step-up for destructive runs, event handlers; [13](docs/spec/13-admin.md#system)).
-- **Next (M19, [12](docs/spec/12-roadmap.md#the-razor-front-end-m19), ADR 0031):** the Razor front end (`Aronia.Razor`),
-  built in phases. M19-A (reading) and M19-B (rendering, with the sample site in Razor) are done; what the spec marks "M19, planned" has no code yet.
+- **The Razor front end (M19, [12](docs/spec/12-roadmap.md#the-razor-front-end-m19), ADR 0031, done):** M19-A typed reading in process
+  (`Aronia.Reading`); M19-B rendering (`Aronia.Razor`, with the sample site in Razor); M19-C reserved addresses, a host name each for the site
+  and the CMS, site-only hosts (`Aronia:Roles=site`) and `dotnet new aronia --frontend razor`.
 
 ## Build and test
 
@@ -525,7 +526,21 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   status, headers, head, structured data, text, links or images that it doesn't name. It also drives the admin's preview pane on
   the Razor site, on the site's origin and another, and runs the published site in Production and without its database. Ports
   55447, 5197 and 3197 (`ARONIA_E2E_RAZOR_{PG_PORT,PORT,WEB_PORT}`); `ARONIA_E2E_RAZOR_ONLY=compare` (`look`, `preview`,
-  `production`) runs one part; pictures of both sites in `artifacts/e2e-razor/shots`.
+  `refused`, `siteonly`, `production`) runs one part; pictures of both sites in `artifacts/e2e-razor/shots`. The site-only host runs on
+  5198 (`ARONIA_E2E_RAZOR_SITE_PORT`).
+- Host names (M19-C, [02](docs/spec/02-architecture.md#one-process-two-host-names-m19)): `HostNames` (`Aronia.AspNetCore`) decides from configuration
+  whether a site and the CMS share an address, and the core asks it through `ISharedAddresses`. An endpoint of the CMS carries
+  `CmsSurface`, one of the rendered site `SiteSurface` (`HostNamesPolicy` takes the others out of routing); what a module maps
+  through `IAroniaEndpoints` is the CMS's. `ReservedAddresses` refuses a page at the CMS's addresses, from route planning in
+  `Routing`: a new top-level path the host serves joins `ReservedAddresses.Cms`.
+- A site-only host (`Aronia:Roles=site`) writes nothing: `SiteOnlyStartup` replaces migration and schema plans, and
+  `SiteOnlyService` is its only loop. A new background loop must not run there, and a startup task that readers need overrides
+  `RunSiteOnlyAsync` without writing (`HostNameTests` runs one on a read-only database). Tests start one with
+  `host.StartReplicaAsync(...)`; the local developer signs in at `localhost` only, so tests with two host names give the CMS that one.
+- 07's examples of visitors who sign in and forms are the code in `tests/Aronia.Razor.Tests/Examples` (`DocsExampleTests` compares them, by the
+  fences' `example=…`): change both.
+- The Razor starter is in the template's `AroniaStarter.Cms` (`App.razor`, `Layouts`, `Templates`, `wwwroot`; left out of the other front ends).
+  `ARONIA_E2E_TPL_ONLY=razor scripts/e2e-template.sh` proves it alone, in about a minute.
 - Four rules of the Razor front end exist twice, on purpose: `PreviewRules` (with `HostRules`) and `@aronia-cms/preview`'s routes,
   `ImageRules` and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
   change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run

@@ -410,8 +410,7 @@ loadPage(cms, data))`, and `routes/$.tsx` (which also matches `/`) loads it, bui
 
 ## The Razor front end (M19)
 
-[ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19). Reading (M19-A) and
-rendering (M19-B) are built, with the sample site; the site-only host and the starter are M19-C's. A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
+[ADR 0031](../adr/0031-razor-front-end-reads-in-process.md), [12](12-roadmap.md#the-razor-front-end-m19). A front end for .NET teams who don't want Node: `Aronia.Razor` renders a site with static Razor components in an Aronia
 host. It is supported like the TanStack Start and Astro adapters and proved by the same sample site. Headless use doesn't
 change, and Razor can do nothing the Query API can't.
 
@@ -684,10 +683,12 @@ same model, content and database as `samples/Example.Cms`. The two sites look th
 they say and drives the admin's preview pane on this one ([11](11-dx-testing.md#the-razor-front-end)). It is written to be read:
 `App.razor`, then `Layouts`, `Templates` (a component per page type) and `Components`.
 
-The admin's pane frames `Aronia:Admin:PreviewUrl`, which the host's configuration names here too
-(`https://www.example.com/__aronia/preview?path=/#token={token}`). When the site and the admin have host names of their own in one
-process, the preview trusts the admin's origin by `Aronia:Identity:Issuer`, or by `Aronia:Admin:Origin` in development, where no
-issuer is needed: without either it is the host name a request came to, which is the site's.
+The host works out the preview URL the admin's pane and preview links open: its own preview route on the site's origin, or on the
+address the admin was opened at where the two share it. `Aronia:Admin:PreviewUrl` overrides it. When the site and the admin have
+host names of their own, the preview trusts the admin's origin by `Aronia:Admin:Origin`, else `Aronia:Identity:Issuer`.
+
+**The starter** is `dotnet new aronia --frontend razor` ([11](11-dx-testing.md#project-template)): the templates, the layout and the
+styles are in the host's project, with no `web/` folder and no Node.
 
 ### Visitors who sign in
 
@@ -763,12 +764,14 @@ form on a page of its own where the page is read a lot.
 ### Where it runs
 
 - **In the host that serves the admin:** one process to run and deploy, what `dotnet new aronia --frontend razor` writes.
-  The site and `/admin` may share a host name or have one each ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
-- **In a host of its own** on the same database: a [site-only host](02-architecture.md#site-only-hosts-m19).
+  The site and `/admin` may share a host name or have [one each](02-architecture.md#one-process-two-host-names-m19), which is recommended
+  ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
+- **In a host of its own** on the same database, with the same app and one setting: a [site-only host](02-architecture.md#site-only-hosts-m19).
 
 On a shared host name the CMS's own addresses can't be pages ([03](03-content-model.md#reserved-addresses-m19)). With a host
 name each, from one process, the CMS's addresses answer on the CMS's host name only, and the site's host name is all the
-site's. Pages take images from `/__aronia` in every case, so they never need the CMS's host name.
+site's. Pages take images from `/__aronia` in every case, so they never need the CMS's host name (unless `Aronia:Media:BaseUrl`
+names another host for files).
 
 ### Not included
 

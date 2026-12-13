@@ -99,7 +99,7 @@ jobs:
           ARONIA_E2E_TESTING_PLAYWRIGHT: ${{ runner.temp }}/playwright
         run: scripts/e2e-testing.sh
 
-      - name: M19-B end to end (the sample site in Razor compared with the TanStack Start one, the admin's preview pane on it; Playwright cached under the runner's temp)
+      - name: M19-B end to end (the sample site in Razor compared with the TanStack Start one, the admin's preview pane on it, a site-only host beside it; Playwright cached under the runner's temp)
         env:
           ARONIA_E2E_RAZOR_PLAYWRIGHT: ${{ runner.temp }}/playwright
         run: scripts/e2e-razor.sh
