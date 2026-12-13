@@ -86,7 +86,7 @@ public interface IStorageSession : IAsyncDisposable
 
     /// <summary>
     /// Ends the session's connection server side when it can't be rolled back (a statement still runs on it): the
-    /// transaction and its locks go with it. Disposing afterwards is still safe.
+    /// transaction and its locks go with it, and are gone when this returns. Disposing afterwards is still safe.
     /// </summary>
     ValueTask AbortAsync() => ValueTask.CompletedTask;
 }

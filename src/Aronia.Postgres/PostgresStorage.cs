@@ -245,10 +245,12 @@ internal sealed class PostgresSession(NpgsqlConnection connection, NpgsqlTransac
         }
         try
         {
-            // From a connection of its own: this one is busy. The backend's end releases its transaction and locks.
+            // From a connection of its own: this one is busy. The backend's end releases its transaction and locks; the call
+            // waits (up to 5 s) until it has ended, so whoever comes next (a handler's failure record under its claim) finds
+            // the locks free instead of racing the dying backend.
             var pid = connection.ProcessID;
             await using var other = await dataSource.OpenConnectionAsync(CancellationToken.None).ConfigureAwait(false);
-            await using var command = new NpgsqlCommand("SELECT pg_terminate_backend($1)", other) { Parameters = { new() { Value = pid } } };
+            await using var command = new NpgsqlCommand("SELECT pg_terminate_backend($1, 5000)", other) { Parameters = { new() { Value = pid } } };
             await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception)
