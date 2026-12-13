@@ -187,7 +187,8 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
   tab's underline. One primary button per view.
 - **Midnight Rail** (`--rail` #0b0920, the site's night, `--rail-2` #252050 for the current section; dark #080716 / #1f1b40): the
   sidebar only, with `--rail-ink` (#f1f2fb) and `--rail-dim` (#b6badc, the site's ink and ink-2) text and a white focus ring (`--rail-focus`).
-- **The mark** is the Aronia berry itself (`src/brand/aronia-berry.webp`, the "midnight" render the site's header shows),
+- **The mark** is the Aronia berry itself (`src/brand/aronia-berry.webp`, the "midnight" render the site's header shows, with its dark-ground rim light so
+  its outline holds on the sidebar),
   beside the name set lowercase as the site's wordmark. It is a picture, so no token colours it.
 
 ### Secondary

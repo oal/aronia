@@ -278,8 +278,9 @@ export function Icon({ name, className }: { name: IconName; className?: string |
 }
 
 /**
- * The product mark: the Aronia berry (the "midnight" render the marketing site's header shows). It sits on the sidebar
- * and on the host's light pages alike, so it is a picture rather than shapes coloured by the theme.
+ * The product mark: the Aronia berry, rendered as the marketing site's header shows it (berry.js, "midnight" with its
+ * dark-ground rim light, so it keeps its outline on the sidebar). It sits on the host's light pages too, so it is a
+ * picture rather than shapes coloured by the theme.
  */
 export function Mark() {
   return <img className="mark" src={berry} alt="" width="28" height="28" draggable={false} />;
