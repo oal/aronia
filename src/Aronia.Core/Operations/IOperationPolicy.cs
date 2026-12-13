@@ -11,6 +11,16 @@ public interface IOperationPolicy
     ValueTask<Problem?> AuthorizeAsync(Actor actor, OperationDescriptor operation, object input, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Decides grant limits (docs/spec/09-security.md#grant-limits-m21, ADR 0033): whether the actor may use each of
+    /// <paramref name="permissions"/> on every entry at its place in the layer the operation writes (or, publishing, the
+    /// place after the publish). The domain core asks it from every path that writes or decides about entries, once it knows
+    /// where they are; return a problem (normally <c>refused</c>/<c>missingPermission</c> naming the entries) to refuse.
+    /// The default: a grant giving the permission whose limits all cover the place (grants add up; there is no deny).
+    /// </summary>
+    Problem? AuthorizeEntries(Actor actor, OperationDescriptor operation, IReadOnlyList<string> permissions, IReadOnlyList<Access.EntryPlace> places) =>
+        Access.GrantLimitRules.Decide(actor, operation, permissions, places);
+
+    /// <summary>
     /// The input to pass when asking whether an actor may run an operation at all, before any input (<c>access.mine</c>,
     /// <c>changesets.list</c>'s <c>awaitingMyReview</c>): what the operation's scope and permissions allow, without the
     /// permissions a particular input would add.

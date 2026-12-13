@@ -53,4 +53,24 @@ public sealed class DraftsAndChangesetsProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// The same programs written by a person whose grant covers only the entries they created (grant limits, M21-A):
+    /// one of the notes is someone else's, and every change to it (a draft write, a publish, a take-down, a recorded
+    /// delete or restore, and a changeset's publish, schedule or abandon while it holds that note) is refused with
+    /// <c>missingPermission</c> and changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_writer_limited_to_their_own_entries_changes_only_those()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host, limitedWriter: true);
+
+        await Programs.Program.SampleAsync(
+            async program => await runner.RunAsync(program),
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
 }

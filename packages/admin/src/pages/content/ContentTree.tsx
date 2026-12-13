@@ -23,8 +23,11 @@ import { MoveDialog, type Moved, type Moving } from "./MoveDialog.js";
 import { MoveConfirmDialog, useMoveConfirmation, type MoveOutcome } from "./moveFlow.js";
 import { NewEntryDialog } from "./NewEntry.js";
 import { LeaseAvatars, LocaleStatuses } from "./parts.js";
-import { canPlace, childTypesFor, mayPlace, moveInput, type Placement } from "./rules.js";
+import { canPlace, childTypesFor, mayPlace, moveInput, type Placed, type Placement } from "./rules.js";
 import { TOP, TreeStore, type TreeNode } from "./treeStore.js";
+import { RestrictedMark } from "../../editor/VisibilityPanel.js";
+import { restricted } from "../../model/visibility.js";
+import { limitedIn, rightsFor, writes, writesShared, type Rights } from "../../model/rights.js";
 
 /** The tree page's address: `/admin/content?deleted=1` lists the deleted pages instead. */
 export interface ContentSearch {
@@ -57,7 +60,8 @@ export function ContentTree({
   const access = useAccess();
   const scope: CreateScope = { model, site, changeset, locale };
   const [creating, setCreating] = useState(false);
-  const topTypes = childTypesFor(model, null);
+  // The top level is outside every subtree: only types the actor changes anywhere (grant limits leave the rest out).
+  const topTypes = childTypesFor(model, null).filter((ty) => writesShared(rightsFor(access.data, site, ty.key, null)));
   const deleted = search.deleted === true;
   return (
     <div className="content-tree-page">
@@ -72,6 +76,11 @@ export function ContentTree({
           ) : null
         }
       />
+      {limitedIn(access.data, site) ? (
+        <Notice tone="info" testId="tree-limited">
+          <p>{t("content.tree.limited")}</p>
+        </Notice>
+      ) : null}
       <div className="content-toolbar">
         <CheckboxField isSelected={deleted} onChange={(on) => void navigate({ to: "/content", search: on ? { deleted: true } : {}, replace: true })}>
           {t("content.tree.showDeleted")}
@@ -112,6 +121,28 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
   const focusAfter = useRef<string | null>(null);
   const mayMove = mayRun(access.data, "entries.move");
   const mayCreate = mayRun(access.data, "entries.create");
+  // What the actor may do with each page where this view has it (the core's answer under grant limits, else access.mine's).
+  const rightsOf = useCallback((n: { type: string; rights?: TreeNode["rights"] }) => rightsFor(access.data, scope.site, n.type, n.rights), [access.data, scope.site]);
+  /** Whether a page can be moved: the move operation, and its place is the actor's to change. */
+  const movable = useCallback((id: string) => {
+    const n = store.node(id);
+    return mayMove && n !== undefined && writesShared(rightsOf(n));
+  }, [mayMove, store, rightsOf]);
+  /**
+   * Whether a placement is allowed, as the manifest's tree rules and the actor's limits hint: the page is the actor's to
+   * move, and the new parent is a page it may change (or the page's type is its own anywhere). The core checks both ends.
+   */
+  const placeable = useCallback(
+    (moving: Placed, placement: Placement): boolean => {
+      if (!movable(moving.id) || !mayPlace(model, moving, placement, store.find)) return false;
+      const parentId = placement.kind === "on" ? placement.target : (store.find(placement.target)?.parent ?? null);
+      const anywhere = writesShared(rightsFor(access.data, scope.site, moving.type, null));
+      if (anywhere) return true;
+      const parent = parentId === null ? undefined : store.node(parentId);
+      return parent !== undefined && writesShared(rightsOf(parent));
+    },
+    [movable, model, store, access.data, scope.site, rightsOf],
+  );
   const titleOf = useCallback((n: { title: string | null } | undefined) => n?.title ?? t("entry.untitled"), [t]);
 
   const announce = (message: string) => {
@@ -150,7 +181,7 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
   const move = async (id: string, placement: Placement) => {
     const node = store.node(id);
     if (!node) return;
-    if (!mayPlace(model, store.find(id) ?? { id, type: node.type, parent: null }, placement, store.find)) {
+    if (!placeable(store.find(id) ?? { id, type: node.type, parent: null }, placement)) {
       announce(t("content.tree.notHere", { title: titleOf(node) }));
       return;
     }
@@ -214,9 +245,9 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
     const moving = store.find(cut);
     if (!moving) return null;
     const under: Placement = { kind: "on", target: onto };
-    if (mayPlace(model, moving, under, store.find)) return under;
+    if (placeable(moving, under)) return under;
     const after: Placement = { kind: "after", target: onto };
-    return mayPlace(model, moving, after, store.find) ? after : null;
+    return placeable(moving, after) ? after : null;
   };
 
   const runMenu = (node: TreeNode, key: Key) => {
@@ -271,12 +302,12 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
       e.preventDefault();
       e.stopPropagation();
     };
-    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && mayMove) {
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && movable(id)) {
       stop();
       const placement = sibling(id, e.key === "ArrowUp" ? -1 : 1);
       if (placement) void move(id, placement);
       else announce(t(e.key === "ArrowUp" ? "content.tree.first" : "content.tree.last", { title: titleOf(node) }));
-    } else if (mod && e.key.toLowerCase() === "x" && mayMove) {
+    } else if (mod && e.key.toLowerCase() === "x" && movable(id)) {
       stop();
       setCut(id);
       announce(t("content.tree.cutDone", { title: titleOf(node) }));
@@ -297,8 +328,8 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
 
   // Drag-and-drop: the dragged page is remembered so each target can be checked against the tree rules as it is hovered.
   const dragged = useRef<string | null>(null);
-  const live = useRef({ store, model });
-  live.current = { store, model };
+  const live = useRef({ store, placeable });
+  live.current = { store, placeable };
   const { dragAndDropHooks } = useDragAndDrop<TreeNode>({
     isDisabled: !mayMove,
     getItems: (keys) =>
@@ -315,15 +346,15 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
       dragged.current = null;
     },
     getDropOperation: (target) => {
-      const { store: s, model: m } = live.current;
+      const { store: s, placeable: allowed } = live.current;
       const moving = dragged.current ? s.find(dragged.current) : undefined;
       if (target.type !== "item" || !moving) return "cancel";
-      return mayPlace(m, moving, { kind: target.dropPosition, target: String(target.key) }, s.find) ? "move" : "cancel";
+      return allowed(moving, { kind: target.dropPosition, target: String(target.key) }) ? "move" : "cancel";
     },
     shouldAcceptItemDrop: (target) => {
-      const { store: s, model: m } = live.current;
+      const { store: s, placeable: allowed } = live.current;
       const moving = dragged.current ? s.find(dragged.current) : undefined;
-      return moving ? mayPlace(m, moving, { kind: "on", target: String(target.key) }, s.find) : false;
+      return moving ? allowed(moving, { kind: "on", target: String(target.key) }) : false;
     },
     onMove: (e) => {
       const key = [...e.keys][0];
@@ -334,13 +365,17 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
   const top = store.level(TOP);
   const renderLevel = (parent: string): ReactNode[] => {
     const level = store.level(parent);
-    const rows: ReactNode[] = (level?.items ?? []).map((node) => (
+    const rows: ReactNode[] = (level?.items ?? []).map((node) => {
+      const rights = rightsOf(node);
+      const readOnly = !writes(rights);
+      const canMove = mayMove && writesShared(rights);
+      return (
       <TreeItem key={node.id} id={node.id} textValue={titleOf(node)} hasChildItems={node.hasChildren} className="tree-item" onAction={() => open(node)}>
         <TreeItemContent>
           {({ hasChildItems, isDropTarget, isDragging }) => (
             <div className={`tree-row${cut === node.id ? " tree-row-cut" : ""}${isDropTarget ? " tree-row-drop" : ""}${isDragging ? " tree-row-dragging" : ""}`} data-entry={node.id}>
               <span className="tree-name">
-                {mayMove ? (
+                {canMove ? (
                   <AriaButton slot="drag" className="tree-drag" aria-label={t("content.tree.drag", { title: titleOf(node) })}>
                     <Icon name="grip" />
                   </AriaButton>
@@ -356,10 +391,17 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
                   <Icon name="content" />
                 </span>
                 <span className="tree-title">{titleOf(node)}</span>
+                {restricted(node.effectiveVisibility) ? <RestrictedMark requirements={node.effectiveVisibility ?? []} model={model} testId="tree-restricted" /> : null}
                 <span className="tree-type">{typeLabel(model, node.type)}</span>
+                {node.visibilityChanged ? <span className="chip chip-changeset">{t("content.tree.visibilityChangedHere")}</span> : null}
                 {node.moved ? <span className="chip chip-changeset">{t("content.tree.movedHere")}</span> : null}
                 {sharedOnly(node, scope.changeset) ? <SharedOnlyChip /> : null}
                 {cut === node.id ? <span className="chip chip-accent">{t("content.tree.cut")}</span> : null}
+                {readOnly ? (
+                  <span className="chip chip-readonly" data-testid="tree-readonly">
+                    {t("content.tree.readOnly")}
+                  </span>
+                ) : null}
               </span>
               <span className="tree-locales">
                 <LocaleStatuses statuses={node.statuses} fallback={node.status} />
@@ -374,13 +416,14 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
                 isOpen={menuFor === node.id}
                 onOpenChange={(isOpen) => setMenuFor(isOpen ? node.id : null)}
                 onAction={(key) => runMenu(node, key)}
-                canChild={mayCreate && childTypesFor(model, node.type).length > 0}
-                canMove={mayMove}
+                canChild={mayCreate && childTypesFor(model, node.type).some((ty) => writesShared(rights) || writesShared(rightsFor(access.data, scope.site, ty.key, null)))}
+                canMove={canMove}
+                rights={rights}
                 canAdd={sharedOnly(node, scope.changeset) && mayRun(access.data, "changesets.addEntry")}
                 first={sibling(node.id, -1) === null}
                 last={sibling(node.id, 1) === null}
-                pasteUnder={cut !== null && cut !== node.id && mayPlace(model, store.find(cut) ?? { id: cut, type: "", parent: null }, { kind: "on", target: node.id }, store.find)}
-                pasteAfter={cut !== null && cut !== node.id && mayPlace(model, store.find(cut) ?? { id: cut, type: "", parent: null }, { kind: "after", target: node.id }, store.find)}
+                pasteUnder={cut !== null && cut !== node.id && placeable(store.find(cut) ?? { id: cut, type: "", parent: null }, { kind: "on", target: node.id })}
+                pasteAfter={cut !== null && cut !== node.id && placeable(store.find(cut) ?? { id: cut, type: "", parent: null }, { kind: "after", target: node.id })}
               />
             </div>
           )}
@@ -388,7 +431,8 @@ function PageTree({ model, scope, initialExpanded }: { model: FormModel; scope: 
         {/* Children are in the collection whenever the page has any (a placeholder until they are read), so the row says it can expand. */}
         {node.hasChildren ? renderLevel(node.id) : null}
       </TreeItem>
-    ));
+      );
+    });
     if (level === undefined || level.loading) {
       rows.push(
         <TreeItem key={`loading:${parent}`} id={`loading:${parent}`} textValue={t("common.loading")} className="tree-item tree-item-status">
@@ -533,6 +577,7 @@ function RowMenu({
   onAction,
   canChild,
   canMove,
+  rights,
   canAdd,
   first,
   last,
@@ -546,6 +591,8 @@ function RowMenu({
   onAction: (key: Key) => void;
   canChild: boolean;
   canMove: boolean;
+  /** What the actor may do with the page where the view has it. */
+  rights: Rights;
   canAdd: boolean;
   first: boolean;
   last: boolean;
@@ -621,13 +668,13 @@ function RowMenu({
               {t("content.action.duplicate")}
             </MenuItem>
           ) : null}
-          {live && mayRun(access.data, "entries.unpublish") ? (
+          {live && mayRun(access.data, "entries.unpublish") && rights.variant.includes("content.publish") ? (
             <MenuItem id="unpublish" className="menu-item" textValue={t("content.action.unpublish")}>
               <Icon name="close" />
               {t("content.action.unpublish")}
             </MenuItem>
           ) : null}
-          {mayRun(access.data, "entries.delete") ? (
+          {mayRun(access.data, "entries.delete") && rights.invariant.includes("content.delete") ? (
             <MenuItem id="delete" className="menu-item menu-item-danger" textValue={t("content.action.delete")}>
               <Icon name="trash" />
               {t("content.action.delete")}

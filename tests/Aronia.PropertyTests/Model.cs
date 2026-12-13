@@ -146,7 +146,7 @@ public sealed class NoteModel
         }
     }
 
-    private NoteModel(Entry[] entries, Slot[] slots, IReadOnlyList<int> idOrder, int nextDue, bool blocking, Dictionary<LeaseKey, Lease> leases)
+    private NoteModel(Entry[] entries, Slot[] slots, IReadOnlyList<int> idOrder, int nextDue, bool blocking, Dictionary<LeaseKey, Lease> leases, IReadOnlySet<int> foreign)
     {
         Entries = entries;
         Slots = slots;
@@ -154,7 +154,22 @@ public sealed class NoteModel
         _nextDue = nextDue;
         Blocking = blocking;
         Leases = leases;
+        Foreign = foreign;
     }
+
+    // Grant limits (docs/spec/09-security.md#grant-limits-m21): with a writer whose grant covers only entries it created,
+    // the entries someone else created are foreign. Every change to one is refused with missingPermission: a draft write
+    // where it would save (after the target is resolved, before leases), a publish or take-down of it, and a changeset's
+    // publish, schedule or abandon while the changeset holds it.
+
+    /// <summary>The entries the writer's grant limits don't cover (none for an unlimited writer).</summary>
+    public IReadOnlySet<int> Foreign { get; init; } = new HashSet<int>();
+
+    private const string Limited = "missingPermission";
+
+    /// <summary>Whether a changeset holds a foreign entry: a draft of one of its parts, or a recorded delete or restore.</summary>
+    private bool HoldsForeign(int slot) =>
+        Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot)) || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot));
 
     // Edit leases (docs/spec/13-admin.md#edit-leases). Actor 0 is the writer (every write command is its); actor 1 is
     // another editor, who only takes, renews, takes over and releases leases on a variant (part 1 or 2) in a layer.
@@ -198,6 +213,11 @@ public sealed class NoteModel
         var trial = Clone();
         trial._writes = [];
         var reason = write(trial);
+        if (reason is null && trial._writes.Any(w => Foreign.Contains(w.Entry)))
+        {
+            leasedBy = false;
+            return Limited;
+        }
         leasedBy = reason is null && trial._writes.Any(LeasedByOther);
         if (leasedBy && Blocking)
         {
@@ -218,6 +238,11 @@ public sealed class NoteModel
         if (!Visible(entry, slot))
         {
             return "entry";
+        }
+        // A lease needs content.write where the entry is (M21-B's verification): the own-entries writer leases only theirs.
+        if (actor == Writer && Foreign.Contains(entry))
+        {
+            return Limited;
         }
         var key = new LeaseKey(entry, part, slot);
         if (!Leases.TryGetValue(key, out var lease) || lease.Holder == actor)
@@ -277,7 +302,7 @@ public sealed class NoteModel
 
     public NoteModel Clone() =>
         new([.. Entries.Select(e => e.Clone())], [.. Slots.Select(s => new Slot { State = s.State, Due = s.Due, InReview = s.InReview })], IdOrder, _nextDue, Blocking,
-            new Dictionary<LeaseKey, Lease>(Leases));
+            new Dictionary<LeaseKey, Lease>(Leases), Foreign);
 
     /// <summary>Whether a layer finds the entry: it isn't deleted, or the layer is a changeset that records its restore.</summary>
     private bool Visible(int entry, int? slot) => !Entries[entry].Deleted || (slot is { } c && Entries[entry].RestoredIn.Contains(c));
@@ -685,7 +710,7 @@ public sealed class NoteModel
     }
 
     /// <summary>Runs a change to published state: validates it, checks the scheduled changesets, then applies it here.</summary>
-    private string? Change(Func<NoteModel, string?> validate, Action<NoteModel> apply, IEnumerable<int>? scheduled = null)
+    private string? Change(Func<NoteModel, string?> validate, Action<NoteModel> apply, IEnumerable<int>? scheduled = null, Func<string?>? limits = null)
     {
         if (validate(this) is { } problem)
         {
@@ -697,16 +722,24 @@ public sealed class NoteModel
         {
             return broken;
         }
+        if (limits?.Invoke() is { } refused)
+        {
+            return refused;
+        }
         apply(this);
         return null;
     }
 
     public string? PublishEntry(int entry) =>
-        Entries[entry].Deleted ? "entry" : Change(m => Validate(m.Entries[entry], m.Entries[entry].Deleted, m.SharedPending(entry), p => m.View(entry, p, null)), m => m.Apply(entry, m.SharedPending(entry), null));
+        Entries[entry].Deleted ? "entry" : Foreign.Contains(entry) ? Limited : Change(m => Validate(m.Entries[entry], m.Entries[entry].Deleted, m.SharedPending(entry), p => m.View(entry, p, null)), m => m.Apply(entry, m.SharedPending(entry), null));
 
     public string? PublishChangeset(int slot) =>
         Slots[slot].State != SlotState.Open ? "changesetNotOpen"
-        : Change(m => m.ValidateChangeset(slot), m => m.ApplyChangeset(slot), [.. ScheduledInOrder().Where(s => s != slot)]);
+        : Change(m => m.ValidateChangeset(slot), m => m.ApplyChangeset(slot), [.. ScheduledInOrder().Where(s => s != slot)],
+            () => _reviewing || !HoldsForeign(slot) ? null : Limited);
+
+    /// <summary>Set on the copy a review request validates: it validates as publishing would, without the publisher's limits.</summary>
+    private bool _reviewing;
 
     private void TakeDown(int entry, bool delete)
     {
@@ -723,12 +756,16 @@ public sealed class NoteModel
         }
     }
 
-    public string? Unpublish(int entry) => Entries[entry].Deleted ? "entry" : Change(_ => null, m => m.TakeDown(entry, delete: false));
+    public string? Unpublish(int entry) => Entries[entry].Deleted ? "entry" : Foreign.Contains(entry) ? Limited : Change(_ => null, m => m.TakeDown(entry, delete: false));
 
-    public string? Delete(int entry) => Entries[entry].Deleted ? "entry" : Change(_ => null, m => m.TakeDown(entry, delete: true));
+    public string? Delete(int entry) => Entries[entry].Deleted ? "entry" : Foreign.Contains(entry) ? Limited : Change(_ => null, m => m.TakeDown(entry, delete: true));
 
     public string? Restore(int entry)
     {
+        if (Entries[entry].Deleted && Foreign.Contains(entry))
+        {
+            return Limited;
+        }
         Entries[entry].Deleted = false;
         return null;
     }
@@ -747,6 +784,10 @@ public sealed class NoteModel
         if (!Visible(entry, slot))
         {
             return "entry";
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
         }
         if (e.Parts.Any(p => p.Changesets.ContainsKey(slot)))
         {
@@ -767,6 +808,10 @@ public sealed class NoteModel
         {
             return "changesetNotOpen";
         }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
+        }
         if (!Entries[entry].Deleted)
         {
             return "badInput";
@@ -780,6 +825,10 @@ public sealed class NoteModel
         if (Slots[slot].State == SlotState.Scheduled)
         {
             return "changesetNotOpen";
+        }
+        if (HoldsForeign(slot))
+        {
+            return Limited;
         }
         foreach (var part in Entries.SelectMany(e => e.Parts))
         {
@@ -809,7 +858,9 @@ public sealed class NoteModel
         {
             return null;
         }
-        if (Clone().PublishChangeset(slot) is { } problem)
+        var trial = Clone();
+        trial._reviewing = true;
+        if (trial.PublishChangeset(slot) is { } problem)
         {
             return problem;
         }
@@ -823,6 +874,10 @@ public sealed class NoteModel
         if (Slots[slot].State != SlotState.Open)
         {
             return "changesetNotOpen";
+        }
+        if (HoldsForeign(slot))
+        {
+            return Limited;
         }
         var future = Clone();
         foreach (var earlier in ScheduledInOrder())

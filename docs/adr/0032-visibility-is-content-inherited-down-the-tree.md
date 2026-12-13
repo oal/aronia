@@ -31,7 +31,9 @@ do it ([read-access.md](../research/read-access.md)). Three parts are hard to re
 - Publishing a page's visibility change, or a move, recomputes its subtree's effective visibility, as publishing already
   recomputes paths. A preview stack shows it.
 - Narrowing never needs a confirmation. Widening needs the dry run's confirm token and its own permission
-  (`content.visibility`). A schema plan never widens on its own: removing a group that content still names is refused.
+  (`content.visibility`), however it comes about: a visibility change, a move into a more public section, or a
+  changeset whose recorded value has become wider than what is published (checked when it publishes). A schema plan
+  never widens on its own: removing a group that content still names is refused.
 - A required reference's target must be readable by everyone who can read the referrer, or publishing refuses it.
   Otherwise "required" would mean `null` for some readers.
 - A visibility change in a changeset doesn't protect anything until the changeset publishes. That is how changesets

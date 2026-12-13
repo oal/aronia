@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:d8b94f1aa6901b0f166ffa46625184a79bece54df92656ee98342dcf0b22ec62",
+  "hash": "sha256:d8f3beadf2238510ae609b383ab3f9a2f7b299cdb8b6013c3e664c13b14c2608",
   "sites": [
     {
       "id": "main",
@@ -203,6 +203,23 @@
           "object": "SeoMeta",
           "label": "Search engines",
           "group": "SEO"
+        },
+        {
+          "key": "signedInNote",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 500
+          },
+          "builtIn": false,
+          "visibility": ["signedIn"],
+          "label": "Note for signed-in readers",
+          "group": "Details",
+          "multiLine": true
         }
       ]
     },
@@ -973,6 +990,13 @@
       "fields": ["text"]
     }
   ],
+  "visibilityGroups": [
+    {
+      "key": "members",
+      "label": "Members",
+      "description": "Readers with a membership"
+    }
+  ],
   "labels": {
     "nb": {
       "ArticleKind.guide": "Veiledning",
@@ -1000,6 +1024,7 @@
       "article.sections": "Seksjoner",
       "article.sections:description": "Bannere og sitater etter teksten.",
       "article.seo": "S\u00f8kemotorer",
+      "article.signedInNote": "Merknad for innloggede lesere",
       "article.slug": "Adresse",
       "article.summary": "Sammendrag",
       "article.summary:description": "En setning eller to til lister og lenkeforh\u00e5ndsvisninger.",
@@ -1059,7 +1084,9 @@
       "siteSettings.newsPage": "Journal",
       "siteSettings.newsPage:description": "Artiklene listes under denne siden.",
       "tag": "Emneord",
-      "tag.label": "Navn"
+      "tag.label": "Navn",
+      "visibility:members": "Medlemmer",
+      "visibility:members:description": "Lesere med medlemskap"
     }
   }
 }

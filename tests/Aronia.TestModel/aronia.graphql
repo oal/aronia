@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:7162de55b3a42283693b21574434ed2b4569dca26a56433d29c87a2729642979). The model build writes it; don't edit it by hand.
+# manifest (sha256:dc564d35c0ef021faa2bdbc650d0c1d9e495ed4992396e0cf9f3aa2ecb369214). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -305,6 +305,9 @@ type Article implements Entry & Page {
   social: SeoMeta
   feature: Hero
   callToAction: Link
+  memberNote: String
+  editorNote: String
+  memberFile: File
 }
 
 input ArticleWhere {
@@ -314,6 +317,7 @@ input ArticleWhere {
   publishedOn: DateFilter
   author: IdFilter
   tags: IdsFilter
+  memberNote: StringFilter
   publishedAt: DateTimeFilter
   updatedAt: DateTimeFilter
   createdAt: DateTimeFilter
@@ -326,6 +330,8 @@ input ArticleWhere {
 enum ArticleSort {
   publishedOn_ASC
   publishedOn_DESC
+  memberNote_ASC
+  memberNote_DESC
   publishedAt_ASC
   publishedAt_DESC
   updatedAt_ASC

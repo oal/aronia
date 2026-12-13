@@ -590,6 +590,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
             "ORDER BY from_entry_id, from_locale COLLATE \"C\", draft, field_path",
             MapReference, ct, Sql.Uuid(entryId), Sql.Bool(publishedOnly)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0
+            ? []
+            : await ListAsync(
+                $"SELECT {ReferenceColumns} FROM reference_index WHERE to_entry_id = ANY ($1) AND published " +
+                "ORDER BY to_entry_id, from_entry_id, from_locale COLLATE \"C\", field_path",
+                MapReference, ct, Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken ct) =>
         await ListAsync(
             $"SELECT {ReferenceColumns} FROM reference_index WHERE from_entry_id = $1 AND (published OR (draft AND NOT $2)) " +

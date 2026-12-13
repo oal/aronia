@@ -349,6 +349,11 @@ internal static class SdlWriter
                     continue;
                 }
                 var output = OutputType(owner, field);
+                if (field.Strings("visibility").Count > 0 && output.EndsWith("!", StringComparison.Ordinal))
+                {
+                    // A field with a visibility is left out for readers it doesn't admit, so it is nullable (M20-B).
+                    output = output.Substring(0, output.Length - 1);
+                }
                 if (field.Bool("retired"))
                 {
                     sdl.Append("  ").Append(key).Append(": ").Append(output).Append(" @deprecated(reason: \"Retired: it will be pruned.\")\n");

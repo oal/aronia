@@ -302,6 +302,12 @@ export function WebhookPage({ id }: { id: string }) {
                   </dd>
                 </div>
               ) : null}
+              {w.visibility === "public" ? (
+                <div>
+                  <dt>{t("webhooks.field.visibility")}</dt>
+                  <dd>{t("webhooks.field.publicOnly")}</dd>
+                </div>
+              ) : null}
             </>
           ) : null}
           <div>
@@ -483,6 +489,7 @@ interface Form {
   include: boolean;
   where: string;
   select: string;
+  publicOnly: boolean;
 }
 
 function formOf(webhook: Webhook | null): Form {
@@ -498,6 +505,7 @@ function formOf(webhook: Webhook | null): Form {
     include: webhook?.include === "document",
     where: webhook?.where ? JSON.stringify(webhook.where, null, 2) : "",
     select: webhook?.select ?? "",
+    publicOnly: webhook?.visibility === "public",
   };
 }
 
@@ -543,6 +551,7 @@ function inputOf(form: Form, webhook: Webhook | null, showsDocuments: boolean): 
     ...(include ? { include: "document" } : {}),
     ...(include && where ? { where } : {}),
     ...(include && form.select.trim() ? { select: form.select.trim() } : {}),
+    ...(include && form.publicOnly ? { visibility: "public" } : {}),
   };
   const update: AuthoringInput<"webhooks.update"> = {
     webhook: webhook?.id ?? "",
@@ -552,7 +561,11 @@ function inputOf(form: Form, webhook: Webhook | null, showsDocuments: boolean): 
     types: listOf(form.types),
     locales: listOf(form.locales),
     ...(Object.keys(headers).length > 0 ? { headers } : {}),
-    ...(include ? { include: "document", where: where ?? {}, select: form.select.trim() } : webhook?.include ? { include: "none" } : {}),
+    ...(include
+      ? { include: "document", where: where ?? {}, select: form.select.trim(), visibility: form.publicOnly ? "public" : "" }
+      : webhook?.include
+        ? { include: "none" }
+        : {}),
   };
   return { create, update, syntax };
 }
@@ -757,6 +770,10 @@ export function WebhookDialog({ isOpen, webhook, onClose, onSaved }: { isOpen: b
                   description={t("webhooks.field.selectHint")}
                   {...(fieldErrors["select"] ? { errorMessage: fieldErrors["select"] } : {})}
                 />
+                <CheckboxField isSelected={form.publicOnly} onChange={(on) => set("publicOnly", on)}>
+                  {t("webhooks.field.publicOnly")}
+                </CheckboxField>
+                <p className="field-description">{fieldErrors["visibility"] ?? t("webhooks.field.publicOnlyHint")}</p>
               </>
             ) : null}
           </div>

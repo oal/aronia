@@ -585,6 +585,12 @@ public interface IContentStore
     /// <summary>Reference rows pointing to an entry: published ones only, or drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The published reference rows pointing to any of these entries, in one statement (a visibility change's referrers:
+    /// their cached responses show the entries' stubs, and a required one must stay readable, docs/spec/09-security.md#visibility-m20).
+    /// </summary>
+    ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 
@@ -848,6 +854,13 @@ public interface IContentStore
     ValueTask ReplaceVisibilityValueAsync(string from, string to, CancellationToken cancellationToken);
 
     /// <summary>Renames a group in read tokens' groups.</summary>
+    /// <summary>
+    /// Removes the search documents (published, draft and vector chunks) of entries of these types (M20-B: a field's
+    /// visibility changed, so what the index holds of them must not outlive the change); indexed again after
+    /// <c>schema.applied</c>.
+    /// </summary>
+    ValueTask DropSearchDocumentsAsync(IReadOnlyCollection<string> types, CancellationToken cancellationToken);
+
     ValueTask RenameTokenGroupAsync(string from, string to, CancellationToken cancellationToken);
 
     /// <summary>Entries of a type with their placement and visibility, for recomputing effective visibility.</summary>

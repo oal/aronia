@@ -16,6 +16,7 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Badge, Button, CheckboxField, EmptyState, Notice, PageHeader, RelativeTime, SelectField, TextInputField, type Option, type Tone } from "../components/ui.js";
 import { useDocumentTitle, useI18n, type I18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
+import { GrantLimitsText, grantInput, isLimited, LimitedGrants, useLimitNames, type Grant } from "./Grants.js";
 
 type User = AuthoringResult<"users.list">["items"][number];
 type Role = AuthoringResult<"roles.list">["items"][number];
@@ -187,6 +188,7 @@ function PeopleTable({ users, access, onAction }: { users: User[]; access: Acces
   const i18n = useI18n();
   const { t } = i18n;
   const me = useSessionInfo();
+  const names = useLimitNames(users.flatMap((u) => u.roles.map((r) => r.limits)));
   return (
     <div className="table-card">
       <table className="list people-table" data-testid="people-list">
@@ -227,8 +229,9 @@ function PeopleTable({ users, access, onAction }: { users: User[]; access: Acces
                       {user.roles.map((r) => {
                         const source = sourceLabel(r, i18n);
                         return (
-                          <li key={`${r.role}|${r.source}`} className="role-chip" data-source={r.source}>
+                          <li key={`${r.role}|${r.source}|${JSON.stringify(r.limits ?? null)}`} className="role-chip" data-source={r.source} data-limited={isLimited(r.limits) ? "true" : undefined}>
                             {roleLabel(r.role, i18n)}
+                            {isLimited(r.limits) ? <GrantLimitsText limits={r.limits!} names={names} /> : null}
                             {source ? <span className="role-source">{source}</span> : null}
                           </li>
                         );
@@ -353,10 +356,10 @@ function RoleChoices({
   );
 }
 
-function DialogFrame({ isOpen, onClose, busy, testId, title, children, actions, alert }: { isOpen: boolean; onClose: () => void; busy: boolean; testId: string; title: string; children: ReactNode; actions: ReactNode; alert?: boolean }) {
+function DialogFrame({ isOpen, onClose, busy, testId, title, children, actions, alert, wide }: { isOpen: boolean; onClose: () => void; busy: boolean; testId: string; title: string; children: ReactNode; actions: ReactNode; alert?: boolean; wide?: boolean }) {
   return (
     <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(o) => (o ? undefined : onClose())} isDismissable={!busy}>
-      <Modal className="modal">
+      <Modal className={wide ? "modal modal-wide" : "modal"}>
         <Dialog role={alert ? "alertdialog" : "dialog"} className="dialog" data-testid={testId}>
           <Heading slot="title" className="dialog-title">
             {title}
@@ -447,6 +450,7 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
+  const [grants, setGrants] = useState<Grant[]>([]);
   const [language, setLanguage] = useState<string>(i18n.lang);
   const [delivery, setDelivery] = useState<Delivery>("email");
   const [error, setError] = useState<unknown>(null);
@@ -458,6 +462,7 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
     setEmail("");
     setName("");
     setChosen([]);
+    setGrants([]);
     setLanguage(i18n.lang);
     setDelivery("email");
     setError(null);
@@ -480,7 +485,7 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
     if (email.trim().length === 0 || shown !== null) return;
     setBusy(true);
     setError(null);
-    const input = { email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}), ...(mayGrant && chosen.length > 0 ? { roles: chosen } : {}), language };
+    const input = { email: email.trim(), ...(name.trim() ? { name: name.trim() } : {}), ...(mayGrant && chosen.length > 0 ? { roles: chosen } : {}), ...(mayGrant && grants.length > 0 ? { grants: grants.map(grantInput) } : {}), language };
     const call =
       delivery === "link"
         ? handedLink((options) => api.call("users.invite", { ...input, delivery: "link" }, options), key.current)
@@ -539,7 +544,14 @@ export function InviteDialog({ isOpen, onClose, roles, access, onDone }: { isOpe
                   <DeliveryChoice label={t("people.delivery")} value={delivery} onChange={setDelivery} isDisabled={busy} emailText={t("people.delivery.emailText")} linkText={t("people.delivery.linkText")} />
                   <SelectField label={delivery === "email" ? t("people.language") : t("people.languageLink")} value={language} options={languages} onChange={setLanguage} />
                   <p className="field-description">{t("people.languageText")}</p>
-                  {mayGrant ? <RoleChoices roles={roles} chosen={chosen} onChange={setChosen} fixed={[]} /> : <p className="muted">{t("people.inviteNoRoles")}</p>}
+                  {mayGrant ? (
+                    <>
+                      <RoleChoices roles={roles} chosen={chosen} onChange={setChosen} fixed={[]} />
+                      <LimitedGrants roles={roles} grants={grants} held={[]} onChange={setGrants} isDisabled={busy} roleLabel={(r) => roleLabel(r, i18n)} />
+                    </>
+                  ) : (
+                    <p className="muted">{t("people.inviteNoRoles")}</p>
+                  )}
                   {error ? <ProblemNotice error={error} /> : null}
                 </div>
                 <div className="dialog-actions">
@@ -692,20 +704,24 @@ export function RolesDialog({ action: user, roles, onClose, onDone }: { action: 
   const { api } = useApp();
   const client = useQueryClient();
   const [chosen, setChosen] = useState<string[]>([]);
+  const [grants, setGrants] = useState<Grant[]>([]);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (user === null) return;
-    setChosen(user.roles.filter((r) => r.source === "assigned").map((r) => r.role));
+    // Roles everywhere are checkboxes; grants with limits are listed (and given) apart.
+    setChosen(user.roles.filter((r) => r.source === "assigned" && !isLimited(r.limits)).map((r) => r.role));
+    setGrants(user.roles.filter((r) => r.source === "assigned" && isLimited(r.limits)).map((r) => ({ role: r.role, ...r.limits })));
     setError(null);
   }, [user?.id]);
-  const fixed = (user?.roles ?? []).filter((r) => r.source !== "assigned");
+  const others = (user?.roles ?? []).filter((r) => r.source !== "assigned");
+  const fixed = others.filter((r) => !isLimited(r.limits));
   const save = () => {
     if (user === null) return;
     setBusy(true);
     setError(null);
     api
-      .call("users.setRoles", { user: user.id, roles: chosen })
+      .call("users.setRoles", { user: user.id, roles: chosen, grants: grants.map(grantInput) })
       .then(async () => {
         await client.invalidateQueries({ queryKey: ["users"] });
         await client.invalidateQueries({ queryKey: ["access"] });
@@ -721,6 +737,7 @@ export function RolesDialog({ action: user, roles, onClose, onDone }: { action: 
       onClose={onClose}
       busy={busy}
       testId="roles-dialog"
+      wide
       title={t("people.rolesTitle", { name: user ? userName(user) : "" })}
       actions={
         <>
@@ -744,6 +761,7 @@ export function RolesDialog({ action: user, roles, onClose, onDone }: { action: 
         </Notice>
       ) : null}
       <RoleChoices roles={roles} chosen={chosen} onChange={setChosen} fixed={fixed} isDisabled={busy} />
+      <LimitedGrants roles={roles} grants={grants} held={others} onChange={setGrants} isDisabled={busy} roleLabel={(r) => roleLabel(r, i18n)} />
       {error ? <ProblemNotice error={error} /> : null}
     </DialogFrame>
   );

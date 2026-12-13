@@ -808,13 +808,17 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20)):
 
 - `visitor: { groups }` is a signed-in visitor (`groups: []` for one in no group, sent as `signedIn`) and
   `visitor: null` one who isn't signed in (sent as `public`: public content only, though the token holds groups).
-  Leaving it out reads with all the token's groups, which is right only for a site without members-only content.
+  Leaving it out of `createClient` reads with all the token's groups, which is right only for a script or a site without
+  members-only content. The adapters fail closed (since the M20 review): without a visitor (TanStack Start's
+  `visitor` option, Astro's hook) a request reads as a visitor who isn't signed in, so a page an adapter caches publicly
+  was never read with the token's groups.
   `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token. `RestrictedError` has
   `signedIn` and `visibility`; `isRestrictedError` tells it apart.
 - TanStack Start: `loadPage(cms, path, { visitor })` reads for the visitor (a signed-in one's page is
-  `private, max-age=0`); a restricted page sets the response's status to 401 or 403 and `private, no-store`, and
+  `private, max-age=0`; left out, `null`); a restricted page sets the response's status to 401 or 403 and `private, no-store`, and
   rethrows the `RestrictedError` for the route's error component to show.
-- Astro: `aroniaMiddleware(cms, { visitor: (context) => … })` (a visitor who isn't signed in is `null` or `undefined`);
+- Astro: `aroniaMiddleware(cms, { visitor: (context) => … })` (a visitor who isn't signed in is `null` or `undefined`, as
+  is every request without the hook);
   a signed-in visitor's requests skip the page cache and are `private`. `resolvePage` gives
   `{ kind: "restricted", error, response }` (401 or 403, `private, no-store`). The content loader reads as a visitor who
   isn't signed in and logs the members-only pages it left out.

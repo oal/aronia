@@ -9,7 +9,7 @@ namespace Aronia.Media;
 /// Signed URLs for restricted assets' files (M20-C, docs/spec/09-security.md#visibility-m20): an asset whose effective
 /// visibility isn't <c>public</c> is served only on a URL carrying <c>access={expiry}~{mac}</c>. The expiry is the end of
 /// the hour after the one the URL was made in, so a URL stays the same across reads within an hour, and a leaked one stops
-/// working within two. The MAC (HMAC-SHA256 under a key derived from the media signing key for this purpose only, cut to 16
+/// working within two (a host whose clock is a few minutes behind the signer's accepts it too, <see cref="ClockSkew"/>). The MAC (HMAC-SHA256 under a key derived from the media signing key for this purpose only, cut to 16
 /// bytes, base64url) covers the asset, its blob and the expiry, not the transform: the image helpers append their
 /// parameters to the URL, and every transform and preset of the file is reachable with it under the transform policy.
 /// </summary>
@@ -22,7 +22,18 @@ public static class RestrictedAssets
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(2);
 
     /// <summary>The key restricted asset URLs are signed with: the media signing key, separated from its other uses.</summary>
-    public static byte[] DeriveKey(byte[] mediaKey) => HMACSHA256.HashData(mediaKey, "aronia restricted assets v1"u8);
+    /// <remarks>
+    /// Bound to the host's environment name (M20-D's verification): a database restored into another environment carries
+    /// the media signing key, and a URL given there must not work here.
+    /// </remarks>
+    public static byte[] DeriveKey(byte[] mediaKey, string? environment = null) =>
+        HMACSHA256.HashData(mediaKey, Encoding.UTF8.GetBytes(environment is { Length: > 0 } ? $"aronia restricted assets v1\n{environment}" : "aronia restricted assets v1"));
+
+    /// <summary>
+    /// How far another host's clock may be ahead of this one's: a URL made just after the hour turned there still verifies
+    /// here (its expiry is one hour later than a URL made here now). It never lets a URL live past its expiry.
+    /// </summary>
+    public static readonly TimeSpan ClockSkew = TimeSpan.FromMinutes(5);
 
     /// <summary>The expiry of a URL made at <paramref name="now"/>: the end of the next hour (whole hours, UTC).</summary>
     public static DateTimeOffset ExpiryFor(DateTimeOffset now)
@@ -54,7 +65,7 @@ public static class RestrictedAssets
             return false;
         }
         var expires = DateTimeOffset.FromUnixTimeSeconds(seconds);
-        return expires > now && expires <= ExpiryFor(now);
+        return expires > now && expires <= ExpiryFor(now + ClockSkew);
     }
 
     private static string Mac(byte[] key, Guid assetId, string sha256, string seconds) =>

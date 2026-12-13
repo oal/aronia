@@ -83,6 +83,10 @@ public sealed partial record Essay : IPage<Essay>
     public Credits Credits { get; init; } = new();
 
     public Components<IPart> Parts { get; init; } = [];
+
+    /// <summary>For signed-in readers only (M20-B): an anonymous read has it null, as REST leaves it out.</summary>
+    [Visibility(Visibility.SignedIn)]
+    public string? Note { get; init; }
 }
 
 /// <summary>A page type with a field the other doesn't have.</summary>

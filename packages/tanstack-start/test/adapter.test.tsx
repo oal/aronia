@@ -51,8 +51,10 @@ const cms: typeof fetch = async (input, init) => {
   }
   const path = url.searchParams.get("path");
   if (path === "/members") {
-    // Members-only: a read token's visitor in the group reads it; anyone else is told it is restricted.
-    const member = request.headers.get("aronia-visitor-groups") === "members";
+    // Members-only: a read token's visitor in the group reads it, as does the token without the header (it holds the
+    // group); anyone else is told it is restricted.
+    const visitorGroups = request.headers.get("aronia-visitor-groups");
+    const member = visitorGroups === "members" || (visitorGroups === null && request.headers.get("authorization") === "Bearer arr_server");
     if (!member) {
       const groups = request.headers.get("aronia-visitor-groups");
       const signedIn = groups !== null && groups !== "public";
@@ -119,6 +121,12 @@ describe("loadPage and members-only pages", () => {
     const { page } = await loadPage(member, "/members", { ...options, visitor: { groups: ["members"] } });
     expect(page.entry.fields.heading).toBe("Members");
     expect(headers.get("Cache-Control")).toBe("private, max-age=0");
+  });
+
+  it("reads as a visitor who isn't signed in when the app names no visitor: never with the read token's groups, so never cached publicly", async () => {
+    await expect(loadPage(member, "/members", options)).rejects.toMatchObject({ signedIn: false });
+    expect(status).toBe(401);
+    expect(headers.get("Cache-Control")).toBe("private, no-store");
   });
 
   it("throws RestrictedError with a 401 for a visitor who isn't signed in and a 403 for one in another group, never cached", async () => {

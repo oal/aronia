@@ -563,10 +563,12 @@ public sealed class VisibilityGroupAttribute(string name) : Attribute
 
 /// <summary>
 /// On an entry type: the least restricted visibility its entries can have (<c>[Visibility("members")]</c>; an entry
-/// narrows it, never widens it). Names are <see cref="Visibility.SignedIn"/> or declared visibility groups, any of which
-/// admits a reader (docs/spec/09-security.md#visibility).
+/// narrows it, never widens it). On an entry type's own field (M20-B): who reads the field on the Query API; a reader it
+/// doesn't admit gets the entry without the field (left out, never null), and the field is never indexed for search.
+/// <see cref="Visibility.Nobody"/> keeps a field for authoring only. Names are <see cref="Visibility.SignedIn"/> or
+/// declared visibility groups, any of which admits a reader (docs/spec/09-security.md#visibility).
 /// </summary>
-[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Property, Inherited = false)]
 public sealed class VisibilityAttribute(params string[] names) : Attribute
 {
     public IReadOnlyList<string> Names { get; } = names;
@@ -580,4 +582,7 @@ public static class Visibility
 
     /// <summary>Any signed-in visitor, whatever their groups.</summary>
     public const string SignedIn = "signedIn";
+
+    /// <summary>On a field: no reader on the Query API (a preview's included); the field is for authoring only.</summary>
+    public const string Nobody = "nobody";
 }

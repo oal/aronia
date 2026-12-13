@@ -13,6 +13,39 @@ public sealed record UserRoleView(string Role, string Source)
 {
     /// <summary>For a <c>provider:{name}</c> role, what the provider is called (its display name, else its authority's host); null otherwise.</summary>
     public string? SourceName { get; init; }
+
+    /// <summary>What the grant limits the role to (docs/spec/09-security.md#grant-limits-m21); left out for a grant without limits.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GrantLimits? Limits { get; init; }
+}
+
+/// <summary>
+/// A role to grant with limits (docs/spec/09-security.md#grant-limits-m21): a site, a subtree (a page id), content types,
+/// locales, and the holder's own entries. Every limit set applies; leave all of them out to grant the role everywhere.
+/// </summary>
+public sealed record GrantInput
+{
+    /// <summary>The role.</summary>
+    public required string Role { get; init; }
+
+    /// <summary>The site the role applies in (reading included); every site when left out.</summary>
+    public string? Site { get; init; }
+
+    /// <summary>The page (by id) whose subtree the role changes: the page, its descendants and the entries anchored under them.</summary>
+    public Guid? Subtree { get; init; }
+
+    /// <summary>The content types the role changes.</summary>
+    public IReadOnlyList<string>? Types { get; init; }
+
+    /// <summary>The locales whose variants the role changes (fields shared by every locale, and an entry's place, are left out).</summary>
+    public IReadOnlyList<string>? Locales { get; init; }
+
+    /// <summary>Whether the role changes only entries the user created.</summary>
+    public bool? OwnOnly { get; init; }
+
+    /// <summary>The role with its limits.</summary>
+    public GrantedRole ToGranted() =>
+        new(Role, new GrantLimits { Site = Site, Subtree = Subtree, Types = Types, Locales = Locales, OwnOnly = OwnOnly == true }.Normalized());
 }
 
 /// <summary>How a user signs in: passkeys, a password, and the identity providers linked (by issuer).</summary>
@@ -253,6 +286,12 @@ public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation
     /// <summary>Roles to grant (assigned; replacing those of an earlier invitation): needs <c>roles.manage</c>, and each role's permissions must be the inviter's own.</summary>
     public IReadOnlyList<string>? Roles { get; init; }
 
+    /// <summary>
+    /// Roles to grant with limits (docs/spec/09-security.md#grant-limits-m21), assigned with <see cref="Roles"/>: needs
+    /// <c>roles.manage</c>, and a grant of the inviter's own that gives each permission with limits no narrower.
+    /// </summary>
+    public IReadOnlyList<GrantInput>? Grants { get; init; }
+
     /// <summary>The invitation's language, which becomes the person's (<c>en</c> or <c>nb</c>); null leaves it unset.</summary>
     public string? Language { get; init; }
 
@@ -264,7 +303,7 @@ public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation
     public string? Delivery { get; init; }
 
     /// <summary>Roles given at all (an empty list clears the assigned ones) need <c>roles.manage</c>.</summary>
-    public IEnumerable<string> RequiredPermissions => Roles is not null ? [Access.Permissions.RolesManage] : [];
+    public IEnumerable<string> RequiredPermissions => Roles is not null || Grants is not null ? [Access.Permissions.RolesManage] : [];
 
     public IEnumerable<ProblemError> Validate()
     {
@@ -309,16 +348,25 @@ public sealed record SetUserPreferences : IOperation<UserPreferences>, IValidata
 }
 
 [Operation("users.setRoles", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.RolesManage], Idempotent = true,
-    Summary = "Set the roles assigned to a user (replacing the assigned ones; roles from configuration and from an identity provider stay). Each role added or removed must grant only permissions you have, and you can't take roles.manage away from yourself (nobody might be left to give it back), nor from the last user who has signed in and holds it through stored roles when no configuration grant gives it to someone who isn't disabled.")]
+    Summary = "Set the roles assigned to a user (replacing the assigned ones; roles from configuration and from an identity provider stay): roles everywhere, and grants of roles limited to a site, a subtree (a page id), content types, locales or the user's own entries. Each grant added or removed must give only permissions you have, from grants of yours with limits no narrower than its own, and you can't take roles.manage away from yourself (nobody might be left to give it back), nor from the last user who has signed in and holds it through stored roles when no configuration grant gives it to someone who isn't disabled.")]
 [HttpEndpoint("PUT", "users/{user}/roles")]
 [OperationExample("Make a user an editor", """{ "user": "ola@example.com", "roles": ["editor"] }""")]
+[OperationExample("An author of the blog, who also keeps the authors and tags", """{ "user": "ola@example.com", "roles": [], "grants": [{ "role": "author", "site": "main", "subtree": "0190a8c4-7c1e-7a4d-9b2f-3e5d6c7b8a91" }, { "role": "author", "types": ["author", "tag"] }] }""")]
 [OperationReasons(NotFoundReason.User, RefusedReason.MissingPermission, RefusedReason.OwnUser, RefusedReason.LastRoleManager, UsageReason.BadInput)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SetUserRoles : IOperation<UserView>
 {
     public required string User { get; init; }
 
+    /// <summary>The roles assigned without limits (everywhere).</summary>
     public required IReadOnlyList<string> Roles { get; init; }
+
+    /// <summary>
+    /// The roles assigned with limits (docs/spec/09-security.md#grant-limits-m21): a site, a subtree, content types, locales,
+    /// own entries. With <see cref="Roles"/> they replace the assigned grants; the same role can be granted more than once with
+    /// different limits.
+    /// </summary>
+    public IReadOnlyList<GrantInput>? Grants { get; init; }
 }
 
 [Operation("users.disable", Effect = Effect.Write, Scope = Scopes.Admin, Permissions = [Access.Permissions.UsersManage], Idempotent = true,
@@ -419,10 +467,11 @@ internal static class UserViews
     {
         var stored = Effective(access, await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false));
         var methods = await store.GetSignInMethodsAsync(user.Id, ct).ConfigureAwait(false);
-        var roles = access.RolesOf(user.Id).Select(r => new UserRoleView(r, "configuration"))
+        var roles = access.GrantsOf(user.Id).Distinct().Select(g => new UserRoleView(g.Role, "configuration") { Limits = g.Limits.IsEmpty ? null : g.Limits })
             .Concat(stored.Select(g => new UserRoleView(g.Role, g.Source)
             {
                 SourceName = g.Source.StartsWith(UserAccounts.ProviderSource(""), StringComparison.Ordinal) ? users.ProviderLabel(g.Source[UserAccounts.ProviderSource("").Length..]) : null,
+                Limits = g.Limits.IsEmpty ? null : g.Limits,
             }))
             .ToList();
         var state = UserStates.Of(user);
@@ -435,32 +484,100 @@ internal static class UserViews
     public static List<UserGrantRow> Effective(AccessOptions access, IEnumerable<UserGrantRow> stored) =>
         [.. stored.Where(g => access.LocalDeveloperAllowed || !g.LocalDeveloper)];
 
-    /// <summary>The roles a user was assigned by hand that apply here: the ones an assignment replaces (and must be grantable to change).</summary>
-    public static async ValueTask<List<string>> AssignedAsync(IIdentityStore store, AccessOptions access, string userId, CancellationToken ct) =>
-        [.. Effective(access, await store.GetGrantsAsync(userId, ct).ConfigureAwait(false)).Where(g => g.Source == UserAccounts.AssignedSource).Select(g => g.Role)];
+    /// <summary>The grants a user was assigned by hand that apply here: the ones an assignment replaces (and must be grantable to change).</summary>
+    public static async ValueTask<List<GrantedRole>> AssignedAsync(IIdentityStore store, AccessOptions access, string userId, CancellationToken ct) =>
+        [.. Effective(access, await store.GetGrantsAsync(userId, ct).ConfigureAwait(false)).Where(g => g.Source == UserAccounts.AssignedSource).Select(g => new GrantedRole(g.Role, g.Limits))];
 
+    /// <summary>
+    /// The grants an input gives: its roles everywhere and its limited grants, each limit checked against the model (a served
+    /// site, content types and locales it has, a page of the site for a subtree, as the shared draft has it).
+    /// </summary>
+    public static async ValueTask<List<GrantedRole>> GrantsAsync(OperationContext ctx, AccessOptions access, IReadOnlyList<string>? roles, IReadOnlyList<GrantInput>? grants,
+        CancellationToken ct)
+    {
+        var result = (roles ?? []).Select(r => new GrantedRole(r, GrantLimits.None)).ToList();
+        var i = 0;
+        foreach (var input in grants ?? [])
+        {
+            var grant = input.ToGranted();
+            var limits = grant.Limits;
+            var pointer = $"/grants/{i++}";
+            ProblemException Bad(string field, string message) =>
+                Fail.Usage(UsageReason.BadInput, $"The grant of '{grant.Role}' {message}.", "Name what the model and the served sites have (aronia schema, aronia sites).",
+                    [new ProblemError($"{pointer}/{field}", "badInput", message)]);
+            if (limits.Site is { } site && ctx.Registry.FindServedSite(site) is null)
+            {
+                throw Bad("site", $"names the site '{site}', which this host doesn't serve");
+            }
+            if (limits.Types is { Count: 0 })
+            {
+                throw Bad("types", "limits its types to none");
+            }
+            if (limits.Types?.FirstOrDefault(t => ctx.Schema.FindType(t) is not { CanBeEntry: true }) is { } unknownType)
+            {
+                throw Bad("types", $"names the type '{unknownType}', which isn't a content type of the model");
+            }
+            var locales = limits.Site is { } s ? ctx.Registry.FindServedSite(s)!.Locales : [.. ctx.Registry.ServedSites.SelectMany(x => x.Locales).Distinct(StringComparer.Ordinal)];
+            if (limits.Locales is { } named && (named.Count == 0 || named.Any(l => !locales.Contains(l, StringComparer.Ordinal))))
+            {
+                throw Bad("locales", named.Count == 0 ? "limits its locales to none" : $"names the locale '{named.First(l => !locales.Contains(l, StringComparer.Ordinal))}', which {(limits.Site is null ? "no served site has" : $"the site '{limits.Site}' doesn't have")}");
+            }
+            if (limits.Subtree is { } page)
+            {
+                var row = await ctx.Content.GetEntryAsync(page, ct).ConfigureAwait(false);
+                if (row is null || row.CreatedIn is not null || row.Lifecycle != "active" || ctx.Schema.FindType(row.Type) is not { IsPage: true } || (limits.Site is { } inSite && row.SiteId != inSite))
+                {
+                    throw Bad("subtree", $"names '{page}', which isn't a page{(limits.Site is null ? "" : $" of the site '{limits.Site}'")} outside changesets");
+                }
+            }
+            result.Add(grant);
+        }
+        return [.. result.Distinct()];
+    }
     public static async ValueTask<UserRow> GetAsync(OperationContext ctx, string id, bool lockIt, CancellationToken ct)
     {
         var user = lockIt ? await ctx.Session.Identity.LockUserAsync(id, ct).ConfigureAwait(false) : await ctx.Session.Identity.GetUserAsync(id, ct).ConfigureAwait(false);
         return user ?? throw Fail.NotFound(NotFoundReason.User, $"There is no user '{id}'.", "List the users with users.list.");
     }
 
-    /// <summary>Roles an actor may grant or take away: each one's permissions must be the actor's own (so roles.manage can't make an admin).</summary>
-    public static void CheckGrantable(OperationContext ctx, AccessOptions access, IEnumerable<string> roles)
+    /// <summary>
+    /// Grants an actor may give or take away (docs/spec/09-security.md#grant-limits-m21): the role exists, and each permission
+    /// it gives (a limited grant only its content permissions) comes from a grant of the actor's own whose limits are no
+    /// narrower than this grant's, so <c>roles.manage</c> can't make an administrator, and a person limited to a subtree
+    /// can't give a grant outside it.
+    /// </summary>
+    public static async ValueTask CheckGrantableAsync(OperationContext ctx, AccessOptions access, IEnumerable<GrantedRole> grants, CancellationToken ct)
     {
-        foreach (var role in roles)
+        foreach (var grant in grants)
         {
-            if (!access.HasRole(role))
+            if (!access.HasRole(grant.Role))
             {
-                throw Fail.Usage(UsageReason.BadInput, $"There is no role '{role}'.", $"Roles: {string.Join(", ", access.AllRoles.Select(r => r.Name))} (aronia roles).",
-                    [new ProblemError("/roles", "badInput", $"unknown role '{role}'")]);
+                throw Fail.Usage(UsageReason.BadInput, $"There is no role '{grant.Role}'.", $"Roles: {string.Join(", ", access.AllRoles.Select(r => r.Name))} (aronia roles).",
+                    [new ProblemError("/roles", "badInput", $"unknown role '{grant.Role}'")]);
             }
-            if (AccessRules.Granted([role], access.AllRoles).FirstOrDefault(p => !ctx.Actor.HasPermission(p)) is { } beyond)
+            if (await BeyondAsync(ctx, access, grant, ct).ConfigureAwait(false) is { } beyond)
             {
-                throw Fail.Refused(RefusedReason.MissingPermission, $"The role '{role}' grants '{beyond}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have{(ctx.Actor.TokenId is null ? "" : " with this token")}.",
-                    "Grant roles within your own permissions, or ask an administrator.");
+                throw Fail.Refused(RefusedReason.MissingPermission,
+                    $"The role '{grant.Role}'{(grant.Limits.IsEmpty ? "" : " with these limits")} grants '{beyond}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have{(grant.Limits.IsEmpty ? "" : " with limits no narrower")}{(ctx.Actor.TokenId is null ? "" : " with this token")}.",
+                    "Grant roles within your own permissions and limits, or ask an administrator.");
             }
         }
+    }
+
+    /// <summary>The first permission a grant gives that no grant of the actor gives with limits no narrower; null when the actor covers it.</summary>
+    private static async ValueTask<string?> BeyondAsync(OperationContext ctx, AccessOptions access, GrantedRole grant, CancellationToken ct)
+    {
+        var permissions = AccessRules.GrantedSomewhere([grant], access.AllRoles);
+        if (ctx.Actor.Grants is not { } mine)
+        {
+            return permissions.FirstOrDefault(p => !ctx.Actor.HasPermission(p));
+        }
+        IReadOnlyList<Guid> chain = grant.Limits.Subtree is { } page && mine.Any(a => a.Limits.Subtree is not null)
+            ? await Entries.EntryLimits.ChainAsync(ctx, page, null, ct).ConfigureAwait(false)
+            : [];
+        return permissions.FirstOrDefault(p => p != AccessRules.FieldPermissions && !mine.Any(a => a.Allows(p) && a.Limits.Contains(grant.Limits, chain)))
+            ?? (permissions.Contains(AccessRules.FieldPermissions) && !mine.Any(a => (a.Permissions.Contains(AccessRules.FieldPermissions) || a.Permissions.Contains(Access.Permissions.All)) && a.Limits.Contains(grant.Limits, chain))
+                ? AccessRules.FieldPermissions : null);
     }
 
     /// <summary>
@@ -470,14 +587,25 @@ internal static class UserViews
     /// </summary>
     /// <summary>Every role a user id holds (configuration's and stored), sorted and joined: for a confirm token to pin.</summary>
     public static async ValueTask<string> HeldRolesAsync(IIdentityStore store, AccessOptions access, string userId, CancellationToken ct) =>
-        string.Join(",", access.RolesOf(userId).Concat((await store.GetGrantsAsync(userId, ct).ConfigureAwait(false)).Select(g => g.Source + ":" + g.Role))
+        string.Join(",", access.GrantsOf(userId).Select(g => g.Role + Limited(g.Limits))
+            .Concat((await store.GetGrantsAsync(userId, ct).ConfigureAwait(false)).Select(g => g.Source + ":" + g.Role + Limited(g.Limits)))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+
+    private static string Limited(GrantLimits limits) => limits.IsEmpty ? "" : "[" + limits.Key + "]";
 
     public static async ValueTask CheckManageableAsync(OperationContext ctx, AccessOptions access, UserRow user, string action, CancellationToken ct)
     {
         var stored = await ctx.Session.Identity.GetGrantsAsync(user.Id, ct).ConfigureAwait(false);
-        var roles = access.RolesOf(user.Id).Concat(stored.Select(g => g.Role)).Distinct(StringComparer.Ordinal);
-        if (AccessRules.Granted(roles, access.AllRoles).FirstOrDefault(p => !ctx.Actor.HasPermission(p)) is { } beyond)
+        var grants = access.GrantsOf(user.Id).Concat(stored.Select(g => new GrantedRole(g.Role, g.Limits))).Distinct().ToList();
+        string? beyond = null;
+        foreach (var grant in grants)
+        {
+            if ((beyond = await BeyondAsync(ctx, access, grant, ct).ConfigureAwait(false)) is not null)
+            {
+                break;
+            }
+        }
+        if (beyond is not null)
         {
             throw Fail.Refused(RefusedReason.MissingPermission,
                 $"{user.Id} holds '{beyond}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have{(ctx.Actor.TokenId is null ? "" : " with this token")}, so you can't {action}.",
@@ -503,21 +631,22 @@ internal static class UserViews
     /// configured holder takes that lock too, so a change counting them sees it.
     /// </summary>
     public static async ValueTask GuardRoleManagersAsync(OperationContext ctx, AccessOptions access, UserRow user, RoleManagerChange change,
-        IReadOnlyCollection<string>? assignedAfter, CancellationToken ct)
+        IReadOnlyCollection<GrantedRole>? assignedAfter, CancellationToken ct)
     {
         if (user.DisabledAt is not null || access.LocalDeveloperAllowed)
         {
             return;
         }
         var store = ctx.Session.Identity;
-        var configured = ManagesRoles(AccessRules.Granted(access.RolesOf(user.Id), access.AllRoles));
+        // A limited grant never gives roles.manage (docs/spec/09-security.md#grant-limits-m21).
+        var configured = ManagesRoles(AccessRules.GrantedSomewhere(access.GrantsOf(user.Id), access.AllRoles));
         var signedIn = UserStates.Of(user) == UserStates.Active;
         var stored = Effective(access, await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false));
-        var countsBefore = configured || (signedIn && ManagesRoles(AccessRules.Granted(stored.Select(g => g.Role), access.AllRoles)));
+        var countsBefore = configured || (signedIn && ManagesRoles(AccessRules.GrantedSomewhere([.. stored.Select(g => new GrantedRole(g.Role, g.Limits))], access.AllRoles)));
         var countsAfter = change switch
         {
-            RoleManagerChange.SetRoles => configured || (signedIn && ManagesRoles(AccessRules.Granted(
-                stored.Where(g => g.Source != UserAccounts.AssignedSource).Select(g => g.Role).Concat(assignedAfter ?? []), access.AllRoles))),
+            RoleManagerChange.SetRoles => configured || (signedIn && ManagesRoles(AccessRules.GrantedSomewhere(
+                [.. stored.Where(g => g.Source != UserAccounts.AssignedSource).Select(g => new GrantedRole(g.Role, g.Limits)).Concat(assignedAfter ?? [])], access.AllRoles))),
             RoleManagerChange.Delete => configured,
             _ => false,
         };
@@ -526,9 +655,9 @@ internal static class UserViews
             return;
         }
         await store.LockRoleManagersAsync(ct).ConfigureAwait(false);
-        foreach (var (id, roles) in access.GrantedUsers)
+        foreach (var (id, _) in access.GrantedUsers)
         {
-            if (id != user.Id && ManagesRoles(AccessRules.Granted(roles, access.AllRoles)) &&
+            if (id != user.Id && ManagesRoles(AccessRules.GrantedSomewhere(access.GrantsOf(id), access.AllRoles)) &&
                 await store.GetUserAsync(id, ct).ConfigureAwait(false) is null or { DisabledAt: null })
             {
                 return;
@@ -546,15 +675,29 @@ internal static class UserViews
         }
     }
 
-    public static void EmitRolesChanged(OperationContext ctx, string user, string source, IReadOnlyCollection<string> before, IReadOnlyCollection<string> after)
+    public static void EmitRolesChanged(OperationContext ctx, string user, string source, IReadOnlyCollection<string> before, IReadOnlyCollection<string> after) =>
+        EmitRolesChanged(ctx, user, source, [.. before.Select(r => new GrantedRole(r, GrantLimits.None))], [.. after.Select(r => new GrantedRole(r, GrantLimits.None))]);
+
+    /// <summary>
+    /// <c>user.rolesChanged</c> when the grants changed: the roles before and after by name, and, when a grant is limited, every
+    /// grant after with its limits (a change of limits alone is a change).
+    /// </summary>
+    public static void EmitRolesChanged(OperationContext ctx, string user, string source, IReadOnlyCollection<GrantedRole> before, IReadOnlyCollection<GrantedRole> after)
     {
-        var added = after.Except(before, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        var removed = before.Except(after, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        if (added.Count > 0 || removed.Count > 0)
+        if (before.ToHashSet().SetEquals(after))
         {
-            ctx.Emit(EventTypes.UserRolesChanged, null, new UserRolesChangedPayload(user, source, [.. after.Order(StringComparer.Ordinal)], added, removed),
-                AroniaJson.Context.UserRolesChangedPayload);
+            return;
         }
+        var beforeRoles = before.Select(g => g.Role).Distinct(StringComparer.Ordinal).ToList();
+        var afterRoles = after.Select(g => g.Role).Distinct(StringComparer.Ordinal).ToList();
+        var added = afterRoles.Except(beforeRoles, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var removed = beforeRoles.Except(afterRoles, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        ctx.Emit(EventTypes.UserRolesChanged, null, new UserRolesChangedPayload(user, source, [.. afterRoles.Order(StringComparer.Ordinal)], added, removed)
+        {
+            Grants = after.Concat(before).Any(g => !g.Limits.IsEmpty)
+                ? [.. after.OrderBy(g => g.Role, StringComparer.Ordinal).ThenBy(g => g.Limits.Key, StringComparer.Ordinal).Select(g => new UserRoleView(g.Role, source) { Limits = g.Limits.IsEmpty ? null : g.Limits })]
+                : null,
+        }, AroniaJson.Context.UserRolesChangedPayload);
     }
 }
 
@@ -596,8 +739,9 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
         {
             accounts.EnsureEmail();
         }
-        var roles = (op.Roles ?? []).Distinct(StringComparer.Ordinal).ToList();
-        UserViews.CheckGrantable(ctx, access, roles);
+        var grants = await UserViews.GrantsAsync(ctx, access, op.Roles, op.Grants, ct).ConfigureAwait(false);
+        var roles = grants.Select(g => g.Role).Distinct(StringComparer.Ordinal).ToList();
+        await UserViews.CheckGrantableAsync(ctx, access, grants, ct).ConfigureAwait(false);
         var store = ctx.Session.Identity;
         var user = await store.LockUserAsync(email, ct).ConfigureAwait(false);
         // What a confirm token pins: the address's state and the roles it holds now (a handed link signs in with them).
@@ -651,13 +795,13 @@ internal sealed class InviteUserHandler(AccessOptions access, UserOptions users,
                 user = user with { Language = language };
             }
         }
-        if (op.Roles is not null)
+        if (op.Roles is not null || op.Grants is not null)
         {
             var before = await UserViews.AssignedAsync(store, access, email, ct).ConfigureAwait(false);
-            UserViews.CheckGrantable(ctx, access, before.Except(roles, StringComparer.Ordinal));
-            await store.SetGrantsAsync(email, UserAccounts.AssignedSource, roles, ctx.Now, ct, ctx.Actor.ToRef(),
+            await UserViews.CheckGrantableAsync(ctx, access, before.Except(grants), ct).ConfigureAwait(false);
+            await store.SetGrantsAsync(email, UserAccounts.AssignedSource, grants, ctx.Now, ct, ctx.Actor.ToRef(),
                 await LocalDeveloperCredentials.ActsAsAsync(ctx, ct).ConfigureAwait(false)).ConfigureAwait(false);
-            UserViews.EmitRolesChanged(ctx, email, UserAccounts.AssignedSource, before, roles);
+            UserViews.EmitRolesChanged(ctx, email, UserAccounts.AssignedSource, before, grants);
         }
         var (expires, link) = await accounts.SendInvitationAsync(ctx, user, handed, ct).ConfigureAwait(false);
         ctx.Emit(EventTypes.UserInvited, null, new UserInvitedPayload(email, email, roles, expires) { Delivery = handed ? LinkDelivery.Link : null },
@@ -776,21 +920,21 @@ internal sealed class SetUserRolesHandler(AccessOptions access, UserOptions user
     public async ValueTask<UserView> Handle(SetUserRoles op, OperationContext ctx, CancellationToken ct)
     {
         var user = await UserViews.GetAsync(ctx, op.User, lockIt: true, ct).ConfigureAwait(false);
-        var roles = op.Roles.Distinct(StringComparer.Ordinal).ToList();
+        var roles = await UserViews.GrantsAsync(ctx, access, op.Roles, op.Grants, ct).ConfigureAwait(false);
         var store = ctx.Session.Identity;
         // Outside development a role the local developer assigned doesn't count as held: assigning it again grants it.
         var before = await UserViews.AssignedAsync(store, access, user.Id, ct).ConfigureAwait(false);
-        ctx.Observe("user:" + user.Id + ":assigned", string.Join(",", before.Order(StringComparer.Ordinal)));
-        // Every role that changes hands, either way, must be within the actor's own permissions.
-        UserViews.CheckGrantable(ctx, access, roles.Except(before, StringComparer.Ordinal).Concat(before.Except(roles, StringComparer.Ordinal)));
+        ctx.Observe("user:" + user.Id + ":assigned", string.Join(",", before.Select(g => g.Role + "[" + g.Limits.Key + "]").Order(StringComparer.Ordinal)));
+        // Every grant that changes hands, either way, must be within the actor's own permissions and limits.
+        await UserViews.CheckGrantableAsync(ctx, access, roles.Except(before).Concat(before.Except(roles)), ct).ConfigureAwait(false);
         if (user.Id == ctx.Actor.Id)
         {
             // Your own last role that manages roles can't go: nobody might be left to give it back (an administrator granted
             // in configuration is the way back, which is why only roles held otherwise count).
-            var others = (await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false)).Where(g => g.Source != UserAccounts.AssignedSource).Select(g => g.Role)
-                .Concat(access.RolesOf(user.Id));
-            var held = AccessRules.Granted(others.Concat(before), access.AllRoles);
-            var after = AccessRules.Granted(others.Concat(roles), access.AllRoles);
+            var others = (await store.GetGrantsAsync(user.Id, ct).ConfigureAwait(false)).Where(g => g.Source != UserAccounts.AssignedSource)
+                .Select(g => new GrantedRole(g.Role, g.Limits)).Concat(access.GrantsOf(user.Id)).ToList();
+            var held = AccessRules.GrantedSomewhere([.. others.Concat(before)], access.AllRoles);
+            var after = AccessRules.GrantedSomewhere([.. others.Concat(roles)], access.AllRoles);
             if (UserViews.ManagesRoles(held) && !UserViews.ManagesRoles(after))
             {
                 throw Fail.Refused(RefusedReason.OwnUser, "You can't take roles.manage away from yourself: nobody might be left to give it back.",
@@ -971,7 +1115,12 @@ public sealed record UserSignedUpPayload(string User, string Method)
 public sealed record UserProvisionedPayload(string User, string Provider);
 
 /// <summary><c>user.rolesChanged</c>: a user's roles from one source (<c>assigned</c>, <c>provider:{name}</c>) now, and what changed.</summary>
-public sealed record UserRolesChangedPayload(string User, string Source, IReadOnlyList<string> Roles, IReadOnlyList<string> Added, IReadOnlyList<string> Removed);
+public sealed record UserRolesChangedPayload(string User, string Source, IReadOnlyList<string> Roles, IReadOnlyList<string> Added, IReadOnlyList<string> Removed)
+{
+    /// <summary>The source's grants after the change with their limits, when a grant before or after is limited (docs/spec/09-security.md#grant-limits-m21).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<UserRoleView>? Grants { get; init; }
+}
 
 /// <summary><c>user.preferencesChanged</c>: a person's preferences now (the language of the host's pages, the admin and emails; null for none).</summary>
 public sealed record UserPreferencesChangedPayload(string User, string? Language);

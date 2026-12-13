@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:d8b94f1aa6901b0f166ffa46625184a79bece54df92656ee98342dcf0b22ec62). The model build writes it; don't edit it by hand.
+# manifest (sha256:d8f3beadf2238510ae609b383ab3f9a2f7b299cdb8b6013c3e664c13b14c2608). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -287,6 +287,7 @@ type Article implements Entry {
   sections: [Section!]!
   factBox: FactBox
   seo: SeoMeta
+  signedInNote: String
 }
 
 input ArticleWhere {

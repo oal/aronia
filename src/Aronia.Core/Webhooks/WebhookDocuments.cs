@@ -24,6 +24,9 @@ public static class WebhookDocuments
     /// <summary>The reason a delivery carries no document though its event's type has one: its reader may not read it.</summary>
     public const string Withheld = "documentWithheld";
 
+    /// <summary>The one value <c>visibility</c> takes: deliveries carry what the public may read (M20-B).</summary>
+    public const string Public = "public";
+
     /// <summary>The reason a delivery carries no document though its event's type has one: there is none (any more) in its source and locale.</summary>
     public const string Gone = "documentGone";
 
@@ -34,7 +37,7 @@ public static class WebhookDocuments
     /// reasons). <paramref name="pointer"/> prefixes the error pointers (empty for an operation's input).
     /// </summary>
     public static void Check(QueryEngine? engine, string kind, IReadOnlyList<string> events, IReadOnlyList<string> types, string? include, JsonObject? where, string? select,
-        string pointer = "")
+        string pointer = "", string? visibility = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(types);
@@ -42,12 +45,22 @@ public static class WebhookDocuments
         {
             throw Fail.Usage(UsageReason.BadInput, $"include is '{Document}' or absent, not '{include}'.", errors: [new ProblemError($"{pointer}/include", "badInput", include)]);
         }
+        if (visibility is not null && visibility != Public)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"visibility is '{Public}' or absent, not '{visibility}'.", "Send visibility: \"public\" to deliver only what the public may read.",
+                [new ProblemError($"{pointer}/visibility", "badInput", visibility)]);
+        }
         if (include is null)
         {
             if (where is not null || select is not null)
             {
                 throw Fail.Usage(UsageReason.BadInput, "where and select filter and shape the document a delivery carries, so they need include: \"document\".",
                     "Add include: \"document\", or leave where and select out.", [new ProblemError($"{pointer}/{(where is not null ? "where" : "select")}", "badInput", "needs include")]);
+            }
+            if (visibility is not null)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "visibility decides what documents a delivery carries, so it needs include: \"document\".",
+                    "Add include: \"document\", or leave visibility out.", [new ProblemError($"{pointer}/visibility", "badInput", "needs include")]);
             }
             return;
         }
@@ -76,7 +89,7 @@ public static class WebhookDocuments
         }
         // The engine's refusals name the field they are about (the admin's form shows each under its own field).
         var schemaTypes = At($"{pointer}/types", () => engine.DeliveryTypes(types));
-        At($"{pointer}/where", () => engine.DeliveryWhere(where, schemaTypes));
+        At($"{pointer}/where", () => engine.DeliveryWhere(where, schemaTypes, visibility == Public ? Reader.Anonymous : null));
         At($"{pointer}/select", () => engine.DeliverySelection(select, schemaTypes));
     }
 
@@ -308,10 +321,20 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
 
     private static readonly DocumentGate Ungated = new([], [], []);
 
-    private sealed record ReaderState(Actor? Actor, string? Warning, Predicate? Where, Selection Selection, IReadOnlyList<string> Types, DocumentGate Gated);
+    private sealed record ReaderState(Actor? Actor, string? Warning, Predicate? Where, Selection Selection, IReadOnlyList<string> Types, DocumentGate Gated)
+    {
+        /// <summary>Deliveries carry only what the public may read (<c>visibility: public</c>, M20-B).</summary>
+        public bool PublicOnly { get; init; }
+    }
+
+    /// <summary>
+    /// A webhook reads as an authoring actor: every visibility, fields for authoring only included
+    /// (docs/spec/10-platform.md#documents-in-deliveries-m18-b).
+    /// </summary>
+    private static readonly Reader Authoring = Reader.Preview with { SeesAuthoringFields = true };
 
     public async ValueTask<(List<DeliveryRow> Deliveries, Dictionary<Guid, string?> Warnings)> DeliverAsync(IReadOnlyList<WebhookRow> webhooks, IReadOnlyList<LoggedEvent> events,
-        DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct, IReadOnlyDictionary<Guid, string>? visibilities = null)
     {
         var deliveries = new List<DeliveryRow>();
         var warnings = new Dictionary<Guid, string?>();
@@ -409,7 +432,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         }
 
         // One read per webhook, source, layer, site and locale: the documents of every entry the batch names there.
-        var read = new Dictionary<(Guid Webhook, Guid Entry, DocumentSource Source, Guid? Layer, string Locale), (bool Exists, (JsonObject Body, string? Version)? Match)>();
+        var read = new Dictionary<(Guid Webhook, Guid Entry, DocumentSource Source, Guid? Layer, string Locale), (bool Exists, (JsonObject Body, string? Version)? Match, bool Withheld)>();
         foreach (var group in items.GroupBy(i => (Webhook: i.Webhook.Id, i.Source, i.Layer, Site: i.Site.Id, i.Locale)))
         {
             var first = group.First();
@@ -417,18 +440,33 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             var shape = group.Key.Source != DocumentSource.None;
             var source = group.Key.Source == DocumentSource.Draft ? (ReadSource)new StackSource([group.Key.Layer!.Value]) : ReadSource.Published;
             var ids = group.Select(i => i.Entry).Distinct().ToList();
-            var (existing, matching) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Reader.Preview), ids, group.Key.Locale,
-                reader.Types.Count > 0 ? reader.Types : null, reader.Where, reader.Selection, shape, ct).ConfigureAwait(false);
+            if (reader.PublicOnly && group.Key.Source == DocumentSource.Draft)
+            {
+                // The public reads no draft (M20-D's verification of M20-B): a draft event goes out with ids only.
+                foreach (var id in ids)
+                {
+                    read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] = (true, null, true);
+                }
+                continue;
+            }
+            var (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring), ids, group.Key.Locale,
+                reader.Types.Count > 0 ? reader.Types : null, reader.Where, reader.Selection, shape, ct, reader.PublicOnly ? Reader.Anonymous : null).ConfigureAwait(false);
             foreach (var id in ids)
             {
                 read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] =
-                    (existing.Contains(id), matching.TryGetValue(id, out var match) ? match : null);
+                    (existing.Contains(id), matching.TryGetValue(id, out var match) ? match : null, withheld.Contains(id));
             }
         }
 
         foreach (var item in items)
         {
-            var (exists, match) = read[(item.Webhook.Id, item.Entry, item.Source, item.Layer, item.Locale)];
+            var (exists, match, restricted) = read[(item.Webhook.Id, item.Entry, item.Source, item.Layer, item.Locale)];
+            if (restricted)
+            {
+                // Not for the public (visibility: public): the event goes out with ids only, whatever the where says of it.
+                deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, null, WebhookDocuments.Withheld, now, null, visibilities));
+                continue;
+            }
             if (exists && match is null)
             {
                 continue; // it doesn't match the webhook's where
@@ -436,7 +474,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             if (item.Source == DocumentSource.None || !exists)
             {
                 // No document to check the where against (none left, or none for this event): the event goes out with ids only.
-                deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, null, item.Source == DocumentSource.None ? null : WebhookDocuments.Gone, now, null));
+                deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, null, item.Source == DocumentSource.None ? null : WebhookDocuments.Gone, now, null, visibilities));
                 continue;
             }
             var (shaped, version) = match!.Value;
@@ -450,11 +488,11 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
                 ["locale"] = item.Locale,
                 ["body"] = body,
             };
-            deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, document, null, now, WebhookDocuments.ReaderKey(readers[item.Webhook.Id].Actor)));
+            deliveries.Add(Delivery(item.Webhook, item.Event, item.Locale, document, null, now, WebhookDocuments.ReaderKey(readers[item.Webhook.Id].Actor), visibilities));
         }
         foreach (var (webhook, logged, locale, reason) in empty)
         {
-            deliveries.Add(Delivery(webhook, logged, locale, null, reason.Length == 0 ? null : reason, now, null));
+            deliveries.Add(Delivery(webhook, logged, locale, null, reason.Length == 0 ? null : reason, now, null, visibilities));
         }
 
         foreach (var webhook in webhooks)
@@ -467,10 +505,24 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         return (deliveries, warnings);
     }
 
-    private static DeliveryRow Delivery(WebhookRow webhook, LoggedEvent logged, string locale, JsonObject? document, string? reason, DateTimeOffset now, string? reader)
+    /// <summary>Whether the public reads the event's entry now (its effective visibility as dispatched; unknown is no).</summary>
+    private static bool ReadByThePublic(LoggedEvent logged, IReadOnlyDictionary<Guid, string>? visibilities) =>
+        WebhookDocuments.EntryOf(logged.Event) is { } entry && visibilities is not null && visibilities.TryGetValue(entry, out var stored) &&
+        Content.VisibilityRule.Parse(stored).IsPublic;
+
+    private static DeliveryRow Delivery(WebhookRow webhook, LoggedEvent logged, string locale, JsonObject? document, string? reason, DateTimeOffset now, string? reader,
+        IReadOnlyDictionary<Guid, string>? visibilities)
     {
-        var payload = WebhookPayloads.ForEvent(logged);
+        var payload = WebhookPayloads.ForEvent(logged, visibilities);
         var data = (JsonObject)payload["data"]!;
+        if (webhook.Visibility == WebhookDocuments.Public && (reason == WebhookDocuments.Withheld || !ReadByThePublic(logged, visibilities)))
+        {
+            // Ids only for what the public doesn't read (M20's verification fixes): an event's payload and cache tags name
+            // its routes, moved paths and changed fields. The entry's visibility stays, so the receiver can drop it.
+            data["payload"] = null;
+            data["cacheTags"] = new JsonArray();
+            reason ??= WebhookDocuments.Withheld;
+        }
         data["locale"] = locale;
         data["document"] = document;
         if (reason is not null)
@@ -493,7 +545,7 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         try
         {
             types = engine.DeliveryTypes(webhook.Types);
-            where = engine.DeliveryWhere(webhook.Where, types);
+            where = engine.DeliveryWhere(webhook.Where, types, webhook.Visibility == WebhookDocuments.Public ? Reader.Anonymous : null);
             selection = engine.DeliverySelection(webhook.Select, types);
         }
         catch (ProblemException problem)
@@ -527,6 +579,6 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         {
             return new ReaderState(null, $"The webhook's where names {field}, which {reader.Name ?? reader.Id}, whose rights read the documents, may no longer see.", null, selection, [], gated);
         }
-        return new ReaderState(reader, null, where, selection, [.. types.Select(t => t.Key)], gated);
+        return new ReaderState(reader, null, where, selection, [.. types.Select(t => t.Key)], gated) { PublicOnly = webhook.Visibility == WebhookDocuments.Public };
     }
 }

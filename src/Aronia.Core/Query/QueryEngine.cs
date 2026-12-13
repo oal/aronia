@@ -20,6 +20,12 @@ public sealed record Reader(IReadOnlySet<string> Visibility)
     /// <summary>The visibilities to filter on in SQL, or null for every one.</summary>
     public IReadOnlyCollection<string>? Filter => SeesEverything ? null : Visibility;
 
+    /// <summary>
+    /// Whether the reader gets fields for authoring only (<c>[Visibility(Visibility.Nobody)]</c>) too: a webhook's reader,
+    /// who reads as an authoring actor (docs/spec/10-platform.md#documents-in-deliveries-m18-b). Never a Query API reader.
+    /// </summary>
+    public bool SeesAuthoringFields { get; init; }
+
     /// <summary>The preview reader.</summary>
     public static Reader Preview { get; } = new(new HashSet<string>(StringComparer.Ordinal) { PublicVisibility, SignedInVisibility }) { SeesEverything = true };
 
@@ -271,6 +277,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var types = ResolveTypes(schema, request.Type, site);
         var where = QueryParser.ParseWhere(request.Where, types, Options.MaxWhereTerms);
         var sort = QueryParser.ParseSort(request.Sort, types);
+        CheckHidden(where, sort, types, scope.Reader);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
@@ -1017,9 +1024,10 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>Each entry type's search document fields: its <c>[Searchable]</c> fields with their weights.</summary>
+    /// <remarks>Fields with a visibility are never indexed (M20-B): a search can't find a public entry by a hidden value.</remarks>
     public static IReadOnlyDictionary<string, IReadOnlyList<SearchField>> SearchFields(ContentSchema schema) =>
         schema.Types.Where(t => t.CanBeEntry).ToDictionary(t => t.Key,
-            t => (IReadOnlyList<SearchField>)[.. t.Fields.Where(f => f.Manifest.Searchable is not null).Select(f => new SearchField(f.Key, f.Manifest.Searchable!, f.Kind == FieldKind.RichText))],
+            t => (IReadOnlyList<SearchField>)[.. t.Fields.Where(f => f.Manifest.Searchable is not null && f.Visibility is null).Select(f => new SearchField(f.Key, f.Manifest.Searchable!, f.Kind == FieldKind.RichText))],
             StringComparer.Ordinal);
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -1211,8 +1219,49 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 $"Types: {string.Join(", ", schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key))}.", [new ProblemError("/types", "unknownType", key)]))];
     }
 
-    /// <summary>A webhook's <c>where</c>, parsed (and refused with the Query API's typed reasons) against <paramref name="types"/>.</summary>
-    public Predicate? DeliveryWhere(JsonObject? where, IReadOnlyList<ContentTypeSchema> types) => QueryParser.ParseWhere(where, types, Options.MaxWhereTerms);
+    /// <summary>
+    /// A webhook's <c>where</c>, parsed (and refused with the Query API's typed reasons) against <paramref name="types"/>;
+    /// with a <paramref name="reader"/> (a webhook that delivers what the public may read), a field it isn't admitted to
+    /// is <c>fieldHidden</c> as in a listing.
+    /// </summary>
+    public Predicate? DeliveryWhere(JsonObject? where, IReadOnlyList<ContentTypeSchema> types, Reader? reader = null)
+    {
+        var parsed = QueryParser.ParseWhere(where, types, Options.MaxWhereTerms);
+        if (reader is not null)
+        {
+            CheckHidden(parsed, [], types, reader);
+        }
+        return parsed;
+    }
+
+    /// <summary>
+    /// Refuses a <c>where</c> or <c>sort</c> on a field whose visibility doesn't admit the reader (M20-B,
+    /// docs/spec/09-security.md#visibility): <c>usage</c>/<c>fieldHidden</c>, since matching nothing would hide a front
+    /// end's bug and the schema says the field exists anyway. A field is hidden when it is on any of the types.
+    /// </summary>
+    internal static void CheckHidden(Predicate? where, IReadOnlyList<SortKey> sort, IReadOnlyList<ContentTypeSchema> types, Reader reader)
+    {
+        bool Hidden(QueryField field) => field.Content is not null &&
+            types.Select(t => t.FindField(field.Name)).Append(field.Content).Any(f => f is { Visibility: not null } && !f.Admits(reader));
+        string? InWhere(Predicate? p) => p switch
+        {
+            AllOf all => all.Items.Select(InWhere).FirstOrDefault(f => f is not null),
+            AnyOf any => any.Items.Select(InWhere).FirstOrDefault(f => f is not null),
+            NotPredicate not => InWhere(not.Item),
+            Comparison c when Hidden(c.Field) => c.Field.Name,
+            _ => null,
+        };
+        if (InWhere(where) is { } filtered)
+        {
+            throw Fail.Usage(UsageReason.FieldHidden, $"where names '{filtered}', whose visibility doesn't admit this reader (its documents leave it out).",
+                "Filter on fields every reader of the query gets, or read with a token (and visitor groups) the field admits.", [new ProblemError("/where", "fieldHidden", filtered)]);
+        }
+        if (sort.FirstOrDefault(k => Hidden(k.Field)) is { } sorted)
+        {
+            throw Fail.Usage(UsageReason.FieldHidden, $"sort names '{sorted.Field.Name}', whose visibility doesn't admit this reader (its documents leave it out).",
+                "Sort on fields every reader of the query gets, or read with a token (and visitor groups) the field admits.", [new ProblemError("/sort", "fieldHidden", sorted.Field.Name)]);
+        }
+    }
 
     /// <summary>A webhook's <c>select</c>, parsed and checked (refused as <c>badSelect</c> as the Query API refuses it) against <paramref name="types"/>.</summary>
     public Selection DeliverySelection(string? select, IReadOnlyList<ContentTypeSchema> types) => CheckSelection(SelectParser.Parse(select), Schema, types);
@@ -1221,10 +1270,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     /// The documents webhook deliveries carry: these entries' documents in one locale of the scope's site (or shared),
     /// from its source (published, or one draft layer as a preview reads it). <c>Existing</c> holds the entries that have a
     /// document there; <c>Matching</c> the shaped documents (and their <c>sys.version</c>) of those that also match
-    /// <paramref name="where"/>. One query per call (two with a <c>where</c>), however many entries.
+    /// <paramref name="where"/>. One query per call (two with a <c>where</c>), however many entries. With
+    /// <paramref name="shapeAs"/> (a webhook that delivers what the public may read, M20-B), documents that reader isn't
+    /// admitted to are in <c>Withheld</c> instead of <c>Matching</c>, and the others are shaped as that reader reads them.
     /// </summary>
-    public async ValueTask<(IReadOnlySet<Guid> Existing, IReadOnlyDictionary<Guid, (JsonObject Body, string? Version)> Matching)> DeliveryDocumentsAsync(ReadScope scope,
-        IReadOnlyCollection<Guid> ids, string locale, IReadOnlyList<string>? types, Predicate? where, Selection selection, bool shape, CancellationToken ct)
+    public async ValueTask<(IReadOnlySet<Guid> Existing, IReadOnlyDictionary<Guid, (JsonObject Body, string? Version)> Matching, IReadOnlySet<Guid> Withheld)> DeliveryDocumentsAsync(ReadScope scope,
+        IReadOnlyCollection<Guid> ids, string locale, IReadOnlyList<string>? types, Predicate? where, Selection selection, bool shape, CancellationToken ct, Reader? shapeAs = null)
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(ids);
@@ -1233,9 +1284,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var query = new DocumentQuery(scope.Source, site.Id, [locale], types is { Count: > 0 } ? types : null, null, [], scope.Reader.Filter, Math.Max(1, ids.Count)) { EntryIds = ids };
         var hits = (await Store.QueryDocumentsAsync(query, ct).ConfigureAwait(false)).Items;
         var existing = hits.Select(h => h.EntryId).ToHashSet();
+        var withheld = shapeAs is null ? [] : hits.Where(h => !shapeAs.Sees(h.Visibility)).Select(h => h.EntryId).ToHashSet();
         var matching = where is null || hits.Count == 0
             ? existing
             : (await Store.QueryDocumentsAsync(query with { Where = where, EntryIds = existing }, ct).ConfigureAwait(false)).Items.Select(h => h.EntryId).ToHashSet();
+        matching = [.. matching.Where(id => !withheld.Contains(id))];
         var result = new Dictionary<Guid, (JsonObject, string?)>();
         if (!shape)
         {
@@ -1243,17 +1296,17 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 result[id] = ([], null);
             }
-            return (existing, result);
+            return (existing, result, withheld);
         }
         var chosen = hits.Where(h => matching.Contains(h.EntryId)).ToList();
-        var shaper = new DocumentShaper(this, scope, ct);
+        var shaper = new DocumentShaper(this, shapeAs is null ? scope : scope with { Reader = shapeAs }, ct);
         var shaped = await shaper.ShapeAsync([.. chosen.Select(h => new ShapeRequest(h, selection, locale))]).ConfigureAwait(false);
         for (var i = 0; i < chosen.Count; i++)
         {
             var version = JsonNode.Parse(chosen[i].DocumentJson)?["sys"]?["version"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
             result[chosen[i].EntryId] = (shaped[i], version);
         }
-        return (existing, result);
+        return (existing, result, withheld);
     }
 
     private static List<ContentTypeSchema> ResolveTypes(ContentSchema schema, string? types, SiteDefinition site)

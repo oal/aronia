@@ -71,6 +71,7 @@ public static class ReasonCatalog
         Info(UsageReason.NotSupported, "The change isn't supported (a schema step that can't apply, an unsupported value).", "Follow the hint: often expand/contract with a content migration."),
         Info(UsageReason.ReadOnlyField, "The field is retired or computed, so it can't be written.", "Leave it out of the input; a retired field is read-only until it is pruned."),
         Info(UsageReason.NotFilterable, "A where names a field that isn't a system field or [Filterable], or an operator the field doesn't take.", "Filter on the fields the problem lists, or mark the field [Filterable] in the model."),
+        Info(UsageReason.FieldHidden, "A where or sort names a field whose visibility doesn't admit the reader (it is left out of their documents).", "Filter and sort on fields every reader of the query gets, or read with a token (and visitor groups) the field admits."),
         Info(UsageReason.NotSortable, "A sort names a field that isn't a system field or [Sortable].", "Sort on the fields the problem lists, or mark the field [Sortable] in the model."),
         Info(UsageReason.BadSelect, "A select doesn't parse, names an unknown field or preset, or nests deeper than allowed.", "Write select like heading,author{name},sections{...hero{headline}}; errors[] points at the problem."),
         Info(UsageReason.BadCursor, "The cursor is malformed, was tampered with, or belongs to another query.", "Send back the next value of the previous page unchanged, with the same query."),

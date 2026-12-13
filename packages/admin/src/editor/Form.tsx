@@ -8,6 +8,7 @@ import { Icon } from "../components/icons.js";
 import { useI18n, type I18n } from "../i18n/i18n.js";
 import { canonical, isObject, isRichText } from "../model/diff.js";
 import { emptyValue, fieldDescription, fieldLabel, groupLabel, sections, type FieldDef, type FieldOwner } from "../model/form.js";
+import { fieldVisibilityLabel } from "../model/visibility.js";
 import type { Held } from "../model/patch.js";
 import { useForm } from "./context.js";
 import { JsonReadOnly, ValuePreview } from "./fields.js";
@@ -71,7 +72,10 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
   // The asterisk and the globe are hidden from screen readers; these say the same in the field's description.
   const reqId = required ? `${id}-required` : null;
   const sharedId = shared ? `${id}-shared` : null;
-  const describedBy = [reqId, sharedId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
+  // Who reads the field on the site (M20-D): only an entry type's own fields have a visibility.
+  const visibility = isTop && field.visibility ? fieldVisibilityLabel(field.visibility, ctx.model, i18n) : null;
+  const visibilityId = visibility ? `${id}-visibility` : null;
+  const describedBy = [reqId, sharedId, visibilityId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
   const group = (registered?.labelling ?? "input") === "group";
   const Editor = registered?.component ?? JsonReadOnly;
   const why = field.computed
@@ -148,6 +152,12 @@ export function FieldRow({ field, owner, path, depth = 0 }: { field: FieldDef; o
             <span className="visually-hidden" id={sharedId ?? undefined}>
               {ctx.sharedHint ? t("form.sharedChange") : t("form.shared")}
             </span>
+          </span>
+        ) : null}
+        {visibility ? (
+          <span className="field-visibility" id={visibilityId ?? undefined} title={t("visibility.field.title")} data-testid="field-visibility">
+            <Icon name="lock" />
+            {visibility}
           </span>
         ) : null}
         {why && !ctx.readOnly ? <span className="field-readonly">{why}</span> : null}

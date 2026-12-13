@@ -48,3 +48,9 @@ export const Folded: Story = { args: { open: false } };
 
 /** The deleted pages, with Restore and the pages hidden under one. */
 export const DeletedPages: Story = { args: { deleted: true } };
+
+/**
+ * Ola as an author limited to News (M21-B, grant limits): the notice says why, News and its stories are his to change,
+ * and every other page is read-only (a chip, no drag handle, a menu that only opens or duplicates it).
+ */
+export const LimitedToASubtree: Story = { parameters: { fakeHost: libraryHost({ limitedTo: ids.news }) } };

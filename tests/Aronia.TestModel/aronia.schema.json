@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:7162de55b3a42283693b21574434ed2b4569dca26a56433d29c87a2729642979",
+  "hash": "sha256:dc564d35c0ef021faa2bdbc650d0c1d9e495ed4992396e0cf9f3aa2ecb369214",
   "sites": [
     {
       "id": "canonical",
@@ -233,6 +233,46 @@
           "default": null,
           "constraints": {},
           "builtIn": false
+        },
+        {
+          "key": "memberNote",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "filterable": true,
+          "sortable": true,
+          "searchable": "C",
+          "visibility": ["members"]
+        },
+        {
+          "key": "editorNote",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "visibility": ["nobody"]
+        },
+        {
+          "key": "memberFile",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["file"],
+          "visibility": ["members"]
         }
       ]
     },
@@ -1584,7 +1624,8 @@
     {
       "key": "members",
       "label": "Members",
-      "description": "Signed-in members"
+      "description": "Signed-in members",
+      "renamedFrom": ["subscribers"]
     },
     {
       "key": "staff",

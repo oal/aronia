@@ -282,7 +282,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
 
     private const string WebhookColumns =
         "id, name, kind, source, url, events, sites, types, locales, headers::text, secret, enabled, failures, disabled_reason, created_at, created_by::text, updated_at, " +
-        "include, \"where\"::text, \"select\", reader::text, document_warning, document_warning_at, failing_since";
+        "include, \"where\"::text, \"select\", reader::text, document_warning, document_warning_at, failing_since, visibility";
 
     private static WebhookRow MapWebhook(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetFieldValue<string[]>(5), r.GetFieldValue<string[]>(6),
@@ -296,31 +296,32 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         DocumentWarning = r.GetText(21),
         DocumentWarningAt = r.GetTimeOrNull(22),
         FailingSince = r.GetTimeOrNull(23),
+        Visibility = r.GetText(24),
     };
 
     public async ValueTask InsertWebhookAsync(WebhookRow w, CancellationToken ct) =>
         await ExecuteAsync(
             """
             INSERT INTO webhooks (id, name, kind, source, url, events, sites, types, locales, headers, secret, enabled, failures, disabled_reason, created_at, created_by, updated_at,
-                include, "where", "select", reader)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+                include, "where", "select", reader, visibility)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
             """,
             ct, Sql.Uuid(w.Id), Sql.Text(w.Name), Sql.Text(w.Kind), Sql.Text(w.Source), Sql.Text(w.Url), Sql.TextArray(w.Events), Sql.TextArray(w.Sites),
             Sql.TextArray(w.Types), Sql.TextArray(w.Locales), Sql.Jsonb(w.Headers), Sql.Text(w.Secret), Sql.Bool(w.Enabled), Sql.Int(w.Failures),
             Sql.Text(w.DisabledReason), Sql.Time(w.CreatedAt), w.CreatedBy is null ? Sql.NullableJsonb(null) : Sql.Actor(w.CreatedBy), Sql.Time(w.UpdatedAt),
-            Sql.Text(w.Include), Sql.NullableJsonb(w.Where), Sql.Text(w.Select), Sql.NullableFullActor(w.Reader)).ConfigureAwait(false);
+            Sql.Text(w.Include), Sql.NullableJsonb(w.Where), Sql.Text(w.Select), Sql.NullableFullActor(w.Reader), Sql.Text(w.Visibility)).ConfigureAwait(false);
 
     public async ValueTask UpdateWebhookAsync(WebhookRow w, CancellationToken ct) =>
         await ExecuteAsync(
             """
             UPDATE webhooks SET name = $2, kind = $3, url = $4, events = $5, sites = $6, types = $7, locales = $8, headers = $9, secret = $10, enabled = $11,
                 failures = $12, failing_since = CASE WHEN $12 = 0 THEN NULL ELSE failing_since END, disabled_reason = $13, updated_at = $14,
-                include = $15, "where" = $16, "select" = $17, reader = $18, document_warning = $19, document_warning_at = $20
+                include = $15, "where" = $16, "select" = $17, reader = $18, document_warning = $19, document_warning_at = $20, visibility = $21
             WHERE id = $1
             """,
             ct, Sql.Uuid(w.Id), Sql.Text(w.Name), Sql.Text(w.Kind), Sql.Text(w.Url), Sql.TextArray(w.Events), Sql.TextArray(w.Sites), Sql.TextArray(w.Types),
             Sql.TextArray(w.Locales), Sql.Jsonb(w.Headers), Sql.Text(w.Secret), Sql.Bool(w.Enabled), Sql.Int(w.Failures), Sql.Text(w.DisabledReason), Sql.Time(w.UpdatedAt),
-            Sql.Text(w.Include), Sql.NullableJsonb(w.Where), Sql.Text(w.Select), Sql.NullableFullActor(w.Reader), Sql.Text(w.DocumentWarning), Sql.Time(w.DocumentWarningAt)).ConfigureAwait(false);
+            Sql.Text(w.Include), Sql.NullableJsonb(w.Where), Sql.Text(w.Select), Sql.NullableFullActor(w.Reader), Sql.Text(w.DocumentWarning), Sql.Time(w.DocumentWarningAt), Sql.Text(w.Visibility)).ConfigureAwait(false);
 
     public async ValueTask SetWebhookDocumentWarningsAsync(IReadOnlyDictionary<Guid, string?> warnings, DateTimeOffset at, CancellationToken ct)
     {

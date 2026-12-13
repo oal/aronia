@@ -80,8 +80,8 @@ public sealed class QueryProperties
         Gen.Select(SlugWord, Text, Nullable(Node(Text)), RichText, Gen.Bool, (slug, heading, summary, body, has) => has ? (slug, heading, summary, body) : default((string, string, JsonNode?, JsonNode?)?)),
         (slug, heading, summary, body, published, tagged, nb) => (
             new JsonObject { ["slug"] = "a-" + slug, ["heading"] = heading, ["summary"] = summary, ["body"] = body, ["publishedOn"] = published,
-                ["seo"] = new JsonObject { ["title"] = heading, ["noIndex"] = tagged } },
-            nb is { } n ? new JsonObject { ["slug"] = "b-" + n.Item1, ["heading"] = n.Item2, ["summary"] = n.Item3, ["body"] = n.Item4 } : null,
+                ["seo"] = new JsonObject { ["title"] = heading, ["noIndex"] = tagged }, ["memberNote"] = summary?.DeepClone(), ["editorNote"] = tagged ? heading : null },
+            nb is { } n ? new JsonObject { ["slug"] = "b-" + n.Item1, ["heading"] = n.Item2, ["summary"] = n.Item3, ["body"] = n.Item4, ["memberNote"] = n.Item2 } : null,
             tagged));
 
     [Fact]
@@ -97,6 +97,10 @@ public sealed class QueryProperties
             ["type"] = "article", ["site"] = "docs", ["fields"] = new JsonObject { ["slug"] = "home", ["heading"] = "Home", ["publishedOn"] = "2027-01-01", ["author"] = author },
         });
         await api.AddAndPublishLocaleAsync(docsRoot, "nb", new JsonObject { ["slug"] = "hjem", ["heading"] = "Hjem" });
+        var members = (string)(await api.SendAsync(HttpMethod.Post, "tokens", new JsonObject
+        {
+            ["kind"] = "read", ["name"] = "Members", ["site"] = "docs", ["groups"] = new JsonArray("members"),
+        }, HttpStatusCode.Created))["secret"]!;
         var n = 0;
 
         await Gen.Select(LandingFields, ArticleFields).SampleAsync(async sample =>
@@ -116,21 +120,41 @@ public sealed class QueryProperties
             {
                 nb["slug"] = $"{nb["slug"]}-{i}";
                 await api.AddAndPublishLocaleAsync(id, "nb", nb);
-                await CompareAsync(api, id, "docs", "nb");
+                await CompareAsync(api, id, "docs", "nb", members);
             }
-            await CompareAsync(api, id, "docs", "en");
+            await CompareAsync(api, id, "docs", "en", members);
         }, seed: Seed, iter: Iterations, threads: 1, print: s => s.Item1.ToJsonString() + "\n" + s.Item2.En.ToJsonString() + "\n" + s.Item2.Nb?.ToJsonString());
     }
 
-    /// <summary>Every field of the authoring view equals the Query API's (references compared by id, the stub's title and URL aside).</summary>
-    private static async Task CompareAsync(Api api, string id, string site, string locale)
+    /// <summary>The test model's fields with a visibility (M20-B): who of an anonymous reader and a member reads each.</summary>
+    private static readonly Dictionary<string, (bool Anonymous, bool Member)> Hidden = new(StringComparer.Ordinal)
+    {
+        ["memberNote"] = (false, true), ["editorNote"] = (false, false), ["memberFile"] = (false, true),
+    };
+
+    /// <summary>
+    /// Every field of the authoring view equals the Query API's (references compared by id, the stub's title and URL
+    /// aside); a field with a visibility is in the published document only for a reader it admits (M20-B).
+    /// </summary>
+    private static async Task CompareAsync(Api api, string id, string site, string locale, string? member = null)
     {
         var authoring = (await api.AuthoringAsync($"entries/{id}?locale={locale}"))["fields"]!.AsObject();
         var query = await api.QueryAsync($"entries/{id}?site={site}&locale={locale}");
         Assert.Equal(locale, (string?)query["locale"]);
         var fields = query["fields"]!.AsObject();
+        var asMember = member is null ? null : (await api.QueryAsync($"entries/{id}?site={site}&locale={locale}", member))["fields"]!.AsObject();
         foreach (var (key, value) in authoring)
         {
+            if (Hidden.TryGetValue(key, out var reads))
+            {
+                Assert.True(fields.ContainsKey(key) == reads.Anonymous, $"{id} ({locale}): '{key}' for an anonymous reader");
+                if (asMember is not null)
+                {
+                    Assert.True(asMember.ContainsKey(key) == reads.Member, $"{id} ({locale}): '{key}' for a member");
+                    Assert.True(!reads.Member || Agree(Normalize(value), Normalize(asMember[key])), $"{id} ({locale}) '{key}': authoring {value?.ToJsonString()} | member {asMember[key]?.ToJsonString()}");
+                }
+                continue;
+            }
             Assert.True(fields.ContainsKey(key), $"{id} ({locale}): the published document has no '{key}'");
             var expected = Normalize(value);
             var actual = Normalize(fields[key]);

@@ -86,7 +86,7 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
         var types = op.Type is { Count: > 0 } keys ? keys.Select(key => (ctx.Schema.FindTypeOrAlias(key)
             ?? throw Fail.Usage(UsageReason.UnknownType, $"There is no content type '{key}'.",
                 $"The content types are: {string.Join(", ", ctx.Schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key))}.")).Key).ToList() : null;
-        if (op.Site is { } site && ctx.Schema.FindSite(site) is null)
+        if (op.Site is { } site && (ctx.Schema.FindSite(site) is null || !ctx.Actor.ReadsSite(site)))
         {
             throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{site}'.", $"The sites are: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
         }
@@ -104,6 +104,7 @@ internal sealed class SearchEntriesHandler : IOperationHandler<SearchEntries, En
         {
             Types = types,
             SiteId = op.Site,
+            ReadableSites = ctx.Actor.ReadableSites,
             After = DecodeCursor(op.Cursor),
             Fields = QueryEngine.SearchFields(ctx.Schema),
         };

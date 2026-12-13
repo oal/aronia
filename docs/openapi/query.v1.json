@@ -2732,6 +2732,7 @@
               "entryExists",
               "environmentPolicy",
               "fieldConflict",
+              "fieldHidden",
               "fieldInvalid",
               "gone",
               "handler",
@@ -2929,6 +2930,12 @@
             "reason": "notFilterable",
             "description": "A where names a field that isn't a system field or [Filterable], or an operator the field doesn't take.",
             "hint": "Filter on the fields the problem lists, or mark the field [Filterable] in the model."
+          },
+          {
+            "code": "usage",
+            "reason": "fieldHidden",
+            "description": "A where or sort names a field whose visibility doesn't admit the reader (it is left out of their documents).",
+            "hint": "Filter and sort on fields every reader of the query gets, or read with a token (and visitor groups) the field admits."
           },
           {
             "code": "usage",

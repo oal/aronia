@@ -1,6 +1,7 @@
 using Aronia.Content;
 using Aronia.Events;
 using Aronia.Json;
+using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
 
@@ -18,8 +19,12 @@ internal static class Visibilities
     public static VisibilityRule Effective(ContentTypeSchema? type, string own, string? parentEffective) =>
         VisibilityRule.Parse(own).And(type?.MinimumVisibility ?? VisibilityRule.Public).And(VisibilityRule.Parse(parentEffective));
 
-    /// <summary>The cache tags a visibility change purges: the entry's, its type's listings and, for a tree page, its trees, in the locales given.</summary>
-    public static List<string> Tags(Guid entry, string type, string? site, bool tree, IEnumerable<string> locales)
+    /// <summary>
+    /// The cache tags a visibility change purges: the entry's, its type's listings, for a routed page (a tree page, a
+    /// pattern-routed or mounted one) its site's routes and trees in the locales given, and the entries whose published
+    /// values reference it (<paramref name="referrers"/>: their responses show its stub, or <c>null</c> for it).
+    /// </summary>
+    public static List<string> Tags(Guid entry, string type, string? site, bool routed, IEnumerable<string> locales, IEnumerable<Guid>? referrers = null)
     {
         var tags = new List<string> { $"e:{entry}" };
         if (site is not null)
@@ -27,14 +32,21 @@ internal static class Visibilities
             foreach (var locale in locales.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
             {
                 tags.Add($"l:{site}:{type}:{locale}");
-                if (tree)
+                if (routed)
                 {
                     tags.Add($"r:{site}:{locale}");
                 }
             }
         }
+        tags.AddRange((referrers ?? []).Where(id => id != entry).Distinct().Order().Select(id => $"e:{id}"));
         return tags;
     }
+
+    /// <summary>The entries whose published values reference each of <paramref name="entries"/>, read in one statement.</summary>
+    public static async ValueTask<ILookup<Guid, Guid>> ReferrersAsync(OperationContext ctx, IReadOnlyCollection<Guid> entries, CancellationToken ct) =>
+        entries.Count == 0
+            ? Array.Empty<ReferenceRow>().ToLookup(r => r.ToEntryId, r => r.FromEntryId)
+            : (await ctx.Content.GetPublishedReferencesToAsync(entries, ct).ConfigureAwait(false)).ToLookup(r => r.ToEntryId, r => r.FromEntryId);
 
     /// <summary>The event a visibility change publishes (its own, or its effective one).</summary>
     public static void Emit(OperationContext ctx, Guid entry, string type, string? site, Guid? changesetId, string own, string effective, IReadOnlyList<string> tags) =>
@@ -45,15 +57,16 @@ internal static class Visibilities
     /// <summary>
     /// Recomputes the effective visibility of the placed descendants of <paramref name="roots"/> (pages whose effective
     /// visibility the publish changed), given what is known now (<paramref name="known"/>: the publish's own entries,
-    /// which it wrote and which are skipped), writes the ones that change, and announces each. Returns them. The
-    /// descendants were locked before the publish's first write (<see cref="Publisher.LockSubtreesAsync"/>).
+    /// which it wrote and which are skipped), writes the ones that change, and announces each. Returns them, with the
+    /// cache tags their events carry (a changeset's publish carries them on its own event too). The descendants were
+    /// locked before the publish's first write (<see cref="Publisher.LockSubtreesAsync"/>).
     /// </summary>
-    public static async ValueTask<IReadOnlyList<Guid>> CascadeAsync(OperationContext ctx, IReadOnlyCollection<Guid> roots, IDictionary<Guid, string> known,
-        IReadOnlySet<Guid> written, string? site, Guid? changesetId, CancellationToken ct)
+    public static async ValueTask<(IReadOnlyList<Guid> Changed, IReadOnlyList<string> Tags)> CascadeAsync(OperationContext ctx, IReadOnlyCollection<Guid> roots,
+        IDictionary<Guid, string> known, IReadOnlySet<Guid> written, string? site, Guid? changesetId, CancellationToken ct)
     {
         if (roots.Count == 0)
         {
-            return [];
+            return ([], []);
         }
         var rows = await ctx.Content.GetVisibilityTreeAsync(roots, ct).ConfigureAwait(false);
         var changed = new List<(Guid Entry, string Visibility)>();
@@ -74,11 +87,79 @@ internal static class Visibilities
             }
         }
         await ctx.Content.SetEffectiveVisibilityAsync(changed, ct).ConfigureAwait(false);
+        var referrers = await ReferrersAsync(ctx, [.. events.Select(e => e.EntryId)], ct).ConfigureAwait(false);
         var locales = site is not null ? ctx.Schema.FindSite(site)?.Locales ?? [] : [];
+        var all = new List<string>();
         foreach (var row in events)
         {
-            Emit(ctx, row.EntryId, row.Type, site, changesetId, row.Visibility, known[row.EntryId], Tags(row.EntryId, row.Type, site, tree: true, locales));
+            var tags = Tags(row.EntryId, row.Type, site, routed: true, locales, referrers[row.EntryId]);
+            Emit(ctx, row.EntryId, row.Type, site, changesetId, row.Visibility, known[row.EntryId], tags);
+            all.AddRange(tags);
         }
-        return [.. changed.Select(c => c.Entry)];
+        return ([.. changed.Select(c => c.Entry)], [.. all.Distinct(StringComparer.Ordinal)]);
+    }
+
+    /// <summary>
+    /// The pages whose effective visibility a change makes (docs/spec/09-security.md#visibility-m20): the entry, from its
+    /// own visibility under <paramref name="parentBefore"/> to <paramref name="ownAfter"/> under
+    /// <paramref name="parentAfter"/> (a tree page's parents, read as published), and its placed subtree as publishing will
+    /// recompute it, each before (as stored) and after. A visibility change and a move both report it; what a confirm
+    /// token binds to (observed under <c>visibility:{entry}</c>).
+    /// </summary>
+    public static async ValueTask<VisibilityInfo> AffectedAsync(OperationContext ctx, LoadedEntry loaded, string ownBefore, Guid? parentBefore, VisibilityRule ownAfter,
+        Guid? parentAfter, CancellationToken ct)
+    {
+        var entry = loaded.Entry;
+        var tree = loaded.Type.IsTreePage;
+        var parents = tree ? new[] { parentBefore, parentAfter }.OfType<Guid>().Distinct().ToList() : [];
+        var effective = parents.Count > 0 ? await ctx.Content.GetEffectiveVisibilitiesAsync(parents, ct).ConfigureAwait(false) : new Dictionary<Guid, string>();
+        string? ParentOf(Guid? parent) => tree && parent is { } id ? effective.GetValueOrDefault(id) : null;
+        var before = Effective(loaded.Type, ownBefore, ParentOf(parentBefore));
+        var after = Effective(loaded.Type, ownAfter.Encoded, ParentOf(parentAfter));
+        var pages = new List<VisibilityPage>();
+        if (before != after)
+        {
+            pages.Add(new VisibilityPage(entry.Id, before.Requirements, after.Requirements, after.Widens(before)));
+        }
+        if (tree && before != after)
+        {
+            // The placed subtree, as publishing will recompute it (parents first).
+            var known = new Dictionary<Guid, (VisibilityRule Before, VisibilityRule After)> { [entry.Id] = (VisibilityRule.Parse(entry.EffectiveVisibility), after) };
+            foreach (var row in await ctx.Content.GetVisibilityTreeAsync([entry.Id], ct).ConfigureAwait(false))
+            {
+                var stored = VisibilityRule.Parse(row.EffectiveVisibility);
+                var above = row.ParentId is { } p && known.TryGetValue(p, out var k) ? k.After : null;
+                var computed = Effective(ctx.Schema.FindType(row.Type), row.Visibility, above?.Encoded);
+                known[row.EntryId] = (stored, computed);
+                if (computed != stored)
+                {
+                    pages.Add(new VisibilityPage(row.EntryId, stored.Requirements, computed.Requirements, computed.Widens(stored)));
+                }
+            }
+        }
+        ctx.Observe($"visibility:{entry.Id}", string.Join(";", pages.Select(p => $"{p.Entry}:{Text(p.Before)}>{Text(p.After)}")) + "|" + ownAfter.Encoded);
+        return new VisibilityInfo(VisibilityRule.Parse(ownBefore).ToNames(), ownAfter.ToNames(), pages.Any(p => p.Widens), [.. pages.Take(MaxListedPages)], pages.Count);
+    }
+
+    /// <summary>How many pages a visibility change's result lists (it says how many there are).</summary>
+    public const int MaxListedPages = 100;
+
+    private static string Text(IReadOnlyList<IReadOnlyList<string>> requirements) => string.Join("&", requirements.Select(r => string.Join("|", r)));
+
+    /// <summary>
+    /// Making content more public needs <c>content.visibility</c>, however it comes about (a visibility change, a move into
+    /// a more public section, a changeset whose recorded value has become wider than what is published, a sync): refused
+    /// for an actor without it. Asked where the widening is known, since what an operation's input implies can't say it.
+    /// </summary>
+    public static void RequirePermissionToWiden(OperationContext ctx, string what, int pages)
+    {
+        if (ctx.Actor.HasPermission(Access.Permissions.ContentVisibility))
+        {
+            return;
+        }
+        throw Fail.Refused(RefusedReason.MissingPermission,
+            $"{what} lets more readers read {(pages == 1 ? "1 page" : $"{pages} pages")}, which needs the permission '{Access.Permissions.ContentVisibility}'; " +
+            $"{ctx.Actor.Name ?? ctx.Actor.Id} doesn't have it{(ctx.Actor.TokenId is null ? "" : " with this token")}.",
+            "Ask someone with content.visibility (an editor) to make the change, or leave the pages as narrow as they are. Don't try to reach the same result another way.");
     }
 }

@@ -62,7 +62,7 @@ public sealed class TypedReadTests : IDisposable
                 { "create": "byline", "key": "shared", "fields": { "text": "Shared", "person": { "$key": "nora" } } },
                 { "create": "gallery", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Home", "curator": { "$key": "nora" } } },
                 { "create": "essay", "key": "ridge", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": {
-                    "slug": "ridge", "heading": "The ridge", "summary": "A long day.", "kind": "guide", "publishedOn": "2027-03-02",
+                    "slug": "ridge", "heading": "The ridge", "summary": "A long day.", "note": "Bring a map.", "kind": "guide", "publishedOn": "2027-03-02",
                     "author": { "$key": "kari" }, "editor": { "$key": "nora" }, "topics": [ { "$key": "hiking" }, { "$key": "camping" } ],
                     "related": { "$key": "home" }, "hero": { "$key": "photo" }, "credits": { "publisher": { "$key": "press" } },
                     "more": { "kind": "internal", "ref": { "$key": "home" }, "query": "a=1", "anchor": "top" },
@@ -167,6 +167,28 @@ public sealed class TypedReadTests : IDisposable
         // A query says so in its own words.
         var listed = (await site.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).ToListAsync(Ct))[0].Entry;
         Assert.Contains("""add .Include("Author") to the query""", Missing(() => listed.Author.Entry).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_field_with_a_visibility_is_null_for_a_reader_it_doesnt_admit_as_rest_leaves_it_out()
+    {
+        await using var host = await StartAsync();
+        var anonymous = await OpenAsync(host);
+        var hidden = (await anonymous.EntryAsync<Essay>(Id("ridge"), [], Ct))!;
+        var rest = (await host.Query.GetJson($"entries/{Id("ridge")}?site=main")).Expect(HttpStatusCode.OK);
+        Assert.False(rest.Json["fields"]!.AsObject().ContainsKey("note"));
+        Assert.Null(hidden.Entry.Note);
+        Assert.False(hidden.Document["fields"]!.AsObject().ContainsKey("note"));
+        Assert.False(anonymous.Personal);
+        var listed = await anonymous.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).ToListAsync(Ct);
+        Assert.All(listed, e => Assert.Null(e.Entry.Note));
+
+        // A signed-in visitor (in no group) reads it, and the read is personal.
+        var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
+        var shown = (await signedIn.EntryAsync<Essay>(Id("ridge"), [], Ct))!;
+        Assert.Equal("Bring a map.", shown.Entry.Note);
+        Assert.True(signedIn.Personal);
+        Assert.Equal("Bring a map.", (await signedIn.Query<Essay>().Where(e => e.Kind, EssayKind.Guide).ToListAsync(Ct)).Single(e => e.Id == Id("ridge")).Entry.Note);
     }
 
     private static async Task HideAsync(AroniaTestHost host, string key, string visibility) =>

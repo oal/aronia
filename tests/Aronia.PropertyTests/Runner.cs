@@ -20,8 +20,22 @@ namespace Aronia.PropertyTests;
 /// (<see cref="OtherEditor"/>) takes and releases edit leases, whose <c>leasedBy</c> warnings (or, on a host with
 /// blocking leases, <c>draftLeased</c> refusals) the model predicts.
 /// </summary>
-public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = false)
+public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = false, bool limitedWriter = false)
 {
+    /// <summary>
+    /// The writer when <c>limitedWriter</c> is set: a user whose editor grant covers only the entries they created
+    /// (docs/spec/09-security.md#grant-limits-m21), granted by <see cref="StartHostAsync"/>. The last note of each run is
+    /// then created by the local developer, so the model predicts a refusal for every change to it.
+    /// </summary>
+    public const string OwnEntriesWriter = "nora@example.com";
+
+    private HttpClient? _writer;
+
+    private async Task<HttpClient> WriterAsync() =>
+        !limitedWriter ? host.Authoring
+        : _writer ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OwnEntriesWriter, "Nora", ["content:read", "content:write", "content:publish", "content:delete"],
+            CancellationToken.None));
+
     /// <summary>The editor who holds leases beside the writer (granted the editor role by <see cref="StartHostAsync"/>).</summary>
     public const string OtherEditor = "kari@example.com";
 
@@ -47,18 +61,21 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     {
         _sharedOnly.Clear();
         _tag = NewTag();
+        var writer = await WriterAsync();
         var entries = new Guid[Programs.Entries];
+        var foreign = limitedWriter ? new HashSet<int> { Programs.Entries - 1 } : [];
         for (var e = 0; e < entries.Length; e++)
         {
+            var client = foreign.Contains(e) ? host.Authoring : writer;
             var created = await SendAsync(HttpMethod.Post, "entries", new JsonObject
             {
                 ["type"] = "note", ["locale"] = "en", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = "Start" },
-            }, HttpStatusCode.Created);
+            }, HttpStatusCode.Created, client);
             entries[e] = Guid.Parse((string)created["entry"]!["id"]!);
-            await SendAsync(HttpMethod.Post, $"entries/{entries[e]}/publish", null, HttpStatusCode.OK);
+            await SendAsync(HttpMethod.Post, $"entries/{entries[e]}/publish", null, HttpStatusCode.OK, client);
         }
         var order = Enumerable.Range(0, entries.Length).OrderBy(i => entries[i]).ToList();
-        var model = new NoteModel(Programs.Entries, Programs.Changesets, order) { Blocking = blockingLeases };
+        var model = new NoteModel(Programs.Entries, Programs.Changesets, order) { Blocking = blockingLeases, Foreign = foreign };
         var changesets = new Guid[Programs.Changesets];
         for (var c = 0; c < changesets.Length; c++)
         {
@@ -792,7 +809,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
     {
         if (actor == NoteModel.Writer)
         {
-            return host.Authoring;
+            return await WriterAsync();
         }
         return _other ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OtherEditor, "Kari Nordmann", ["content:read", "content:write"], CancellationToken.None));
     }
@@ -909,7 +926,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         "entry" or "draft" => HttpStatusCode.NotFound,
         "changesetNotOpen" or "fieldConflict" => HttpStatusCode.Conflict,
         "badInput" => HttpStatusCode.BadRequest,
-        "draftLeased" => HttpStatusCode.Forbidden,
+        "draftLeased" or "missingPermission" => HttpStatusCode.Forbidden,
         _ => HttpStatusCode.UnprocessableEntity,
     };
 
@@ -959,12 +976,12 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         {
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
         }
-        return await (client ?? host.Authoring).SendAsync(request);
+        return await (client ?? _writer ?? host.Authoring).SendAsync(request);
     }
 
-    private async Task<JsonObject> SendAsync(HttpMethod method, string path, JsonObject? body, HttpStatusCode expected)
+    private async Task<JsonObject> SendAsync(HttpMethod method, string path, JsonObject? body, HttpStatusCode expected, HttpClient? client = null)
     {
-        using var response = await SendRawAsync(method, path, body);
+        using var response = await SendRawAsync(method, path, body, client);
         var text = await response.Content.ReadAsStringAsync();
         if (response.StatusCode != expected)
         {
@@ -993,6 +1010,8 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: new Dictionary<string, string?>
         {
             [$"Aronia:Access:Grants:{OtherEditor}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{OwnEntriesWriter}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{OwnEntriesWriter}:OwnOnly"] = "true",
             ["Aronia:Leases:Blocking"] = blockingLeases ? "true" : "false",
         });
 }

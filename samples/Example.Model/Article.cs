@@ -50,6 +50,10 @@ public sealed partial record Article : IPage<Article>
 
     [Display("Search engines", Group = "SEO")]
     public SeoMeta Seo { get; init; } = new();
+
+    /// <summary>A note for signed-in readers only (field visibility): left out of every other reader's answer and never indexed for search.</summary>
+    [MaxLength(500), MultiLine, Visibility(Visibility.SignedIn), Display("Note for signed-in readers", Group = "Details")]
+    public string? SignedInNote { get; init; }
 }
 
 /// <summary>A page in the site's tree: the front page at "/", and pages under it. Its text is per locale.</summary>

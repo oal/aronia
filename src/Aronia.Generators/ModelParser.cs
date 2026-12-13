@@ -65,7 +65,8 @@ internal sealed record FieldModel(
     bool PersonalData = false,
     string? PersonalDataPlaceholder = null,
     EditorModel? Editor = null,
-    bool NoStega = false);
+    bool NoStega = false,
+    EquatableArray<string> Visibility = default);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -580,6 +581,33 @@ internal static class ModelParser
                 yield return Diagnostic.Create(Diagnostics.InvalidVisibility, type.Location?.ToLocation(), type.Name,
                     $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
             }
+            foreach (var field in type.Fields.Where(f => f.Visibility.Count > 0))
+            {
+                if (type.Kind == "component")
+                {
+                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                        "[Visibility] goes on an entry type's own fields, not on a component's (it is read with the entry that holds it)");
+                    continue;
+                }
+                if (field.Key == type.TitleField)
+                {
+                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                        "the title can't have a visibility (every listing, reference and tree reads it)");
+                    continue;
+                }
+                if (type.RouteTokens.Any(t => t == field.Key || t == "field:" + field.Key || t.StartsWith("field:" + field.Key + ":", StringComparison.Ordinal)
+                    || t.StartsWith("ref:" + field.Key + ":", StringComparison.Ordinal)))
+                {
+                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                        "a field the route pattern uses can't have a visibility (the page's URL shows it)");
+                    continue;
+                }
+                foreach (var name in field.Visibility.Where(n => n != "nobody" && !declared.Contains(n)))
+                {
+                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                        $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
+                }
+            }
         }
     }
 
@@ -965,6 +993,11 @@ internal static class ModelParser
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.StegaMisuse, location, property.Name, "a computed value is never marked (the engine computes it)"));
             }
+            if (HasAttribute(property, VisibilityAttribute))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, property.Name,
+                    "[Visibility] goes on an entry type's own fields, not on a computed value"));
+            }
             if (kind is not ("text" or "number" or "boolean" or "date" or "time" or "instant" or "decimal" or "enum" or "slug" or "list"))
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
@@ -1196,6 +1229,7 @@ internal static class ModelParser
         var editor = new EditorModel(fieldDisplay?.Name, fieldDisplay?.Description, fieldDisplay?.Group, fieldDisplay?.Order,
             HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), multiLine);
         var noStega = CheckStega(property, kind, itemKind, location, diagnostics);
+        var visibility = ReadFieldVisibility(property, context.InComponent || context.ObjectPath.Any(), isList || clrNullable, location, diagnostics);
 
         if (personalData && ScrubProblem(kind, required, placeholder, minLength, maxLength, pattern, unique) is { } scrubProblem)
         {
@@ -1236,7 +1270,44 @@ internal static class ModelParser
             PersonalData: personalData,
             PersonalDataPlaceholder: placeholder,
             Editor: editor.IsEmpty ? null : editor,
-            NoStega: noStega);
+            NoStega: noStega,
+            Visibility: visibility.ToEquatableArray());
+    }
+
+    /// <summary>
+    /// A field's visibility (<c>[Visibility]</c> on the property, M20-B): who reads it on the Query API, as declared
+    /// (sorted), or none. Only an entry type's own fields take one (a field rule inside a component or object would make
+    /// every reader's document a different shape at depth), and its property must be nullable (a list reads empty), since
+    /// a reader it doesn't admit gets the entry without it. Whether the names are declared groups, and that it isn't the
+    /// title or a route pattern's field, is checked with the type (<see cref="CheckVisibility"/>).
+    /// </summary>
+    private static List<string> ReadFieldVisibility(IPropertySymbol property, bool nested, bool nullable, Location? location, List<DiagnosticInfo> diagnostics)
+    {
+        var attribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == VisibilityAttribute);
+        if (attribute is null)
+        {
+            return [];
+        }
+        var names = attribute.ConstructorArguments.FirstOrDefault() is { Kind: TypedConstantKind.Array, IsNull: false } array
+            ? array.Values.Select(v => v.Value as string).OfType<string>().Distinct().ToList()
+            : [];
+        string? problem = nested
+            ? "[Visibility] goes on an entry type's own fields, not on a component's or a plain object's (they are read with the entry that holds them)"
+            : names.Count == 0 || names.Contains("public")
+                ? "a field's visibility names signedIn, nobody or visibility groups (public is every field's default, so leave the attribute out)"
+                : names.Contains("nobody") && names.Count > 1
+                    ? "nobody can't be combined with other names (it means no reader on the Query API)"
+                    : names.Contains("signedIn") && names.Count > 1
+                        ? "signedIn already admits every group; name it alone, or name the groups"
+                        : !nullable
+                            ? "a reader the field's visibility doesn't admit gets the entry without it, so its property must be nullable (string?, or required string? for a value publishing requires)"
+                            : null;
+        if (problem is not null)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, property.Name, problem));
+            return [];
+        }
+        return names.OrderBy(n => n, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>

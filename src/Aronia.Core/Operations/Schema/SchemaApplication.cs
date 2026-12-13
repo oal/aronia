@@ -404,7 +404,7 @@ internal static class SchemaApplication
                         ids.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchored, ct).ConfigureAwait(false));
                     }
                     break;
-                case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex:
+                case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex or SchemaActionKind.DropSearchDocuments or SchemaActionKind.PurgeType:
                     break;
                 case SchemaActionKind.RenameGroup:
                     ids.UnionWith((await ctx.Content.GetEntriesNamingGroupAsync(action.From!, int.MaxValue, ct).ConfigureAwait(false)).Entries);
@@ -520,6 +520,24 @@ internal static class SchemaApplication
             case SchemaActionKind.RecomputeVisibility:
                 await RecomputeVisibilityAsync(ctx, action.Type!, ct).ConfigureAwait(false);
                 break;
+            case SchemaActionKind.PurgeType:
+                // Every site's responses, and the type's listings under its earlier keys too (a plan that also renames it).
+                foreach (var site in ctx.Schema.Sites)
+                {
+                    tags.Add($"s:{site.Id}");
+                    foreach (var key in new[] { action.Type! }.Concat(ctx.Schema.FindType(action.Type!)?.RenamedFrom ?? []))
+                    {
+                        tags.AddRange(site.Locales.Select(l => $"l:{site.Id}:{key}:{l}"));
+                    }
+                }
+                break;
+            case SchemaActionKind.DropSearchDocuments:
+            {
+                // Under its earlier keys too, should the plan also rename the type (search documents name the key they were indexed under).
+                var type = ctx.Schema.FindType(action.Type!);
+                await ctx.Content.DropSearchDocumentsAsync([action.Type!, .. type?.RenamedFrom ?? []], ct).ConfigureAwait(false);
+                break;
+            }
         }
     }
 
@@ -539,8 +557,9 @@ internal static class SchemaApplication
             }
         }
         await ctx.Content.RenameTokenGroupAsync(from, to, ct).ConfigureAwait(false);
-        // Responses read with the old name are stale: what restricted content a site has is everywhere, so purge it all.
-        tags.AddRange(ctx.Schema.Sites.Select(s => $"s:{s.Id}"));
+        // Responses read with the old name are stale: what restricted content a site has is everywhere, so purge it all
+        // (s:{site} stands for the whole site in the revalidation contract; its routes and trees are tagged r: on their own).
+        tags.AddRange(ctx.Schema.Sites.SelectMany(s => s.Locales.Select(l => $"r:{s.Id}:{l}").Prepend($"s:{s.Id}")));
     }
 
     /// <summary>
@@ -565,10 +584,12 @@ internal static class SchemaApplication
             }
         }
         await ctx.Content.SetEffectiveVisibilityAsync([.. changed.Select(c => (c.Row.EntryId, c.Effective))], ct).ConfigureAwait(false);
+        var referrers = await Visibilities.ReferrersAsync(ctx, [.. changed.Select(c => c.Row.EntryId)], ct).ConfigureAwait(false);
         foreach (var (row, site, effective) in changed)
         {
             var locales = site is not null ? ctx.Schema.FindSite(site)?.Locales ?? [] : ctx.Schema.Sites.SelectMany(s => s.Locales);
-            Visibilities.Emit(ctx, row.EntryId, row.Type, site, null, row.Visibility, effective, Visibilities.Tags(row.EntryId, row.Type, site, type?.IsTreePage == true, locales));
+            Visibilities.Emit(ctx, row.EntryId, row.Type, site, null, row.Visibility, effective,
+                Visibilities.Tags(row.EntryId, row.Type, site, type?.IsPage == true, locales, referrers[row.EntryId]));
         }
         // The pages under them, all at once so a page of the type under another one reads its parent's new value.
         foreach (var site in changed.Where(c => type?.IsTreePage == true).GroupBy(c => c.Site))
