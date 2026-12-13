@@ -781,9 +781,9 @@ The risk to know: the browser then treats the site and the admin as one origin. 
 Authoring API as that person, within their rights. `HttpOnly` cookies and the admin's own CSP don't stop it. Approving and
 other actions that need a step-up still need the person, unless they stepped up a moment ago. What lowers the risk:
 
-- give the CMS its own host name, from the same process (`Aronia:Admin:Origin`, or the issuer, beside the site's origin): each then
-  answers on its own only ([02](02-architecture.md#one-process-two-host-names-m19));
-- run the site in a [site-only host](02-architecture.md#site-only-hosts-m19);
+- give the CMS its own host name, from the same process (`Aronia:Admin:Origin` and `Aronia:Identity:Issuer`, beside the site's origin): each
+  then answers on its own only ([02](02-architecture.md#one-process-two-host-names-m19));
+- run the site in a [site-only host](02-architecture.md#site-only-hosts-m19), with a database user that may only read;
 - send a strict `Content-Security-Policy` on the site's pages and load no third-party script there.
 
 Two host names under one domain (`www.example.com` and `cms.example.com`) are enough: they are two origins, and the admin's cookies are

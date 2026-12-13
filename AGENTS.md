@@ -531,13 +531,17 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `refused`, `siteonly`, `production`) runs one part; pictures of both sites in `artifacts/e2e-razor/shots`. The site-only host runs on
   5198 (`ARONIA_E2E_RAZOR_SITE_PORT`).
 - Host names (M19-C, [02](docs/spec/02-architecture.md#one-process-two-host-names-m19)): `HostNames` (`Aronia.AspNetCore`) decides from configuration
-  whether a site and the CMS share an address, and the core asks it through `ISharedAddresses`. An endpoint of the CMS carries
+  whether a site, in one locale, and the CMS (`Aronia:Admin:Origin` and the issuer) share an address, and `On(HttpContext)` what answers
+  at a request's host; the core asks it through `ISharedAddresses`. Compare host names in ASCII only (`SiteOrigins.Parse`, `IdnHost`):
+  `Request.Host` has them decoded. An endpoint of the CMS carries
   `CmsSurface`, one of the rendered site `SiteSurface` (`HostNamesPolicy` takes the others out of routing); what a module maps
   through `IAroniaEndpoints` is the CMS's. `ReservedAddresses` refuses a page at the CMS's addresses, from route planning in
   `Routing`: a new top-level path the host serves joins `ReservedAddresses.Cms`.
 - A site-only host (`Aronia:Roles=site`) writes nothing: `SiteOnlyStartup` replaces migration and schema plans, and
   `SiteOnlyService` is its only loop. A new background loop must not run there, and a startup task that readers need overrides
-  `RunSiteOnlyAsync` without writing (`HostNameTests` runs one on a read-only database). Tests start one with
+  `RunSiteOnlyAsync` without writing. Its database user may have `SELECT` alone: a read path that records something skips that there
+  (`HostInfo.SiteOnly`, as `AssetServer` and `TokenAuthenticator` do), and a system key readers need joins `SystemKeys.Shared`, which the
+  CMS's host makes at startup. `SiteOnlyDatabaseTests` run one as such a user; add a new read path there. Tests start one with
   `host.StartReplicaAsync(...)`; the local developer signs in at `localhost` only, so tests with two host names give the CMS that one.
 - 07's examples of visitors who sign in and forms are the code in `tests/Aronia.Razor.Tests/Examples` (`DocsExampleTests` compares them, by the
   fences' `example=…`): change both.

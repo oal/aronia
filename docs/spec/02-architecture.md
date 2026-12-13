@@ -111,23 +111,46 @@ site scale and restart apart from the CMS ([09](09-security.md#a-site-and-the-ad
 | previews, under `/__aronia/preview` | `/api`, `/health` and the rest at their usual addresses, which are the site's here |
 | the Query API, images and health checks, under `/__aronia` | webhooks, jobs, scheduled publishing, search indexing: any background work |
 
-**It changes nothing in the database:** it doesn't migrate it, applies no schema plan, and works with a database user that may
-only read. Its one loop reads which content model the database has applied, every ten seconds. So the hosts can be deployed in
-either order, the CMS's first being the better one:
+**It changes nothing in the database:** it doesn't migrate it, applies no schema plan, and works with
+[a database user that may only read](#a-database-user-that-may-only-read). What it would have written, it does without: a read or
+preview token used here alone has no "last used", and an image transform that isn't in the cache is made here and kept in memory
+(64 MB, the last used ones). An AVIF there is no room to encode right now is sent as WebP, and isn't queued.
+
+Its one loop reads which content model the database has applied, every ten seconds. So the hosts can be deployed in
+either order, the CMS's first being the better one, and the only one when the Aronia version changes:
 
 | The site-only host's model is | Pages |
 |---|---|
 | the applied one | as always |
 | newer (it was deployed first) | read as they were stored, until the CMS's host has applied the plan |
 | older (it wasn't deployed yet) | served; a page of a type it doesn't know answers 503, never 404. If a field it reads was removed, pages aren't cached |
+| of a newer Aronia version, with a system migration the database doesn't have | 503 with `Retry-After` from when it starts, until the CMS's host is deployed: on such an upgrade, deploy that one first |
 | for a database no CMS host has prepared | 503 with `Retry-After`, until one has |
 
-`/__aronia/health/ready` is unhealthy in the last case and degraded in the two before it; `/__aronia/health/live` is healthy in all of them.
+`/__aronia/health/ready` is unhealthy in the last two cases and degraded in the two before them; `/__aronia/health/live` is healthy in all of them.
+
+#### A database user that may only read
+
+The site-only host needs `SELECT` on Aronia's tables, also on those a later version adds. Once the CMS's host has
+started, as the user it connects as (`aronia_owner` here), which owns the tables:
+
+```sql
+CREATE ROLE aronia_site LOGIN PASSWORD '…';
+GRANT USAGE ON SCHEMA aronia TO aronia_site;
+GRANT SELECT ON ALL TABLES IN SCHEMA aronia TO aronia_site;
+ALTER DEFAULT PRIVILEGES FOR ROLE aronia_owner IN SCHEMA aronia GRANT SELECT ON TABLES TO aronia_site;
+```
+
+The host with the CMS makes the keys both need when it starts: those that sign cursors and image URLs, and the ASP.NET Core Data
+Protection keys in `data_protection_keys`. A site-only host reads them and never makes one. While the first are missing, the
+database counts as not prepared (503). With no Data Protection key it logs an error, and pages with a form and visitors' sign-in
+fail; it happens only when the CMS's host keeps its keys somewhere else (`PersistKeysTo…`), and then this one must too. Hosts
+that run from different folders read each other's form tokens and cookies only with the same `SetApplicationName(…)`.
 
 #### Deploying one
 
-1. Publish one build and run it twice. Give both the same connection string and the same blob store (for files on disk, the same
-   folder; S3 or Azure is easier across machines).
+1. Publish one build and run it twice. Give both the same database, the site-only host as its [own user](#a-database-user-that-may-only-read)
+   if you like, and the same blob store (for files on disk, the same folder; S3 or Azure is easier across machines).
 2. Configure the host with the CMS as usual, with both origins:
 
    ```ini

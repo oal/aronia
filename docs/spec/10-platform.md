@@ -640,7 +640,8 @@ decompression-bomb checks):
   `dpr` (1–3), `fp` (`x,y`), or `preset` (with an optional `w` bucket, `fmt` among the preset's formats, and `dpr`).
   Images are turned upright by their EXIF orientation, converted to sRGB, shrunk on load, cropped around the focal
   point (the asset's, or `fp`), padded for `contain` (white for JPEG, transparent otherwise), and saved without
-  metadata. Each render is kept in the blob store and `transform_cache`, so it runs once; renders are capped at
+  metadata. Each render is kept in the blob store and `transform_cache`, so it runs once (a
+  [site-only host](02-architecture.md#a-database-user-that-may-only-read) reads them there, and keeps its own renders in memory); renders are capped at
   `Aronia:Media:MaxConcurrentTransforms` (the processor count) and `Aronia:Media:MaxDimension` (8192) pixels a side.
   AVIF and its CPU budget came with M10-A (below).
 - **AVIF** (M10-A): `fmt=avif` renders through libvips' `heifsave` (AV1 in HEIF; `NetVips.Native` 8.17 bundles libheif

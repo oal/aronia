@@ -15,8 +15,8 @@
 #      component in a list and inside rich text; editing in place; publishing from the editor changes the live page; a preview
 #      link's badge, and Exit. Once with the admin on the site's origin, once on another (http://localhost and http://127.0.0.1).
 #   5. site-only: a second host over the same database that serves the site alone (Aronia:Roles=site) on an origin of its own,
-#      beside the host with the CMS: the same pages, images from /__aronia, nothing of the CMS's, the preview pane of the CMS's
-#      admin on it, and what is published shows there. A page at /admin is refused while the site and the CMS share a host name
+#      as a database user that may only read, beside the host with the CMS: the same pages, images from
+#      /__aronia, nothing of the CMS's, the preview pane of the CMS's admin on it, and what is published shows there. A page at /admin is refused while the site and the CMS share a host name
 #      and allowed on the site's own.
 #   6. The site in Production, then without its database (the site's own error page, 503) and with it again.
 #
@@ -115,11 +115,18 @@ start_host() {
 
 # Starts the site-only host over the same database and files: the same app, with one setting more.
 start_alone() {
+  # Its database user may only read, as docs/spec/02-architecture.md makes it.
+  "$CONTAINER_CLI" exec -i "$CONTAINER" psql -q -v ON_ERROR_STOP=1 -U postgres -d aronia_e2e >"$WORK/site-user.log" 2>&1 <<'SQL' || { cat "$WORK/site-user.log" >&2; fail "making the site-only host's database user failed"; }
+DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'aronia_site') THEN CREATE ROLE aronia_site LOGIN PASSWORD 'reads'; END IF; END $$;
+GRANT USAGE ON SCHEMA aronia TO aronia_site;
+GRANT SELECT ON ALL TABLES IN SCHEMA aronia TO aronia_site;
+ALTER DEFAULT PRIVILEGES IN SCHEMA aronia GRANT SELECT ON TABLES TO aronia_site;
+SQL
   stop_alone
   (
     cd "$WORK/site"
     exec env ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$ALONE" Aronia__Roles=site \
-      "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Username=postgres;Password=postgres;Database=aronia_e2e" \
+      "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Username=aronia_site;Password=reads;Database=aronia_e2e" \
       "Blobs__Root=$WORK/blobs" "Aronia__Sites__main__Origin=$ALONE" "Aronia__Admin__Origin=$SITE" \
       Aronia__Sites__main__Indexable=true dotnet Example.Razor.dll
   ) >"$WORK/host-site-only.log" 2>&1 &

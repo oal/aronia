@@ -1,5 +1,5 @@
 @* A page in the site's tree. Inheriting PageTemplate<Page> is what makes this the template of the model's Page; a content type
-   without a template is a build warning (ARN0034). Edit(...) is what a click in the admin's preview pane opens. *@
+   without a template fails the build (ARN0034, a warning this project treats as an error). Edit(...) is what a click in the admin's preview pane opens. *@
 @inherits PageTemplate<Page>
 
 <PageHead Description="@Entry.Summary" />

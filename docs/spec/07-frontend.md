@@ -759,7 +759,8 @@ app.MapPost("/contact", IResult ([FromForm] string email, [FromForm] string mess
 
 `AntiforgeryToken` (in `Microsoft.AspNetCore.Components.Forms`) writes the hidden field, and `UseAntiforgery()` refuses a post without it. The component can stand in a template or a
 component view just as well: the token is one visitor's, so ASP.NET Core makes that page `no-store` and the site keeps it so. Put such a
-form on a page of its own where the page is read a lot.
+form on a page of its own where the page is read a lot. The token is protected with Data Protection keys from the database, which
+a [site-only host](02-architecture.md#a-database-user-that-may-only-read) reads and never makes.
 
 ### Where it runs
 

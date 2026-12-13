@@ -796,8 +796,21 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return true;
     }
 
+    public async ValueTask<byte[]?> FindSystemKeyAsync(string name, CancellationToken ct)
+    {
+        await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand("SELECT value FROM system_keys WHERE name = $1", connection);
+        command.Parameters.Add(Sql.Text(name));
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as byte[];
+    }
+
     public async ValueTask<byte[]> GetSystemKeyAsync(string name, CancellationToken ct)
     {
+        // Only a key that isn't there is made: reading one takes no right to write.
+        if (await FindSystemKeyAsync(name, ct).ConfigureAwait(false) is { } found)
+        {
+            return found;
+        }
         await using var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
             """

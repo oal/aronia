@@ -1045,6 +1045,20 @@ public interface IQueryStore
 
     /// <summary>A secret the system keeps for itself (32 random bytes made on first use), the same for every replica.</summary>
     ValueTask<byte[]> GetSystemKeyAsync(string name, CancellationToken cancellationToken);
+
+    /// <summary>A secret the system keeps for itself, or null when it hasn't been made: a read alone.</summary>
+    ValueTask<byte[]?> FindSystemKeyAsync(string name, CancellationToken cancellationToken);
+}
+
+/// <summary>The names of the secrets the system keeps for itself (<see cref="IQueryStore.GetSystemKeyAsync"/>).</summary>
+internal static class SystemKeys
+{
+    public const string MediaSigning = "media.signing";
+
+    public const string QueryCursor = "query.cursor";
+
+    /// <summary>What a site-only host reads with: the host that manages the database makes them at startup, as the other can't.</summary>
+    public static IReadOnlyList<string> Shared { get; } = [MediaSigning, QueryCursor];
 }
 
 /// <summary>

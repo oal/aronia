@@ -514,11 +514,11 @@ dark, and the admin's preview pane shows one: typing, the host's rendering of th
 component in a list and inside rich text, editing in place, publishing, a preview link and its Exit, with the admin on the
 site's origin and on another. Last the published site runs in Production, loses its database and gets it back.
 
-Since M19-C the script also starts a site-only host over the same database on another origin: the pages are the same as the first
+Since M19-C the script also starts a site-only host over the same database, as a user that may only read, on another origin: the pages are the same as the first
 host's, images come from `/__aronia`, none of the CMS's addresses are served, the admin's pane previews and edits on it, and a publish
 shows up. A page at `/admin` is refused while the site and the CMS share a host name and allowed when they don't.
-`HostNameTests` hold the rest: what answers on which host name, no background work and no writes, and a host deployed
-before or after the other. `AroniaTestHost.StartReplicaAsync(changes)` starts such a second host over a test's database.
+`HostNameTests` hold the rest: what answers on which host name, no background work, and a host deployed before or after the
+other. `SiteOnlyDatabaseTests` ask a site-only host for everything it serves as a database user that may only read. `AroniaTestHost.StartReplicaAsync(changes)` starts such a second host over a test's database.
 
 [07](07-frontend.md#visitors-who-sign-in)'s examples of visitors who sign in and of a form are in `tests/Aronia.Razor.Tests/Examples`, and run; a
 test keeps the page's blocks (marked `example=…`) equal to them. `scripts/e2e-template.sh` proves the starter from the packages, without Node on the

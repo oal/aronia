@@ -217,7 +217,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     private async ValueTask<byte[]> CursorKeyAsync(CancellationToken ct) =>
         _cursorKey ??= options.CursorKey is { Length: > 0 } configured
             ? System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(configured))
-            : await Store.GetSystemKeyAsync("query.cursor", ct).ConfigureAwait(false);
+            : await Store.GetSystemKeyAsync(SystemKeys.QueryCursor, ct).ConfigureAwait(false);
 
     private byte[]? _cursorKey;
 

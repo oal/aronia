@@ -37,6 +37,11 @@ public sealed partial class AroniaInitializer(IStorage storage, OperationExecuto
             return;
         }
         await storage.MigrateAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var key in SystemKeys.Shared)
+        {
+            // Made here, as a site-only host on the same database can't make them.
+            await storage.Query.GetSystemKeyAsync(key, cancellationToken).ConfigureAwait(false);
+        }
         if (await storage.GetConnectionBudgetAsync(cancellationToken).ConfigureAwait(false) is { Exceeds: true } budget)
         {
             LogConnections(logger, budget.Operations, budget.Reads, budget.Other, budget.ServerMax, budget.Reserved);

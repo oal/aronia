@@ -40,6 +40,16 @@ public sealed partial class SiteOnlyStartup(IStorage storage, SchemaRegistry reg
         {
             return Wait();
         }
+        if (!registry.CanRead)
+        {
+            foreach (var key in SystemKeys.Shared)
+            {
+                if (await storage.Query.FindSystemKeyAsync(key, cancellationToken).ConfigureAwait(false) is null)
+                {
+                    return Wait();
+                }
+            }
+        }
         if (latest.Hash != _followed)
         {
             var (history, revisions) = await SchemaHistories.LoadAsync(session.Schema, latest, cancellationToken).ConfigureAwait(false);

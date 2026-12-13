@@ -82,11 +82,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
     public async ValueTask<ReadScope> CreateAsync(SiteDefinition site, QueryAccess access, bool stega, CancellationToken cancellationToken, IAssetUrls? urls = null)
     {
         ArgumentNullException.ThrowIfNull(access);
-        if (!registry.CanRead)
-        {
-            throw Fail.Unavailable(UnavailableReason.SchemaPending, "This host serves the site alone, and waits for the host that manages the database to start with this version.",
-                "Start the host with the CMS (Aronia:Roles web,worker) on the same database first.");
-        }
+        registry.EnsureReadable();
         var bound = urls;
         if (access.PreviewToken is { } grant && (urls ?? assets) is { } own && server is not null)
         {

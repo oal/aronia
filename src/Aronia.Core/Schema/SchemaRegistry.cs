@@ -1,3 +1,5 @@
+using Aronia.Problems;
+
 namespace Aronia.Schema;
 
 /// <summary>
@@ -55,6 +57,16 @@ public sealed class SchemaRegistry
     /// or migrate it (docs/spec/02-architecture.md#site-only-hosts-m19).
     /// </summary>
     public bool CanRead { get; internal set; } = true;
+
+    /// <summary>Refuses a read as <c>unavailable</c> while <see cref="CanRead"/> is false.</summary>
+    internal void EnsureReadable()
+    {
+        if (!CanRead)
+        {
+            throw Fail.Unavailable(UnavailableReason.SchemaPending, "This host serves the site alone, and waits for the host that manages the database to start with this version.",
+                "Start the host with the CMS (Aronia:Roles web,worker) on the same database first.");
+        }
+    }
 
     /// <summary>
     /// Whether the database applied a newer model than this host's: types it added are unknown here, so what isn't known may
