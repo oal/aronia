@@ -5082,7 +5082,7 @@ export interface SchemaApplyResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5124,7 +5124,7 @@ export interface SchemaApproveResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5176,7 +5176,7 @@ export interface SchemaPlanResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts" | "purgeType";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -6255,7 +6255,7 @@ export interface AuthoringOperations {
   "entries.get": { input: EntriesGetInput; result: EntriesGetResult };
   /** Read one version of an entry (published or a checkpoint): the part's fields as it holds them, read through the key history into the current schema's shape. */
   "entries.getVersion": { input: EntriesGetVersionInput; result: EntriesGetVersionResult };
-  /** Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. */
+  /** Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. A move under a more public parent makes its pages more public: that needs content.visibility and the dry run's confirm token, in a changeset too ('visibility' lists the pages). */
   "entries.move": { input: EntriesMoveInput; result: EntriesMoveResult };
   /** Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. */
   "entries.publish": { input: EntriesPublishInput; result: EntriesPublishResult };

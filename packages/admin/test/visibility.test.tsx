@@ -10,8 +10,8 @@ import { readForm } from "../src/model/form.js";
 import { choiceOf, fieldVisibilityLabel, isPublic, namesLabel, namesOf, ownRequirements, requirementsLabel, sameNames, whoLabel } from "../src/model/visibility.js";
 import { VisibilityPanel, inherited } from "../src/editor/VisibilityPanel.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
-import { changesets, manifest, visibilityHost, visibilityIds } from "../testing/fixtures.js";
-import { fakeHost, type Call } from "./harness.js";
+import { changesetHost, changesets, ids, manifest, visibilityHost, visibilityIds } from "../testing/fixtures.js";
+import { fakeHost, renderAt, type Call, type Json } from "./harness.js";
 
 afterEach(() => cleanup());
 
@@ -166,5 +166,30 @@ describe("the editor's visibility panel", () => {
     renderPanel({ readOnly: true });
     expect((await screen.findByTestId("visibility-readonly")).textContent).toContain("permission");
     expect(screen.queryByTestId("visibility-change")).toBeNull();
+  });
+});
+
+describe("the changeset review's visibility row", () => {
+  // M20's verification fixes: a move under a more public parent widens without changing the page's own visibility, and
+  // the diff reports it as a visibility change whose own visibility stays the same.
+  it("says a move changes who may read the page, highlighted when it opens pages up", async () => {
+    const base = changesetHost(changesets.april);
+    const host = fakeHost(async (call) => {
+      const answer = await base(call);
+      if (pathOf(call) !== `${BASE}/changesets/${changesets.april}/diff` || !answer) return answer;
+      const body = answer.body as { entries: { entry: string; changes: Json[]; visibility?: Json }[] };
+      const entries = body.entries.map((e) =>
+        e.entry === ids.board
+          ? { ...e, changes: [{ kind: "move", locale: null }], visibility: { before: ["public"], after: ["public"], widens: true, pages: [{ entry: ids.board, before: [["members"]], after: [], widens: true }], count: 2 } }
+          : e,
+      );
+      return { ...answer, body: { ...body, entries } as Json };
+    });
+    renderAt(`/admin/changesets/${changesets.april}`, host);
+    const row = await screen.findByTestId("review-visibility");
+    expect(row.textContent).toContain("Its new place changes who may read it");
+    expect(row.textContent).not.toContain("→");
+    expect(row.hasAttribute("data-widens")).toBe(true);
+    expect(row.textContent).toContain("Makes 2 pages readable by");
   });
 });

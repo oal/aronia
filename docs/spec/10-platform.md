@@ -293,6 +293,8 @@ bodies carry everything the webhook's reader reads, as today. *As built (M20-B)*
 requirements (`[]` public, `[["members"]]`), read when the event is dispatched (`null` once the entry's row is gone);
 `visibility: "public"` needs `include` and refuses a `where` on a field with a visibility; `""` on update removes it. Since
 M20-D it withholds draft documents too (events whose document is a draft's go out with ids only): the public reads no draft.
+Since the M20 review "ids only" is literal: such an event's `payload` is `null` and its `cacheTags` empty (they named the
+page's routes, moved paths and changed fields), for every event of an entry the public doesn't read when it is dispatched.
 Without it a webhook reads every field, `Visibility.Nobody` ones included.
 
 ## Jobs

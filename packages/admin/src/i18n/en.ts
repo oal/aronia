@@ -1439,6 +1439,7 @@ export const en = {
   "visibility.field.title": "Who reads this field on the site",
   "visibility.restricted": "Readable by {who}",
   "visibility.review.change": "{before} → {after}",
+  "visibility.review.byMove": "Its new place changes who may read it",
   "visibility.review.widens": { one: "Makes {count} page readable by {who}", other: "Makes {count} pages readable by {who}" },
   "visibility.review.narrows": { one: "{count} page becomes readable only by {who}", other: "{count} pages become readable only by {who}" },
 } as const satisfies { readonly [key: string]: Message };

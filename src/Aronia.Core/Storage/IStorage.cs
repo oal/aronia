@@ -585,6 +585,12 @@ public interface IContentStore
     /// <summary>Reference rows pointing to an entry: published ones only, or drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesToAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The published reference rows pointing to any of these entries, in one statement (a visibility change's referrers:
+    /// their cached responses show the entries' stubs, and a required one must stay readable, docs/spec/09-security.md#visibility-m20).
+    /// </summary>
+    ValueTask<IReadOnlyList<ReferenceRow>> GetPublishedReferencesToAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>Reference rows from an entry: its published versions' only, or its drafts' as well.</summary>
     ValueTask<IReadOnlyList<ReferenceRow>> GetReferencesFromAsync(Guid entryId, bool publishedOnly, CancellationToken cancellationToken);
 

@@ -589,9 +589,11 @@ a title) and a "Visibility changed in this changeset" chip like a moved page's. 
 own `visibility` (null when public) and `visibilityChanged`; the media library shows a restricted badge from them and
 the type's minimum. Thumbnails are unaffected: the admin reads files through the Authoring API (`uploads.file`), which
 needs no signed address. `changesets.diff` carries a `visibility` object on an entry whose own visibility the changeset
-changes (`before`, `after`, `widens`, the pages whose effective visibility changes and their `count`, computed against
-what is published as the dry run does); the review page shows it as its own row under the entry ("Visibility: Members →
-Everyone"), a widening in a warning notice ("Makes 14 pages readable by everyone"), a narrowing in quiet text. A field
+changes, or (since the M20 review) whose recorded move takes a published page under a parent readers read differently
+(`before`, `after`, `widens`, the pages whose effective visibility changes and their `count`, computed against
+what is published now as the dry run does, not when it was recorded); the review page shows it as its own row under the
+entry ("Visibility: Members → Everyone", or "Its new place changes who may read it" for a move, whose own visibility
+stays), a widening in a warning notice ("Makes 14 pages readable by everyone"), a narrowing in quiet text. A field
 with `[Visibility]` shows a lock and "Only Members" (or "Not published" for `nobody`) beside its label, described by it.
 
 ## Edit leases

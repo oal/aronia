@@ -1426,6 +1426,7 @@ export const nb: Catalog = {
   "visibility.field.title": "Hvem som leser feltet på nettstedet",
   "visibility.restricted": "Lesbar for {who}",
   "visibility.review.change": "{before} → {after}",
+  "visibility.review.byMove": "Den nye plassen endrer hvem som kan lese den",
   "visibility.review.widens": { one: "Gjør {count} side lesbar for {who}", other: "Gjør {count} sider lesbare for {who}" },
   "visibility.review.narrows": { one: "{count} side blir bare lesbar for {who}", other: "{count} sider blir bare lesbare for {who}" },
 };

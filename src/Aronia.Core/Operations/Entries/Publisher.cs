@@ -389,9 +389,41 @@ internal static class Publisher
         var baseline = new FutureState(ctx);
         var state = baseline.Clone();
         await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
+        await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct).ConfigureAwait(false);
         var drafted = await LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
         return await WriteAsync(ctx, outcomes, null, drafted, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whoever publishes a change that makes a live entry more public (its effective visibility widens against what is
+    /// published now: its own visibility, a move into a more public section, a changeset's recorded value that has become
+    /// wider since it was recorded) needs <c>content.visibility</c> (docs/spec/09-security.md#visibility-m20); the pages
+    /// under it widen only with it. The widening entries are observed, so a confirm token from the dry run binds to them.
+    /// Asked of a publish (not of a simulation, which validates other changesets as the actor's).
+    /// </summary>
+    public static async ValueTask CheckWideningAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        var widening = new List<(Guid Entry, VisibilityRule Before, VisibilityRule After)>();
+        foreach (var outcome in outcomes)
+        {
+            if (!outcome.Before.AllParts.Any(p => p.Published is not null) || state.LiveKeys(outcome.After).Count == 0)
+            {
+                continue; // nobody reads it now, or nobody will
+            }
+            var before = VisibilityRule.Parse(outcome.Before.Entry.EffectiveVisibility);
+            var after = await state.EffectiveVisibilityAsync(outcome.After.Entry.Id, ct).ConfigureAwait(false);
+            if (after.Widens(before))
+            {
+                widening.Add((outcome.After.Entry.Id, before, after));
+            }
+        }
+        if (widening.Count == 0)
+        {
+            return;
+        }
+        ctx.Observe("widens", string.Join(";", widening.OrderBy(w => w.Entry).Select(w => $"{w.Entry}:{w.Before.Encoded}>{w.After.Encoded}")));
+        Visibilities.RequirePermissionToWiden(ctx, "Publishing it", widening.Count);
     }
 
     /// <summary>A publish with unresolved conflict markers fails: someone must decide which value to keep.</summary>
@@ -529,7 +561,14 @@ internal static class Publisher
             var cascaded = new List<Guid>();
             foreach (var site in writes.EffectiveChanged.GroupBy(id => written[id].After.Entry.SiteId))
             {
-                cascaded.AddRange(await Visibilities.CascadeAsync(ctx, [.. site], writes.Effective, written.Keys.ToHashSet(), site.Key, changesetId, ct).ConfigureAwait(false));
+                var (changed, cascadeTags) = await Visibilities.CascadeAsync(ctx, [.. site], writes.Effective, written.Keys.ToHashSet(), site.Key, changesetId, ct).ConfigureAwait(false);
+                cascaded.AddRange(changed);
+                if (cascadeTags.Count > 0)
+                {
+                    // On the publication of the page the subtree hangs off, so a changeset's publish carries them too.
+                    var root = written[site.First()];
+                    written[root.EntryId] = root with { CacheTags = [.. root.CacheTags.Concat(cascadeTags).Distinct(StringComparer.Ordinal)] };
+                }
             }
 
             // Draft documents and routes, projected again once everything is written: the published entries (their drafts
@@ -823,13 +862,18 @@ internal static class Publisher
                     AroniaJson.Context.EntryMovedPayload, tags);
             }
         }
+        var publicationTags = tags;
         if ((ownChanged || effectiveChanged) && plan.Lifecycle != "deleted")
         {
-            var visibilityTags = Visibilities.Tags(entry.Id, entry.Type, entry.SiteId, type.IsTreePage,
-                liveLocales.Concat(stubsBefore.Select(d => d.Locale)));
+            // Every routed page's routes listing and trees, and the responses of entries that reference it (they show its
+            // stub, or null for it), whatever its stub says (M20's verification fixes).
+            var visibilityTags = Visibilities.Tags(entry.Id, entry.Type, entry.SiteId, type.IsPage,
+                liveLocales.Concat(stubsBefore.Select(d => d.Locale)), effectiveChanged ? writes.Inputs.Referrers[entry.Id].Select(r => r.FromEntryId) : null);
             Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective, visibilityTags);
+            // A changeset's publish carries them on its own event (its entries' events aren't revalidated one by one).
+            publicationTags = [.. tags.Concat(visibilityTags).Distinct(StringComparer.Ordinal)];
         }
-        return new EntryPublication(entry.Id, after, publishedParts, unpublished, changes, outcome.CanonicalRoutes, tags) { Moved = routeChanges.Moved };
+        return new EntryPublication(entry.Id, after, publishedParts, unpublished, changes, outcome.CanonicalRoutes, publicationTags) { Moved = routeChanges.Moved };
     }
 
     /// <summary>

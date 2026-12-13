@@ -67,6 +67,11 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         ctx.Observe($"move:{loaded.Entry.Id}", string.Join(";", subtree.Order()) + "|" +
             string.Join(";", before.Concat(parentRoutes).Select(r => $"{r.EntryId}:{r.SiteId}:{r.Locale}:{r.Path}").Order(StringComparer.Ordinal)) + "|" +
             $"{parent}:{sortKey}");
+        // Under another parent the subtree's effective visibility follows the new one (M20): the pages it changes, which the
+        // confirm token binds to too. Publishing refuses a widening to an actor without content.visibility.
+        var visibility = parent != loaded.Placement.ParentId
+            ? await Visibilities.AffectedAsync(ctx, loaded, loaded.Visibility, loaded.Placement.ParentId, VisibilityRule.Parse(loaded.Visibility), parent, ct).ConfigureAwait(false)
+            : null;
         var plan = new EntryPlan(loaded) { Move = new PlacementRow(loaded.Entry.Id, parent, sortKey ?? "", loaded.Entry.SiteId!) };
         await Publisher.RunAsync(ctx, [plan], ct).ConfigureAwait(false);
         // Unplaced siblings re-keyed around the new key: written after publishing took its locks (draft keys only).
@@ -81,12 +86,30 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
                 routes.Count == 0
                     ? "Moving a published page changes the order of pages on the live site now."
                     : $"Moving a published page changes the live site now: {routes.Count} {(routes.Count == 1 ? "URL changes" : "URLs change")}, and each old one redirects to the new one.",
-                "Run entries.move with dryRun=true, review its 'moved' routes, then repeat the call with its confirmToken (Aronia-Confirm-Token). Moves in a changeset need no confirming.");
+                "Run entries.move with dryRun=true, review its 'moved' routes (and 'visibility', the pages it makes more public), then repeat the call with its confirmToken (Aronia-Confirm-Token). " +
+                "Moves in a changeset need no confirming unless they make pages more public.");
+        }
+        else if (visibility is { Widens: true })
+        {
+            ConfirmWidening(ctx, visibility, live: true);
         }
         return Unpublishing.Result(ctx, await EntryLoader.BuildViewAsync(ctx, published, locale, ct).ConfigureAwait(false), unchanged: false) with
         {
             Moved = new MoveInfo([.. routes.Take(MaxListedRoutes)], routes.Count),
+            Visibility = visibility is { Count: > 0 } ? visibility : null,
         };
+    }
+
+    /// <summary>
+    /// A move that makes pages more public (out of a members-only section into a public one) needs the dry run's confirm
+    /// token, as <c>entries.setVisibility</c>'s widening does (docs/spec/09-security.md#visibility-m20).
+    /// </summary>
+    private static void ConfirmWidening(OperationContext ctx, VisibilityInfo visibility, bool live)
+    {
+        var pages = visibility.Count == 1 ? "1 page" : $"{visibility.Count} pages";
+        ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Making content more public needs confirming",
+            live ? $"The move lets more readers read {pages} on the live site now." : $"The move lets more readers read {pages} once the changeset publishes.",
+            $"Run {ctx.Operation.Name} with dryRun=true, review its 'visibility.pages', then repeat the call with its confirmToken (Aronia-Confirm-Token).");
     }
 
     /// <summary>The canonical routes whose path changed, in entry, site and locale order.</summary>
@@ -118,6 +141,19 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         sortKey ??= FractionalIndex.Between(await LastKeyAsync(ctx, changeset.Id, loaded.Entry.SiteId!, parent, loaded.Entry.Id, ct).ConfigureAwait(false), null);
         var moved = loaded with { Placement = new PlacementRow(loaded.Entry.Id, parent, sortKey, loaded.Entry.SiteId!), Moved = true };
         await CheckAsync(ctx, moved, ct).ConfigureAwait(false);
+        // A published page under another parent: the pages whose effective visibility it changes when the changeset
+        // publishes (from what readers have now). Making them more public needs content.visibility and confirming.
+        VisibilityInfo? visibility = null;
+        if (await ctx.Content.GetPlacementAsync(loaded.Entry.Id, ct).ConfigureAwait(false) is { } placed && placed.ParentId != parent)
+        {
+            visibility = await Visibilities.AffectedAsync(ctx, loaded, loaded.Entry.Visibility, placed.ParentId, VisibilityRule.Parse(loaded.Visibility), parent, ct)
+                .ConfigureAwait(false);
+            if (visibility.Widens)
+            {
+                Visibilities.RequirePermissionToWiden(ctx, "The move", visibility.Count);
+                ConfirmWidening(ctx, visibility, live: false);
+            }
+        }
 
         await ApplyReKeysAsync(ctx, changeset.Id, reKeys, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesAsync(changeset.Id, loaded.Entry.Id, ChangeKinds.Move, ct).ConfigureAwait(false);
@@ -130,7 +166,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         await DraftProjection.ProjectLayerAsync(ctx, after, await ctx.Content.GetEntryChangesAsync(after.Entry.Id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         var locale = EntryLoader.ResolveLocale(ctx, after.Entry, after.Type, null);
         return Unpublishing.Result(ctx, await EntryLoader.BuildViewAsync(ctx, after, locale, ct).ConfigureAwait(false), unchanged: false,
-            target: WriteTarget.For(changeset));
+            target: WriteTarget.For(changeset)) with { Visibility = visibility is { Count: > 0 } ? visibility : null };
     }
 
     /// <summary>The new parent (the current one for a reorder) and a sort key between the named siblings, if any were named.</summary>

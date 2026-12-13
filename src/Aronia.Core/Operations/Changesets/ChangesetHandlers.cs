@@ -334,10 +334,20 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                     return new ChangesetPartDiff(p.IsInvariant ? null : p.Locale, changes, (JsonArray)p.Draft!.Conflicts.DeepClone());
                 }).ToList();
                 var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, null);
-                // A visibility change: its pages as the setVisibility dry run counts them, from the entry as it is outside the changeset.
-                var visibility = loaded.VisibilityChange is { } changed && changed != loaded.Entry.Visibility
-                    ? await SetVisibilityHandler.AffectedAsync(ctx, loaded with { VisibilityChange = null }, Content.VisibilityRule.Parse(changed), ct).ConfigureAwait(false)
+                // What publishing does to who reads its pages, against what readers have now (not when it was recorded): a
+                // visibility change, and a move of a published page under another parent, with the pages whose effective
+                // visibility they change (as the setVisibility and move dry runs count them). A widening shows as one.
+                var placed = loaded.Moved ? await ctx.Content.GetPlacementAsync(loaded.Entry.Id, ct).ConfigureAwait(false) : null;
+                var moves = placed is not null && placed.ParentId != loaded.CurrentParent;
+                var changesOwn = loaded.VisibilityChange is { } changed && changed != loaded.Entry.Visibility;
+                var visibility = changesOwn || moves
+                    ? await Visibilities.AffectedAsync(ctx, loaded, loaded.Entry.Visibility, moves ? placed!.ParentId : loaded.CurrentParent,
+                        Content.VisibilityRule.Parse(loaded.Visibility), loaded.CurrentParent, ct).ConfigureAwait(false)
                     : null;
+                if (visibility is { Count: 0 } && !changesOwn)
+                {
+                    visibility = null; // a move that changes nobody's reading
+                }
                 entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, EntryLoader.Title(loaded.Type, loaded.CurrentFields(locale)), plan.Create, parts,
                     [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))])
                 {

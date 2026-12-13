@@ -30,8 +30,9 @@ const cms: typeof fetch = async (input, init) => {
   }
   const path = url.searchParams.get("path");
   if (path === "/members") {
-    // Members-only (M20): a read token's request for a visitor in "members" reads it; anyone else is refused.
-    const groups = request.headers.get("aronia-visitor-groups");
+    // Members-only (M20): a read token's request for a visitor in "members" reads it, as does the token without the
+    // header (it holds the group); anyone else is refused.
+    const groups = request.headers.get("aronia-visitor-groups") ?? (request.headers.get("authorization") === "Bearer aru_read_token" ? "members" : null);
     if (groups === null || groups === "public") return Response.json({ code: "unauthenticated", reason: "restricted", title: "Sign in", status: 401, visibility: [["members"]] }, { status: 401 });
     if (groups !== "members") return Response.json({ code: "refused", reason: "restricted", title: "Members only", status: 403, visibility: [["members"]] }, { status: 403 });
     return Response.json(
@@ -129,6 +130,21 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(anonymous.headers.get("Cache-Control")).toBe("private, no-store");
     const guest = await visit("session=guest");
     expect(guest.status).toBe(403);
+    expect(cache.size).toBe(0);
+  });
+
+  it("reads as a visitor who isn't signed in without the visitor hook, never with the read token's groups", async () => {
+    const reader = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms, token: "aru_read_token" });
+    const cache = createTagCache();
+    const middleware = aroniaMiddleware(reader, { ...options, cache });
+    const context = contextFor(new Request("https://www.example.com/members"));
+    const response = (await middleware(context, async () => {
+      const result = await resolvePage(context);
+      if (result.kind === "restricted") return result.response;
+      return result.kind === "page" ? new Response(result.page.entry.fields.heading) : result.response;
+    })) as Response;
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(cache.size).toBe(0);
   });
 

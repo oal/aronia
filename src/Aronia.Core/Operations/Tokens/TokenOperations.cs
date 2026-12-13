@@ -113,9 +113,11 @@ public sealed record CreateToken : IOperation<CreatedToken>, IValidatableOperati
         }
         foreach (var group in Groups ?? [])
         {
-            if (group is not { Length: > 0 and <= 64 } || group is "public" or "signedIn")
+            // A stored visibility joins names with | and requirements with &, and the visitor header lists names with commas:
+            // a group name holding one of them (or a space) would read as several names.
+            if (group is not { Length: > 0 and <= 64 } || group is "public" or "signedIn" || group.Any(c => c is '|' or '&' or ',' || char.IsWhiteSpace(c) || char.IsControl(c)))
             {
-                yield return new ProblemError("/groups", "badInput", $"'{group}' isn't a group name (1 to 64 characters; public and signedIn are implied)");
+                yield return new ProblemError("/groups", "badInput", $"'{group}' isn't a group name (1 to 64 characters without spaces, '|', '&' or ','; public and signedIn are implied)");
             }
         }
     }

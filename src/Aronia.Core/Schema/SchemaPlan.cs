@@ -107,6 +107,13 @@ public enum SchemaActionKind
     /// read through the key history.
     /// </summary>
     RewriteDrafts,
+
+    /// <summary>
+    /// Purges the cached responses that can show a type's entries, in every site (<c>s:{site}</c>, which stands for the
+    /// whole site, and the type's listings): what a field shows changed for some readers (its visibility, M20), and
+    /// responses embed the entries elsewhere too (references, field fallback). Writes nothing.
+    /// </summary>
+    PurgeType,
 }
 
 /// <summary>
@@ -803,7 +810,8 @@ public static class SchemaPlanner
     /// search indexes hold does (a field with a visibility is never indexed), so a <c>[Searchable]</c> field's type has its
     /// search documents dropped and built again. A field that gains (or narrows) a visibility is left out for some readers,
     /// which a front end must handle (not consumer-safe); widening lets more readers read its values, so it is destructive
-    /// like a type's minimum (it needs <c>allowDestructive</c>).
+    /// like a type's minimum (it needs <c>allowDestructive</c>). Either way the type's cached responses are purged
+    /// (<see cref="SchemaActionKind.PurgeType"/>).
     /// </summary>
     private static void PlanFieldVisibility(ContentTypeSchema owner, FieldSchema old, FieldSchema field, List<SchemaStep> steps, IReadOnlyDictionary<string, string> groupRenames)
     {
@@ -825,7 +833,10 @@ public static class SchemaPlanner
             Description = $"Change who reads '{path}' on the Query API from {Describe(was)} to {Describe(now)}" +
                 (widens ? " (more readers may read its values: confirm it with allowDestructive)" : narrows ? " (other readers get its entries without it)" : "") +
                 (searchable ? "; the type's search documents are built again (a field with a visibility is never indexed)" : ""),
-            Actions = searchable ? [new SchemaAction { Kind = SchemaActionKind.DropSearchDocuments, Type = owner.Key }] : [],
+            // Responses cached before it still show (or leave out) the field: the type's are purged wherever they may be.
+            Actions = searchable
+                ? [new SchemaAction { Kind = SchemaActionKind.DropSearchDocuments, Type = owner.Key }, new SchemaAction { Kind = SchemaActionKind.PurgeType, Type = owner.Key }]
+                : [new SchemaAction { Kind = SchemaActionKind.PurgeType, Type = owner.Key }],
         });
     }
 

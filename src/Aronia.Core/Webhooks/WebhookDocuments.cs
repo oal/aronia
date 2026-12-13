@@ -505,11 +505,24 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         return (deliveries, warnings);
     }
 
+    /// <summary>Whether the public reads the event's entry now (its effective visibility as dispatched; unknown is no).</summary>
+    private static bool ReadByThePublic(LoggedEvent logged, IReadOnlyDictionary<Guid, string>? visibilities) =>
+        WebhookDocuments.EntryOf(logged.Event) is { } entry && visibilities is not null && visibilities.TryGetValue(entry, out var stored) &&
+        Content.VisibilityRule.Parse(stored).IsPublic;
+
     private static DeliveryRow Delivery(WebhookRow webhook, LoggedEvent logged, string locale, JsonObject? document, string? reason, DateTimeOffset now, string? reader,
         IReadOnlyDictionary<Guid, string>? visibilities)
     {
         var payload = WebhookPayloads.ForEvent(logged, visibilities);
         var data = (JsonObject)payload["data"]!;
+        if (webhook.Visibility == WebhookDocuments.Public && (reason == WebhookDocuments.Withheld || !ReadByThePublic(logged, visibilities)))
+        {
+            // Ids only for what the public doesn't read (M20's verification fixes): an event's payload and cache tags name
+            // its routes, moved paths and changed fields. The entry's visibility stays, so the receiver can drop it.
+            data["payload"] = null;
+            data["cacheTags"] = new JsonArray();
+            reason ??= WebhookDocuments.Withheld;
+        }
         data["locale"] = locale;
         data["document"] = document;
         if (reason is not null)

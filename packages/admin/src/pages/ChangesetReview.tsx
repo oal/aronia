@@ -538,16 +538,23 @@ function EntryChanges({ entry, changeset, model, titles }: { entry: EntryDiff; c
   );
 }
 
-/** A changeset's visibility change on an entry: from what to what, and how many pages it opens up (highlighted) or closes. */
+/**
+ * What a changeset does to who reads an entry's pages, against what readers have now: its visibility change from what to
+ * what, or a move under a parent that reads differently (the entry's own visibility stays), and how many pages it opens
+ * up (highlighted) or closes.
+ */
 function VisibilityChange({ change, model }: { change: NonNullable<EntryDiff["visibility"]>; model: FormModel }) {
   const i18n = useI18n();
   const { t } = i18n;
   const who = whoLabel(change.pages[0]?.after ?? [], model, i18n);
+  const byMove = change.before.length === change.after.length && change.before.every((name, i) => name === change.after[i]);
   return (
     <div className={`review-visibility${change.widens ? " review-visibility-widens" : ""}`} data-testid="review-visibility" data-widens={change.widens ? "" : undefined}>
       <p>
         <span className="badge badge-visibility">{t("change.visibility")}</span>{" "}
-        {t("visibility.review.change", { before: namesLabel(change.before, model, i18n), after: namesLabel(change.after, model, i18n) })}
+        {byMove
+          ? t("visibility.review.byMove")
+          : t("visibility.review.change", { before: namesLabel(change.before, model, i18n), after: namesLabel(change.after, model, i18n) })}
       </p>
       {change.count > 0 ? (
         change.widens ? (

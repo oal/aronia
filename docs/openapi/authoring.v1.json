@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:c7003482221da4e2cdc872001d04a174403fe492a8bb2bc7bba3f6267a23e4a2"
+    "x-aronia-catalog-hash": "sha256:282a9625eccacba04763c6dff359a6aa1a04073155bff6d321561dc9712dc65c"
   },
   "servers": [
     {
@@ -1186,7 +1186,8 @@
           "validation/referenced",
           "validation/liveChildren",
           "validation/entryDeleted",
-          "validation/treeCycle"
+          "validation/treeCycle",
+          "refused/missingPermission"
         ]
       }
     },
@@ -4555,7 +4556,7 @@
     "/entries/{entry}/move": {
       "post": {
         "operationId": "entries.move",
-        "summary": "Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes.",
+        "summary": "Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. A move under a more public parent makes its pages more public: that needs content.visibility and the dry run's confirm token, in a changeset too ('visibility' lists the pages).",
         "tags": [
           "entries"
         ],
@@ -4668,7 +4669,9 @@
           "conflict/noRoomBetween",
           "not_found/entry",
           "conflict/changesetNotOpen",
-          "needs_confirmation/confirmTokenRequired"
+          "needs_confirmation/confirmTokenRequired",
+          "refused/missingPermission",
+          "validation/referenceRestricted"
         ]
       }
     },
@@ -37381,7 +37384,8 @@
                               "renameGroup",
                               "recomputeVisibility",
                               "dropSearchDocuments",
-                              "rewriteDrafts"
+                              "rewriteDrafts",
+                              "purgeType"
                             ]
                           },
                           "site": {
@@ -37606,7 +37610,8 @@
                               "renameGroup",
                               "recomputeVisibility",
                               "dropSearchDocuments",
-                              "rewriteDrafts"
+                              "rewriteDrafts",
+                              "purgeType"
                             ]
                           },
                           "site": {
@@ -37863,7 +37868,8 @@
                               "renameGroup",
                               "recomputeVisibility",
                               "dropSearchDocuments",
-                              "rewriteDrafts"
+                              "rewriteDrafts",
+                              "purgeType"
                             ]
                           },
                           "site": {

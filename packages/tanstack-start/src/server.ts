@@ -60,8 +60,8 @@ export interface RequestOptions {
   /**
    * The visitor the page is read for (docs/spec/07-frontend.md#members-only-content), from the app's own sign-in, never
    * from the request: a signed-in visitor's visibility groups (the client needs a read token holding them; the page is
-   * `private`), or `null` for a visitor who isn't signed in (public content only). Leave it out only on a site without
-   * members-only content: the read token then reads with all its groups.
+   * `private`), or `null` for a visitor who isn't signed in (public content only). Left out, the page is read as for a
+   * visitor who isn't signed in, never with all of the read token's groups: the page is cached publicly then.
    */
   visitor?: Visitor | null;
 }
@@ -105,7 +105,7 @@ export async function withRequest<S extends SchemaShape, T>(
   const selector = readsPreviewSelector(request);
   const preview = await previewSessionOf(getRequestHeader("cookie"), { baseUrl: cmsUrl(options), slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) });
   const tags = createTagCollector();
-  const client = (preview ? cms.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : cms.withVisitor(options.visitor)).withTags(tags);
+  const client = (preview ? cms.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : cms.withVisitor(options.visitor ?? null)).withTags(tags);
   // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is (each
   // tagged, so a publish purges it).
   let failed = false;

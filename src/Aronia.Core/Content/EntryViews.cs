@@ -205,7 +205,7 @@ public sealed record EntryWriteResult : Operations.IVersionedResult, Operations.
 /// What a visibility change does (M20): the entry's own visibility before and after (<c>["public"]</c>, <c>["signedIn"]</c>
 /// or groups), whether it lets anyone read something they couldn't (<see cref="Widens"/>: that needs the dry run's
 /// confirm token), and the pages whose effective visibility changes (the entry and its placed subtree), the first
-/// <see cref="Operations.Entries.SetVisibilityHandler.MaxListedPages"/> of <see cref="Count"/>.
+/// <see cref="Operations.Entries.Visibilities.MaxListedPages"/> of <see cref="Count"/>.
 /// </summary>
 public sealed record VisibilityInfo(IReadOnlyList<string> Before, IReadOnlyList<string> After, bool Widens, IReadOnlyList<VisibilityPage> Pages, int Count);
 

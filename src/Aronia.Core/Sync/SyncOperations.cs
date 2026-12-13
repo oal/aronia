@@ -797,6 +797,15 @@ internal static class SyncApplier
         var restores = accepted.Where(a => a.Item.Live && a.Here is { Deleted: true }).Select(a => a.Item.Entry).ToList();
         var forks = accepted.Where(a => a.ToPublish.Count > 0).Select(a => (a.Item.Entry, a.ToPublish)).ToList();
         var steps = Steps(ctx, Order(ctx.Schema, [.. accepted.Select(a => a.Item)]), accepted.ToDictionary(a => a.Item.Entry, a => a.Here));
+        if (steps.Any(s => s.Visibility is not null) && !ctx.Actor.HasPermission(Operations.Access.Permissions.ContentVisibility))
+        {
+            // Changing an entry's visibility needs content.visibility, as entries.setVisibility does, whichever way it goes:
+            // a page item that is public carries no visibility, but it makes a members-only entry here public.
+            var changed = steps.Count(s => s.Visibility is not null);
+            throw Fail.Refused(RefusedReason.MissingPermission,
+                $"The page changes the visibility of {(changed == 1 ? "1 entry" : $"{changed} entries")} here, which needs the permission '{Operations.Access.Permissions.ContentVisibility}'.",
+                "Sync with a token whose actor has content.visibility (an editor's), or don't sync those entries.");
+        }
         var withdrawn = Withdrawn(accepted, steps);
         var plan = new PlanDocument
         {

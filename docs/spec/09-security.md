@@ -759,7 +759,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   index can drop what isn't public. A webhook can be told to withhold them (`include: document` with
   `visibility: public`: restricted entries' events go out with ids only).
 - **Caching and the feed.** A visibility change publishes like any change: its event, its cache tags (`e:`, listings,
-  `r:` when tree pages change), and `upsert`/`remove` in the feed for the readers it changes.
+  `r:` when routed pages change, and the `e:` tags of the entries that reference it), and `upsert`/`remove` in the feed
+  for the readers it changes.
 - **Checks.** The property suite's `NoteModel` gets visibility, and the read-model invariants check that no restricted
   document, field or file reaches a reader it doesn't admit on any read path (REST, batch, GraphQL, search, trees,
   routes, the feed, typed reads).
@@ -779,7 +780,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   entry's is written to the entry and applies when it first publishes. The dry run's `visibility` lists `before`,
   `after`, `widens` and the first 100 pages whose effective visibility changes (with `count`); the confirm token binds
   to them. Unchanged is a `nothingToChange` warning. `entry.visibilityChanged` is the event (tags `e:`, the type's
-  listings, and `r:` for tree pages), and the feed reports the readers' `upsert` or `remove`.
+  listings, and `r:` for routed pages; since the M20 review also the referrers' `e:`), and the feed reports the readers'
+  `upsert` or `remove`.
 - **Effective visibility** is the own visibility, the type's minimum and, for a placed tree page, its parent's
   effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). A preview
   stack's documents show the stack's own value with the type's minimum and the parent's *published* effective value:
@@ -800,7 +802,8 @@ visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#vis
   gives `ResolvedRestricted` (with `SignedIn` and `Visibility`) and `EntryAsync` throws the problem.
 - **Schema plans.** A group rename is `[VisibilityGroup("members", RenamedFrom = ["subscribers"])]` on the group's own
   attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values and read tokens' groups and
-  purges the site. Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
+  purges the site (`s:{site}`, which the revalidation contract reads as the whole site, and since the M20 review its
+  `r:` tags). Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
   tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with
   `recomputeVisibility`, `destructive` when it widens.
 - **Not yet** (as M20-A shipped; fixed in M20-B, below): environment sync didn't carry visibility changes; a group
@@ -926,6 +929,48 @@ before their fix (`M20BFixTests`, `M20CFixTests`):
   so a URL given to a reader of the copy (staging, a developer's machine) worked on the source. The key restricted URLs
   are signed with is derived with the host's environment name (`Aronia:EnvironmentName`, its kind when unset), so a
   site-only host must have its CMS host's name.
+
+*Verification fixes (M20 review)*: an independent review of M20 found these; each failed a test before its fix
+(`M20ReviewFixTests`, and the adapters' own tests):
+
+- **Referrers are purged.** A visibility change purged the entry's responses, its listings and trees, but not those of
+  entries that reference it, which kept showing its title and URL (or `null`) from the cache: publishing tags a
+  referrer only when the stub changes, and visibility isn't in the stub. Every effective visibility change (a publish,
+  the pages under it that follow, a type's minimum) now tags `e:` of each entry whose published values reference it, and
+  a changeset's publish carries its visibility tags (and its cascaded pages') on its own event, the one revalidation
+  reads.
+- **A field's visibility step purges.** Adding, changing or removing `[Visibility]` on a field purged nothing, so a
+  shared cache kept serving the field to everyone. The step has a `purgeType` action: `s:{site}` for every site and the
+  type's listings, on `schema.applied`.
+- **Routed pages outside the tree** (pattern-routed, mounted) name their site's `r:` tags when their visibility changes,
+  as tree pages did: the routes listing carries only those.
+- **A public webhook sends ids only.** With `visibility: public`, an event of an entry the public doesn't read (its
+  effective visibility when dispatched; unknown counts as not public) went out without its document but with its
+  payload (routes, moved paths, changed fields) and cache tags. Its `payload` is `null` and its `cacheTags` empty now,
+  with `documentReason` `documentWithheld` (or `documentGone`) and the entry's `visibility`.
+- **Widening needs `content.visibility` however it comes about.** A move under a more public parent widens the page and
+  its subtree without a visibility change. `entries.move` (now or in a changeset) computes the pages whose effective
+  visibility the move changes as `entries.setVisibility` does (its result's `visibility`), binds its confirm token to
+  them, and a widening needs `content.visibility` and the dry run's confirm token (a move in a changeset too, and a plan's
+  move step). Publishing checks it again for everything it publishes (`Publisher.CheckWideningAsync`): an entry live
+  before and after whose effective visibility widens against what is published now needs the publisher to hold
+  `content.visibility`, so a changeset whose recorded visibility has become wider since it was recorded (the entry
+  narrowed meanwhile) can't be published by someone without it. The widening entries are observed, so an agent's
+  confirm token for `changesets.publish` binds to them; a person's publish asks no confirm token (a scheduled publish
+  has no dry run), the review shows the widening instead: `changesets.diff`'s `visibility` covers recorded moves and is
+  computed against what is published now.
+- **Sync asks for `content.visibility` when it changes a visibility.** `sync.push` asked for it only when a pushed item
+  carried a visibility, but a public item carries none and still made a members-only entry public. A pull or push whose
+  planned steps change any entry's visibility needs it.
+- **The required-reference rule covers the pages that narrow with a section.** Only the published entry's own referrers
+  were checked, so narrowing the home page narrowed the journal under it while the public site settings required it.
+  The placed descendants that narrow with a page are checked too (as the cascade will compute them, referrers under the
+  page included).
+- **The adapters fail closed.** `@aronia-cms/tanstack-start` and `@aronia-cms/astro` read with all of the read token's
+  groups when the app named no visitor, and cached the page publicly. Without a visitor they read as a visitor who isn't
+  signed in ([07](07-frontend.md#members-only-content)); Razor already did (no `VisitorGroups` is an anonymous visitor).
+- **Read tokens' group names** can't hold `|`, `&`, `,` or spaces (a model without declared groups takes free-form
+  names), which the stored visibility and the visitor header use as separators.
 
 Checked and kept as they are: a restricted asset in a field with a visibility (the field is left out before references
 load, so only a reader admitted to the field and the asset gets its signed URL; a member admitted to the field but not
