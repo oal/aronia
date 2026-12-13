@@ -40,7 +40,8 @@ public sealed partial class RemoteMcpTests
         Assert.Contains("style-src 'self'; font-src 'self';", csp, StringComparison.Ordinal);
         Assert.DoesNotContain("sha256-", csp.Split("script-src")[0], StringComparison.Ordinal);
         Assert.DoesNotMatch("<style[\\s>]|\\sstyle=", html);
-        Assert.Contains("class=\"brand\"><svg class=\"mark\"", html, StringComparison.Ordinal);
+        Assert.Contains("class=\"brand\"><img class=\"mark\" src=\"/auth/assets/aronia-berry.webp\"", html, StringComparison.Ordinal);
+        Assert.Contains("img-src 'self' https:;", csp, StringComparison.Ordinal);
         var href = Regex.Match(html, "<link rel=\"stylesheet\" href=\"([^\"]+)\">").Groups[1].Value;
         Assert.StartsWith("/auth/assets/pages.css?v=", href, StringComparison.Ordinal);
 
@@ -51,7 +52,7 @@ public sealed partial class RemoteMcpTests
         Assert.Contains("immutable", css.Headers.CacheControl?.ToString() ?? "", StringComparison.Ordinal);
         Assert.Equal("nosniff", css.Headers.GetValues("X-Content-Type-Options").Single());
         var text = await css.Content.ReadAsStringAsync(Ct);
-        Assert.Contains("--accent-solid: #5a3fb0;", text, StringComparison.Ordinal);
+        Assert.Contains("--accent-solid: #4a40b4;", text, StringComparison.Ordinal);
         Assert.Contains("prefers-color-scheme: dark", text, StringComparison.Ordinal);
 
         // Figtree, beside the stylesheet (M16-A): both files it names, as fonts; nothing else under that name.
@@ -63,6 +64,10 @@ public sealed partial class RemoteMcpTests
             Assert.Equal("font/woff2", file.Content.Headers.ContentType?.MediaType);
             Assert.Equal("wOF2", Encoding.ASCII.GetString((await file.Content.ReadAsByteArrayAsync(Ct))[..4]));
         }
+        // The product mark (the Aronia berry), beside them.
+        using var mark = await browser.GetAsync(new Uri(host.Address!, "/auth/assets/aronia-berry.webp"), Ct);
+        Assert.Equal(HttpStatusCode.OK, mark.StatusCode);
+        Assert.Equal("image/webp", mark.Content.Headers.ContentType?.MediaType);
         using var missing = await browser.GetAsync(new Uri(host.Address!, "/auth/assets/other.woff2"), Ct);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         // An old version's URL isn't cached for good.
