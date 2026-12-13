@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/brand/aronia-berry.webp" alt="Aronia" width="120">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/aronia-logo-dark.png">
+    <img src="docs/brand/aronia-logo-light.png" alt="Aronia" width="240">
+  </picture>
 </p>
 
 # Aronia
