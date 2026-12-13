@@ -510,7 +510,7 @@ public sealed class NotifySlack : IEventHandler
   [06](06-api.md#query-api)): `ts_headline` over the hits' searchable text, computed when read for the page's hits
   only (search documents keep no text), each with the heading above its first match when it has one (`section`), and
   with `prefix=true` the last word of the query also finds the words it begins, for search as you type (both since
-  0.1.0-preview.5, [06](06-api.md#query-api)). For that a search document also keeps its words as written
+  0.1.0-preview.6, [06](06-api.md#query-api)). For that a search document also keeps its words as written
   (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; migration
   0008 adds it and forgets `search.fts`, so the next pass rebuilds every search document and fills it; a pass also
   rebuilds them all when one has no words, as one written by an older host during a rolling deploy would). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
