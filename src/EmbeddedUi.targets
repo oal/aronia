@@ -41,7 +41,11 @@
     </PropertyGroup>
     <WriteLinesToFile File="$(EmbeddedUiInputList)" Lines="@(EmbeddedUiInput->'%(FullPath)')" Overwrite="true" />
     <!-- Quiet when it works; a failure shows everything pnpm, tsc and Vite wrote. -->
-    <Exec Command="node scripts/build-embedded-ui.mjs $(EmbeddedUiPackage) $(EmbeddedUiEntry) &quot;$(EmbeddedUiInputList)&quot; $(EmbeddedUiScript) &quot;$([MSBuild]::MakeRelative('$(RepoRoot)', '$(EmbeddedUiDist)'))&quot;"
+    <!-- A script other than `build` and where it writes, without a trailing separator (Windows reads \" as a quote). -->
+    <PropertyGroup Condition="'$(EmbeddedUiScript)' != 'build'">
+      <EmbeddedUiArgs>$(EmbeddedUiScript) &quot;$([MSBuild]::MakeRelative('$(RepoRoot)', '$(EmbeddedUiDist)').TrimEnd('/').TrimEnd('\'))&quot;</EmbeddedUiArgs>
+    </PropertyGroup>
+    <Exec Command="node scripts/build-embedded-ui.mjs $(EmbeddedUiPackage) $(EmbeddedUiEntry) &quot;$(EmbeddedUiInputList)&quot; $(EmbeddedUiArgs)"
           WorkingDirectory="$(RepoRoot)" StandardOutputImportance="low" StandardErrorImportance="low" ConsoleToMSBuild="true"
           IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ExitCode" PropertyName="EmbeddedUiExitCode" />
