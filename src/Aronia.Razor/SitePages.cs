@@ -246,8 +246,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     /// <summary>An absolute address on the request's own host as a path, and any other as it is.</summary>
     private static string PathOf(string location, HttpRequest request) =>
-        Uri.TryCreate(location, UriKind.Absolute, out var url) && UrlOf(request) is { } here && url.Scheme == here.Scheme && url.Authority == here.Authority && !url.AbsolutePath.StartsWith("//", StringComparison.Ordinal)
+        Uri.TryCreate(location, UriKind.Absolute, out var url) && UrlOf(request) is { } here && url.Scheme == here.Scheme && SameHost(url, here) && !url.AbsolutePath.StartsWith("//", StringComparison.Ordinal)
             ? url.PathAndQuery + url.Fragment : location;
+
+    /// <summary>Whether two addresses have the same host name and port, whichever form an internationalized name has in either.</summary>
+    private static bool SameHost(Uri a, Uri b) => a.Port == b.Port && string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The page's structured data as a script for its head (docs/spec/07-frontend.md#structured-data); nothing on a page that isn't an entry's.</summary>
     private string StructuredData(SiteRequest request) =>
@@ -314,7 +317,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     /// <summary>Whether an answer names the host name it was asked on, which may be made up: a redirect that couldn't be a path.</summary>
     private static bool LeavesTheSite(HttpResponse response) =>
-        response.Headers.Location is [{ } location] && Uri.TryCreate(location, UriKind.Absolute, out var url) && string.Equals(url.Authority, response.HttpContext.Request.Host.Value, StringComparison.OrdinalIgnoreCase);
+        response.Headers.Location is [{ } location] && Uri.TryCreate(location, UriKind.Absolute, out var url) && UrlOf(response.HttpContext.Request) is { } here && SameHost(url, here);
 
     /// <summary>Whether an exception gets the site's answer: not one of a visitor who left, nor one too late to answer.</summary>
     private static bool Handles(HttpContext context, Exception exception) =>

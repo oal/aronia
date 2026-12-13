@@ -770,12 +770,12 @@ publish and visitors would get the admin. It happens with a Razor front end in t
 ([07](07-frontend.md#where-it-runs)) and with any front end behind a proxy that sends `/admin`, `/api` and the rest to the
 CMS. Publishing there is refused.
 
-- **The reserved addresses** are `/admin`, `/api`, `/auth`, `/oauth`, `/mcp`, `/health` and `/.well-known`, and everything
-  below them. The path is compared as it is served, so `/nb/admin` is free. `/__aronia` is the front end's
+- **The reserved addresses** are `/admin`, `/api`, `/auth`, `/oauth`, `/mcp` and `/.well-known`, and everything
+  below them; also `/health` where the host renders the site itself (a proxy in front of another front end needn't send that one to the CMS). The path is compared as it is served, so `/nb/admin` is free. `/__aronia` is the front end's
   ([07](07-frontend.md#preview)), and reserved on every site. The comparison ignores case.
 - **They follow from configuration**, never from the model: a site has them in the locales whose origin
-  (`Aronia:Sites:{site}`) is the CMS's own (`Aronia:Admin:Origin`, else the identity issuer), and in every locale when the host
-  renders the site itself and either origin isn't set, as in development. With another host name for the CMS, nothing but
+  (`Aronia:Sites:{site}`) is one of the CMS's (`Aronia:Admin:Origin` and `Aronia:Identity:Issuer`, so both must name the CMS's own host
+  name to free the site's), and in every locale when the host renders the site itself and either origin isn't set, as in development. With another host name for the CMS, nothing but
   `/__aronia` is reserved. The same page can therefore be refused in one environment and allowed in another; the refusal
   says which host name is shared.
 - A publish that would put a page or a manual redirect at one of them is `validation`/`addressReserved`, with the path, the

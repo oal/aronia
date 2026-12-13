@@ -38,7 +38,7 @@ public sealed class ReservedAddressTests
     {
         await using var host = await StartAsync(Shared);
         var root = await Routes.PageAsync(host, "home");
-        foreach (var slug in new[] { "admin", "api", "auth", "oauth", "mcp", "health" })
+        foreach (var slug in new[] { "admin", "api", "auth", "oauth", "mcp" })
         {
             var page = await Entries.CreateAsync(host, Entries.LandingPage(slug, parent: root).With("site", "main"));
             var problem = Refused(await host.Authoring.PostJson($"entries/{page}/publish"), "/" + slug);
@@ -48,6 +48,8 @@ public sealed class ReservedAddressTests
             Assert.Contains("www.example.com", (string?)problem["detail"]);
             Refused(await host.Authoring.PostJson($"entries/{page}/publish?dryRun=true"), "/" + slug);
         }
+        // A proxy in front of another front end leaves the host's health checks out, so that address is the site's.
+        await Routes.PageAsync(host, "health", root);
         // Only the first segment counts, and only whole.
         await Routes.PageAsync(host, "administration", root);
         var about = await Routes.PageAsync(host, "about", root);
@@ -85,9 +87,9 @@ public sealed class ReservedAddressTests
         (await Routes.SlugAsync(host, about, "mcp")).Expect(HttpStatusCode.OK);
         Refused(await host.Authoring.PostJson($"entries/{about}/publish"), "/mcp");
         (await Routes.SlugAsync(host, about, "about")).Expect(HttpStatusCode.OK);
-        var deep = await Routes.PageAsync(host, "health", about);
-        Refused(await host.Authoring.PostConfirmed($"entries/{deep}/move", new JsonObject { ["parent"] = root }), "/health");
-        Assert.Equal(deep, await Routes.EntryAtAsync(host, "/about/health"));
+        var deep = await Routes.PageAsync(host, "api", about);
+        Refused(await host.Authoring.PostConfirmed($"entries/{deep}/move", new JsonObject { ["parent"] = root }), "/api");
+        Assert.Equal(deep, await Routes.EntryAtAsync(host, "/about/api"));
 
         // Manual redirects, also of everything below.
         JsonObject Redirect(string from) => new()
@@ -116,6 +118,16 @@ public sealed class ReservedAddressTests
             ["fields"] = new JsonObject { ["from"] = "/__aronia/old", ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/" } },
         });
         Refused(await host.Authoring.PostJson($"entries/{redirect}/publish"), "/__aronia/old", host: null);
+    }
+
+    [Fact]
+    public async Task The_issuers_name_is_the_cms_s_too_where_the_admin_has_another()
+    {
+        await using var host = await StartAsync(new(Apart) { ["Aronia:Identity:Issuer"] = "https://www.example.com" });
+        var root = await Routes.PageAsync(host, "home");
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("oauth", parent: root).With("site", "main"));
+        var problem = Refused(await host.Authoring.PostJson($"entries/{page}/publish"), "/oauth");
+        Assert.Contains("Aronia:Admin:Origin and Aronia:Identity:Issuer", (string?)problem["hint"], StringComparison.Ordinal);
     }
 
     [Fact]

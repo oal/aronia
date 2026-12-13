@@ -48,7 +48,7 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
     private static Task PageAsync(HttpContext context)
     {
         var path = context.Request.Path;
-        if (path.StartsWithSegments(RenderedSite.Path, StringComparison.OrdinalIgnoreCase) || context.RequestServices.GetRequiredService<HostNames>().HasCms(context) &&
+        if (path.StartsWithSegments(RenderedSite.Path, StringComparison.OrdinalIgnoreCase) || context.RequestServices.GetRequiredService<HostNames>().On(context).Cms &&
             (path.StartsWithSegments("/api/authoring", StringComparison.OrdinalIgnoreCase) || path.StartsWithSegments("/api/query", StringComparison.OrdinalIgnoreCase)))
         {
             // An address of the CMS that it doesn't have: the API's own problem (ApiFallbackProblems), not the site's 404 page.

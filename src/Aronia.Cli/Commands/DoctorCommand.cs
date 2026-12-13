@@ -244,14 +244,14 @@ internal static class DoctorCommand
                 foreach (var site in (status["addresses"]?["shared"]?.AsArray() ?? []).Where(s => s?["hostName"] is not null))
                 {
                     add("sharedHostName", "info",
-                        $"The site '{site!["site"]}' and the CMS share {site["hostName"]}: scripts on the site's pages run where editors are signed in, and no page can be at the CMS's addresses (/admin, /api, /auth, /oauth, /mcp, /health, /.well-known).",
-                        "give the CMS a host name of its own: set Aronia:Admin:Origin (and Aronia:Identity:Issuer) in the host's configuration", name);
+                        $"The site '{site!["site"]}' and the CMS share {site["hostName"]}: scripts on the site's pages run where editors are signed in, and no page can be at the CMS's addresses (/admin, /api, /auth, /oauth, /mcp, /.well-known, and /health where the host renders the site).",
+                        "give the CMS a host name of its own: set Aronia:Admin:Origin and Aronia:Identity:Issuer in the host's configuration", name);
                 }
                 foreach (var page in status["addresses"]?["reserved"]?.AsArray() ?? [])
                 {
                     add("reservedAddress", "warning",
                         $"The page {page!["entry"]} is published at {page["path"]} in '{page["site"]}' ({page["locale"]}), but {page["address"]} belongs to {((string?)page["address"] == "/__aronia" ? "the site's front end" : "the CMS there")}: visitors don't get the page, and publishing it again is refused.",
-                        "give the page another slug and publish it" + ((string?)page["address"] == "/__aronia" ? "" : ", or give the CMS a host name of its own (Aronia:Admin:Origin)"), name);
+                        "give the page another slug and publish it" + ((string?)page["address"] == "/__aronia" ? "" : ", or give the CMS a host name of its own (Aronia:Admin:Origin and Aronia:Identity:Issuer)"), name);
                 }
                 if (status["connections"] is JsonObject pools)
                 {

@@ -64,7 +64,9 @@ public sealed class AroniaAdminOptions
 /// <summary>The origin people open the admin at: <see cref="AroniaAdminOptions.Origin"/>, else the issuer.</summary>
 internal sealed class AdminCmsOrigin(IOptions<AroniaAdminOptions> options, IOptions<AroniaIdentityOptions> identity) : ICmsOrigin
 {
-    public string? Configured => options.Value.Origin is { Length: > 0 } origin ? origin : identity.Value.Issuer;
+    public string? Configured => options.Value.Origin is { Length: > 0 } origin ? origin : Issuer;
+
+    public string? Issuer => identity.Value.Issuer;
 }
 
 /// <summary>The admin's origin for the preview handshake: the configured one, else the request's own (a site-only host's admin is elsewhere).</summary>

@@ -81,18 +81,22 @@ app.Run();
 
 A host with a [Razor front end](07-frontend.md#the-razor-front-end-m19) serves the site and the CMS. They share a host name, or have one
 each. Configuration says which: the site's origins (`Aronia:Sites:{site}:Origin`, or one per locale) and the CMS's
-(`Aronia:Admin:Origin`, else the issuer's).
+(`Aronia:Admin:Origin`, else the issuer's). Set `Aronia:Identity:Issuer` to the CMS's name too: sign-in, its links and the OAuth
+metadata are at the issuer's name, so the CMS answers there as well when it is another.
 
 - **The same origin, or either one unset** (development on one localhost address): everything answers on every host name, and
   the CMS's addresses can't be pages ([03](03-content-model.md#reserved-addresses-m19)).
 - **An origin each:** each host name answers its own only. The admin, the Authoring and Query APIs, sign-in, MCP and
   `/.well-known` answer on the CMS's, so `/admin` on the site's is the site's to use. The site's pages answer on the site's, so
   their scripts never run on the admin's origin.
-- **Any other name**, such as the IP address a load balancer probes, gets the site's pages and the health checks (`/health`), and
-  none of the CMS's APIs.
+- **Each locale and each site by itself.** With a host per locale, or several sites in one host, the one on the CMS's origin shares
+  it, and every other host name is its site's alone.
+- **Any other name**, such as the IP address a load balancer probes, gets the site's pages and the health checks (`/health`). It gets
+  the CMS's APIs only where a site shares an address with the CMS.
 - The app's own endpoints and static files answer on every host name.
 
-The host goes by the `Host` header, so a proxy in front must pass it on. In development, the local developer signs in at
+The host goes by the `Host` header, so a proxy in front must pass it on. An internationalized name may be configured in either form
+(`blåbær.example.com` or `xn--…`). In development, the local developer signs in at
 `localhost` only: to try two host names, use `http://localhost:5180` for the CMS and `http://127.0.0.1:5180` for the site.
 
 ### Site-only hosts (M19)

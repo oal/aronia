@@ -14,18 +14,26 @@ internal sealed class OtherMethods(EndpointDataSource endpoints, ParameterPolicy
 {
     private sealed record Route(Endpoint Endpoint, TemplateMatcher Matcher, IReadOnlyList<(string Parameter, IRouteConstraint Constraint)> Constraints, IReadOnlyList<string> Methods);
 
-    private (IReadOnlyList<Endpoint> From, List<Route> Routes)? _routes;
+    private sealed record Table(IReadOnlyList<Endpoint> From, IReadOnlyList<Route> Routes);
+
+    // One object, so a request never sees one table's endpoints with another's routes.
+    private volatile Table? _table;
 
     /// <summary>The methods an endpoint at the request's path takes when the request's isn't one, as <c>Allow</c> lists them; null when there is none.</summary>
     public string? Allowed(HttpContext context)
     {
         var all = endpoints.Endpoints;
-        var routes = _routes is { } cached && ReferenceEquals(cached.From, all) ? cached.Routes : (_routes = (all, Read(all))).Value.Routes;
+        var table = _table;
+        if (table is null || !ReferenceEquals(table.From, all))
+        {
+            _table = table = new Table(all, Read(all));
+        }
+        var here = names.On(context);
         var methods = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var route in routes)
+        foreach (var route in table.Routes)
         {
             var values = new RouteValueDictionary();
-            if (names.Answers(route.Endpoint, context) && route.Matcher.TryMatch(context.Request.Path, values) &&
+            if (here.Answers(route.Endpoint) && route.Matcher.TryMatch(context.Request.Path, values) &&
                 route.Constraints.All(c => c.Constraint.Match(context, null, c.Parameter, values, RouteDirection.IncomingRequest)))
             {
                 methods.UnionWith(route.Methods);

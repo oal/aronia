@@ -80,6 +80,92 @@ public sealed class HostNameTests
     }
 
     [Fact]
+    public async Task An_internationalized_host_name_is_the_cms_s_in_either_form()
+    {
+        // The client sends the first in its ASCII form, as browsers do; ASP.NET Core decodes it.
+        await using var content = await SiteHost.StartAsync().SeededAsync();
+        await using var host = await content.StartReplicaAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Admin:Origin"] = "https://redaktør.example.com", ["Aronia:Sites:main:Origin"] = "https://blåbær.example.com",
+        });
+        foreach (var cms in new[] { "https://redaktør.example.com", "https://xn--redaktr-v1a.example.com", "https://REDAKTØR.example.com:443" })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync(cms + "/api/authoring/v1/operations")).Status);
+            Assert.Equal(HttpStatusCode.OK, (await host.GetAsync(cms + "/health/ready")).Status);
+            Assert.Equal(HttpStatusCode.NotFound, (await host.GetAsync(cms + "/en/jam")).Status);
+        }
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("https://blåbær.example.com/en/jam")).Status);
+        Assert.Equal("text/html; charset=utf-8", (await host.GetAsync("https://blåbær.example.com/api/authoring/v1/operations")).Header("Content-Type"));
+    }
+
+    [Fact]
+    public async Task Each_locale_with_a_host_name_of_its_own_is_apart_from_the_cms_by_itself()
+    {
+        // en is on the CMS's origin, and nb on its own.
+        await using var host = await SiteHost.StartAsync(site: "hosts", configuration: new(Public) { ["Aronia:Admin:Origin"] = "https://example.com" });
+        await host.SeedAsync(Page("home", "top", null, "Top", site: "hosts"), Variant("top", "nb", "top", "Topp"),
+            Page("story", "about", "top", "About", site: "hosts"), Variant("about", "nb", "admin", "Om oss"));
+        foreach (var (name, cms) in new[] { ("https://example.com", true), ("https://example.no", false), ("http://10.0.0.7", true) })
+        {
+            var api = await host.GetAsync(name + "/api/authoring/v1/operations");
+            Assert.Equal((name, cms), (name, api.Status == HttpStatusCode.Unauthorized));
+            Assert.Equal((name, cms), (name, (await host.GetAsync(name + "/health/live")).Status == HttpStatusCode.OK));
+        }
+        Assert.Contains("About", (await host.GetAsync("https://example.com/about")).Text, StringComparison.Ordinal);
+        Assert.Contains("Om oss", (await host.GetAsync("https://example.no/admin")).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Each_site_of_a_host_is_apart_from_the_cms_by_itself()
+    {
+        // The host renders both: one on the CMS's origin, one on host names of its own.
+        await using var host = await SiteHost.StartAsync(site: null, more: cms => cms.AddMcpLike(), configuration: new(Public) { ["Aronia:Admin:Origin"] = Www }).SeededAsync();
+        await host.SeedAsync(Page("home", "top", null, "Top", site: "hosts"), Page("story", "admin", "top", "Not the admin", site: "hosts"));
+        Assert.Equal("the CMS's", (await host.GetAsync(Www + "/admin")).Text);
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync(Www + "/en/jam")).Status);
+        Assert.Contains("Not the admin", (await host.GetAsync("https://example.com/admin")).Text, StringComparison.Ordinal);
+        // The other way round: the CMS is on that site's origin, and the first has its own.
+        await using var other = await host.StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://example.com" });
+        Assert.Equal("the CMS's", (await other.GetAsync("https://example.com/admin")).Text);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(Www + "/admin")).Status);
+    }
+
+    [Fact]
+    public async Task Sign_in_answers_on_the_issuers_name_where_the_admin_has_another()
+    {
+        await using var content = await SiteHost.StartAsync(more: cms => cms.AddMcpLike()).SeededAsync();
+        await using var host = await content.StartReplicaAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Admin:Origin"] = "https://cms.example.com", ["Aronia:Identity:Issuer"] = "https://id.example.com/cms",
+        });
+        foreach (var name in new[] { "https://cms.example.com", "https://id.example.com" })
+        {
+            Assert.Equal("the CMS's", (await host.GetAsync(name + "/.well-known/oauth-authorization-server")).Text);
+            Assert.Equal("the CMS's", (await host.GetAsync(name + "/admin")).Text);
+            Assert.Equal(HttpStatusCode.NotFound, (await host.GetAsync(name + "/en/jam")).Status);
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await host.GetAsync(Www + "/admin")).Status);
+        // An issuer left on the site's origin: they share that name again, so nobody is locked out and the addresses are reserved.
+        await using var left = await host.StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Identity:Issuer"] = Www });
+        Assert.Equal("the CMS's", (await left.GetAsync(Www + "/oauth/token")).Text);
+        Assert.Equal(HttpStatusCode.OK, (await left.GetAsync(Www + "/en/jam")).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await left.GetAsync("https://cms.example.com/en/jam")).Status);
+        Assert.Equal(Www[8..], left.Services.GetRequiredService<Operations.Entries.ISharedAddresses>().Of("main", "en")?.HostName);
+    }
+
+    [Fact]
+    public async Task The_health_checks_address_is_reserved_where_the_host_renders_the_site()
+    {
+        await using var host = await SiteHost.StartAsync(site: "hosts", configuration: new(Public) { ["Aronia:Admin:Origin"] = "https://example.com" });
+        await host.SeedAsync(Page("home", "top", null, "Top", site: "hosts"), Variant("top", "nb", "top", "Topp"));
+        Task<Reply> Publish(string slug) => host.SendAsync("plans/apply", new JsonObject { ["plan"] = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Guid.NewGuid()}}", "publish": true, "steps": [ {{Page("story", slug, null, "Checks", site: "hosts").Replace("\"locale\"", $"\"parent\": \"{Id("top")}\", \"locale\"", StringComparison.Ordinal)}} ] }
+            """) });
+        Assert.Equal("addressReserved", (string?)(await Publish("health")).Json["reason"]);
+        Assert.Equal(HttpStatusCode.OK, (await Publish("healthy")).Status);
+    }
+
+    [Fact]
     public async Task Images_come_from_the_sites_own_address_in_every_host()
     {
         await using var host = await SiteHost.StartAsync(configuration: Apart).SeededAsync();

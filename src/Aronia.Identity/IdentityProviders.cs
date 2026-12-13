@@ -106,5 +106,5 @@ internal sealed class ProviderOidcOptions(IOptions<AroniaIdentityOptions> identi
 internal sealed class CmsOpenIdConnectHandler(IOptionsMonitor<OpenIdConnectOptions> options, Microsoft.Extensions.Logging.ILoggerFactory logger, System.Text.Encodings.Web.HtmlEncoder htmlEncoder,
     System.Text.Encodings.Web.UrlEncoder encoder, HostNames names) : OpenIdConnectHandler(options, logger, htmlEncoder, encoder)
 {
-    public override async Task<bool> ShouldHandleRequestAsync() => names.HasCms(Context) && await base.ShouldHandleRequestAsync().ConfigureAwait(false);
+    public override async Task<bool> ShouldHandleRequestAsync() => names.On(Context).Cms && await base.ShouldHandleRequestAsync().ConfigureAwait(false);
 }

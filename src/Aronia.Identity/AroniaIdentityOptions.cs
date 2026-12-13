@@ -186,7 +186,9 @@ public sealed class AroniaOidcOptions
 /// <summary>The CMS's origin in a host without the admin: <c>Aronia:Admin:Origin</c> all the same, else the issuer.</summary>
 internal sealed class IdentityCmsOrigin(Microsoft.Extensions.Configuration.IConfiguration configuration, IOptions<AroniaIdentityOptions> options) : ICmsOrigin
 {
-    public string? Configured => configuration["Aronia:Admin:Origin"] is { Length: > 0 } origin ? origin : options.Value.Issuer;
+    public string? Configured => configuration["Aronia:Admin:Origin"] is { Length: > 0 } origin ? origin : Issuer;
+
+    public string? Issuer => options.Value.Issuer;
 }
 
 /// <summary>Checks <c>Aronia:Identity</c> at startup (a misconfiguration stops the host, docs/spec/02-architecture.md).</summary>
