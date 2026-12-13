@@ -458,7 +458,8 @@ changing a user's roles or state drops that cache at once on the replica that ch
 `content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `admin` → everything. Every operation needs its
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a
 refusal is recorded as `operation.refused`. A field with `[RequiresPermission<T>]` changes only for an actor with that
-permission, checked in the domain core on every write (sending a value back unchanged needs none). Grant limits (site,
+permission, at any depth (inside a plain object, a list of them or a component), checked in the domain core on every
+write (sending a value back unchanged needs none). Grant limits (site,
 subtree, types, locales, own entries) come later. As built (M11-A): `access.mine` reports an actor's effective rights
 by asking this same policy (without an input) for each operation, per site and type in the shape grant limits will
 fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every call is still checked.

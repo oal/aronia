@@ -161,6 +161,10 @@ public sealed record LinkItem
     public required string Label { get; init; }
 
     public Link? Target { get; init; }
+
+    /// <summary>Retired inside a list of plain objects: still served, read-only, until it is pruned.</summary>
+    [Retired]
+    public string? Note { get; init; }
 }
 
 /// <summary>An enum field's members; keys are their camelCase names.</summary>
@@ -321,6 +325,10 @@ public sealed partial record Hero : ISection
 
     public Link? CallToAction { get; init; }
 
+    /// <summary>Retired on a component: still served, read-only, until it is pruned.</summary>
+    [Retired]
+    public string? Kicker { get; init; }
+
     public Asset<Aronia.Assets.Image>? Background { get; init; }
 }
 
@@ -347,5 +355,11 @@ public sealed record SeoMeta
     [MaxLength(60), RenamedFrom("metaTitle")]
     public string? Title { get; init; }
 
+    /// <summary>A field permission inside a plain object (on <c>social</c>, whose own field needs none).</summary>
+    [RequiresPermission<SeoPermission>]
     public bool NoIndex { get; init; }
+
+    /// <summary>Retired inside a plain object: still served, read-only, until it is pruned.</summary>
+    [Retired]
+    public string? Robots { get; init; }
 }

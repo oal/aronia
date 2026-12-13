@@ -20,12 +20,14 @@ internal static class EntryWrites
     {
         var normalizer = new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes, MarkdownKeys = ctx.MarkdownKeys };
         var prepared = Drafts.Prepare(type, current, set, unset, normalizer);
+        // A whole value written without a retired field it holds keeps that field's value (it is read-only).
+        RetiredFields.Carry(ctx.Schema, current, prepared);
         await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, ct, layer, siteId).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
         var outcome = Drafts.Apply(current, prepared) with { Notes = normalizer.Notes };
         // Each part's rich text as written stays within its node limit (06).
         normalizer.CheckRichTextNodes(outcome.Snapshot);
-        CheckFieldPermissions(ctx, type, outcome.ChangedFields);
+        CheckFieldWrites(ctx, type, current, outcome.Snapshot, outcome.ChangedFields);
         // Keys are unique within a part: the invariant part's fields, and a variant's.
         ComponentKeys.CheckUnique(ctx.Schema, type.Invariant, outcome.Snapshot);
         ComponentKeys.CheckUnique(ctx.Schema, type.Variant, outcome.Snapshot);
@@ -68,21 +70,182 @@ internal static class EntryWrites
     }
 
     /// <summary>
-    /// A field marked <c>[RequiresPermission&lt;T&gt;]</c> changes only for an actor whose effective permissions include
-    /// it (docs/spec/09-security.md#permissions): the rule holds for every surface because every write's patch passes here.
-    /// Unchanged values sent back (a whole part replaced with what was read) need no permission.
+    /// The field rules a write must keep, at every depth: inside plain objects, lists of them and components, whether the
+    /// patch named the nested path or wrote a whole value around it (a list op, a whole object). Each rule compares the
+    /// field's value before and after the write, so a value sent back unchanged is always accepted:
+    /// <list type="bullet">
+    /// <item>A field a newer content model renamed (on an older replica in a rolling deploy) can't change here.</item>
+    /// <item>A <c>[Retired]</c> field is read-only: still served until it is pruned.</item>
+    /// <item>A field marked <c>[RequiresPermission&lt;T&gt;]</c> changes only for an actor whose effective permissions
+    /// include it (docs/spec/09-security.md#permissions).</item>
+    /// </list>
+    /// The rules hold for every surface because every write's patch passes here. A new item (or component) is compared
+    /// with the field's default, so leaving such a field empty is accepted; removing an item writes none of its fields, and
+    /// a whole value that leaves a retired field empty keeps its value (<see cref="RetiredFields.Carry"/>).
     /// </summary>
-    public static void CheckFieldPermissions(OperationContext ctx, ContentTypeSchema type, IEnumerable<string> changedFields)
+    public static void CheckFieldWrites(OperationContext ctx, ContentTypeSchema type, JsonObject before, JsonObject after, IEnumerable<string> changedFields)
     {
         foreach (var key in changedFields)
         {
-            if (type.FindField(key)?.Manifest.RequiresPermission is { } permission && !ctx.Actor.HasPermission(permission))
+            if (type.FindField(key) is not { } field || !HasRules(ctx, field, []))
             {
-                throw Fail.Refused(RefusedReason.MissingPermission,
-                    $"Changing '{type.Key}.{key}' needs the permission '{permission}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have.",
-                    "Leave the field out of the change, or ask for a role that has the permission.");
+                continue;
+            }
+            var old = Sites(ctx.Schema, field, before);
+            var now = Sites(ctx.Schema, field, after);
+            foreach (var (path, site) in now)
+            {
+                if (Ruled(ctx, site.Field) && !Same(site.Field, old.TryGetValue(path, out var prior) ? prior.Value : null, site.Value))
+                {
+                    Refuse(ctx, type, site);
+                }
+            }
+            foreach (var (path, site) in old)
+            {
+                // Gone with plain objects set to null around it (not with a removed item or component): its value is
+                // cleared, which is a write.
+                if (Ruled(ctx, site.Field) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null) && ClearedByObject(path, old, now))
+                {
+                    Refuse(ctx, type, site);
+                }
             }
         }
+    }
+
+    /// <summary>Whether a rule keeps this actor from changing the field.</summary>
+    private static bool Ruled(OperationContext ctx, FieldSchema field) =>
+        field.Retired || field.NewerKeys.Count > 0 || (field.Manifest.RequiresPermission is { } permission && !ctx.Actor.HasPermission(permission));
+
+    /// <summary>Whether a field, or any field its values can hold, has a rule (most don't: their values aren't walked).</summary>
+    private static bool HasRules(OperationContext ctx, FieldSchema field, HashSet<string> seen)
+    {
+        if (Ruled(ctx, field))
+        {
+            return true;
+        }
+        IEnumerable<IFieldSet> inner = field.Kind switch
+        {
+            FieldKind.Object or FieldKind.Objects when field.Object is { } obj => [obj],
+            FieldKind.Component or FieldKind.Components or FieldKind.RichText =>
+                field.Components.Where(seen.Add).Select(ctx.Schema.FindType).OfType<IFieldSet>(),
+            _ => [],
+        };
+        return inner.Any(set => set.Fields.Any(f => HasRules(ctx, f, seen)));
+    }
+
+    /// <summary>
+    /// Whether a path gone after a write went with a plain object set to null around it: the nearest enclosing field
+    /// still there is a plain object, and every one between is too (an item or component removed on the way is a removal).
+    /// </summary>
+    private static bool ClearedByObject(string path, Dictionary<string, FieldSite> old, Dictionary<string, FieldSite> now)
+    {
+        for (var parent = Parent(path); parent is not null; parent = Parent(parent))
+        {
+            if (now.TryGetValue(parent, out var holder))
+            {
+                return holder.Field.Kind == FieldKind.Object;
+            }
+            if (!old.TryGetValue(parent, out var gone) || gone.Field.Kind != FieldKind.Object)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>The path of the field or item that holds a path's last field, or null at the top.</summary>
+    private static string? Parent(string path)
+    {
+        var dot = path.LastIndexOf('.');
+        return dot < 0 ? null : path[..dot];
+    }
+
+    private static void Refuse(OperationContext ctx, ContentTypeSchema type, FieldSite site)
+    {
+        var field = site.Field;
+        if (field.NewerKeys.Count > 0)
+        {
+            throw Fail.Unavailable(UnavailableReason.SchemaAhead,
+                $"'{site.Path}' was renamed to '{field.NewerKeys[0]}' by a newer content model this database has applied, so this (older) host can't write it.",
+                "Retry on a host running the newer model; the rolling deploy is still in progress.");
+        }
+        if (field.Retired)
+        {
+            throw Fail.Usage(UsageReason.ReadOnlyField, $"'{site.Path}' is retired: it is still served, read-only, until it is pruned.",
+                "Write the field that replaces it, or remove [Retired] to make it writable again.",
+                [new ProblemError(site.Pointer, "readOnlyField", "The field is retired")]);
+        }
+        var permission = field.Manifest.RequiresPermission!;
+        throw Fail.Refused(RefusedReason.MissingPermission,
+            $"Changing '{type.Key}.{site.Path}' needs the permission '{permission}', which {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have.",
+            "Leave the field out of the change, or ask for a role that has the permission.");
+    }
+
+    /// <summary>Every field under (and including) a top-level field, by path.</summary>
+    private static Dictionary<string, FieldSite> Sites(ContentSchema schema, FieldSchema field, JsonObject values)
+    {
+        var sites = new Dictionary<string, FieldSite>(StringComparer.Ordinal);
+        foreach (var site in ValueWalker.Fields(schema, new OneField(field), values))
+        {
+            sites.TryAdd(site.Path, site);
+        }
+        return sites;
+    }
+
+    /// <summary>Equal values, or both empty (absent, null or the field's default).</summary>
+    private static bool Same(FieldSchema field, JsonNode? a, JsonNode? b) =>
+        LooseEquals(a, b) || (Empty(field, a) && Empty(field, b));
+
+    /// <summary>
+    /// Deep equality where an object's absent property equals null: a value stored before a nested field existed reads
+    /// back with that field null, and sending it back changes nothing.
+    /// </summary>
+    private static bool LooseEquals(JsonNode? a, JsonNode? b)
+    {
+        switch (a, b)
+        {
+            case (JsonObject x, JsonObject y):
+                foreach (var (key, value) in x)
+                {
+                    if (!LooseEquals(value, y[key]))
+                    {
+                        return false;
+                    }
+                }
+                foreach (var (key, value) in y)
+                {
+                    if (!x.ContainsKey(key) && value is not null)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            case (JsonArray x, JsonArray y):
+                if (x.Count != y.Count)
+                {
+                    return false;
+                }
+                for (var i = 0; i < x.Count; i++)
+                {
+                    if (!LooseEquals(x[i], y[i]))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            default:
+                return JsonNode.DeepEquals(a, b);
+        }
+    }
+
+    private static bool Empty(FieldSchema field, JsonNode? value) => value is null || JsonNode.DeepEquals(value, field.CreateDefault());
+
+    /// <summary>One field as a field set, to walk the values under it alone.</summary>
+    private sealed class OneField(FieldSchema field) : IFieldSet
+    {
+        public IReadOnlyList<FieldSchema> Fields { get; } = [field];
+
+        public FieldSchema? FindField(string key) => key == field.Key ? field : null;
     }
 
     /// <summary>

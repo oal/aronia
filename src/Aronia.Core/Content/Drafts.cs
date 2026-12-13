@@ -114,7 +114,6 @@ public static partial class Drafts
         {
             if (isUnset)
             {
-                CheckWritable(type, segments, null, snapshot, null, unset: true);
                 if (segments[^1].Key is not null)
                 {
                     throw Fail.Usage(UsageReason.BadInput, $"'{path}' is an item of a list; it can't be unset.", "Remove it with a remove op, or by setting its list without it.");
@@ -126,7 +125,6 @@ public static partial class Drafts
             {
                 normalizer.RichTextBudget = Budget(segments);
             }
-            CheckWritable(type, segments, value, snapshot, normalizer);
             var replacesItem = segments[^1].Key is not null;
             if (replacesItem && normalizer is null)
             {
@@ -356,43 +354,6 @@ public static partial class Drafts
             return path;
         }
         return type.Fields.FirstOrDefault(f => f.RenamedFrom.Contains(head)) is { } renamed ? renamed.Key + path[head.Length..] : path;
-    }
-
-    /// <summary>
-    /// A retired field is read-only (setting it to the value it has is accepted, so a read can be written back). On a
-    /// replica running an older manifest, a field the newer manifest renamed can't be written either.
-    /// </summary>
-    private static void CheckWritable(IFieldSet type, List<PathSegment> segments, JsonNode? value, JsonObject snapshot, ValueNormalizer? normalizer, bool unset = false)
-    {
-        if (type.FindField(segments[0].Field!) is not { } top)
-        {
-            return;
-        }
-        if (top.NewerKeys.Count > 0)
-        {
-            throw Fail.Unavailable(UnavailableReason.SchemaAhead,
-                $"'{top.Key}' was renamed to '{top.NewerKeys[0]}' by a newer content model this database has applied, so this (older) host can't write it.",
-                "Retry on a host running the newer model; the rolling deploy is still in progress.");
-        }
-        if (!top.Retired)
-        {
-            return;
-        }
-        // The comparison's normalising takes nothing from the part's rich-text budget: the value is normalised again if it is kept.
-        var budget = normalizer?.RichTextBudget;
-        var remaining = budget?.Remaining ?? 0;
-        var same = !unset && segments.Count == 1 && value is not null &&
-            JsonNode.DeepEquals(normalizer is null ? FieldValues.Normalize(top, value, "/fields/" + top.Key) : normalizer.Normalize(top, value, "/fields/" + top.Key), snapshot[top.Key]);
-        if (budget is not null)
-        {
-            budget.Remaining = remaining;
-        }
-        if (!same)
-        {
-            throw Fail.Usage(UsageReason.ReadOnlyField, $"'{top.Key}' is retired: it is still served, read-only, until it is pruned.",
-                "Write the field that replaces it, or remove [Retired] to make it writable again.",
-                [new ProblemError("/fields/" + top.Key, "readOnlyField", "The field is retired")]);
-        }
     }
 
     /// <summary>Parses a patch path into segments and finds the field it sets, with a JSON Pointer for errors and the value the path holds now.</summary>

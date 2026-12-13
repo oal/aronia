@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:7913a4cd260c1c78b32ec09fb5c6eb4a852b0b6b7831eb46c71baf08f9c23824). The model build writes it; don't edit it by hand.
+# manifest (sha256:642d02178b177dd5928257b0300fc7bbb59a2cb19526c6c1a150a503f2e32690). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -273,6 +273,7 @@ type LinkItem {
   key: String
   label: String
   target: Link
+  note: String @deprecated(reason: "Retired: it will be pruned.")
 }
 
 "The plain object SeoMeta."
@@ -282,6 +283,7 @@ type SeoMeta {
   title: String
   metaTitle: String @deprecated(reason: "Renamed to 'title'.")
   noIndex: Boolean
+  robots: String @deprecated(reason: "Retired: it will be pruned.")
 }
 
 "Article: the page type 'article'."
@@ -504,6 +506,7 @@ type Hero {
   key: String
   headline: String
   callToAction: Link
+  kicker: String @deprecated(reason: "Retired: it will be pruned.")
   background: Image
 }
 

@@ -556,8 +556,11 @@ internal static class SyncItems
         };
     }
 
-    /// <summary>The values a write may set: computed and retired fields are left out (they are read-only).</summary>
-    public static JsonObject Writable(ContentTypeSchema type, JsonObject? values)
+    /// <summary>
+    /// The values a write may set: computed and retired fields are left out (they are read-only), retired ones at every
+    /// depth (a whole object written without one keeps the value it has here).
+    /// </summary>
+    public static JsonObject Writable(ContentSchema schema, ContentTypeSchema type, JsonObject? values)
     {
         var result = new JsonObject();
         foreach (var (key, value) in values ?? [])
@@ -567,6 +570,7 @@ internal static class SyncItems
                 result[key] = value?.DeepClone();
             }
         }
+        RetiredFields.Strip(schema, type, result);
         return result;
     }
 
@@ -878,7 +882,7 @@ internal static class SyncApplier
         {
             try
             {
-                Drafts.Prepare(type, new JsonObject(), SyncItems.Writable(type, values), null, new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes });
+                Drafts.Prepare(type, new JsonObject(), SyncItems.Writable(ctx.Schema, type, values), null, new ValueNormalizer(ctx.Schema) { MaxRichTextNodes = ctx.RichText.MaxNodes });
             }
             catch (ProblemException ex)
             {
@@ -1233,10 +1237,10 @@ internal static class SyncApplier
             var variants = item.Variants ?? new Dictionary<string, JsonObject>();
             var defaultLocale = item.Site is { } site && ctx.Schema.FindSite(site) is { } definition ? definition.DefaultLocale : ctx.Schema.Sites.FirstOrDefault()?.DefaultLocale;
             var locale = variants.Count == 0 ? null : defaultLocale is not null && variants.ContainsKey(defaultLocale) ? defaultLocale : variants.Keys.Order(StringComparer.Ordinal).First();
-            var fields = SyncItems.Writable(type, item.Invariant);
+            var fields = SyncItems.Writable(ctx.Schema, type, item.Invariant);
             if (locale is not null)
             {
-                foreach (var (key, value) in SyncItems.Writable(type, variants[locale]))
+                foreach (var (key, value) in SyncItems.Writable(ctx.Schema, type, variants[locale]))
                 {
                     fields[key] = value?.DeepClone();
                 }
@@ -1252,7 +1256,7 @@ internal static class SyncApplier
             });
             foreach (var other in variants.Keys.Where(k => k != locale).Order(StringComparer.Ordinal))
             {
-                steps.Add(new PlanStep { Set = JsonValue.Create(item.Entry.ToString()), Locale = other, Fields = SyncItems.Writable(type, variants[other]) });
+                steps.Add(new PlanStep { Set = JsonValue.Create(item.Entry.ToString()), Locale = other, Fields = SyncItems.Writable(ctx.Schema, type, variants[other]) });
             }
             // A locale the source no longer publishes comes down here too (its values stay as a draft; variants aren't deleted).
             foreach (var gone in (existing?.Variants?.Keys ?? []).Where(k => !variants.ContainsKey(k)).Order(StringComparer.Ordinal))
