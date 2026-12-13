@@ -6,9 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit && vite build",
-    "bundle": "node scripts/bundle.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json --noEmit && vitest run && node scripts/bundle.mjs --check"
+    "test": "tsc -p tsconfig.json --noEmit && vitest run"
   },
   "dependencies": {
     "@aronia-cms/preview": "workspace:*"

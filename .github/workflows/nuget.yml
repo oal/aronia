@@ -46,7 +46,7 @@ jobs:
         with:
           global-json-file: global.json
 
-      # Packing Aronia.Admin builds the admin (packages/admin) and embeds it.
+      # Packing Aronia.Admin and Aronia.Razor builds packages/admin and packages/razor and embeds them.
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0; the pnpm version comes from packageManager in package.json
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

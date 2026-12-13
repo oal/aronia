@@ -26,8 +26,8 @@ name you are known by) and an email address you can be reached at. To sign off c
 
 [AGENTS.md](AGENTS.md) is the full rulebook (it is written for coding agents, and it is just as true for people): how
 to build and test, which files are generated and how to regenerate them (OpenAPI, the TypeScript client, the CLI
-reference, snapshots), where rules live, and the end-to-end scripts. You need the .NET 10 SDK, Node.js 22 or later
-with [pnpm](https://pnpm.io) (`dotnet build` builds the admin with them), and Podman or Docker. In short:
+reference, snapshots), where rules live, and the end-to-end scripts. You need the .NET 10 SDK, Node.js 22.13 or
+later with [pnpm](https://pnpm.io) (`dotnet build` builds the admin and the preview script with them), and Podman or Docker. In short:
 
 ```sh
 dotnet build Aronia.slnx          # must finish with zero warnings

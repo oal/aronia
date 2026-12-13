@@ -211,7 +211,7 @@ internal static class OverlayScript
     private static byte[] Read()
     {
         using var stream = typeof(OverlayScript).Assembly.GetManifestResourceStream("Aronia.Razor.bundle/overlay.js")
-            ?? throw new InvalidOperationException("Aronia.Razor has no embedded overlay script: build packages/razor and run its bundle script (see AGENTS.md).");
+            ?? throw new InvalidOperationException("Aronia.Razor has no embedded overlay script: its build embeds packages/razor/dist (see AGENTS.md).");
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         return buffer.ToArray();

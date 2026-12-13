@@ -73,9 +73,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   packages build to `dist/` with `tsc`, the front end with Vite) and `pnpm test` (typecheck + Vitest in each
   project; it needs `pnpm build` first, because the front end typechecks against the packages' `dist/`). Commit
   `pnpm-lock.yaml`.
-- The review UI (`packages/admin`, private) is built and embedded by `src/Aronia.Admin`'s own build, so
-  `dotnet build` needs Node and pnpm. The `BuildAdminUi` target runs pnpm only when `packages/admin/dist` is missing or older
-  than the sources under `packages/`; `-p:BuildAdminUi=false` embeds a `dist` built elsewhere. Never commit built files. Its tests are Vitest with Testing Library
+- `dotnet build` needs Node (22.13 or later) and pnpm: `src/Aronia.Admin` embeds the build of `packages/admin`, and `src/Aronia.Razor` the
+  build of `packages/razor`. `src/EmbeddedUi.targets` makes both, only when the package's `dist` is missing or older than the sources
+  under `packages/`, and through `scripts/build-embedded-ui.mjs`, whose lock makes builds that run at once take turns over pnpm.
+  `-p:BuildEmbeddedUi=false` embeds a `dist` built elsewhere. Never commit built files.
+- The review UI is `packages/admin` (private). Its tests are Vitest with Testing Library
   on happy-dom against a fake host (`packages/admin/test/harness.tsx`); keep it free of `any`, and of rules (it calls
   the Authoring API only). The page's CSP allows no inline script or style: host settings go in the
   `aronia-config` meta tag `Aronia.Admin` fills in. Storybook (M16-A, local only): `pnpm --filter @aronia-cms/admin
@@ -545,9 +547,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `ImageRules` and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
   change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run
   (`FixtureTests` and `RichTextFixtureTests`; `server-fixtures.test.ts`, `page-fixtures.test.ts` and `fixtures.test.ts`).
-- The overlay's script in `src/Aronia.Razor/bundle` is the build of `packages/razor` (private) over `@aronia-cms/preview`, and
-  committed like the admin's. After changing either: `pnpm build && pnpm --filter @aronia-cms/razor bundle` and commit it;
-  `pnpm test` fails while it differs from the build.
+- The overlay's script that `Aronia.Razor` serves is the build of `packages/razor` (private) over `@aronia-cms/preview`, made and
+  embedded by the .NET build as the admin's is. `packages/razor/test` runs the built file, so it needs `pnpm build` first.
 - `@aronia-cms/astro` (`packages/astro`): TS in `src/` (built to `dist/`), the `.astro` components in `components/`
   (shipped as source; they import `../dist/…`, so build before testing). Its tests run a static Astro build of
   `test/fixture` over `test/fake-cms.ts` in a child process (`test/build-fixture.mjs`; spawn it asynchronously, the

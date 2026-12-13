@@ -14,10 +14,6 @@
     <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The committed build of packages/razor (pnpm build, then pnpm bundle): dotnet build needs no Node. -->
-    <EmbeddedResource Include="bundle/**" LogicalName="Aronia.Razor.bundle/%(RecursiveDir)%(Filename)%(Extension)" />
-  </ItemGroup>
-  <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Razor.Tests" />
   </ItemGroup>
   <!-- The analyzer is packed into this package, so a site's project gets it with the reference. -->
@@ -26,4 +22,10 @@
     <None Include="../Aronia.Razor.Analyzers/bin/$(Configuration)/netstandard2.0/Aronia.Razor.Analyzers.dll"
           Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
+  <!-- The preview pane's script: packages/razor's build over @aronia-cms/preview, made here and embedded. -->
+  <PropertyGroup>
+    <EmbeddedUiPackage>razor</EmbeddedUiPackage>
+    <EmbeddedUiEntry>overlay.js</EmbeddedUiEntry>
+  </PropertyGroup>
+  <Import Project="../EmbeddedUi.targets" />
 </Project>

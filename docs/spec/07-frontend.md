@@ -671,8 +671,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   address outright, `Edit(item, a => a.Heading)` for an entry from a list or a singleton. After a draft change the overlay loads the
   page again in the same slot, as with Astro. In the pane the response allows the admin's origin in `frame-ancestors` and drops
   `X-Frame-Options`, unless the app sends a `Content-Security-Policy` of its own, which must then name `SiteRequest.Preview.AdminOrigin`.
-- **The overlay's script** is `@aronia-cms/preview`'s, built by `packages/razor` into `src/Aronia.Razor/bundle/overlay.js`. The
-  file is committed, so a .NET build needs no Node, and `pnpm test` fails while it is stale.
+- **The overlay's script** is `@aronia-cms/preview`'s, built by `packages/razor` and embedded in `Aronia.Razor` when that is built or packed
+  ([02](02-architecture.md#net-nuget)). A site that uses the package needs no Node.
 
 Three small differences from the other adapters: a path with a slash at its end shows the page, whose canonical URL has none
 (TanStack Start and Astro redirect or not by their own settings); a redirect within a site whose locales share an origin is

@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
-// The script the .NET package embeds, as it is served: the committed bundle, not the source.
-const script = readFileSync(join(import.meta.dirname, "../../../src/Aronia.Razor/bundle/overlay.js"), "utf8");
+// The script the .NET package embeds, as it is served: the build, not the source.
+const script = readFileSync(join(import.meta.dirname, "../dist/overlay.js"), "utf8");
 
 class FakeEventSource extends EventTarget {
   static opened: FakeEventSource[] = [];

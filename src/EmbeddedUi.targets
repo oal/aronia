@@ -1,0 +1,54 @@
+<Project>
+  <!--
+    A package under packages/ whose build a .NET package embeds (Aronia.Admin's admin, Aronia.Razor's preview script).
+    It is built here, so the build needs Node and pnpm. It runs when the output is missing or older than the sources; a
+    `pnpm build` counts too. Two projects (or two builds) at a time take turns: scripts/build-embedded-ui.mjs.
+    BuildEmbeddedUi=false embeds a build made elsewhere (the kitchen-sink image makes it in a Node stage).
+
+    The project sets EmbeddedUiPackage (the folder under packages/, its name under @aronia-cms/) and EmbeddedUiEntry (the
+    file in its dist/ that says when it was built). Every file in dist/ is embedded as <project>.bundle/<path>.
+  -->
+  <PropertyGroup>
+    <BuildEmbeddedUi Condition="'$(BuildEmbeddedUi)' == ''">true</BuildEmbeddedUi>
+    <EmbeddedUiDist>$(RepoRoot)packages/$(EmbeddedUiPackage)/dist/</EmbeddedUiDist>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Every package's sources, so a package one of them starts to use is already covered. -->
+    <EmbeddedUiInput Include="$(RepoRoot)packages/*/src/**" Exclude="$(RepoRoot)packages/*/src/**/*.stories.tsx;$(RepoRoot)packages/*/src/**/*.mdx" />
+    <EmbeddedUiInput Include="$(RepoRoot)packages/*/package.json;$(RepoRoot)packages/*/tsconfig*.json" />
+    <EmbeddedUiInput Include="$(RepoRoot)packages/*/index.html;$(RepoRoot)packages/*/vite.config.ts" />
+    <EmbeddedUiInput Include="$(RepoRoot)tsconfig.base.json;$(RepoRoot)pnpm-lock.yaml;$(RepoRoot)pnpm-workspace.yaml" />
+  </ItemGroup>
+  <Target Name="BuildEmbeddedUi" Inputs="@(EmbeddedUiInput)" Outputs="$(EmbeddedUiDist)$(EmbeddedUiEntry)"
+          Condition="'$(BuildEmbeddedUi)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(NoBuild)' != 'true'">
+    <Exec Command="node --version &amp;&amp; pnpm --version" WorkingDirectory="$(RepoRoot)" StandardOutputImportance="low"
+          StandardErrorImportance="low" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="EmbeddedUiToolsExitCode" />
+    </Exec>
+    <Error Condition="'$(EmbeddedUiToolsExitCode)' != '0'"
+           Text="Building $(MSBuildProjectName) needs Node.js 22.13 or later and pnpm on the PATH, to build packages/$(EmbeddedUiPackage). Install them: https://nodejs.org and https://pnpm.io/installation" />
+    <Message Importance="high" Text="Building packages/$(EmbeddedUiPackage)" />
+    <PropertyGroup>
+      <EmbeddedUiInputList>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'embedded-ui.inputs'))</EmbeddedUiInputList>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(EmbeddedUiInputList)" Lines="@(EmbeddedUiInput->'%(FullPath)')" Overwrite="true" />
+    <!-- Quiet when it works; a failure shows everything pnpm, tsc and Vite wrote. -->
+    <Exec Command="node scripts/build-embedded-ui.mjs $(EmbeddedUiPackage) $(EmbeddedUiEntry) &quot;$(EmbeddedUiInputList)&quot;"
+          WorkingDirectory="$(RepoRoot)" StandardOutputImportance="low" StandardErrorImportance="low" ConsoleToMSBuild="true"
+          IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
+      <Output TaskParameter="ExitCode" PropertyName="EmbeddedUiExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="EmbeddedUiOutput" />
+    </Exec>
+    <Message Condition="'$(EmbeddedUiExitCode)' != '0'" Importance="high" Text="@(EmbeddedUiOutput, '%0A')" />
+    <Error Condition="'$(EmbeddedUiExitCode)' != '0'" Text="Building packages/$(EmbeddedUiPackage) failed: see pnpm's output above." />
+  </Target>
+  <Target Name="EmbedUi" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildEmbeddedUi"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(NoBuild)' != 'true'">
+    <Error Condition="!Exists('$(EmbeddedUiDist)$(EmbeddedUiEntry)')" Text="packages/$(EmbeddedUiPackage) isn't built: $(EmbeddedUiDist)$(EmbeddedUiEntry) is missing." />
+    <!-- Listed here, after the build: the admin's files carry their hashes in their names. -->
+    <ItemGroup>
+      <EmbeddedUiFile Include="$(EmbeddedUiDist)**" />
+      <EmbeddedResource Include="@(EmbeddedUiFile)" LogicalName="$(MSBuildProjectName).bundle/%(EmbeddedUiFile.RecursiveDir)%(EmbeddedUiFile.Filename)%(EmbeddedUiFile.Extension)" WithCulture="false" />
+    </ItemGroup>
+  </Target>
+</Project>
