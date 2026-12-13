@@ -11,6 +11,7 @@ interface RichTextDoc {
   content: { type: "paragraph" }[];
 }
 interface HeroFields {
+  kicker: string | null;
   headline: string;
   background: AssetStub<"image"> | null;
   callToAction: Link | null;
@@ -21,6 +22,7 @@ type Faq = Component<"faq", { items: FaqItem[] }>;
 interface SeoMeta {
   title: string | null;
   noIndex: boolean;
+  robots: string | null;
 }
 type Article = Entry<
   "article",
@@ -78,9 +80,9 @@ const draft: Draft<Article> = {
       // A shared component whose entry isn't published comes back without fields.
       { key: "s1", type: "hero", sys: { ref: "00000000-0000-7000-8000-000000000004" }, fields: null },
       // An embedded component missing a required field.
-      { key: "e1", type: "hero", sys: { ref: null }, fields: { headline: null, background: null, callToAction: null } },
+      { key: "e1", type: "hero", sys: { ref: null }, fields: { kicker: null, headline: null, background: null, callToAction: null } },
     ],
-    seo: { title: null, noIndex: false },
+    seo: { title: null, noIndex: false, robots: null },
     social: null,
     feature: null,
     callToAction: null,

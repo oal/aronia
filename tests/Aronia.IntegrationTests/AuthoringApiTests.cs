@@ -173,6 +173,13 @@ public sealed class AuthoringApiTests
         (await writing.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Yes" } })).Expect(HttpStatusCode.OK);
         var seo = new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["seo.title"] = "Search title" } };
         (await writing.PatchJson($"entries/{article}", seo)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        // A field permission inside a plain object holds too, by path or in a whole object; the object's other fields stay free.
+        (await writing.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["social"] = new JsonObject { ["title"] = "S", ["noIndex"] = true } } }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        (await writing.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["social"] = new JsonObject { ["title"] = "S" } } }))
+            .Expect(HttpStatusCode.OK);
+        (await writing.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["social.noIndex"] = true } }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
         // Sending back what was read changes nothing, so it needs no field permission.
         var view = (await writing.GetJson($"entries/{article}?locale=en")).Expect(HttpStatusCode.OK).Json;
         (await writing.SendJsonAsync(HttpMethod.Put, $"entries/{article}/parts/en",

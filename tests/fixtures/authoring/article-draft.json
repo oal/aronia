@@ -61,6 +61,7 @@
           "ref": null
         },
         "fields": {
+          "kicker": null,
           "headline": null,
           "background": null,
           "callToAction": null
@@ -69,7 +70,8 @@
     ],
     "seo": {
       "title": null,
-      "noIndex": false
+      "noIndex": false,
+      "robots": null
     },
     "social": null,
     "feature": null,

@@ -78,11 +78,10 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
             fields["slug"] = await FreshSlugAsync(ctx, source, siteId, slugField.Localized ? first : null, (string?)fields["slug"], target.Layer, ct).ConfigureAwait(false);
         }
         var unique = type.Fields.Where(f => f.Constraints.Unique && !(slugField is not null && f.Key == "slug")).ToList();
-        var retired = type.Fields.Where(f => f.Retired).Select(f => f.Key).ToList();
         var cleared = new List<WriteWarning>();
         ClearUnique(fields, unique, type.HasVariants ? first : null, cleared);
-        // A retired field is read-only: served from the entries that have it, never written to a new one.
-        retired.ForEach(key => fields.Remove(key));
+        // A retired field (at any depth) is read-only: served from the entries that have it, never written to a new one.
+        RetiredFields.Strip(ctx.Schema, type, fields);
         // The copy goes right after the original wherever it has a place: placed, or at a key its create or drafts recorded.
         var placed = type.IsTreePage && (source.Placement is { SortKey.Length: > 0 } || source.Created is { SortKey.Length: > 0 });
         var changeset = target.Changeset?.Id;
@@ -108,7 +107,7 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
                 localized["slug"] = await FreshSlugAsync(ctx, source, site, locale, (string?)localized["slug"], target.Layer, ct).ConfigureAwait(false);
             }
             ClearUnique(localized, unique, locale, cleared);
-            retired.ForEach(key => localized.Remove(key));
+            RetiredFields.Strip(ctx.Schema, type, localized);
             await new AddLocaleHandler().Handle(new AddLocale { Entry = new EntryRef(copy), Locale = locale, Fields = localized, Changeset = changeset, Target = writeTarget }, ctx, ct)
                 .ConfigureAwait(false);
         }

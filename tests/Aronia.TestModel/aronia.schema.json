@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:7913a4cd260c1c78b32ec09fb5c6eb4a852b0b6b7831eb46c71baf08f9c23824",
+  "hash": "sha256:642d02178b177dd5928257b0300fc7bbb59a2cb19526c6c1a150a503f2e32690",
   "sites": [
     {
       "id": "canonical",
@@ -191,7 +191,8 @@
           "localized": true,
           "default": {
             "title": null,
-            "noIndex": false
+            "noIndex": false,
+            "robots": null
           },
           "constraints": {},
           "builtIn": false,
@@ -532,6 +533,18 @@
           "default": null,
           "constraints": {},
           "builtIn": false
+        },
+        {
+          "key": "kicker",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "retired": true
         },
         {
           "key": "background",
@@ -1408,6 +1421,18 @@
           "default": null,
           "constraints": {},
           "builtIn": false
+        },
+        {
+          "key": "note",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "retired": true
         }
       ]
     },
@@ -1437,7 +1462,20 @@
           "localized": false,
           "default": false,
           "constraints": {},
-          "builtIn": false
+          "builtIn": false,
+          "requiresPermission": "SeoPermission"
+        },
+        {
+          "key": "robots",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "retired": true
         }
       ]
     }
