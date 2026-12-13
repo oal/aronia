@@ -259,6 +259,118 @@ public sealed class BatchAndSearchTests
     }
 
     [Fact]
+    public async Task Searching_as_you_type_finds_unfinished_words_and_snippets_name_their_section()
+    {
+        await using var host = await Hosts.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home page", author));
+        var guide = await Entries.CreateAndPublishAsync(host, Entries.Article("routes", "Routes", author, parent: root,
+            extra: new JsonObject
+            {
+                ["summary"] = "How pages get their addresses.",
+                ["body"] = JsonNode.Parse("""
+                    {"type":"doc","attrs":{"schemaVersion":1},"content":[
+                      {"type":"paragraph","content":[{"type":"text","text":"Every page has a path."}]},
+                      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Anchored routes"}]},
+                      {"type":"paragraph","content":[{"type":"text","text":"A route follows its page when it moves."}]},
+                      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Redirects"}]},
+                      {"type":"paragraph","content":[{"type":"text","text":"Searching for an old path finds the redirect to the new one."}]},
+                      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Install"}]},
+                      {"type":"paragraph","content":[{"type":"text","text":"Run the installer, then read the documentation."}]},
+                      {"type":"heading","attrs":{"level":3},"content":[{"type":"text","text":"Usage"}]},
+                      {"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Wrap <App> in the router to use the configuration."}]}]}]},
+                      {"type":"heading","attrs":{"level":2,"id":"filtering"},"content":[{"type":"text","text":"Filters"}]},
+                      {"type":"paragraph","content":[{"type":"text","text":"Using posts, pass a Func<T, bool> predicate."}]},
+                      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Types"}]},
+                      {"type":"paragraph","content":[{"type":"text","text":"A bool field is a checkbox."}]}]}
+                    """),
+            }));
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(ct);
+
+        // An unfinished word finds nothing as a whole word; as a prefix it finds the words it begins as written, also past
+        // their stem ("searchin" is past "search", which "searching" is indexed as; "usin" past "use", what "using" is), and
+        // the words before it keep web-search syntax.
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=redir")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=redir&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=searchin&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=usin&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // A word isn't matched by a shorter one's stem: "postgres" begins no word here, though it begins "post" ("posts").
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=postgres&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // Words before it that are only stop words don't stop it.
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=the%20redir&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=old%20pa&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([root], Ids((await host.Query.GetJson("search?site=docs&q=-old%20pa&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // A prefix that is a stop word ("in", "do") still finds the words it begins, and an unfinished word runs past its
+        // stem as far as it likes ("configuratio" past "configur").
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=in&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=do&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=configuratio&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // After "or" the last word is whole: AND would undo the OR.
+        Assert.Equal([root], Ids((await host.Query.GetJson("search?site=docs&q=home%20or%20redir&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // A query that ends in a space is whole words, as without prefix.
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=redir%20&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        (await host.Query.GetJson("search?site=docs&q=redir&prefix=yes")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+
+        // The snippet marks the prefix's match and names the heading above it: the field, the heading's position among
+        // its top-level headings, its text and level. A match above the first heading has no section.
+        var found = (await host.Query.GetJson("search?site=docs&q=redir&prefix=true&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        var snippet = found["items"]![0]!["meta"]!["snippet"]!.AsObject();
+        Assert.Contains("redirect", ((string)snippet["text"]!)[(int)snippet["matches"]![0]!["start"]!..(int)snippet["matches"]![0]!["end"]!], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("""{"field":"body","index":1,"heading":"Redirects","level":2}""", snippet["section"]!.ToJsonString());
+        // In a list, past text Postgres reads as a tag (which ts_headline gives back as a space).
+        var listed = (await host.Query.GetJson("search?site=docs&q=wrap&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("""{"field":"body","index":3,"heading":"Usage","level":3}""", listed["items"]![0]!["meta"]!["snippet"]!["section"]!.ToJsonString());
+        // Not past what only looks like a tag: Postgres keeps "Func<T, bool>" as text, so its "bool" is placed under its own
+        // heading, not under the other "bool". A heading with its own anchor names it.
+        var generic = (await host.Query.GetJson("search?site=docs&q=bool&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("""{"field":"body","index":4,"heading":"Filters","level":2,"id":"filtering"}""", generic["items"]![0]!["meta"]!["snippet"]!["section"]!.ToJsonString());
+        var above = (await host.Query.GetJson("search?site=docs&q=path&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(above["items"]![0]!["meta"]!["snippet"]!["section"]);
+
+        // A prefix search pages on with its cursor; a whole-word search refuses it.
+        var paged = (await host.Query.GetJson("search?site=docs&q=pa&prefix=true&limit=1")).Expect(HttpStatusCode.OK).Json;
+        Assert.NotNull(paged["next"]);
+        var second = (await host.Query.GetJson("search?site=docs&q=pa&prefix=true&limit=1&cursor=" + Uri.EscapeDataString((string)paged["next"]!))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(new[] { guide, root }.Order(StringComparer.Ordinal), Ids(paged).Concat(Ids(second)).Order(StringComparer.Ordinal));
+        (await host.Query.GetJson("search?site=docs&q=pa&limit=1&cursor=" + Uri.EscapeDataString((string)paged["next"]!))).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
+
+        // The same through batch and GraphQL.
+        var batch = (await host.Query.GetJson("batch?q=" + Uri.EscapeDataString("""{"found":{"search":{"prefix":true,"q":"redir","site":"docs","snippet":true}}}"""))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(found["items"]!.ToJsonString(), batch["found"]!["items"]!.ToJsonString());
+        var gql = await new GraphQL.GraphQLHarness(host).RunAsync("""
+            { search(site: "docs", q: "redir", prefix: true, first: 5) { hits { node { id } snippet { section { field index heading level } } } } }
+            """);
+        Assert.True(gql["errors"] is null, gql.ToJsonString());
+        Assert.Equal(snippet["section"]!.ToJsonString(), gql["data"]!["search"]!["hits"]![0]!["snippet"]!["section"]!.ToJsonString());
+
+        // And read in process, as the model's types.
+        var reader = await host.Services.GetRequiredService<Aronia.Reading.SiteReaders>().OpenAsync(new Aronia.Reading.ReadRequest { Site = "docs" }, cancellationToken: ct);
+        var hits = await reader.Search<Aronia.TestModel.Article>("redir").AsYouType().WithSnippets().Take(5).ToListAsync(ct);
+        var hit = Assert.Single(hits);
+        Assert.Equal("Routes", hit.Entry.Entry.Heading);
+        Assert.Equal("Redirects", hit.Section?.Heading);
+        Assert.Equal(1, hit.Section?.Index);
+        Assert.StartsWith("redirect", hit.Snippet![hit.Matches[0]], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("l:docs:article:en", reader.CacheTags);
+        Assert.Empty(await reader.Search<Aronia.TestModel.Article>("redir").ToListAsync(ct));
+        var plain = Assert.Single(await reader.Search<Aronia.TestModel.Article>("redirect").ToListAsync(ct));
+        Assert.Null(plain.Snippet);
+
+        // A search document without its words (as one written by a host from before they were kept) makes the next pass
+        // rebuild them all, whatever the recorded configurations say.
+        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        {
+            await connection.OpenAsync(ct);
+            await using var command = new NpgsqlCommand("UPDATE aronia.search_documents SET words = NULL", connection);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=usin&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(ct);
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=usin&prefix=true")).Expect(HttpStatusCode.OK).Json));
+    }
+
+    [Fact]
     public async Task The_indexer_never_skips_a_publish_whose_transaction_commits_late()
     {
         await using var host = await Hosts.StartAsync();

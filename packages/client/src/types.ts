@@ -446,6 +446,20 @@ export type SearchHit<E> = E & { meta?: { snippet: SearchSnippet | null } };
 export interface SearchSnippet {
   text: string;
   matches: { start: number; end: number }[];
+  /** The heading above the first match, when it is in a rich text field below a heading: where on the page to link to. */
+  section?: SnippetSection;
+}
+
+/** Where a snippet's first match is: under a heading of a rich text field. */
+export interface SnippetSection {
+  /** The rich text field's key. */
+  field: string;
+  /** The heading's position among the field's top-level headings, 0 first. */
+  index: number;
+  heading: string;
+  level: number;
+  /** The heading's own anchor (`attrs.id`), when it names one; a renderer uses it before one made from the text. */
+  id?: string;
 }
 
 /** A scalar a `where` compares with. */

@@ -77,7 +77,7 @@ export interface QueryArgs {
   tree: { site: string; root?: string; depth?: number; locale?: string; select?: string; limit?: number; cursor?: string };
   singleton: { site: string; type: string; key?: string; locale?: string; select?: string };
   routes: { site: string; locale?: string; limit?: number; cursor?: string };
-  search: { site: string; q: string; type?: string; locale?: string; mode?: "fts"; select?: string; limit?: number; cursor?: string; snippet?: boolean };
+  search: { site: string; q: string; type?: string; locale?: string; mode?: "fts"; select?: string; limit?: number; cursor?: string; snippet?: boolean; prefix?: boolean };
   feed: { site: string; since?: string; limit?: number };
   /** One served site: its locales, URL strategy, origin and whether it may be indexed. */
   site: { site: string };
@@ -184,7 +184,7 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       return { path: `/sites/${enc(site)}/routes`, params };
     }
     case "search": {
-      const { site, q, type, locale, mode, select, limit, cursor, snippet } = query.args;
+      const { site, q, type, locale, mode, select, limit, cursor, snippet, prefix } = query.args;
       set(params, "site", site);
       set(params, "q", q);
       set(params, "type", type);
@@ -194,6 +194,7 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       set(params, "limit", limit);
       set(params, "cursor", cursor);
       set(params, "snippet", snippet === true ? "true" : undefined);
+      set(params, "prefix", prefix === true ? "true" : undefined);
       return { path: "/search", params };
     }
     case "feed": {
@@ -420,8 +421,13 @@ export interface SearchOptions<S extends SchemaShape, K, X> extends SiteOption<S
   select?: X;
   limit?: number;
   cursor?: string;
-  /** Each item carries `meta.snippet`: an excerpt of its searchable text with the matches marked (see `snippetParts`). */
+  /**
+   * Each item carries `meta.snippet`: an excerpt of its searchable text with the matches marked (see `snippetParts`), and
+   * the heading above the first match (`section`).
+   */
   snippet?: boolean;
+  /** Search as you type: the last word of `q`, when `q` doesn't end in a space, also finds the words it begins. */
+  prefix?: boolean;
 }
 
 export interface FeedOptions<S extends SchemaShape> extends SiteOption<S> {

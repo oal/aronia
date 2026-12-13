@@ -717,12 +717,26 @@ type SearchSnippet {
   text: String!
   "Where the matches are in text, as UTF-16 offsets."
   matches: [SnippetMatch!]!
+  "The heading above the first match, when it is in a rich text field below a heading."
+  section: SnippetSection
 }
 
 "A match in a snippet: text from start up to end."
 type SnippetMatch {
   start: Int!
   end: Int!
+}
+
+"Where a snippet's first match is: under a heading of a rich text field."
+type SnippetSection {
+  "The rich text field's key."
+  field: String!
+  "The heading's position among the field's top-level headings, 0 first."
+  index: Int!
+  heading: String!
+  level: Int!
+  "The heading's own anchor (attrs.id), when it names one."
+  id: String
 }
 
 "How search finds and ranks: full text (the default), by meaning (vector search), or both fused by reciprocal rank."
@@ -740,7 +754,7 @@ type Query {
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
   entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String): EntryConnection
   "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode)."
-  search(site: String, locale: String, q: String!, types: [EntryType!], mode: SearchMode, first: Int, after: String): SearchConnection
+  search(site: String, locale: String, q: String!, types: [EntryType!], mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection
   "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
   tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
   "A listing of 'article' entries, filtered, sorted and paged."

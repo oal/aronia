@@ -280,7 +280,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 }
                 // A search with snippets has one more column after its sort values.
                 var snippet = reader.FieldCount > 6 + values.Length ? reader.GetText(6 + values.Length) : null;
-                items.Add(MapHit(reader) with { SortValues = values, Snippet = snippet });
+                // And then what its text-search parser read as tags in the text the snippet is excerpted from.
+                var tags = reader.FieldCount > 7 + values.Length && !reader.IsDBNull(7 + values.Length) ? reader.GetFieldValue<string[]>(7 + values.Length) : null;
+                items.Add(MapHit(reader) with { SortValues = values, Snippet = snippet, SnippetTags = tags });
             }
         }
         long? total = null;
@@ -701,9 +703,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var filter = ids is null ? "true" : "d.entry_id = ANY($2)";
         await using (var upsert = new NpgsqlCommand(
             $"""
-            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, indexed_at)
-            SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, {SearchSql.Vector(fields)}, $1 FROM published_documents d WHERE {filter}
-            ON CONFLICT ON CONSTRAINT search_documents_key DO UPDATE SET type = EXCLUDED.type, visibility = EXCLUDED.visibility, tsv = EXCLUDED.tsv, indexed_at = EXCLUDED.indexed_at
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, indexed_at)
+            SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility, {SearchSql.Vector(fields)}, {SearchSql.Words(fields)}, $1 FROM published_documents d WHERE {filter}
+            ON CONFLICT ON CONSTRAINT search_documents_key DO UPDATE SET type = EXCLUDED.type, visibility = EXCLUDED.visibility, tsv = EXCLUDED.tsv, words = EXCLUDED.words,
+                indexed_at = EXCLUDED.indexed_at
             """, connection, transaction))
         {
             upsert.Parameters.Add(Sql.Time(now));
@@ -779,7 +782,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         const string fingerprint = "SELECT convert_to(coalesce(string_agg(code || '=' || fts_config::text, ',' ORDER BY code), ''), 'UTF8') FROM locales";
         await using (var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false))
         await using (var command = new NpgsqlCommand(
-            $"SELECT ({fingerprint}) IS NOT DISTINCT FROM (SELECT value FROM system_keys WHERE name = 'search.fts')", connection))
+            // Or a search document has no words: written by a host from before they were kept (a rolling deploy), which
+            // may also have rebuilt and recorded the configurations without them.
+            $"SELECT ({fingerprint}) IS NOT DISTINCT FROM (SELECT value FROM system_keys WHERE name = 'search.fts') AND NOT EXISTS (SELECT 1 FROM search_documents WHERE words IS NULL)", connection))
         {
             if ((bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!)
             {

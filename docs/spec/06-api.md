@@ -1255,7 +1255,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - **Statement timeout:** Query API statements run with a `statement_timeout` (`Aronia:Query:StatementTimeout`, default
   5 s, zero turns it off; a separate connection pool from operations). A read that runs longer is
   `unavailable`/`queryTimeout` (in a batch, that sub-query's problem).
-- **Search:** `GET /search?site=&locale=&q=&type=&mode=&select=&limit=&cursor=&snippet=` returns `{ items, next }`, entries
+- **Search:** `GET /search?site=&locale=&q=&type=&mode=&select=&limit=&cursor=&snippet=&prefix=` returns `{ items, next }`, entries
   shaped like a listing's, best match first: `ts_rank_cd` over the search document (the title at weight A and the
   `[Searchable(Weight)]` fields at theirs, rich text by its text nodes) in the locale's text-search configuration,
   ties by id, keyset-paged. Ranking is capped: a query matching more than 1 000 documents ranks the newest 1 000
@@ -1285,6 +1285,28 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   after the limit; a search without it costs nothing more. A semantic hit's snippet is the excerpt's opening words when
   no word matches; a hit with no searchable text has `null`. GraphQL selects it: `search { hits { node { … } snippet {
   text matches { start end } } } }` (`hits` reads the same page as `nodes`; selecting `snippet` turns it on).
+  **Sections (since 0.1.0-preview.5):** a snippet whose first match is in a rich text field, below one of its top-level
+  headings, also has `section`: `{ "field", "index", "heading", "level", "id" }`, the field's key, the heading's position
+  among the field's top-level headings (0 first, so a heading whose text comes twice is still told apart), its text and
+  level, and its `attrs.id` when it names one (omitted otherwise). A front end links the hit to that heading's anchor.
+  It is found from the snippet, not stored: the engine builds the searchable text the excerpt came from out of the hit's
+  document (with each tag Postgres's parser read in that text, which the query returns with the snippet, as one space,
+  as `ts_headline` gives it back), finds the fragment holding the first match in it, and walks back from the
+  text block it is in (a block inside a list or an embedded component counts as the top-level node holding it). When
+  the fragment isn't found, the match with the text just before it, or the match alone, is used only where it is in the
+  text once; otherwise there is no section rather than a wrong one. A match above the first heading, in a field that
+  isn't rich text, or in the title has none. GraphQL's
+  `SearchSnippet` has `section { field index heading level id }`.
+  **Search as you type (since 0.1.0-preview.5):** `prefix=true` (a batch's `"prefix": true`, GraphQL's `prefix: true`)
+  makes the last word of `q` also find the words it begins, when `q` doesn't end in a space or a quote and the word is at
+  least two letters or digits, outside a phrase, not `-word`, not `or` and not right after `or` (joined with AND, it
+  would undo the OR). The words before it keep web-search syntax and match the stems as before (unless they are only
+  stop words); the last is matched as a prefix of the document's words as written: a search document keeps them beside
+  its stems (`search_documents.words`, the same fields at the same weights in the `simple` configuration, which neither
+  stems nor drops stop words). So `do` finds `document`, `usin` finds `using` (whose stem `use` it isn't a prefix of),
+  `configuratio` finds `configuration`, and `postgres` doesn't find `posts` (whose stem `post` it begins). The rank adds
+  the two parts. Snippets mark the words the prefix matched (and the other forms of their stems). A prefix search's
+  cursor is its own (another search refuses it with `badCursor`), and vector modes rank their vector side as before.
 
 Authoring API tokens are separate from Query API tokens. As built (M3), the Authoring API accepts personal access
 tokens (`aru_`) and service tokens (`ars_`); read (`arr_`) and preview (`arp_`) tokens are refused there
@@ -1425,7 +1447,7 @@ and M9-B's plan), and since M9-B1 served:
   locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after)` across types (the system fields
   only); a listing per listable type (`articles(where:, sort:, first:, after:)`, its `[Filterable]` and `[Sortable]`
   fields); `tree(site, root, depth, locale, first, after)` → `TreeConnection { nodes: [TreeItem { entry depth hasChildren }]
-  pageInfo treeVersion }`, a page of the REST tree's walk (`first` its `limit`, `after` its cursor); `search(site, locale, q, types, mode, first, after)` → `SearchConnection` (`nodes`, `hits { node snippet }`,
+  pageInfo treeVersion }`, a page of the REST tree's walk (`first` its `limit`, `after` its cursor); `search(site, locale, q, types, mode, prefix, first, after)` → `SearchConnection` (`nodes`, `hits { node snippet }`,
   `pageInfo`); a field
   per singleton type (`siteSettings(site, key?, locale)`); `__typename` is `Query`. Every root compiles to the REST
   call it mirrors with the engine's `Selection`; wherever a root may return several types (`resolve`, `entry`,

@@ -970,7 +970,16 @@
             "name": "snippet",
             "in": "query",
             "required": false,
-            "description": "true adds meta.snippet to each item: an excerpt of its searchable text, { text, matches: [{ start, end }] } with the matches as UTF-16 offsets.",
+            "description": "true adds meta.snippet to each item: an excerpt of its searchable text, { text, matches: [{ start, end }] } with the matches as UTF-16 offsets, and section, the heading above the first match in a rich text field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "query",
+            "required": false,
+            "description": "true searches as you type: the last word of q, when q doesn't end in a space, also finds the words it begins (full text only).",
             "schema": {
               "type": "string"
             }
@@ -2019,6 +2028,34 @@
                         "end"
                       ]
                     }
+                  },
+                  "section": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "index": {
+                        "type": "integer"
+                      },
+                      "heading": {
+                        "type": "string"
+                      },
+                      "level": {
+                        "type": "integer"
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "index",
+                      "heading",
+                      "level",
+                      "id"
+                    ],
+                    "description": "The heading above the first match, when it is in a rich text field below a heading: the field, the heading's position among the field's top-level headings (0 first), its text, its level and its own anchor (attrs.id) when it names one."
                   }
                 },
                 "required": [
