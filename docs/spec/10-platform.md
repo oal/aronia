@@ -461,8 +461,8 @@ public sealed class NotifySlack : IEventHandler
   replayable) rather than dropping it. `handlers.forget` is `POST handlers/{handler}/forget` (no operation is a
   `DELETE`). Doctor reports parked events, a handler waiting on a failing event, and handlers no longer declared.
   Verification fixes: a handler's transaction sets `statement_timeout` to its timeout, and a timed-out attempt whose
-  session can't roll back (a statement still running) has its connection ended (`IStorageSession.AbortAsync`) before
-  the failure is recorded, so the claim is free for it; a retrying row the cursor passes (an event the handler stopped
+  session can't roll back (a statement still running) has its connection ended (`IStorageSession.AbortAsync`, which
+  waits until the backend is gone) before the failure is recorded, so the claim is free for it; a retrying row the cursor passes (an event the handler stopped
   matching) is dropped, and "waiting on" counts only rows after the cursor; `system.reset` truncates
   `handler_failures`, and adoption deletes the outbound handlers' failures with their cursors; `handlers.replay`
   counts only what it marked and refuses a handler no longer declared; a replay that fails is recorded under the claim.
