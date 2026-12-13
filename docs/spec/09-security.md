@@ -875,7 +875,8 @@ fix (`M20AFixTests`):
   the `blob` value of the asset read whole, and so in its presets' URLs (the URL with `&preset=`). The expiry is the end of
   the hour after the one the read was made in (Unix seconds, whole UTC hours), the same for every URL of one answer. The
   MAC is the first 16 bytes (base64url) of HMAC-SHA256 over `{asset id}~{blob SHA-256}~{expiry}`, keyed with a key derived
-  from the media signing key for this use only (`RestrictedAssets.DeriveKey`, as the preview asset URL's). It covers the
+  from the media signing key for this use only (`RestrictedAssets.DeriveKey`, as the preview asset URL's, and since M20-D
+  with the host's environment name). It covers the
   file, not the transform, so `@aronia-cms/client`'s and Razor's image helpers, which append their parameters to the stub's
   URL, keep it in every `srcset`, preset and format without knowing about it (a case in `tests/fixtures/images` pins that);
   a transform outside the unsigned policy still needs `sig`, computed without `access` (or `preview`).
@@ -907,6 +908,31 @@ fix (`M20AFixTests`):
   follows every signed URL each reader got: anonymous readers and visitors who aren't signed in never get the file, a
   signed-in visitor does, and the plain URL never serves it. `SiteOnlyDatabaseTests` serves a member's Razor page with a
   signed `<img>` from a host whose database user may only read.
+
+*Verification fixes (M20-D)*: M20-B and M20-C were checked again, merged, on every read path (batch, GraphQL fragments and
+aliases, `where` and `sort` everywhere they are parsed, field fallback, stega, search snippets, vector chunks, sort cursors,
+ETags and cache tags, typed reads and write-back, webhooks, sync) and on the signed URLs (replay for another asset, file or
+transform, the hour boundaries, caching, a reader losing access, the site-only host, restored mode). These failed a test
+before their fix (`M20BFixTests`, `M20CFixTests`):
+
+- **A public webhook carries no draft.** A `visibility: public` webhook subscribed to draft events (`entry.created`,
+  `entry.draftSaved` and the other events whose document is a draft's) delivered the draft's unpublished text. The public
+  reads no draft: those events go out with ids only (`documentWithheld`), as a restricted entry's do.
+- **Clocks a moment apart.** A URL made just after the hour turned on one host (the CMS) was refused by another whose clock
+  was a moment behind (a site-only host, a replica), since its expiry reached past what that host could sign. Verifying
+  allows five minutes of skew (`RestrictedAssets.ClockSkew`); a URL still stops working at its expiry, so the two-hour bound
+  holds.
+- **A restored copy's URLs work only there.** A database restored into another environment carries the media signing key,
+  so a URL given to a reader of the copy (staging, a developer's machine) worked on the source. The key restricted URLs
+  are signed with is derived with the host's environment name (`Aronia:EnvironmentName`, its kind when unset), so a
+  site-only host must have its CMS host's name.
+
+Checked and kept as they are: a restricted asset in a field with a visibility (the field is left out before references
+load, so only a reader admitted to the field and the asset gets its signed URL; a member admitted to the field but not
+the asset gets `null`); sort cursors carry the last item's sort values readably, but only a reader admitted to a field may
+sort on it, and a cursor is bound to its query; ETags are over the body; a URL already given works until it expires (two
+hours at most) after its reader loses access; a public asset in a members-only field is as public as the asset (anyone who
+lists files finds it: make the asset restricted too).
 
 ## Content and upload safety
 

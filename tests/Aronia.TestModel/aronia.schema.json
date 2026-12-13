@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:a291a68cffbd29ae510a108b9fb5482b4b12a19863a8d713cd48041055f98882",
+  "hash": "sha256:dc564d35c0ef021faa2bdbc650d0c1d9e495ed4992396e0cf9f3aa2ecb369214",
   "sites": [
     {
       "id": "canonical",
@@ -260,6 +260,19 @@
           "constraints": {},
           "builtIn": false,
           "visibility": ["nobody"]
+        },
+        {
+          "key": "memberFile",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["file"],
+          "visibility": ["members"]
         }
       ]
     },

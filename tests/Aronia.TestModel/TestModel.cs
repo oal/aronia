@@ -320,6 +320,10 @@ public sealed partial record Article : IPage<Article>
     /// <summary>For authoring only (M20-B): no Query API reader gets it.</summary>
     [Visibility(Visibility.Nobody)]
     public string? EditorNote { get; init; }
+
+    /// <summary>A members-only file (M20-D's check of a restricted asset in a field with a visibility).</summary>
+    [Visibility("members")]
+    public Asset<Aronia.Assets.File>? MemberFile { get; init; }
 }
 
 /// <summary>A taxonomy term whose label is per locale, with a built-in parent term.</summary>

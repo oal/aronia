@@ -440,6 +440,15 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             var shape = group.Key.Source != DocumentSource.None;
             var source = group.Key.Source == DocumentSource.Draft ? (ReadSource)new StackSource([group.Key.Layer!.Value]) : ReadSource.Published;
             var ids = group.Select(i => i.Entry).Distinct().ToList();
+            if (reader.PublicOnly && group.Key.Source == DocumentSource.Draft)
+            {
+                // The public reads no draft (M20-D's verification of M20-B): a draft event goes out with ids only.
+                foreach (var id in ids)
+                {
+                    read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] = (true, null, true);
+                }
+                continue;
+            }
             var (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring), ids, group.Key.Locale,
                 reader.Types.Count > 0 ? reader.Types : null, reader.Where, reader.Selection, shape, ct, reader.PublicOnly ? Reader.Anonymous : null).ConfigureAwait(false);
             foreach (var id in ids)

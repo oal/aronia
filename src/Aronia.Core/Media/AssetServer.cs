@@ -110,7 +110,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
 
     /// <summary>The key restricted asset URLs are signed with (<see cref="RestrictedAssets.DeriveKey"/>).</summary>
     public async ValueTask<byte[]> RestrictedKeyAsync(CancellationToken cancellationToken) =>
-        _restrictedKey ??= RestrictedAssets.DeriveKey(await SigningKeyAsync(cancellationToken).ConfigureAwait(false));
+        _restrictedKey ??= RestrictedAssets.DeriveKey(await SigningKeyAsync(cancellationToken).ConfigureAwait(false), host?.Name);
 
     /// <summary>A signer for one read's answer: every restricted asset URL in it expires at the end of the next hour.</summary>
     public async ValueTask<RestrictedAssetSigner> RestrictedSignerAsync(CancellationToken cancellationToken) =>

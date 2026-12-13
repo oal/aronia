@@ -291,7 +291,8 @@ webhook with `include: document` and `visibility: public` withholds documents of
 events go out with ids only, as `documentWithheld`) and leaves fields with a visibility out of the rest. Without it,
 bodies carry everything the webhook's reader reads, as today. *As built (M20-B)*: `data.visibility` is a list of
 requirements (`[]` public, `[["members"]]`), read when the event is dispatched (`null` once the entry's row is gone);
-`visibility: "public"` needs `include` and refuses a `where` on a field with a visibility; `""` on update removes it.
+`visibility: "public"` needs `include` and refuses a `where` on a field with a visibility; `""` on update removes it. Since
+M20-D it withholds draft documents too (events whose document is a draft's go out with ids only): the public reads no draft.
 Without it a webhook reads every field, `Visibility.Nobody` ones included.
 
 ## Jobs
