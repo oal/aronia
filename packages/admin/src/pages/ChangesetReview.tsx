@@ -17,6 +17,7 @@ import { changeKey, groupChanges } from "../model/diff.js";
 import { readForm, typeLabel, type FormModel } from "../model/form.js";
 import { actorName, actorWithClient, authorText, changesetOffers, changesetTitle, methodLabel, reviewActions, stepLabel, type Review } from "../model/review.js";
 import { refreshAfterChange } from "../components/refresh.js";
+import { namesLabel, whoLabel } from "../model/visibility.js";
 import { ChangesetManage } from "./changeset/ChangesetActions.js";
 import { ChangesetEntries } from "./changeset/ChangesetEntries.js";
 
@@ -488,7 +489,8 @@ function EntryChanges({ entry, changeset, model, titles }: { entry: EntryDiff; c
   // Only the variants it changes: a part with no field changes and no conflict says nothing.
   const parts = entry.parts.filter((p) => p.changes.length > 0 || p.conflicts.length > 0);
   // A new entry's "Created" says what its New entry badge says already.
-  const structural = entry.changes.filter((c) => !(entry.created && c.kind === "create"));
+  // A visibility change is a row of its own below, with what it does to the pages it covers.
+  const structural = entry.changes.filter((c) => !(entry.created && c.kind === "create") && !(entry.visibility && c.kind === "visibility"));
   return (
     <section className="card entry" aria-label={title}>
       <header className="entry-header">
@@ -517,7 +519,8 @@ function EntryChanges({ entry, changeset, model, titles }: { entry: EntryDiff; c
           })}
         </ul>
       ) : null}
-      {parts.length === 0 && structural.length === 0 ? <p className="muted">{t("review.noFieldChanges")}</p> : null}
+      {entry.visibility ? <VisibilityChange change={entry.visibility} model={model} /> : null}
+      {parts.length === 0 && structural.length === 0 && !entry.visibility ? <p className="muted">{t("review.noFieldChanges")}</p> : null}
       {parts.map((part) => (
         <div className="part" key={part.locale ?? "invariant"}>
           <h4 className="part-head">{part.locale ? t("review.part.locale", { locale: i18n.languageName(part.locale) }) : t("review.part.invariant")}</h4>
@@ -532,6 +535,39 @@ function EntryChanges({ entry, changeset, model, titles }: { entry: EntryDiff; c
         </div>
       ))}
     </section>
+  );
+}
+
+/**
+ * What a changeset does to who reads an entry's pages, against what readers have now: its visibility change from what to
+ * what, or a move under a parent that reads differently (the entry's own visibility stays), and how many pages it opens
+ * up (highlighted) or closes.
+ */
+function VisibilityChange({ change, model }: { change: NonNullable<EntryDiff["visibility"]>; model: FormModel }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const who = whoLabel(change.pages[0]?.after ?? [], model, i18n);
+  const byMove = change.before.length === change.after.length && change.before.every((name, i) => name === change.after[i]);
+  return (
+    <div className={`review-visibility${change.widens ? " review-visibility-widens" : ""}`} data-testid="review-visibility" data-widens={change.widens ? "" : undefined}>
+      <p>
+        <span className="badge badge-visibility">{t("change.visibility")}</span>{" "}
+        {byMove
+          ? t("visibility.review.byMove")
+          : t("visibility.review.change", { before: namesLabel(change.before, model, i18n), after: namesLabel(change.after, model, i18n) })}
+      </p>
+      {change.count > 0 ? (
+        change.widens ? (
+          <Notice tone="warning">
+            <p>
+              {t("visibility.review.widens", { count: change.count, who })}
+            </p>
+          </Notice>
+        ) : (
+          <p className="muted">{t("visibility.review.narrows", { count: change.count, who })}</p>
+        )
+      ) : null}
+    </div>
   );
 }
 

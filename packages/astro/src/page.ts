@@ -1,4 +1,4 @@
-import { ORIGIN_HEADER, isAroniaError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
+import { ORIGIN_HEADER, isAroniaError, isRestrictedError, type RestrictedError, type PageKeyOf, type AroniaClient, type ResolvedEntry, type SchemaShape, type Select, type Selected, type Site } from "@aronia-cms/client";
 import { redirectOfRequest, resolveOfRequest, type PreviewSession } from "@aronia-cms/preview";
 import { aroniaOf, type AroniaLocals } from "./locals.js";
 
@@ -12,7 +12,13 @@ export type ResolvedPage<S extends SchemaShape, X = undefined> = ResolvedEntry<S
 export type PageResult<S extends SchemaShape, X = undefined> =
   | { kind: "page"; page: ResolvedPage<S, X>; preview: PreviewSession | null; site: Site | null; client: AroniaClient<S> }
   | { kind: "redirect"; response: Response }
-  | { kind: "notFound"; response: Response };
+  | { kind: "notFound"; response: Response }
+  /**
+   * A live page the visitor isn't admitted to (docs/spec/07-frontend.md#members-only-content): `error.signedIn` false
+   * asks them to sign in (401), true says they may not read it (403). `response` is the bare status; the starter renders
+   * its "sign in to read this" page with it instead.
+   */
+  | { kind: "restricted"; error: RestrictedError; response: Response };
 
 let siteWarned = false;
 
@@ -104,6 +110,10 @@ export async function resolvePage<S extends SchemaShape, const X extends Select<
     };
   } catch (error) {
     if (isAroniaError(error, "not_found")) return { kind: "notFound", response: new Response(null, { status: 404 }) };
+    if (isRestrictedError(error)) {
+      aronia.responseHeaders?.set("Cache-Control", "private, no-store");
+      return { kind: "restricted", error, response: new Response(null, { status: error.status, headers: { "Cache-Control": "private, no-store" } }) };
+    }
     throw error;
   }
 }

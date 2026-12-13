@@ -127,7 +127,7 @@ The catalog today:
 | `entries.restore` | Write | `POST /entries/{entry}/restore` |
 | `entries.whereUsed` | Read | `GET /entries/{entry}/references` (*M14-B*: `changeset`, `limit`, `cursor`, and each item's `summary`; [Where used](#where-used)) |
 | `entries.move` | Publish | `POST /entries/{entry}/move` (`parent`, `root`, `after`, `before`, `changeset`, `target`). *M14-A2*: `after`/`before` may name an unpublished sibling (its draft sort key); moving a published page in the shared draft needs the dry run's confirm token (`needs_confirmation`/`confirmTokenRequired`), and the result's `moved` (`routes`: `entry`, `site`, `locale`, `from`, `to`, the first 100; `total`) lists the addresses that change, each old one redirecting; an unplaced page (a new drafted parent and draft key) or a move recorded in a changeset needs none. *M14-A3*: the token binds to the pages that move with it, their routes and the target parent's routes, and the key it lands at, so a child published under the page or the target parent renamed and published after the dry run makes it stale (`conflict`/`approvalStale`); a neighbour that shares its sort key with other siblings has them re-keyed instead of a `noRoomBetween` ([03](03-content-model.md#entries)) |
-| `entries.setVisibility` | Write | *M20, planned*: `POST /entries/{entry}/visibility` (`visibility`: `public`, `signedIn` or group names; `changeset`, `target`). Drafted into the shared draft or a changeset like a move; needs `content.visibility`. The dry run lists the entries whose effective visibility changes (the page's subtree); widening needs its confirm token ([09](09-security.md#visibility-m20-planned)). `entries.create` takes `visibility` too |
+| `entries.setVisibility` | Write | *As built (M20-A)*: `POST /entries/{entry}/visibility` (`visibility`: `public`, `signedIn` or group names; `changeset`, `target`). Drafted into the shared draft or a changeset like a move; needs `content.visibility`. The dry run lists the entries whose effective visibility changes (the page's subtree); widening needs its confirm token ([09](09-security.md#visibility-m20)). `entries.create` takes `visibility` too (needing `content.visibility` unless it is `["public"]`). The result's `visibility` has `before`, `after`, `widens`, the first 100 `pages` (each `entry`, `before`, `after`, `widens`) and `count`; the MCP tool is `set_entry_visibility` |
 | `entries.singleton` | Read | `GET /singletons/{type}` (`site`, `key`, `locale`, `changeset`) |
 | `drafts.resolveConflicts` | Write | `POST /entries/{entry}/conflicts` |
 | `changesets.create` | Write | `POST /changesets` (201, `Location`) |
@@ -219,7 +219,10 @@ changeset's entries, 0 once it is published or abandoned, when its drafts are go
 A page loads only its own entries' plans; `contentHash` is the whole changeset's on every page (for an open changeset
 computing it still reads every draft in it, [v1-readiness](../perf/v1-readiness.md)), so a reader of several pages
 (the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid` and
-the `problem` publishing would raise. `changesets.publish` returns the changeset and, per entry, the versions written,
+the `problem` publishing would raise. *M20-D*: an entry whose own visibility the changeset changes carries
+`visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
+visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
+`entries.setVisibility`'s dry run is. `changesets.publish` returns the changeset and, per entry, the versions written,
 the parts unpublished, its lifecycle and routes. Since M8-B2 a changeset read and `changesets.diff` carry its `review`
 (`requested`, `approvals` with `by`, `at`, `method`, `contentHash`, `current` and `comment`, `rejected`, `approved`,
 `approvalStale`, `approvalPath`; since M8-C also `history`, every review step oldest first with its `kind`
@@ -857,7 +860,11 @@ statement, it steps through sibling ranges (three index ranges cut at the page s
 with a draft key, and, keyless ones last by id) and asks which of each range's
 pages have children in one statement, so a page costs a few statements per level it visits, never the tree's size. Each item is the page's
 summary in the view (title, status, each locale's status, locales, URL, last edit), its depth, parent and whether it
-has children. The cursor is the last item's path from depth 0. *As built (M11-D)*: each item carries the page's live
+has children. *M20-D*: each item also carries `effectiveVisibility` (the requirements its published documents would
+carry in the view: its own visibility, its type's minimum and every ancestor's, drafted changes in a changeset's view
+included, ancestors above `root` read once per level), its own `visibility` (null when public) and `visibilityChanged`
+(the view's changeset records a change of it, like `moved`); `entries.find`'s summaries carry `visibility` and
+`visibilityChanged` the same way, and `entries.get`'s `sys.visibilityChanged`. The cursor is the last item's path from depth 0. *As built (M11-D)*: each item carries the page's live
 edit leases (`leases`, read for the whole page at once), as `entries.get` (`sys.leases`) and `entries.find`'s rows do.
 *M15-A*: in a changeset's view a page that exists only as a never-published shared draft is summarised from that draft
 (its title, statuses and locales), with `layer: "shared"`, as `entries.find` does.
@@ -892,22 +899,30 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | Token | Prefix | Use |
 |---|---|---|
 | none | – | Allowed when the site's published content is public; returns entries with visibility `public` only |
-| Read token | `arr_` | Read-only and site-scoped. It can unlock visibility groups (members-only content) and private sites. It is meant for servers, never browsers. *M20, planned*: a request can narrow its groups to the visitor's with `Aronia-Visitor-Groups` (below). |
+| Read token | `arr_` | Read-only and site-scoped. It can unlock visibility groups (members-only content) and private sites. It is meant for servers, never browsers. *As built (M20-A)*: a request can narrow its groups to the visitor's with `Aronia-Visitor-Groups` (below). |
 | Preview token | `arp_` | Short-lived and signed. It names a stack (changesets, optionally the shared drafts), a site and an expiry, and turns on the preview overlay and `Cache-Control: private, no-store`. |
 
-*M20, planned* ([09](09-security.md#visibility-m20-planned)):
+*M20* ([09](09-security.md#visibility-m20)); the first two are built (M20-A), fields too (M20-B), assets are planned (M20-C):
 
 - **`Aronia-Visitor-Groups: members, staff`** narrows a read token's groups to a visitor's for one request: a subset of
   the token's groups (`usage`/`badInput` otherwise), an empty value for a signed-in visitor in no group. Without it the
   token reads with all its groups. The response is `private` with `Vary: Authorization, Aronia-Visitor-Groups`.
+  *As built (M20-A)*: `signedIn` is a signed-in visitor in no group too (HTTP clients drop an empty header), and
+  `public` alone a visitor who isn't signed in (public content only, read through the token); a preview token ignores
+  the header.
 - **`restricted`.** `resolve` and reading an entry by id or path answer a problem with the reason `restricted` when the
   entry is live but the reader isn't admitted (`unauthenticated`, 401, without a token or visitor groups; `refused`,
   403, otherwise), with the visibility it needs (`visibility: ["members"]`). Everything else leaves the entry out as
-  now. GraphQL reports it as an error with `extensions.code: "restricted"` and the same `visibility`.
+  now. GraphQL reports it as an error with `extensions.code: "restricted"` and the same `visibility`. *As built
+  (M20-A)*: the `visibility` is the effective one, a list of requirements that must all hold (`[["members"]]`), and
+  the problem is `no-store`; a fallback route or a route-history redirect leads to the page, which then says
+  `restricted`.
 - **Fields with a visibility** are left out of documents for readers they don't admit, at every path (expanded
   references, batch, GraphQL, typed reads); `where` and `sort` on one are `usage`/`fieldHidden` for such a reader, and
-  `select` leaves it out. In the GraphQL schema such a field is nullable.
-- **Restricted assets' URLs** in answers are signed and expire ([09](09-security.md#visibility-m20-planned)).
+  `select` leaves it out. In the GraphQL schema such a field is nullable. *As built (M20-B)*: omitted from every
+  shaped document (search hits, trees, `resolve` and stubs included); a preview reads group fields but never a
+  `Visibility.Nobody` field; an answer carrying such a field is `private`; never in a search index.
+- **Restricted assets' URLs** in answers are signed and expire ([09](09-security.md#visibility-m20)).
 
 ### Endpoints
 
@@ -1175,7 +1190,10 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `fp` is the spec's focal-point parameter as `x,y` (each 0–1). *M14-A*: `preview`, a grant bound to a preview token,
   serves an asset that isn't published: a read through a preview token appends it to every asset URL it returns, and
   the endpoint serves the blob it names, under the same policy, `private, no-store`, while the token is live; an
-  invalid, altered, expired or revoked grant is `not_found`/`asset` ([07](07-frontend.md#images-in-a-preview)).
+  invalid, altered, expired or revoked grant is `not_found`/`asset` ([07](07-frontend.md#images-in-a-preview)). *M20-C*:
+  `access`, a restricted asset's signature: a read by a reader who sees the asset appends it to the asset's URL, and the
+  file and its transforms are served only with it, `private` until it expires; without it, or with one that doesn't verify
+  or has expired, the file is `refused`/`signatureRequired` (403) ([09](09-security.md#visibility-m20)).
 - `GET /media/policy` returns the transform policy: the unsigned set (`widths`, `formats` webp and jpeg, `dpr` 1–2,
   `enlarge: false`, `presets` with name, width, height, fit and formats), `defaultQuality`, `maxDimension`, and
   `signed` (the parameters, formats, fits, quality range and `dpr` a signature allows, and how to sign). An unsigned

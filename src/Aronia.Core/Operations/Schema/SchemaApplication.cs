@@ -37,7 +37,13 @@ internal static class SchemaRules
         foreach (var step in plan.Steps)
         {
             text.Append(step.Kind).Append('|').Append(step.Site).Append('|').Append(step.Type).Append('|').Append(step.Field).Append('|').Append(step.Object).Append('|')
-                .Append(step.From).Append('|').Append(step.Destructive).Append('|').Append(step.Description).Append('\n');
+                .Append(step.From).Append('|').Append(step.Destructive).Append('|').Append(step.Description);
+            if (step.Group is not null)
+            {
+                // Appended only for group steps, so the hashes of plans without them (approvals already given) stay as they were.
+                text.Append("|g:").Append(step.Group);
+            }
+            text.Append('\n');
         }
         return "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())));
     }
@@ -152,6 +158,14 @@ internal static class SchemaAnalysis
             // A plain object type's field: stored wherever the object is, in every type that holds it.
             var anyNested = await HasNestedAsync(ctx, applied, null, objectName, step.Field!, ct).ConfigureAwait(false);
             return anyNested ? step : step with { Destructive = false, Description = step.Description + " (no stored values, so nothing is removed)" };
+        }
+        if (step.Check == SchemaCheck.GroupInUse)
+        {
+            // A group content still names can't go: its content would read as if nobody may read it, or be made public by
+            // hand. The entries are listed, to set another visibility on first.
+            var (entries, count) = await ctx.Content.GetEntriesNamingGroupAsync(step.Group!, Sample, ct).ConfigureAwait(false);
+            var result = step with { Affected = entries, AffectedCount = count };
+            return count == 0 ? result : Refused(result, $"entries still name it in their visibility; give them another visibility first (entries.setVisibility), or rename the group with RenamedFrom");
         }
         var typeKey = step.Type!;
         var stored = StoredKey(plan, typeKey);
@@ -390,8 +404,19 @@ internal static class SchemaApplication
                         ids.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchored, ct).ConfigureAwait(false));
                     }
                     break;
-                case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex:
+                case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex or SchemaActionKind.DropSearchDocuments or SchemaActionKind.PurgeType:
                     break;
+                case SchemaActionKind.RenameGroup:
+                    ids.UnionWith((await ctx.Content.GetEntriesNamingGroupAsync(action.From!, int.MaxValue, ct).ConfigureAwait(false)).Entries);
+                    break;
+                case SchemaActionKind.RecomputeVisibility:
+                {
+                    // The type's entries and the placed pages under them (their effective visibility follows).
+                    var own = await AllAsync(ctx, renamed.GetValueOrDefault(action.Type!, action.Type!), EntryScope.All, ct).ConfigureAwait(false);
+                    ids.UnionWith(own);
+                    ids.UnionWith((await ctx.Content.GetVisibilityTreeAsync(own, ct).ConfigureAwait(false)).Select(r => r.EntryId));
+                    break;
+                }
                 default:
                     ids.UnionWith(await AllAsync(ctx, renamed.GetValueOrDefault(action.Type!, action.Type!), EntryScope.All, ct).ConfigureAwait(false));
                     break;
@@ -489,6 +514,87 @@ internal static class SchemaApplication
             case SchemaActionKind.RewriteDrafts:
                 await ForEachBatchAsync(ctx, action.Type!, EntryScope.All, id => RewriteDraftsAsync(ctx, id, ct), ct).ConfigureAwait(false);
                 break;
+            case SchemaActionKind.RenameGroup:
+                await RenameGroupAsync(ctx, action.From!, action.Group!, tags, ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.RecomputeVisibility:
+                await RecomputeVisibilityAsync(ctx, action.Type!, ct).ConfigureAwait(false);
+                break;
+            case SchemaActionKind.PurgeType:
+                // Every site's responses, and the type's listings under its earlier keys too (a plan that also renames it).
+                foreach (var site in ctx.Schema.Sites)
+                {
+                    tags.Add($"s:{site.Id}");
+                    foreach (var key in new[] { action.Type! }.Concat(ctx.Schema.FindType(action.Type!)?.RenamedFrom ?? []))
+                    {
+                        tags.AddRange(site.Locales.Select(l => $"l:{site.Id}:{key}:{l}"));
+                    }
+                }
+                break;
+            case SchemaActionKind.DropSearchDocuments:
+            {
+                // Under its earlier keys too, should the plan also rename the type (search documents name the key they were indexed under).
+                var type = ctx.Schema.FindType(action.Type!);
+                await ctx.Content.DropSearchDocumentsAsync([action.Type!, .. type?.RenamedFrom ?? []], ct).ConfigureAwait(false);
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A visibility group's rename: every stored value that names it, rewritten value by value in the canonical form
+    /// (<see cref="VisibilityRule.Rename"/>), and read tokens' groups. Readers see the same content as before.
+    /// </summary>
+    private static async ValueTask RenameGroupAsync(OperationContext ctx, string from, string to, List<string> tags, CancellationToken ct)
+    {
+        var renames = new Dictionary<string, string>(StringComparer.Ordinal) { [from] = to };
+        foreach (var value in await ctx.Content.GetVisibilityValuesNamingAsync(from, ct).ConfigureAwait(false))
+        {
+            var renamed = VisibilityRule.Parse(value).Rename(renames).Encoded;
+            if (renamed != value)
+            {
+                await ctx.Content.ReplaceVisibilityValueAsync(value, renamed, ct).ConfigureAwait(false);
+            }
+        }
+        await ctx.Content.RenameTokenGroupAsync(from, to, ct).ConfigureAwait(false);
+        // Responses read with the old name are stale: what restricted content a site has is everywhere, so purge it all
+        // (s:{site} stands for the whole site in the revalidation contract; its routes and trees are tagged r: on their own).
+        tags.AddRange(ctx.Schema.Sites.SelectMany(s => s.Locales.Select(l => $"r:{s.Id}:{l}").Prepend($"s:{s.Id}")));
+    }
+
+    /// <summary>
+    /// A type's minimum visibility changed: its entries' effective visibility is recomputed (own, the new minimum, the
+    /// parent's), written to their documents, and the placed pages under those that changed follow, as publishing does.
+    /// </summary>
+    private static async ValueTask RecomputeVisibilityAsync(OperationContext ctx, string typeKey, CancellationToken ct)
+    {
+        var type = ctx.Schema.FindType(typeKey);
+        var rows = await ctx.Content.GetVisibilityRowsAsync(typeKey, ct).ConfigureAwait(false);
+        var parents = await ctx.Content.GetEffectiveVisibilitiesAsync([.. rows.Select(r => r.Row.ParentId).OfType<Guid>().Distinct()], ct).ConfigureAwait(false);
+        var known = new Dictionary<Guid, string>();
+        var changed = new List<(VisibilityTreeRow Row, string? Site, string Effective)>();
+        foreach (var (row, site) in rows)
+        {
+            var parent = type is { IsTreePage: true } && row.ParentId is { } p ? parents.GetValueOrDefault(p) : null;
+            var effective = Visibilities.Effective(type, row.Visibility, parent).Encoded;
+            known[row.EntryId] = effective;
+            if (effective != row.EffectiveVisibility)
+            {
+                changed.Add((row, site, effective));
+            }
+        }
+        await ctx.Content.SetEffectiveVisibilityAsync([.. changed.Select(c => (c.Row.EntryId, c.Effective))], ct).ConfigureAwait(false);
+        var referrers = await Visibilities.ReferrersAsync(ctx, [.. changed.Select(c => c.Row.EntryId)], ct).ConfigureAwait(false);
+        foreach (var (row, site, effective) in changed)
+        {
+            var locales = site is not null ? ctx.Schema.FindSite(site)?.Locales ?? [] : ctx.Schema.Sites.SelectMany(s => s.Locales);
+            Visibilities.Emit(ctx, row.EntryId, row.Type, site, null, row.Visibility, effective,
+                Visibilities.Tags(row.EntryId, row.Type, site, type?.IsPage == true, locales, referrers[row.EntryId]));
+        }
+        // The pages under them, all at once so a page of the type under another one reads its parent's new value.
+        foreach (var site in changed.Where(c => type?.IsTreePage == true).GroupBy(c => c.Site))
+        {
+            await Visibilities.CascadeAsync(ctx, [.. site.Select(c => c.Row.EntryId)], known, new HashSet<Guid>(), site.Key, null, ct).ConfigureAwait(false);
         }
     }
 

@@ -62,6 +62,13 @@ public sealed record EntryPublishedPayload(
 /// <summary><c>entry.moved</c>: a tree page's new parent (null for a root), its routes, and the descendants whose URLs moved with it.</summary>
 public sealed record EntryMovedPayload(string Type, string? Site, Guid? Parent, IReadOnlyList<PublishedRoute> Routes, IReadOnlyList<Guid> Moved);
 
+/// <summary>
+/// <c>entry.visibilityChanged</c> (M20): the entry's own visibility (<c>["public"]</c>, <c>["signedIn"]</c> or group names)
+/// and its effective visibility (requirements that must all hold, each a list of names any of which admits a reader; empty
+/// for public), as published now. A page's descendants whose effective visibility it changed get one each.
+/// </summary>
+public sealed record EntryVisibilityChangedPayload(string Type, string? Site, IReadOnlyList<string> Visibility, IReadOnlyList<IReadOnlyList<string>> Effective);
+
 /// <summary><c>entry.unpublished</c>: the parts unpublished and where the entry is still live.</summary>
 public sealed record EntryUnpublishedPayload(string Type, string? Site, IReadOnlyList<string?> Parts, IReadOnlyList<string> Locales);
 

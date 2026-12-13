@@ -701,20 +701,28 @@ services.AddAuthentication().AddCookie("Visitors", cookie => cookie.LoginPath = 
 ```
 
 ```csharp example=visitor-groups
-.AddRazorSite<App>(site => site.VisitorGroups = async context =>
+.AddRazorSite<App>(site =>
 {
-    // Null is a visitor who isn't signed in: they get the public pages, which caches may keep.
-    var visitor = await context.AuthenticateAsync("Visitors");
-    return visitor.Principal?.FindAll("group").Select(claim => claim.Value).ToList();
+    site.VisitorGroups = async context =>
+    {
+        // Null is a visitor who isn't signed in: they get the public pages, which caches may keep.
+        var visitor = await context.AuthenticateAsync("Visitors");
+        return visitor.Principal?.FindAll("group").Select(claim => claim.Value).ToList();
+    };
+    // A members-only page they aren't admitted to: the scheme's Challenge (its sign-in page) or Forbid.
+    site.VisitorScheme = "Visitors";
 })
 ```
 
 Pages read with groups are `private`, and every page says `Vary: Cookie`. The groups are trusted as the hook gives them, so take them
 from the sign-in and never from the request.
 
-*M20, planned* ([09](09-security.md#visibility-m20-planned)): a page the visitor isn't admitted to is `restricted`, and the
-site answers it with ASP.NET Core's `Challenge` (sign in) when the visitor has no groups and `Forbid` otherwise, through the
-visitors' scheme; `site.OnRestricted` overrides both. The groups the hook returns must be declared in the model.
+*As built (M20-A)* ([09](09-security.md#visibility-m20)): a page the visitor isn't admitted to is `restricted`, and the
+site answers it with ASP.NET Core's `Challenge` (sign in) when the visitor isn't signed in and `Forbid` otherwise, through
+`site.VisitorScheme`; without one it answers a plain `401` or `403` (never the app's default scheme, which may be the CMS's
+own sign-in). `site.OnRestricted(context, restricted)` answers it instead (the status is set before it runs, and
+`restricted` has `SignedIn` and `Visibility`). Either way the answer is `private, no-store`. The groups the hook returns
+are checked against the model's declared groups when it declares any.
 
 ### Forms
 
@@ -783,9 +791,9 @@ names another host for files).
 A page cache in memory, Blazor's interactive modes, form and membership features, static export, and a .NET client over
 HTTP.
 
-## Members-only content (M20, planned)
+## Members-only content
 
-The front ends' part of visibility ([09](09-security.md#visibility-m20-planned)):
+The front ends' part of visibility ([09](09-security.md#visibility-m20)):
 
 - **The visitor's groups go with the read.** The front end signs visitors in itself and reads with its server-side read
   token, naming the visitor's groups per request: `createClient({ token, visitor: { groups } })` (or per call), which
@@ -795,8 +803,31 @@ The front ends' part of visibility ([09](09-security.md#visibility-m20-planned))
   `restricted` problem, from REST and GraphQL alike. The TanStack Start and Astro adapters' catch-all routes render a
   "sign in to read this" page for it (the starters' own, to copy), with `401` or `403`; Razor challenges (above).
 - **Astro static builds** skip restricted pages and list them in the build output, since a static page has no visitor.
+
+*As built (M20-A)*: the visitor, the typed error, the adapters and Astro's static skip; restricted files since M20-C.
+
+- `visitor: { groups }` is a signed-in visitor (`groups: []` for one in no group, sent as `signedIn`) and
+  `visitor: null` one who isn't signed in (sent as `public`: public content only, though the token holds groups).
+  Leaving it out of `createClient` reads with all the token's groups, which is right only for a script or a site without
+  members-only content. The adapters fail closed (since the M20 review): without a visitor (TanStack Start's
+  `visitor` option, Astro's hook) a request reads as a visitor who isn't signed in, so a page an adapter caches publicly
+  was never read with the token's groups.
+  `cms.withVisitor(visitor)` makes a client for one; the header goes only with a token. `RestrictedError` has
+  `signedIn` and `visibility`; `isRestrictedError` tells it apart.
+- TanStack Start: `loadPage(cms, path, { visitor })` reads for the visitor (a signed-in one's page is
+  `private, max-age=0`; left out, `null`); a restricted page sets the response's status to 401 or 403 and `private, no-store`, and
+  rethrows the `RestrictedError` for the route's error component to show.
+- Astro: `aroniaMiddleware(cms, { visitor: (context) => … })` (a visitor who isn't signed in is `null` or `undefined`, as
+  is every request without the hook);
+  a signed-in visitor's requests skip the page cache and are `private`. `resolvePage` gives
+  `{ kind: "restricted", error, response }` (401 or 403, `private, no-store`). The content loader reads as a visitor who
+  isn't signed in and logs the members-only pages it left out.
+- The starters don't have a "sign in to read this" page yet: how visitors sign in is the app's own, so they have
+  nothing to link to. The adapters hand the error and status to the app's route.
 - **Restricted images and files** come with signed URLs that expire within two hours; pages that show them are `private`
-  already, so nothing caches the URL longer than the page.
+  already, so nothing caches the URL longer than the page. *As built (M20-C)*: the stub's `url` ends in `&access=…`, the
+  same for every read in the hour; the image helpers (`imageUrl`, `imageSrcSet`, `<Image>`, Razor's `<Picture>`) append
+  their parameters to it and so keep it. Nothing in a front end signs or needs to know ([09](09-security.md#visibility-m20)).
 
 ## Navigation
 
@@ -1476,6 +1507,8 @@ token** gives every asset URL it returns, the stub's `url` and a selected preset
   they keep the grant without knowing about it.
 - The grant is a bearer capability for one file until the token ends (an hour at most by default), like the preview
   link itself; it never reaches a shared cache (`no-store`), and a preview page is `private, no-store` too.
+- A published restricted asset (M20-C) gets a signature of its own on published reads (`access`, [Members-only
+  content](#members-only-content)); a preview's URLs carry the preview grant instead.
 
 ## Caching and revalidation
 

@@ -37,6 +37,8 @@ export interface I18n {
   number(value: number): string;
   /** A list joined the language's way ("a, b and c"). */
   list(items: readonly string[]): string;
+  /** A list of alternatives joined the language's way ("a, b or c"). */
+  listOr(items: readonly string[]): string;
   /** A content locale's language by name in the UI language ("Norwegian Bokmål" for `nb`), else the code. */
   /** A language's name in the UI language: capitalized to stand alone, or as written inside a sentence (`inSentence`). */
   languageName(code: string, inSentence?: boolean): string;
@@ -84,6 +86,7 @@ export function createI18n(lang: UiLanguage): I18n {
   const long = new Intl.DateTimeFormat(lang, { dateStyle: "full", timeStyle: "short" });
   const relative = new Intl.RelativeTimeFormat(lang, { numeric: "auto", style: "long" });
   const lists = new Intl.ListFormat(lang, { style: "long", type: "conjunction" });
+  const alternatives = new Intl.ListFormat(lang, { style: "long", type: "disjunction" });
   const languages = new Intl.DisplayNames(lang, { type: "language" });
   const number = (n: number) => numbers.format(n);
 
@@ -124,6 +127,7 @@ export function createI18n(lang: UiLanguage): I18n {
     },
     number,
     list: (items) => lists.format(items),
+    listOr: (items) => alternatives.format(items),
     languageName: (code, inSentence = false) => {
       try {
         const name = languages.of(code);

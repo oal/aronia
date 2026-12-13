@@ -76,6 +76,9 @@ public sealed class ConfiguredWebhook
 
     /// <summary>The Query API's select for the document's body.</summary>
     public string? Select { get; set; }
+
+    /// <summary><c>public</c>: deliver only what the public may read (restricted entries' events with ids only; fields with a visibility left out). Needs include.</summary>
+    public string? Visibility { get; set; }
 }
 
 public static class WebhookKinds
@@ -111,12 +114,16 @@ public interface IAroniaStartupTask
 /// </summary>
 public static class WebhookPayloads
 {
-    /// <summary>An <c>events</c> webhook's message for one event.</summary>
-    public static JsonObject ForEvent(LoggedEvent logged) => new()
+    /// <summary>
+    /// An <c>events</c> webhook's message for one event. An entry event also carries the entry's effective
+    /// <c>visibility</c> (M20-B) as it is when the event is dispatched (requirements that must all hold, each a list of
+    /// names any of which admits a reader; empty for public), from <paramref name="visibilities"/>: a receiver building a
+    /// public index drops what isn't public. An entry whose row is gone has none.
+    /// </summary>
+    public static JsonObject ForEvent(LoggedEvent logged, IReadOnlyDictionary<Guid, string>? visibilities = null)
     {
-        ["type"] = logged.Event.Type,
-        ["timestamp"] = Serialization.FieldJson.FormatInstant(logged.Event.At),
-        ["data"] = new JsonObject
+        ArgumentNullException.ThrowIfNull(logged);
+        var data = new JsonObject
         {
             ["id"] = logged.Event.Id.ToString(),
             ["type"] = logged.Event.Type,
@@ -126,8 +133,27 @@ public static class WebhookPayloads
             ["actor"] = JsonSerializer.SerializeToNode(logged.Event.Actor, Json.AroniaJson.Context.ActorRef),
             ["payload"] = logged.Event.Payload.DeepClone(),
             ["cacheTags"] = EventPayloads.Strings(logged.Event.CacheTags),
-        },
-    };
+        };
+        if (EventCatalog.IsEntryEvent(logged.Event.Type) && WebhookDocuments.EntryOf(logged.Event) is { } entry)
+        {
+            data["visibility"] = visibilities is not null && visibilities.TryGetValue(entry, out var stored)
+                ? new JsonArray([.. Content.VisibilityRule.Parse(stored).Requirements.Select(r => (JsonNode)new JsonArray([.. r.Select(n => (JsonNode)n)]))])
+                : null;
+        }
+        return new JsonObject
+        {
+            ["type"] = logged.Event.Type,
+            ["timestamp"] = Serialization.FieldJson.FormatInstant(logged.Event.At),
+            ["data"] = data,
+        };
+    }
+
+    /// <summary>The effective visibility of the entries a batch's entry events name (M20-B), read once per batch.</summary>
+    internal static async ValueTask<IReadOnlyDictionary<Guid, string>> VisibilitiesAsync(IStorageSession session, IReadOnlyList<LoggedEvent> events, CancellationToken ct)
+    {
+        var ids = events.Where(e => EventCatalog.IsEntryEvent(e.Event.Type)).Select(e => WebhookDocuments.EntryOf(e.Event)).OfType<Guid>().Distinct().ToList();
+        return ids.Count == 0 ? new Dictionary<Guid, string>() : await session.Content.GetEffectiveVisibilitiesAsync(ids, ct).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// A <c>revalidate</c> webhook's messages for one event: its cache tags in parts of at most
@@ -194,9 +220,14 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
                 return processed;
             }
             IReadOnlyList<WebhookRow> webhooks;
+            IReadOnlyDictionary<Guid, string> visibilities = new Dictionary<Guid, string>();
             await using (var read = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
             {
                 webhooks = [.. (await read.Platform.ListWebhooksAsync(cancellationToken).ConfigureAwait(false)).Where(w => w.Enabled)];
+                if (webhooks.Any(w => w.Kind == WebhookKinds.Events))
+                {
+                    visibilities = await WebhookPayloads.VisibilitiesAsync(read, batch.Events, cancellationToken).ConfigureAwait(false);
+                }
                 await read.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
             var deliveries = new List<DeliveryRow>();
@@ -219,7 +250,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
                     }
                     else if (WebhookPayloads.Matches(webhook, logged.Event))
                     {
-                        deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}", logged.Event.Id, logged.Event.Type, WebhookPayloads.ForEvent(logged), now));
+                        deliveries.Add(NewDelivery(webhook, $"msg_{logged.Event.Id:N}", logged.Event.Id, logged.Event.Type, WebhookPayloads.ForEvent(logged, visibilities), now));
                     }
                 }
             }
@@ -229,7 +260,7 @@ public sealed class WebhookDispatcher(IStorage storage, WebhookOptions options, 
             if (documentWebhooks.Count > 0)
             {
                 var documents = _documents ?? throw new InvalidOperationException("Aronia: webhooks that carry documents need the query engine.");
-                var (more, found) = await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken).ConfigureAwait(false);
+                var (more, found) = await documents.DeliverAsync(documentWebhooks, batch.Events, now, cancellationToken, visibilities).ConfigureAwait(false);
                 deliveries.AddRange(more);
                 warnings = found;
                 // Inserted in the order of the events, whichever kind of webhook a delivery is for.
@@ -466,7 +497,7 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
             var select = configured.Select is { Length: > 0 } s ? s : null;
             try
             {
-                WebhookDocuments.Check(engine, kind, events, configured.Types, configured.Include, where, select);
+                WebhookDocuments.Check(engine, kind, events, configured.Types, configured.Include, where, select, visibility: configured.Visibility);
             }
             catch (Problems.ProblemException problem)
             {
@@ -487,6 +518,7 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
                     Include = configured.Include,
                     Where = where,
                     Select = select,
+                    Visibility = configured.Visibility,
                     Reader = null,
                 }, cancellationToken).ConfigureAwait(false);
             }
@@ -502,6 +534,7 @@ public sealed class ConfiguredWebhookSync(IStorage storage, WebhookOptions optio
                     Include = configured.Include,
                     Where = where,
                     Select = select,
+                    Visibility = configured.Visibility,
                 }, cancellationToken).ConfigureAwait(false);
             }
         }

@@ -2,35 +2,34 @@
 name: Aronia admin
 description: The editor's surface for an Aronia site (/admin), in the Enamel look (Berry palette): calm, few colours, the content leading.
 colors:
-  ground: "#f4f3f7"
+  ground: "#f3f3f9"
   surface: "#ffffff"
-  surface-2: "#f8f7fa"
-  surface-3: "#ecebf1"
-  hover: "#f0eef4"
-  border: "#e3e1ea"
-  border-strong: "#d2cfdc"
-  control-border: "#807b8f"
-  ink: "#1b1824"
-  ink-2: "#514c62"
-  ink-3: "#615c72"
-  canvas: "#e8e6ee"
-  accent: "#5a3fb0"
-  accent-hover: "#4a3393"
+  surface-2: "#f7f7fc"
+  surface-3: "#eaeaf4"
+  hover: "#efeff7"
+  border: "#e1e1ee"
+  border-strong: "#cfcfe1"
+  control-border: "#7a7a98"
+  ink: "#1b1838"
+  ink-2: "#4b4969"
+  ink-3: "#5c5a7b"
+  canvas: "#e5e5f0"
+  accent: "#4a40b4"
+  accent-hover: "#3b3395"
   on-accent: "#ffffff"
-  accent-soft: "#eeeafa"
-  accent-soft-ink: "#3f2a86"
-  rail: "#17121f"
-  rail-2: "#2a2138"
-  rail-ink: "#ffffff"
-  rail-dim: "#c3bad3"
-  brand-dot: "#d0608f"
+  accent-soft: "#ebebfa"
+  accent-soft-ink: "#33298b"
+  rail: "#0b0920"
+  rail-2: "#252050"
+  rail-ink: "#f1f2fb"
+  rail-dim: "#b6badc"
   changeset: "#0f6b66"
   changeset-soft: "#e1efed"
   changeset-ink: "#0b4f4b"
   on-changeset: "#ffffff"
-  agent-spark: "#a43e72"
-  agent-soft: "#f9e9f1"
-  agent-ink: "#84305b"
+  agent-spark: "#9a2a60"
+  agent-soft: "#f8e7ef"
+  agent-ink: "#7c1c4a"
   person-caret: "#1f6aa6"
   attention: "#8f5200"
   attention-soft: "#fdf0d9"
@@ -162,8 +161,9 @@ prototype it came from is `.impeccable/prototypes/warm/enamel-v3.html`.
 
 **Creative North Star: "Enamel"**
 
-Warm and calm, the content leading. A warm off-white ground, white panels with hairline borders, ink greys, and a few
-colours that each have one job. The frame is a blackberry sidebar beside a light top line; pages are quiet lists and
+Calm, the content leading. A cool off-white ground, white panels with hairline borders, ink greys, and a few colours
+that each have one job, all in the marketing site's midnight berry (getaronia.com, the site's `DESIGN.md`): blue-violet
+neutrals, the site's night for the frame, the berry for the mark. The frame is a midnight sidebar beside a light top line; pages are quiet lists and
 forms. The entry editor is the **Canvas**: on a wide screen the site's preview is the main area and the form an
 inspector column beside it, so the person edits the page they will publish rather than a form about it.
 
@@ -183,11 +183,13 @@ state is said in words, with colour as a second channel.
 The "Berry" palette (the product is named Aronia, after the chokeberry): neutrals with a slight blue-violet cast, one indigo-violet for actions, one teal for changesets, a magenta for agents, and state colours used sparingly.
 
 ### Primary
-- **Aronia Violet** (`--accent` #5a3fb0, hover #4a3393; dark #b19cff / #c5b5ff, `--on-accent` #1a1033; soft `#eeeafa`, ink `#3f2a86`): actions, links, focus rings, selected checkboxes, the current
+- **Aronia Violet** (`--accent` #4a40b4, hover #3b3395; dark #aeb3f7 / #c3c9f2, the site's periwinkle, `--on-accent` #0b0920; soft `#ebebfa`, ink `#33298b`): actions, links, focus rings, selected checkboxes, the current
   tab's underline. One primary button per view.
-- **Blackberry Rail** (`--rail` #17121f, `--rail-2` #2a2138 for the current section; dark #0e0b14 / #211a2c): the
-  sidebar only, with `--rail-ink` and `--rail-dim` text and a white focus ring (`--rail-focus`).
-- **Mark Berry** (`--brand`, #d0608f; dark #ec84b2): the dot in the mark (a white disc with a berry-pink dot). Nowhere else.
+- **Midnight Rail** (`--rail` #0b0920, the site's night, `--rail-2` #252050 for the current section; dark #080716 / #1f1b40): the
+  sidebar only, with `--rail-ink` (#f1f2fb) and `--rail-dim` (#b6badc, the site's ink and ink-2) text and a white focus ring (`--rail-focus`).
+- **The mark** is the Aronia berry itself (`src/brand/aronia-berry.webp`, the "midnight" render the site's header shows, with its dark-ground rim light so
+  its outline holds on the sidebar),
+  beside the name set lowercase as the site's wordmark. It is a picture, so no token colours it.
 
 ### Secondary
 - **Changeset Teal** (`--cs` #0f6b66, `--cs-soft` #e1efed, `--cs-ink` #0b4f4b, `--on-cs`; dark #5cc2b9): where edits go. The
@@ -195,7 +197,7 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
   {changeset}" on fields, the locale tokens in a changeset's view.
 
 ### Tertiary
-- **Agent Magenta** (`--agent` #a43e72; dark #f29ac4, `--agent-soft`, `--agent-ink`): only the spark mark beside an agent's name.
+- **Agent Magenta** (`--agent` #9a2a60, toward the site's wine #8a1a4e; dark #ee8fbd, `--agent-soft`, `--agent-ink`): only the spark mark beside an agent's name.
 - **Caret Blue** (`--person`, #1f6aa6): other people's carets and presence.
 
 ### State
@@ -206,13 +208,13 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 - **Diff** (`--added`/`--added-line`, `--removed`/`--removed-line`): before and after in diffs only.
 
 ### Neutral
-- **Mist Ground** (`--bg`, #f4f3f7; dark #120f18): the page and the top line.
-- **Panel White** (`--surface`, #ffffff; dark #1a1622), with `--surface-2`/`--surface-3` for quiet fills and tokens and
+- **Mist Ground** (`--bg`, #f3f3f9; dark #0f0d1f): the page and the top line.
+- **Panel White** (`--surface`, #ffffff; dark #17152b), with `--surface-2`/`--surface-3` for quiet fills and tokens and
   `--hover` for hovered rows and buttons.
-- **Hairlines** (`--border` #e3e1ea, `--border-strong` #d2cfdc): panel and row lines; **Control Edge**
-  (`--control-border`, #807b8f) for inputs and checkboxes, 3:1 on every ground.
-- **Ink** (`--text` #1b1824, `--text-2` #514c62, `--text-3` #615c72): text, secondary text, hints and quiet labels.
-- **Canvas** (`--canvas`, #e8e6ee): behind the preview.
+- **Hairlines** (`--border` #e1e1ee, `--border-strong` #cfcfe1): panel and row lines; **Control Edge**
+  (`--control-border`, #7a7a98) for inputs and checkboxes, 3:1 on every ground.
+- **Ink** (`--text` #1b1838, the site's paper ink, `--text-2` #4b4969, `--text-3` #5c5a7b): text, secondary text, hints and quiet labels.
+- **Canvas** (`--canvas`, #e5e5f0): behind the preview.
 
 ### Named Rules
 **The One Changeset Colour Rule.** Every changeset is teal; a changeset has no colour of its own, and the shared draft
@@ -247,7 +249,7 @@ closed changeset adds an alert with words.
 A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps inside a control 8 px, between fields
 16–20 px, page padding 32 px, panel padding 16 × 20 px.
 
-- **The frame** (`components/Shell.tsx`, `frame.tsx`): a 248 px blackberry sidebar (`--nav-width`: the mark and "Aronia", the
+- **The frame** (`components/Shell.tsx`, `frame.tsx`): a 248 px midnight sidebar (`--nav-width`: the mark and "Aronia", the
   site switcher, the sections, the person's menu at its foot) and a sticky 63 px top line on the ground
   (`--header-height`: breadcrumbs left; the working-in switch, `WorkingIn.tsx`, and Search right). The page column is
   at most 1160 px (`--content-width`). `.app[data-layer]` is `shared`, `changeset` (the top line tinted with a 3 px
@@ -292,7 +294,7 @@ Gently rounded, never pill-shaped except for people.
 - **4 px** (`--radius-sm`): badges, chips, locale tokens, checkboxes, menu items, inline code.
 - **6 px** (`--radius`): buttons, inputs, selects, the working-in switch, notices, nav links.
 - **10 px** (`--radius-lg`): panels, popovers, dialogs.
-- **Round**: avatars and the mark; the changeset badge's 7 px dot.
+- **Round**: avatars and the mark (the berry); the changeset badge's 7 px dot.
 - Borders are 1 px hairlines; a notice has a 3 px edge in its tone on its start side; the changeset top line a 3 px
   inset edge.
 
@@ -314,6 +316,10 @@ by the text, `spark` among them.
 ### Badges, chips and tokens
 - 22 px, 4 px corners, a soft fill and the tone's ink, 12 px/600; tones accent, changeset (with its dot), success,
   warning (amber with its line), danger. No pills.
+- Restricted (M20-D): a 14 px lock in `--text-2` (`.restricted-mark`) where a row is tight (the tree; its words are
+  visually hidden and its title), a neutral badge with the lock and who reads it (`.badge-restricted`) where there is
+  room (the media library), and the lock with "Only Members" beside a field's label (`.field-visibility`). A visibility
+  change in a review is amber like a move (`.badge-visibility`); a widening sits in a warning notice.
 - **Read-only** (M21-B, `.chip-readonly`): `--surface-3` with `--text-2`, on a tree row outside the actor's grant
   limits; quieter than every tone, as it says what isn't there rather than a state.
 - **A role's limits** (M21-B, `.role-limits`): after the role in a People chip (`.role-chip[data-limited]`), in
@@ -395,6 +401,6 @@ by the text, `spark` among them.
 - **Don't** give a changeset, an agent or a person a colour of their own.
 - **Don't** write a `style` attribute or inline `<style>` (the CSP blocks them; TipTap is made with `injectCSS: false`).
 - **Don't** put a card inside a card, or set labels in capitals.
-- **Don't** use berry pink anywhere but the mark, or teal for anything but where edits go.
+- **Don't** use the berry anywhere but the mark, or teal for anything but where edits go.
 - **Don't** show the preview at a width the site wasn't designed for.
 - **Don't** use emoji or icon fonts for icons; draw them in `icons.tsx`.

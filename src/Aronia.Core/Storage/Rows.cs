@@ -14,7 +14,22 @@ public sealed record EntryRow(Guid Id, string Type, string? SiteId, string Lifec
 
     /// <summary>A singleton's key within its site: empty for a plain singleton, the key field's value for a keyed one; null otherwise.</summary>
     public string? SingletonKey { get; init; }
+
+    /// <summary>
+    /// The entry's own visibility as the shared draft has it (the published one while it is live), in
+    /// <see cref="Content.VisibilityRule.Encoded"/> form: a changeset's <c>visibility</c> change overrides it there.
+    /// </summary>
+    public string Visibility { get; init; } = Content.VisibilityRule.PublicName;
+
+    /// <summary>
+    /// The visibility its published documents carry: its own, its type's minimum and, for a placed tree page, its parent's
+    /// effective visibility (docs/spec/09-security.md#visibility). Written by publishing.
+    /// </summary>
+    public string EffectiveVisibility { get; init; } = Content.VisibilityRule.PublicName;
 }
+
+/// <summary>A placed tree page as its effective visibility is computed: its parent, type, own and stored effective visibility.</summary>
+public sealed record VisibilityTreeRow(Guid EntryId, Guid? ParentId, string Type, string Visibility, string EffectiveVisibility);
 
 /// <summary>
 /// An invariant part or a variant. <see cref="Revision"/> is the revision of the part's authoring view (published
@@ -106,6 +121,9 @@ public sealed record VersionRow(
 
     /// <summary>An explicit save's note.</summary>
     public string? Note { get; init; }
+
+    /// <summary>The entry's own visibility an invariant part's published version went live with (M20); null for variants and checkpoints.</summary>
+    public string? Visibility { get; init; }
 }
 
 /// <summary>
@@ -512,7 +530,11 @@ public sealed record DraftDocumentRow(
     IReadOnlyList<Guid> RefIds,
     IReadOnlyList<string> CacheTags,
     string SchemaHash,
-    DateTimeOffset? PublishedAt);
+    DateTimeOffset? PublishedAt)
+{
+    /// <summary>The visibility the layer gives the document: its own as the layer has it, with its type's minimum and its parent's effective visibility.</summary>
+    public string Visibility { get; init; } = Content.VisibilityRule.PublicName;
+}
 
 /// <summary>
 /// A route in one layer: an entry's draft route (a full path), a route a drafted tree page derives for a descendant it

@@ -370,6 +370,9 @@ publish: true
 - **Order.** Pages a plan creates under one parent are placed in the order of their steps. A `create` or `move` step
   takes `after` or `before` (a target: a sibling) to put the page elsewhere; a page that is already there is left
   `unchanged`, so applying the plan again changes nothing.
+- **Visibility.** *As built (M20-B)*: a `create` or `set` step takes `visibility` (`["members"]`, `["public"]`), the
+  entry's own visibility set in the plan's changeset as `entries.setVisibility` sets it (it needs `content.visibility`;
+  widening needs the dry run's confirm token); other steps refuse it. Environment sync writes it this way.
 - `@file` paths are relative to the plan and can't leave its
   folder. Files are content-addressed and only uploaded when their blob is missing.
 - **Export writes plans.** `export` emits a plan folder (texts and files beside it). `--with-refs` adds the closure

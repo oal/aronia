@@ -172,6 +172,15 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
     public bool Moved { get; init; }
 
     /// <summary>
+    /// The entry's own visibility in this layer (<see cref="Content.VisibilityRule.Encoded"/>): a changeset's recorded
+    /// <c>visibility</c> change, else the entry's (<see cref="EntryRow.Visibility"/>).
+    /// </summary>
+    public string Visibility => VisibilityChange ?? Entry.Visibility;
+
+    /// <summary>The own visibility this layer (a changeset) records for the entry, applied when it publishes; null when it records none.</summary>
+    public string? VisibilityChange { get; init; }
+
+    /// <summary>
     /// For a page this layer (a changeset) created and doesn't move: where its create put it; for another page without a
     /// placement, the parent and sort key its drafts record (its draft key). Publishing takes it while the page is still
     /// under that parent.
@@ -274,7 +283,7 @@ internal static class EntryLoader
         var lastVersions = await ctx.Content.GetLastVersionsAsync(entry.Id, unpublished, ct).ConfigureAwait(false);
         var placement = type.IsTreePage ? await ctx.Content.GetPlacementAsync(entry.Id, ct).ConfigureAwait(false) : null;
         var place = type.IsTreePage && placement is null && entry.CreatedIn is null ? await ctx.Content.GetDraftPlaceAsync(entry.Id, ct).ConfigureAwait(false) : null;
-        var changes = layer is not null && type.IsTreePage ? await ctx.Content.GetEntryChangesAsync(entry.Id, ct).ConfigureAwait(false) : [];
+        var changes = layer is not null ? await ctx.Content.GetEntryChangesAsync(entry.Id, ct).ConfigureAwait(false) : [];
         return Build(ctx, new EntryInputs(entry, parts, allDrafts, versions, lastVersions, placement, changes) { Place = place }, layer);
     }
 
@@ -306,7 +315,7 @@ internal static class EntryLoader
             Drafts = layer is null ? [.. inputs.Drafts.Where(d => d.ChangesetId is null)] : inputs.Drafts,
             Placement = type.IsTreePage ? inputs.Placement : null,
             Place = type.IsTreePage && inputs.Placement is null ? inputs.Place : null,
-            Changes = layer is not null && type.IsTreePage ? inputs.Changes : [],
+            Changes = layer is not null ? inputs.Changes : [],
         }, layer);
     }
 
@@ -375,9 +384,16 @@ internal static class EntryLoader
         }
         // What a confirm token binds to: the entry's lifecycle, parts and drafts as this operation read them.
         ctx.Observe($"entry:{entry.Id}:{layer}", string.Join(";",
-            parts.Select(p => $"{p.Locale}:{p.Revision}:{p.PublishedVersionId}").Concat(allDrafts.Select(d => $"d{d.Locale}:{d.ChangesetId}:{d.Revision}")).Prepend(entry.Lifecycle)));
+            parts.Select(p => $"{p.Locale}:{p.Revision}:{p.PublishedVersionId}").Concat(allDrafts.Select(d => $"d{d.Locale}:{d.ChangesetId}:{d.Revision}"))
+                .Prepend($"{entry.Lifecycle}:{entry.Visibility}:{entry.EffectiveVisibility}")));
         var sharedPlace = placement is null && type.IsTreePage ? inputs.Place : null;
-        var loaded = new LoadedEntry(entry, type, invariantState, variants, placement) { Moved = moved, Created = created, Fallback = entryFallback, SharedPlace = sharedPlace };
+        var visibility = layer is { } recording && changes.FirstOrDefault(c => c.ChangesetId == recording && c.Kind == Changesets.ChangeKinds.Visibility) is { } change
+            ? (string?)change.Payload["visibility"] ?? Content.VisibilityRule.PublicName
+            : null;
+        var loaded = new LoadedEntry(entry, type, invariantState, variants, placement)
+        {
+            Moved = moved, Created = created, Fallback = entryFallback, SharedPlace = sharedPlace, VisibilityChange = visibility,
+        };
         if (created is null && !moved && sharedPlace is { SortKey: { Length: > 0 } draftKey })
         {
             // A page without a placement has its drafted place: publishing takes its key as a recorded one.
@@ -435,7 +451,7 @@ internal static class EntryLoader
             if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
             {
                 result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject,
-                    row.UrlLocale ?? row.Locale);
+                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility };
             }
             else
             {
@@ -485,7 +501,10 @@ internal static class EntryLoader
                 computed[c.Key] = source[c.Key]?.DeepClone();
             }
         }
-        await ReferenceExpander.ExpandAsync(ctx.Schema, type, fields, StubLoader(ctx, entry.SiteId, readLocale), new ExpandOptions(DropNotLive: false, ctx.AssetUrls), ct).ConfigureAwait(false);
+        // An authoring reader sees every asset, so a restricted one's stub carries a signed URL (M20-C).
+        var restricted = ctx.AssetUrls is not null && ctx.AssetServer is { } server ? await server.RestrictedSignerAsync(ct).ConfigureAwait(false) : null;
+        await ReferenceExpander.ExpandAsync(ctx.Schema, type, fields, StubLoader(ctx, entry.SiteId, readLocale), new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct)
+            .ConfigureAwait(false);
         foreach (var (key, value) in computed)
         {
             fields[key] = value?.DeepClone();
@@ -517,6 +536,9 @@ internal static class EntryLoader
                 PublishedAt = main?.Part.PublishedAt,
                 FirstPublishedAt = main?.Part.FirstPublishedAt,
                 Parent = type.IsPage ? loaded.CurrentParent : null,
+                Visibility = VisibilityRule.Parse(loaded.Visibility).ToNames(),
+                EffectiveVisibility = VisibilityRule.Parse(entry.EffectiveVisibility).Requirements,
+                VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility,
             },
             Fields = fields,
         };

@@ -128,7 +128,7 @@ public sealed class SiteOnlyDatabaseTests
         // A read token and a preview link, made on the host with the CMS.
         await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("relish")}'");
         var read = (string)(await host.SendAsync("tokens", new JsonObject { ["kind"] = "read", ["site"] = "main", ["name"] = "The app", ["groups"] = new JsonArray("members") })).Json["secret"]!;
-        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("relish")}?site=main&locale=en")).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("relish")}?site=main&locale=en")).Status);
         await OkAsync(app, $"/__aronia/api/query/v1/entries/{Id("relish")}?site=main&locale=en", ("Authorization", "Bearer " + read));
         await host.EditAsync("jam", new JsonObject { ["heading"] = "Drafted" });
         var changeset = (string)(await host.SendAsync("changesets", new JsonObject { ["title"] = "Labels" })).Json["id"]!;
@@ -153,6 +153,20 @@ public sealed class SiteOnlyDatabaseTests
             Assert.True(sent.Status == HttpStatusCode.Redirect, sent.Status + "\n" + sent.Text);
         }
         Assert.Contains("__RequestVerificationToken", (await OkAsync(app, "/en/form")).Text, StringComparison.Ordinal);
+
+        // A members-only picture (M20-C): its plain URL is refused, a visitor who isn't signed in gets the page without it,
+        // and a member's page carries a URL signed and verified with the key the host with the CMS made.
+        await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("jar")}'");
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(app, image)).Status);
+        Assert.DoesNotContain("<img ", (await OkAsync(app, "/en/jam")).Text, StringComparison.Ordinal);
+        var member = string.Join("; ", (await SendAsync(app, "/sign-in?group=members", HttpMethod.Post)).Cookies.Select(c => c.Split(';')[0]));
+        var signed = WebUtility.HtmlDecode(Regex.Match((await OkAsync(app, "/en/jam", ("Cookie", member))).Text, "<img [^>]*src=\"([^\"]+)\"").Groups[1].Value);
+        Assert.Contains("access=", signed, StringComparison.Ordinal);
+        var file = await OkAsync(app, signed);
+        Assert.StartsWith("private", file.Header("Cache-Control"), StringComparison.Ordinal);
+        // The <img> is a transform already (a width bucket in JPEG); another one keeps the signature as the helpers do.
+        Assert.Equal("image/webp", (await OkAsync(app, Regex.Replace(Regex.Replace(signed, "([?&])w=[0-9]+", "$1w=640"), "fmt=[a-z]+", "fmt=webp"))).Header("Content-Type"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(app, image.Split('?')[0] + "?w=640&fmt=webp")).Status);
         Assert.Equal(before, await CountsAsync(host));
     }
 

@@ -19,6 +19,8 @@ import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { assetTypes, sizeText, type MediaKind } from "../../model/assets.js";
 import { typeLabel, type FormModel } from "../../model/form.js";
 import { actorName } from "../../model/review.js";
+import { ownRequirements, restricted } from "../../model/visibility.js";
+import { RestrictedBadge, RestrictedMark } from "../../editor/VisibilityPanel.js";
 import { useContentModel, useSiteLocale } from "../content/ContentLayout.js";
 import { EntryActionDialog } from "../content/EntryActions.js";
 import { assetFindInput, type AssetSearch, type AssetStatus } from "./search.js";
@@ -329,6 +331,7 @@ function AssetCard({ item, model, changeset, onRestore, onAdd }: { item: Row; mo
         <span className="asset-card-meta">
           {item.deleted ? <span className="chip">{t("content.list.deleted")}</span> : <EntryStatusBadge status={item.status} />}
           {sharedOnly(item, changeset) ? <SharedOnlyChip /> : null}
+          <AssetRestricted item={item} model={model} />
           <span className="muted">
             {item.lastEdit ? `${actorName(item.lastEdit.by, { t })}, ` : null}
             <RelativeTime value={item.lastEdit?.at ?? item.updatedAt} />
@@ -365,6 +368,12 @@ function AssetCard({ item, model, changeset, onRestore, onAdd }: { item: Row; mo
   );
 }
 
+/** A restricted asset's mark: its file is served only with a signed address (M20-C). */
+function AssetRestricted({ item, model }: { item: Row; model: FormModel }) {
+  const requirements = ownRequirements(item.visibility, item.type, model);
+  return restricted(requirements) ? <RestrictedBadge requirements={requirements} model={model} /> : null;
+}
+
 function AssetTable({ items, model, changeset, onRestore, onAdd }: { items: readonly Row[]; model: FormModel; changeset: string | null; onRestore: ((item: Row) => void) | null; onAdd: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -388,6 +397,7 @@ function AssetTable({ items, model, changeset, onRestore, onAdd }: { items: read
               <td data-label={t("content.col.title")}>
                 <span className="asset-row-title">
                   <AssetThumb file={item.asset ?? null} alt="" width={256} className="asset-thumb-small" />
+                  {restricted(ownRequirements(item.visibility, item.type, model)) ? <RestrictedMark requirements={ownRequirements(item.visibility, item.type, model)} model={model} testId="asset-restricted" /> : null}
                   {item.deleted ? (
                     <span className="cell-title">{titleOf(item) ?? t("entry.untitled")}</span>
                   ) : (

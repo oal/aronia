@@ -142,6 +142,10 @@ internal static class Diagnostics
         "ARN0026", "Invalid singleton", "'{0}' can't be a [Singleton]: {1}",
         Model, DiagnosticSeverity.Error, true);
 
+    public static readonly DiagnosticDescriptor InvalidVisibility = new(
+        "ARN0036", "Invalid visibility", "{0}: {1}",
+        Model, DiagnosticSeverity.Error, true);
+
     public static readonly DiagnosticDescriptor MissingHandler = new(
         "ARN0101", "Operation has no handler", "The operation '{0}' ({1}) has no IOperationHandler implementation",
         Catalog, DiagnosticSeverity.Error, true);

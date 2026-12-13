@@ -284,7 +284,8 @@ public sealed record ValidateChangeset : IOperation<ChangesetValidation>
     Summary = "Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since.")]
 [HttpEndpoint("POST", "changesets/{changeset}/publish")]
 [OperationExample("Publish what was reviewed", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "contentHash": "sha256:0f1e2d", "version": 4 }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle)]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ContentChanged, ConflictReason.ChangesetNotOpen, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.Referenced, ValidationReason.LiveChildren, ValidationReason.EntryDeleted, ValidationReason.TreeCycle,
+    RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishChangeset : IOperation<ChangesetPublishResult>
 {
@@ -433,7 +434,15 @@ public sealed record ChangesetDiff(Guid Changeset, string ContentHash, IReadOnly
     public ChangesetReview? Review { get; init; }
 }
 
-public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPartDiff> Parts, IReadOnlyList<ChangesetChange> Changes);
+public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPartDiff> Parts, IReadOnlyList<ChangesetChange> Changes)
+{
+    /// <summary>
+    /// A visibility change the changeset records (docs/spec/09-security.md#visibility-m20): the entry's own before and
+    /// after, whether anyone gains access, and the pages whose effective visibility it changes (as
+    /// <c>entries.setVisibility</c>'s dry run reports them, against what is published now). Null without one.
+    /// </summary>
+    public VisibilityInfo? Visibility { get; init; }
+}
 
 /// <summary>
 /// One drafted part's changes: <c>before</c> is what is published now, <c>after</c> what publishing would publish, per

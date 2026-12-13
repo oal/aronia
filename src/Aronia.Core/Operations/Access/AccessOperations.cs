@@ -70,7 +70,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
 {
     /// <summary>The permissions that apply to a content type's entries.</summary>
     private static readonly string[] ContentPermissions =
-        [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ChangesetsApprove];
+        [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility, Permissions.ChangesetsApprove];
 
     /// <summary>
     /// What the actor may do with a type's entries in a site (null: entries of no site): the permissions a grant gives for

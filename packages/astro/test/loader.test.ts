@@ -76,6 +76,21 @@ describe("aroniaLoader", () => {
     expect(cms.requests.filter((r) => r.includes("/resolve"))).toHaveLength(0);
   });
 
+  it("leaves members-only pages out of a static build and names them in its output", async () => {
+    const cms = site();
+    cms.put({ id: "0195-members", path: "/members", heading: "Members", restricted: true });
+    const loader = aroniaLoader({ client: createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms.fetch }) });
+    const { context, pages, logs } = contextFor();
+    await loader.load(context);
+    expect(pages().map((p) => p.path).sort()).toEqual(["/", "/about", "/old"]);
+    expect(logs.some((m) => m.includes("1 members-only pages left out: en:/members"))).toBe(true);
+
+    // A public page made members-only: the next load takes it out.
+    cms.put({ id: "0195-about", path: "/about", heading: "About", restricted: true });
+    await loader.load(context);
+    expect(pages().map((p) => p.path).sort()).toEqual(["/", "/old"]);
+  });
+
   for (const named of [false, true]) {
     it(`keeps and re-paths every descendant when a parent's route changes (descendants ${named ? "named" : "not named"} by the feed)`, async () => {
       const cms = site();

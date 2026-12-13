@@ -54,6 +54,9 @@ public static class ChangeKinds
     public const string Unpublish = "unpublish";
     public const string Delete = "delete";
     public const string Restore = "restore";
+
+    /// <summary>The entry's own visibility, applied when the changeset publishes (payload <c>visibility</c>, M20).</summary>
+    public const string Visibility = "visibility";
 }
 
 /// <summary>Loading, locking and checking changesets, shared by the changeset operations and the write targets.</summary>

@@ -18,7 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m21bFlow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
+import { crossSiteFlow, editorFlow, fourEyesFlow, identityShots, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, pageEditFlow, pageFollowsFlow, seed, sessionToken, stegaFlow, tour, editorTour, sectionsTour } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -45,11 +45,12 @@ const m17aOut = join(repo, "artifacts/admin-shots/m17-a");
 const m17bOut = join(repo, "artifacts/admin-shots/m17-b");
 const m17cOut = join(repo, "artifacts/admin-shots/m17-c");
 const m18cOut = join(repo, "artifacts/admin-shots/m18-c");
+const m20dOut = join(repo, "artifacts/admin-shots/m20-d");
 const m21bOut = join(repo, "artifacts/admin-shots/m21-b");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c and m21b likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d and m21b likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
@@ -321,7 +322,11 @@ try {
   // 9o. M18-C: the System section (a filtered webhook made in the form, a delivery to a local receiver redelivered, a job
   // with input, a destructive job after stepping up, a parked event replayed; Norwegian and dark, phone, reflow); m18-c.
   if (runs("m18c")) files.push(...(await m18cFlow({ browser, host, storageState: state, out: m18cOut, dev: devToken, passkeys: olaPasskeys, flag: env("E2E_DEMO_FLAG") })));
-  // 9p. M21-B: grant limits (Liv invited from People as an author under one section; the tree and the editor show the
+  // 9p. M20-D: who may read a page (a section made members-only in a changeset from the editor, the tree's locks on the
+  // pages it covers, the change as its own row on the changeset's page, then made public again: the editor asks first and
+  // the reviewer's page highlights the widening; Norwegian and dark; a restricted asset marked in the library); m20-d.
+  if (runs("m20d")) files.push(...(await m20dFlow({ browser, host, storageState: state, out: m20dOut, dev: devToken })));
+  // 9q. M21-B: grant limits (Liv invited from People as an author under one section; the tree and the editor show the
   // rest read-only with the reason, her section hers; dark); m21-b.
   if (runs("m21b")) files.push(...(await m21bFlow({ browser, host, storageState: state, out: m21bOut, dev: devToken, mailDir: join(work, "mail") })));
   writeFileSync(join(work, "shots.txt"), files.join("\n"));

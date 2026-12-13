@@ -14,6 +14,13 @@ namespace Aronia.Postgres;
 /// </summary>
 internal static class SearchSql
 {
+    /// <summary>
+    /// " AND" the reader is admitted by <paramref name="column"/>'s visibility (docs/spec/09-security.md#visibility): a
+    /// single name it unlocks, or every requirement of a combined one (<c>visibility_admits</c>, the same rule as
+    /// <c>VisibilityRule.Admits</c>). <paramref name="seen"/> is a text[] parameter.
+    /// </summary>
+    public static string VisibilityFilter(string column, string seen) => $" AND ({column} = ANY({seen}) OR visibility_admits({column}, {seen}))";
+
     /// <summary>The most matches a search ranks (docs/spec/06-api.md#search).</summary>
     public const int MaxCandidates = 1000;
 
@@ -60,7 +67,7 @@ internal static class SearchSql
         var locale = Param(Sql.Text(query.Locale));
         var text = Param(Sql.Text(query.Text));
         var types = query.Types is { Count: > 0 } list ? " AND d.type IN (" + string.Join(", ", list.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")" : "";
-        var visibility = query.Visibility is { } seen ? $" AND d.visibility = ANY({Param(Sql.TextArray(seen))})" : "";
+        var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
         var candidates = Param(Sql.Int(MaxCandidates));
         var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, text, types, visibility, candidates);
         var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, Param);

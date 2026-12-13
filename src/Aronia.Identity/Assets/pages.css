@@ -23,25 +23,25 @@
 }
 :root {
   color-scheme: light;
-  --bg: #f4f3f7;
+  --bg: #f3f3f9;
   --surface: #ffffff;
-  --surface-2: #f8f7fa;
-  --surface-3: #ecebf1;
-  --hover: #f0eef4;
-  --border: #e3e1ea;
-  --border-strong: #d2cfdc;
-  --control-border: #807b8f;
-  --text: #1b1824;
-  --text-2: #514c62;
-  --text-3: #615c72;
-  --accent: #5a3fb0;
-  --accent-hover: #4a3393;
-  --accent-solid: #5a3fb0;
-  --accent-solid-hover: #4a3393;
+  --surface-2: #f7f7fc;
+  --surface-3: #eaeaf4;
+  --hover: #efeff7;
+  --border: #e1e1ee;
+  --border-strong: #cfcfe1;
+  --control-border: #7a7a98;
+  --text: #1b1838;
+  --text-2: #4b4969;
+  --text-3: #5c5a7b;
+  --accent: #4a40b4;
+  --accent-hover: #3b3395;
+  --accent-solid: #4a40b4;
+  --accent-solid-hover: #3b3395;
   --on-accent: #ffffff;
-  --accent-soft: #eeeafa;
-  --accent-soft-text: #3f2a86;
-  --focus: #5a3fb0;
+  --accent-soft: #ebebfa;
+  --accent-soft-text: #33298b;
+  --focus: #4a40b4;
   --attn: #8f5200;
   --attn-soft: #fdf0d9;
   --attn-line: #e9c27e;
@@ -51,7 +51,6 @@
   --danger: #b4232b;
   --danger-soft: #fcecea;
   --danger-line: #f0bfbd;
-  --brand: #d0608f;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -73,9 +72,9 @@
   --weight-medium: 500;
   --weight-semibold: 600;
   --weight-bold: 700;
-  --shadow-sm: 0 1px 2px rgb(27 24 36 / 0.06), 0 1px 1px rgb(27 24 36 / 0.03);
-  --shadow: 0 2px 6px rgb(27 24 36 / 0.06), 0 8px 24px rgb(27 24 36 / 0.06);
-  --shadow-lg: 0 12px 40px rgb(27 24 36 / 0.18), 0 2px 8px rgb(27 24 36 / 0.08);
+  --shadow-sm: 0 1px 2px rgb(27 24 56 / 0.06), 0 1px 1px rgb(27 24 56 / 0.03);
+  --shadow: 0 2px 6px rgb(27 24 56 / 0.06), 0 8px 24px rgb(27 24 56 / 0.06);
+  --shadow-lg: 0 12px 40px rgb(27 24 56 / 0.18), 0 2px 8px rgb(27 24 56 / 0.08);
   font-family: var(--font);
   font-size: 100%;
   line-height: 1.5;
@@ -84,26 +83,25 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #120f18;
-  --surface: #1a1622;
-  --surface-2: #1f1a28;
-  --surface-3: #272130;
-  --hover: #241e2e;
-  --border: #2e2838;
-  --border-strong: #3c344a;
-  --control-border: #847d94;
-  --text: #eeecf2;
-  --text-2: #c3bdd0;
-  --text-3: #aaa3b9;
-  --accent: #b19cff;
-  --accent-hover: #c5b5ff;
-  --accent-solid: #b19cff;
-  --accent-solid-hover: #c5b5ff;
-  --on-accent: #1a1033;
-  --accent-soft: #2a2148;
-  --accent-soft-text: #d0c4ff;
-  --focus: #b19cff;
-  --brand: #ec84b2;
+  --bg: #0f0d1f;
+  --surface: #17152b;
+  --surface-2: #1b1931;
+  --surface-3: #231f3b;
+  --hover: #201d37;
+  --border: #2b2747;
+  --border-strong: #3a3558;
+  --control-border: #8486a8;
+  --text: #eeeff8;
+  --text-2: #c0c2de;
+  --text-3: #a4a6c6;
+  --accent: #aeb3f7;
+  --accent-hover: #c3c9f2;
+  --accent-solid: #aeb3f7;
+  --accent-solid-hover: #c3c9f2;
+  --on-accent: #0b0920;
+  --accent-soft: #24244f;
+  --accent-soft-text: #ccd0f7;
+  --focus: #aeb3f7;
   --attn: #f2bd62;
   --attn-soft: #31260f;
   --attn-line: #6a4d18;
@@ -117,26 +115,25 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #120f18;
-    --surface: #1a1622;
-    --surface-2: #1f1a28;
-    --surface-3: #272130;
-    --hover: #241e2e;
-    --border: #2e2838;
-    --border-strong: #3c344a;
-    --control-border: #847d94;
-    --text: #eeecf2;
-    --text-2: #c3bdd0;
-    --text-3: #aaa3b9;
-    --accent: #b19cff;
-    --accent-hover: #c5b5ff;
-    --accent-solid: #b19cff;
-    --accent-solid-hover: #c5b5ff;
-    --on-accent: #1a1033;
-    --accent-soft: #2a2148;
-    --accent-soft-text: #d0c4ff;
-    --focus: #b19cff;
-    --brand: #ec84b2;
+    --bg: #0f0d1f;
+    --surface: #17152b;
+    --surface-2: #1b1931;
+    --surface-3: #231f3b;
+    --hover: #201d37;
+    --border: #2b2747;
+    --border-strong: #3a3558;
+    --control-border: #8486a8;
+    --text: #eeeff8;
+    --text-2: #c0c2de;
+    --text-3: #a4a6c6;
+    --accent: #aeb3f7;
+    --accent-hover: #c3c9f2;
+    --accent-solid: #aeb3f7;
+    --accent-solid-hover: #c3c9f2;
+    --on-accent: #0b0920;
+    --accent-soft: #24244f;
+    --accent-soft-text: #ccd0f7;
+    --focus: #aeb3f7;
     --attn: #f2bd62;
     --attn-soft: #31260f;
     --attn-line: #6a4d18;
@@ -171,21 +168,16 @@ body {
   gap: 10px;
   margin: 0 auto var(--space-6);
   color: var(--text);
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.01em;
+  font-size: var(--text-lg);
+  font-weight: 680;
+  letter-spacing: -0.035em;
+  text-transform: lowercase;
 }
 .mark {
   display: block;
   flex: none;
-}
-/* The admin's mark (packages/admin/src/components/icons.tsx): its disc in violet here, on the ground, not the sidebar. */
-.mark-disc {
-  fill: var(--accent-solid);
-}
-.mark-dot {
-  fill: var(--brand);
-  stroke: var(--bg);
+  width: 28px;
+  height: 28px;
 }
 main {
   display: flow-root;

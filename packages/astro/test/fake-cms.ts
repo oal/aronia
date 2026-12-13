@@ -12,6 +12,8 @@ export interface FakePage {
   author?: string;
   /** The tree parent's id (the page's `sys.parent` and breadcrumbs show it). */
   parent?: string;
+  /** Members-only (M20): resolving it or reading it by id answers 401 restricted, as to a visitor not signed in. */
+  restricted?: boolean;
 }
 
 export class FakeCms {
@@ -70,6 +72,7 @@ export class FakeCms {
     const url = new URL(request.url);
     this.requests.push(url.pathname + url.search);
     const path = url.pathname.replace(/^\/api\/query\/v1/, "");
+    const restricted = () => Response.json({ code: "unauthenticated", reason: "restricted", title: "Sign in to read this", status: 401, visibility: [["members"]] }, { status: 401 });
     const notFound = (reason: string) => Response.json({ code: "not_found", reason, title: "Not found", status: 404 }, { status: 404 });
     if (path === "/feed") {
       const since = url.searchParams.get("since");
@@ -105,6 +108,7 @@ export class FakeCms {
         if (location !== undefined) return Response.json({ kind: "redirect", location, status: 301 });
         return notFound("route");
       }
+      if (page.restricted) return restricted();
       const breadcrumbs: { id: string; type: string; title: string | null; url: string | null }[] = [];
       for (let up = page.parent; up !== undefined; up = this.pages.get(up)?.parent) {
         breadcrumbs.unshift({ id: up, type: "landingPage", title: this.pages.get(up)?.heading ?? null, url: this.pages.get(up)?.path ?? null });
@@ -118,6 +122,7 @@ export class FakeCms {
     if (byId) {
       const id = decodeURIComponent(byId[1]!);
       const page = this.pages.get(id);
+      if (page?.restricted) return restricted();
       if (page) return Response.json(this.entry(page));
       const name = this.authors.get(id);
       if (name !== undefined) return Response.json({ id, type: "author", locale: "en", sys: { title: name, url: null }, fields: { name } });

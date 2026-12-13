@@ -65,7 +65,8 @@ internal sealed record FieldModel(
     bool PersonalData = false,
     string? PersonalDataPlaceholder = null,
     EditorModel? Editor = null,
-    bool NoStega = false);
+    bool NoStega = false,
+    EquatableArray<string> Visibility = default);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -133,7 +134,8 @@ internal sealed record TypeModel(
     bool Retired = false,
     string? Plural = null,
     string? Label = null,
-    string? Description = null)
+    string? Description = null,
+    EquatableArray<string> Visibility = default)
 {
     /// <summary>A page whose route pattern follows its tree parent.</summary>
     public bool IsTreePage => Kind == "page" && RouteTokens.Contains("parent");
@@ -169,6 +171,12 @@ internal sealed record ModelMarker(string? Namespace, string ClassName, string F
     public EquatableArray<PresetModel> Presets { get; init; } = default;
 }
 
+/// <summary>A visibility group (<c>[assembly: VisibilityGroup]</c>): its name, labels and earlier names.</summary>
+internal sealed record GroupModel(string Name, string? Label, string? Description, EquatableArray<string> RenamedFrom, LocationInfo? Location);
+
+/// <summary>The model assembly's visibility groups, and what was wrong with their declarations.</summary>
+internal sealed record GroupsModel(EquatableArray<GroupModel> Groups, EquatableArray<DiagnosticInfo> Diagnostics);
+
 /// <summary>A named image preset.</summary>
 internal sealed record PresetModel(string Name, int Width, int Height, string Fit, EquatableArray<string> Formats);
 
@@ -180,6 +188,8 @@ internal static class ModelParser
     public const string ComponentAttribute = "Aronia.ComponentAttribute";
     public const string AssetAttribute = "Aronia.AssetAttribute";
     public const string SiteAttribute = "Aronia.SiteAttribute";
+    public const string VisibilityAttribute = "Aronia.VisibilityAttribute";
+    public const string VisibilityGroupAttribute = "Aronia.VisibilityGroupAttribute";
 
     /// <summary>The built-in asset types, included in a manifest when a field references them.</summary>
     public static readonly string[] BuiltInAssetTypes = ["Aronia.Assets.Image", "Aronia.Assets.Video", "Aronia.Assets.Audio", "Aronia.Assets.File"];
@@ -433,6 +443,9 @@ internal static class ModelParser
                 kind == "asset" ? "one AssetBlob property named Blob ([Invariant] public AssetBlob? Blob { get; init; })" : "no AssetBlob property (only asset types hold blobs)"));
         }
 
+        // Read before the diagnostics are copied into the model: what is wrong with it is among them.
+        var visibility = ReadVisibility(type, kind, location, diagnostics);
+
         return new TypeModel(
             key,
             kind,
@@ -469,7 +482,133 @@ internal static class ModelParser
             Retired: HasAttribute(type, "Aronia.RetiredAttribute"),
             Plural: plural,
             Label: display?.Name,
-            Description: display?.Description);
+            Description: display?.Description,
+            Visibility: visibility.ToEquatableArray());
+    }
+
+    /// <summary>
+    /// A type's minimum visibility (<c>[Visibility]</c>): the names as declared, sorted, or none. Only entry types take one;
+    /// whether the names are declared groups is checked once every group is known (<see cref="CheckVisibility"/>).
+    /// </summary>
+    private static List<string> ReadVisibility(INamedTypeSymbol type, string kind, Location? location, List<DiagnosticInfo> diagnostics)
+    {
+        var attribute = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == VisibilityAttribute);
+        if (attribute is null)
+        {
+            return [];
+        }
+        var names = attribute.ConstructorArguments.FirstOrDefault() is { Kind: TypedConstantKind.Array, IsNull: false } array
+            ? array.Values.Select(v => v.Value as string).OfType<string>().ToList()
+            : [];
+        if (kind == "component")
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, type.Name,
+                "[Visibility] goes on entry types (pages, entries, assets); a component is read with the entry that holds it"));
+            return [];
+        }
+        if (names.Count == 0 || names.Contains("public"))
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, type.Name,
+                "a type's minimum names signedIn or visibility groups (public is every type's default, so leave the attribute out)"));
+            return [];
+        }
+        if (names.Contains("signedIn") && names.Count > 1)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, type.Name,
+                "signedIn already admits every group; name it alone, or name the groups"));
+            return [];
+        }
+        return names.Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>A visibility group's name: a lowercase letter, then letters, digits and hyphens, at most 64 characters.</summary>
+    private static readonly Regex GroupPattern = new("^[a-z][A-Za-z0-9-]{0,63}$", RegexOptions.CultureInvariant);
+
+    /// <summary>The names no group can have: the visibilities that aren't groups.</summary>
+    private static readonly string[] ReservedGroups = ["public", "signedIn", "nobody"];
+
+    /// <summary>The visibility groups the model assembly declares (<c>[assembly: VisibilityGroup]</c>), sorted by name.</summary>
+    public static GroupsModel ParseGroups(Compilation compilation)
+    {
+        var groups = new List<GroupModel>();
+        var diagnostics = new List<DiagnosticInfo>();
+        foreach (var attribute in compilation.Assembly.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == VisibilityGroupAttribute))
+        {
+            var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation();
+            if (attribute.ConstructorArguments.FirstOrDefault().Value is not string name)
+            {
+                continue;
+            }
+            string? Named(string key) => attribute.NamedArguments.FirstOrDefault(a => a.Key == key).Value.Value as string;
+            var renamed = attribute.NamedArguments.FirstOrDefault(a => a.Key == "RenamedFrom").Value is { Kind: TypedConstantKind.Array, IsNull: false } array
+                ? array.Values.Select(v => v.Value as string).OfType<string>().ToList()
+                : [];
+            if (!GroupPattern.IsMatch(name) || ReservedGroups.Contains(name))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, $"[VisibilityGroup(\"{name}\")]",
+                    "a group's name starts with a lowercase letter and holds letters, digits and hyphens (public, signedIn and nobody are reserved)"));
+                continue;
+            }
+            if (groups.Any(g => g.Name == name))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, $"[VisibilityGroup(\"{name}\")]", "the group is declared more than once"));
+                continue;
+            }
+            groups.Add(new GroupModel(name, Named("Label"), Named("Description"), renamed.ToEquatableArray(), LocationInfo.From(location)));
+        }
+        foreach (var group in groups)
+        {
+            foreach (var old in group.RenamedFrom)
+            {
+                if (groups.Any(g => g.Name == old))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, group.Location?.ToLocation(), $"[VisibilityGroup(\"{group.Name}\")]",
+                        $"it was renamed from '{old}', which is still declared"));
+                }
+            }
+        }
+        return new GroupsModel(groups.OrderBy(g => g.Name, StringComparer.Ordinal).ToEquatableArray(), diagnostics.ToEquatableArray());
+    }
+
+    /// <summary>The model's visibility rules that need every group: each type's minimum names <c>signedIn</c> or declared groups.</summary>
+    public static IEnumerable<Diagnostic> CheckVisibility(IEnumerable<TypeModel> types, GroupsModel groups)
+    {
+        var declared = new HashSet<string>(groups.Groups.Select(g => g.Name), StringComparer.Ordinal) { "signedIn" };
+        foreach (var type in types)
+        {
+            foreach (var name in type.Visibility.Where(n => !declared.Contains(n)))
+            {
+                yield return Diagnostic.Create(Diagnostics.InvalidVisibility, type.Location?.ToLocation(), type.Name,
+                    $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
+            }
+            foreach (var field in type.Fields.Where(f => f.Visibility.Count > 0))
+            {
+                if (type.Kind == "component")
+                {
+                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                        "[Visibility] goes on an entry type's own fields, not on a component's (it is read with the entry that holds it)");
+                    continue;
+                }
+                if (field.Key == type.TitleField)
+                {
+                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                        "the title can't have a visibility (every listing, reference and tree reads it)");
+                    continue;
+                }
+                if (type.RouteTokens.Any(t => t == field.Key || t == "field:" + field.Key || t.StartsWith("field:" + field.Key + ":", StringComparison.Ordinal)
+                    || t.StartsWith("ref:" + field.Key + ":", StringComparison.Ordinal)))
+                {
+                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                        "a field the route pattern uses can't have a visibility (the page's URL shows it)");
+                    continue;
+                }
+                foreach (var name in field.Visibility.Where(n => n != "nobody" && !declared.Contains(n)))
+                {
+                    yield return Diagnostic.Create(Diagnostics.InvalidVisibility, field.Location?.ToLocation(), field.PropertyName,
+                        $"[Visibility] names '{name}', which isn't a declared visibility group (declare it with [assembly: VisibilityGroup(\"{name}\")])");
+                }
+            }
+        }
     }
 
     /// <summary>The formats <c>[Format]</c> takes (Aronia.TextFormats); the core checks values against the same set.</summary>
@@ -854,6 +993,11 @@ internal static class ModelParser
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.StegaMisuse, location, property.Name, "a computed value is never marked (the engine computes it)"));
             }
+            if (HasAttribute(property, VisibilityAttribute))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, property.Name,
+                    "[Visibility] goes on an entry type's own fields, not on a computed value"));
+            }
             if (kind is not ("text" or "number" or "boolean" or "date" or "time" or "instant" or "decimal" or "enum" or "slug" or "list"))
             {
                 diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidComputed, location, property.Name,
@@ -1085,6 +1229,7 @@ internal static class ModelParser
         var editor = new EditorModel(fieldDisplay?.Name, fieldDisplay?.Description, fieldDisplay?.Group, fieldDisplay?.Order,
             HasAttribute(property, "Aronia.HiddenAttribute"), HasAttribute(property, "Aronia.ReadOnlyAttribute"), multiLine);
         var noStega = CheckStega(property, kind, itemKind, location, diagnostics);
+        var visibility = ReadFieldVisibility(property, context.InComponent || context.ObjectPath.Any(), isList || clrNullable, location, diagnostics);
 
         if (personalData && ScrubProblem(kind, required, placeholder, minLength, maxLength, pattern, unique) is { } scrubProblem)
         {
@@ -1125,7 +1270,44 @@ internal static class ModelParser
             PersonalData: personalData,
             PersonalDataPlaceholder: placeholder,
             Editor: editor.IsEmpty ? null : editor,
-            NoStega: noStega);
+            NoStega: noStega,
+            Visibility: visibility.ToEquatableArray());
+    }
+
+    /// <summary>
+    /// A field's visibility (<c>[Visibility]</c> on the property, M20-B): who reads it on the Query API, as declared
+    /// (sorted), or none. Only an entry type's own fields take one (a field rule inside a component or object would make
+    /// every reader's document a different shape at depth), and its property must be nullable (a list reads empty), since
+    /// a reader it doesn't admit gets the entry without it. Whether the names are declared groups, and that it isn't the
+    /// title or a route pattern's field, is checked with the type (<see cref="CheckVisibility"/>).
+    /// </summary>
+    private static List<string> ReadFieldVisibility(IPropertySymbol property, bool nested, bool nullable, Location? location, List<DiagnosticInfo> diagnostics)
+    {
+        var attribute = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == VisibilityAttribute);
+        if (attribute is null)
+        {
+            return [];
+        }
+        var names = attribute.ConstructorArguments.FirstOrDefault() is { Kind: TypedConstantKind.Array, IsNull: false } array
+            ? array.Values.Select(v => v.Value as string).OfType<string>().Distinct().ToList()
+            : [];
+        string? problem = nested
+            ? "[Visibility] goes on an entry type's own fields, not on a component's or a plain object's (they are read with the entry that holds them)"
+            : names.Count == 0 || names.Contains("public")
+                ? "a field's visibility names signedIn, nobody or visibility groups (public is every field's default, so leave the attribute out)"
+                : names.Contains("nobody") && names.Count > 1
+                    ? "nobody can't be combined with other names (it means no reader on the Query API)"
+                    : names.Contains("signedIn") && names.Count > 1
+                        ? "signedIn already admits every group; name it alone, or name the groups"
+                        : !nullable
+                            ? "a reader the field's visibility doesn't admit gets the entry without it, so its property must be nullable (string?, or required string? for a value publishing requires)"
+                            : null;
+        if (problem is not null)
+        {
+            diagnostics.Add(DiagnosticInfo.Create(Diagnostics.InvalidVisibility, location, property.Name, problem));
+            return [];
+        }
+        return names.OrderBy(n => n, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>

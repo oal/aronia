@@ -274,7 +274,7 @@ internal sealed class StackOverlayBuilder(IStorage storage, SchemaRegistry regis
             var before = loaded.Type.IsPage && entry.SiteId == site.Id ? _routes[id].ToList() : [];
             foreach (var document in documents)
             {
-                Documents.Add(new OverlayDocument(document.SiteId, id, document.Locale, document.Type, Reader.PublicVisibility, document.Tombstone, document.DocumentJson,
+                Documents.Add(new OverlayDocument(document.SiteId, id, document.Locale, document.Type, document.Visibility, document.Tombstone, document.DocumentJson,
                     document.PublishedAt, prepared.Priority));
                 if (!loaded.Type.IsPage || document.SiteId != site.Id)
                 {

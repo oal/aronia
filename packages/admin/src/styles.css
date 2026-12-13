@@ -32,45 +32,44 @@
   color-scheme: light;
 
   /* Colour: ground, panels, lines and ink */
-  --bg: #f4f3f7;
+  --bg: #f3f3f9;
   --surface: #ffffff;
-  --surface-2: #f8f7fa;
-  --surface-3: #ecebf1;
-  --hover: #f0eef4;
-  --border: #e3e1ea;
-  --border-strong: #d2cfdc;
-  --control-border: #807b8f;
-  --text: #1b1824;
-  --text-2: #514c62;
-  --text-3: #615c72;
-  --canvas: #e8e6ee;
+  --surface-2: #f7f7fc;
+  --surface-3: #eaeaf4;
+  --hover: #efeff7;
+  --border: #e1e1ee;
+  --border-strong: #cfcfe1;
+  --control-border: #7a7a98;
+  --text: #1b1838;
+  --text-2: #4b4969;
+  --text-3: #5c5a7b;
+  --canvas: #e5e5f0;
   /* Colour: violet, for actions, links and focus */
-  --accent: #5a3fb0;
-  --accent-hover: #4a3393;
-  --accent-solid: #5a3fb0;
-  --accent-solid-hover: #4a3393;
+  --accent: #4a40b4;
+  --accent-hover: #3b3395;
+  --accent-solid: #4a40b4;
+  --accent-solid-hover: #3b3395;
   --on-accent: #ffffff;
-  --accent-soft: #eeeafa;
-  --accent-soft-text: #3f2a86;
-  --focus: #5a3fb0;
+  --accent-soft: #ebebfa;
+  --accent-soft-text: #33298b;
+  --focus: #4a40b4;
   /* Colour: the frame (the sidebar) and the mark */
-  --rail: #17121f;
-  --rail-2: #2a2138;
-  --rail-ink: #ffffff;
-  --rail-dim: #c3bad3;
+  --rail: #0b0920;
+  --rail-2: #252050;
+  --rail-ink: #f1f2fb;
+  --rail-dim: #b6badc;
   --rail-focus: #ffffff;
-  --brand: #d0608f;
   /* Colour: where edits go. One teal for every changeset; the shared draft is neutral. */
   --cs: #0f6b66;
   --cs-soft: #e1efed;
   --cs-ink: #0b4f4b;
   --on-cs: #ffffff;
-  --cs-shared: #615c72;
-  --cs-shared-soft: #ecebf1;
+  --cs-shared: #5c5a7b;
+  --cs-shared-soft: #eaeaf4;
   /* Colour: agents (only their spark mark; agents are always named), people's carets */
-  --agent: #a43e72;
-  --agent-soft: #f9e9f1;
-  --agent-ink: #84305b;
+  --agent: #9a2a60;
+  --agent-soft: #f8e7ef;
+  --agent-ink: #7c1c4a;
   --person: #1f6aa6;
   /* Colour: states. Attention (a conflict to decide, problems before review) is amber. */
   --attn: #8f5200;
@@ -85,13 +84,13 @@
   --danger: #b4232b;
   --danger-soft: #fcecea;
   --danger-line: #f0bfbd;
-  --info-soft: #f2f0f8;
-  --info-line: #d3cce6;
+  --info-soft: #f1f1f9;
+  --info-line: #cfd0e8;
   --added: #e6f4eb;
   --added-line: #2f9e5b;
   --removed: #fcecec;
   --removed-line: #d14343;
-  --overlay: rgb(23 18 31 / 0.45);
+  --overlay: rgb(11 9 32 / 0.45);
 
   /* Space (a 4px grid) */
   --space-1: 4px;
@@ -125,9 +124,9 @@
   --weight-bold: 700;
 
   /* Elevation: a hairline lift for controls, panels, then what floats (menus, dialogs) */
-  --shadow-sm: 0 1px 2px rgb(27 24 36 / 0.06), 0 1px 1px rgb(27 24 36 / 0.03);
-  --shadow: 0 2px 6px rgb(27 24 36 / 0.06), 0 8px 24px rgb(27 24 36 / 0.06);
-  --shadow-lg: 0 12px 40px rgb(27 24 36 / 0.18), 0 2px 8px rgb(27 24 36 / 0.08);
+  --shadow-sm: 0 1px 2px rgb(27 24 56 / 0.06), 0 1px 1px rgb(27 24 56 / 0.03);
+  --shadow: 0 2px 6px rgb(27 24 56 / 0.06), 0 8px 24px rgb(27 24 56 / 0.06);
+  --shadow-lg: 0 12px 40px rgb(27 24 56 / 0.18), 0 2px 8px rgb(27 24 56 / 0.08);
 
   /* Layout */
   /* The top line's height (sticky things sit under it), the sidebar's width and its folded icon rail's */
@@ -146,41 +145,40 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #120f18;
-  --surface: #1a1622;
-  --surface-2: #1f1a28;
-  --surface-3: #272130;
-  --hover: #241e2e;
-  --border: #2e2838;
-  --border-strong: #3c344a;
-  --control-border: #847d94;
-  --text: #eeecf2;
-  --text-2: #c3bdd0;
-  --text-3: #aaa3b9;
-  --canvas: #0d0b12;
-  --accent: #b19cff;
-  --accent-hover: #c5b5ff;
-  --accent-solid: #b19cff;
-  --accent-solid-hover: #c5b5ff;
-  --on-accent: #1a1033;
-  --accent-soft: #2a2148;
-  --accent-soft-text: #d0c4ff;
-  --focus: #b19cff;
-  --rail: #0e0b14;
-  --rail-2: #211a2c;
-  --rail-ink: #f1eef6;
-  --rail-dim: #b1a8c3;
-  --brand: #ec84b2;
+  --bg: #0f0d1f;
+  --surface: #17152b;
+  --surface-2: #1b1931;
+  --surface-3: #231f3b;
+  --hover: #201d37;
+  --border: #2b2747;
+  --border-strong: #3a3558;
+  --control-border: #8486a8;
+  --text: #eeeff8;
+  --text-2: #c0c2de;
+  --text-3: #a4a6c6;
+  --canvas: #0a0918;
+  --accent: #aeb3f7;
+  --accent-hover: #c3c9f2;
+  --accent-solid: #aeb3f7;
+  --accent-solid-hover: #c3c9f2;
+  --on-accent: #0b0920;
+  --accent-soft: #24244f;
+  --accent-soft-text: #ccd0f7;
+  --focus: #aeb3f7;
+  --rail: #080716;
+  --rail-2: #1f1b40;
+  --rail-ink: #f1f2fb;
+  --rail-dim: #b6badc;
   --rail-focus: #ffffff;
   --cs: #5cc2b9;
   --cs-soft: #15302d;
   --cs-ink: #9fe0d9;
   --on-cs: #06201e;
-  --cs-shared: #aaa3b9;
-  --cs-shared-soft: #272130;
-  --agent: #f29ac4;
-  --agent-soft: #3a1d2c;
-  --agent-ink: #f7b9d6;
+  --cs-shared: #a4a6c6;
+  --cs-shared-soft: #231f3b;
+  --agent: #ee8fbd;
+  --agent-soft: #371a30;
+  --agent-ink: #f5b6d4;
   --person: #7fb8e6;
   --attn: #f2bd62;
   --attn-soft: #31260f;
@@ -191,8 +189,8 @@
   --danger: #ff8c8c;
   --danger-soft: #3a1719;
   --danger-line: #6e2a2e;
-  --info-soft: #1e1829;
-  --info-line: #3a2f50;
+  --info-soft: #1a1830;
+  --info-line: #343258;
   --added: #133022;
   --added-line: #3fb26c;
   --removed: #3a1a1c;
@@ -205,41 +203,40 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #120f18;
-    --surface: #1a1622;
-    --surface-2: #1f1a28;
-    --surface-3: #272130;
-    --hover: #241e2e;
-    --border: #2e2838;
-    --border-strong: #3c344a;
-    --control-border: #847d94;
-    --text: #eeecf2;
-    --text-2: #c3bdd0;
-    --text-3: #aaa3b9;
-    --canvas: #0d0b12;
-    --accent: #b19cff;
-    --accent-hover: #c5b5ff;
-    --accent-solid: #b19cff;
-    --accent-solid-hover: #c5b5ff;
-    --on-accent: #1a1033;
-    --accent-soft: #2a2148;
-    --accent-soft-text: #d0c4ff;
-    --focus: #b19cff;
-    --rail: #0e0b14;
-    --rail-2: #211a2c;
-    --rail-ink: #f1eef6;
-    --rail-dim: #b1a8c3;
-    --brand: #ec84b2;
+    --bg: #0f0d1f;
+    --surface: #17152b;
+    --surface-2: #1b1931;
+    --surface-3: #231f3b;
+    --hover: #201d37;
+    --border: #2b2747;
+    --border-strong: #3a3558;
+    --control-border: #8486a8;
+    --text: #eeeff8;
+    --text-2: #c0c2de;
+    --text-3: #a4a6c6;
+    --canvas: #0a0918;
+    --accent: #aeb3f7;
+    --accent-hover: #c3c9f2;
+    --accent-solid: #aeb3f7;
+    --accent-solid-hover: #c3c9f2;
+    --on-accent: #0b0920;
+    --accent-soft: #24244f;
+    --accent-soft-text: #ccd0f7;
+    --focus: #aeb3f7;
+    --rail: #080716;
+    --rail-2: #1f1b40;
+    --rail-ink: #f1f2fb;
+    --rail-dim: #b6badc;
     --rail-focus: #ffffff;
     --cs: #5cc2b9;
     --cs-soft: #15302d;
     --cs-ink: #9fe0d9;
     --on-cs: #06201e;
-    --cs-shared: #aaa3b9;
-    --cs-shared-soft: #272130;
-    --agent: #f29ac4;
-    --agent-soft: #3a1d2c;
-    --agent-ink: #f7b9d6;
+    --cs-shared: #a4a6c6;
+    --cs-shared-soft: #231f3b;
+    --agent: #ee8fbd;
+    --agent-soft: #371a30;
+    --agent-ink: #f5b6d4;
     --person: #7fb8e6;
     --attn: #f2bd62;
     --attn-soft: #31260f;
@@ -250,8 +247,8 @@
     --danger: #ff8c8c;
     --danger-soft: #3a1719;
     --danger-line: #6e2a2e;
-    --info-soft: #1e1829;
-    --info-line: #3a2f50;
+    --info-soft: #1a1830;
+    --info-line: #343258;
     --added: #133022;
     --added-line: #3fb26c;
     --removed: #3a1a1c;
@@ -428,10 +425,14 @@ blockquote {
   padding: 4px 10px;
   border-radius: var(--radius);
   color: var(--rail-ink);
-  font-size: 1.25rem;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-size: 1.375rem;
+  font-weight: 680;
+  letter-spacing: -0.035em;
   text-decoration: none;
+}
+/* The wordmark is lowercase, as on the marketing site; the name stays "Aronia" in titles and for screen readers. */
+.brand-name {
+  text-transform: lowercase;
 }
 .brand:hover {
   color: var(--rail-ink);
@@ -439,13 +440,8 @@ blockquote {
 .mark {
   display: block;
   flex: none;
-}
-.mark-disc {
-  fill: var(--rail-ink);
-}
-.mark-dot {
-  fill: var(--brand);
-  stroke: var(--mark-ground, var(--rail));
+  width: 28px;
+  height: 28px;
 }
 .site-switcher {
   display: block;
@@ -3246,6 +3242,95 @@ select.input {
 .editor-entry .facts dt {
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
+}
+/* Who may read an entry (M20-D): the Details tab's panel beside where the page sits, as the entry panel's facts. */
+.editor-visibility .panel-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+.editor-visibility .panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.editor-visibility .facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.editor-visibility .facts dd {
+  margin-bottom: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.editor-visibility .facts dt {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+.editor-visibility .panel-title,
+.editor-visibility .visibility-readers {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.editor-visibility .panel-title svg,
+.editor-visibility .facts dd svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.visibility-from {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.visibility-when {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.visibility-groups {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+/* A restricted page, asset or field: a lock in the ink of quiet text, its words for screen readers or beside it. */
+.restricted-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--text-2);
+}
+.restricted-mark svg,
+.field-visibility svg,
+.badge-restricted svg {
+  width: 14px;
+  height: 14px;
+}
+.badge-restricted {
+  gap: 4px;
+}
+.field-visibility {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+.badge-visibility {
+  background: var(--attn-soft);
+  border-color: var(--attn-line);
+  color: var(--attn);
+}
+.review-visibility {
+  display: grid;
+  gap: var(--space-2);
+}
+.review-visibility p {
+  margin: 0;
 }
 .locale-list {
   margin: 0;

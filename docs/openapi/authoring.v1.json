@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:9153bd15bca90dfd93cf884c22a76b78022475afa3430807170179cd43779866"
+    "x-aronia-catalog-hash": "sha256:4d5bdf415985a3d70bd4c3002e0bc0f34da3118b14de29e9838877054bef6da8"
   },
   "servers": [
     {
@@ -1186,7 +1186,8 @@
           "validation/referenced",
           "validation/liveChildren",
           "validation/entryDeleted",
-          "validation/treeCycle"
+          "validation/treeCycle",
+          "refused/missingPermission"
         ]
       }
     },
@@ -4555,7 +4556,7 @@
     "/entries/{entry}/move": {
       "post": {
         "operationId": "entries.move",
-        "summary": "Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes.",
+        "summary": "Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. A move under a more public parent makes its pages more public: that needs content.visibility and the dry run's confirm token, in a changeset too ('visibility' lists the pages).",
         "tags": [
           "entries"
         ],
@@ -4668,7 +4669,9 @@
           "conflict/noRoomBetween",
           "not_found/entry",
           "conflict/changesetNotOpen",
-          "needs_confirmation/confirmTokenRequired"
+          "needs_confirmation/confirmTokenRequired",
+          "refused/missingPermission",
+          "validation/referenceRestricted"
         ]
       }
     },
@@ -5689,6 +5692,130 @@
           "conflict/changesetNotOpen",
           "refused/missingPermission",
           "refused/draftLeased"
+        ]
+      }
+    },
+    "/entries/{entry}/visibility": {
+      "post": {
+        "operationId": "entries.setVisibility",
+        "summary": "Set who may read an entry on the Query API: public, signedIn or visibility groups the model declares (a reader in one of them may read it). A tree page's effective visibility also takes its type's minimum and every ancestor's, so the pages under it are never more public than it. Drafted like a move: with a changeset (or for an agent) it is recorded there and applies when the changeset publishes; in the shared draft it applies now for a live entry (through publishing), and when it first publishes for one that isn't. The dry run lists the pages whose effective visibility changes; making anything more public (widening) needs the dry run's confirm token, narrowing doesn't.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntriesSetVisibilityBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Make a section members-only in a changeset",
+                  "value": {
+                    "visibility": [
+                      "members"
+                    ],
+                    "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                  }
+                },
+                "example2": {
+                  "summary": "Make a page public again",
+                  "value": {
+                    "visibility": [
+                      "public"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesSetVisibilityResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write",
+          "content.visibility"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-reasons": [
+          "usage/badInput",
+          "validation/referenceRestricted",
+          "not_found/entry",
+          "not_found/changeset",
+          "conflict/changesetNotOpen",
+          "needs_confirmation/confirmTokenRequired",
+          "refused/missingPermission"
         ]
       }
     },
@@ -10491,6 +10618,20 @@
                     },
                     "select": "title,summary"
                   }
+                },
+                "example4": {
+                  "summary": "A public search index's feed",
+                  "value": {
+                    "name": "public-index",
+                    "url": "https://search.example.com/hooks/public",
+                    "events": [
+                      "entry.published",
+                      "entry.unpublished",
+                      "entry.visibilityChanged"
+                    ],
+                    "include": "document",
+                    "visibility": "public"
+                  }
                 }
               }
             }
@@ -10535,7 +10676,8 @@
           "usage/notFilterable",
           "usage/tooComplex",
           "usage/notSupported",
-          "usage/badSelect"
+          "usage/badSelect",
+          "usage/fieldHidden"
         ]
       },
       "get": {
@@ -10858,7 +11000,8 @@
           "usage/notFilterable",
           "usage/tooComplex",
           "usage/notSupported",
-          "usage/badSelect"
+          "usage/badSelect",
+          "usage/fieldHidden"
         ]
       }
     },
@@ -13797,6 +13940,75 @@
                       "locale"
                     ]
                   }
+                },
+                "visibility": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    },
+                    "pages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "before": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "after": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ChangesetsDiffResult/properties/entries/items/properties/visibility/properties/pages/items/properties/before/items"
+                            }
+                          },
+                          "widens": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "before",
+                          "after",
+                          "widens"
+                        ]
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "before",
+                    "after",
+                    "widens",
+                    "pages",
+                    "count"
+                  ]
                 }
               },
               "required": [
@@ -19645,6 +19857,24 @@
                           "null"
                         ]
                       },
+                      "visibility": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "effectiveVisibility": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "visibilityChanged": {
+                        "type": "boolean"
+                      },
                       "version": {
                         "type": [
                           "string",
@@ -20183,6 +20413,72 @@
                   "total"
                 ]
               },
+              "visibility": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "before": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "after": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "widens": {
+                    "type": "boolean"
+                  },
+                  "pages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "before": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ComponentsExtractResult/properties/entry/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                          }
+                        },
+                        "after": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ComponentsExtractResult/properties/entry/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                          }
+                        },
+                        "widens": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "before",
+                        "after",
+                        "widens"
+                      ]
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "before",
+                  "after",
+                  "widens",
+                  "pages",
+                  "count"
+                ]
+              },
               "unchanged": {
                 "type": "boolean"
               },
@@ -20313,6 +20609,24 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "visibility": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "effectiveVisibility": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "visibilityChanged": {
+                        "type": "boolean"
                       },
                       "version": {
                         "type": [
@@ -20850,6 +21164,72 @@
                 "required": [
                   "routes",
                   "total"
+                ]
+              },
+              "visibility": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "before": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "after": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "widens": {
+                    "type": "boolean"
+                  },
+                  "pages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "before": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ComponentsInlineResult/properties/entry/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                          }
+                        },
+                        "after": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ComponentsInlineResult/properties/entry/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                          }
+                        },
+                        "widens": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "before",
+                        "after",
+                        "widens"
+                      ]
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "before",
+                  "after",
+                  "widens",
+                  "pages",
+                  "count"
                 ]
               },
               "unchanged": {
@@ -22226,6 +22606,24 @@
                       "null"
                     ]
                   },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
                   "version": {
                     "type": [
                       "string",
@@ -22764,6 +23162,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DraftsResolveConflictsResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DraftsResolveConflictsResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -22907,6 +23371,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -23446,6 +23928,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesAddLocaleResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesAddLocaleResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -23587,6 +24135,16 @@
               "string",
               "null"
             ]
+          },
+          "visibility": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Who may read it once published: [\"public\"] (the default), [\"signedIn\"] or visibility groups the model declares. Anything but public needs content.visibility."
           }
         },
         "required": [
@@ -23621,6 +24179,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -24160,6 +24736,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesCreateResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesCreateResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -24238,6 +24880,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -24777,6 +25437,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesDeleteResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesDeleteResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -25001,6 +25727,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -25538,6 +26282,72 @@
             "required": [
               "routes",
               "total"
+            ]
+          },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesDuplicateResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesDuplicateResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
             ]
           },
           "unchanged": {
@@ -26087,6 +26897,21 @@
                     "shared",
                     null
                   ]
+                },
+                "visibility": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "visibilityChanged": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -26172,6 +26997,24 @@
                   "string",
                   "null"
                 ]
+              },
+              "visibility": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "effectiveVisibility": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "visibilityChanged": {
+                "type": "boolean"
               },
               "version": {
                 "type": [
@@ -26640,6 +27483,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -27179,6 +28040,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesMoveResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesMoveResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -27326,6 +28253,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -27865,6 +28810,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesPublishResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesPublishResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -27976,6 +28987,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -28515,6 +29544,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesReplacePartResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesReplacePartResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -28622,6 +29717,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -29161,6 +30274,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesRestoreResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesRestoreResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -29278,6 +30457,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -29817,6 +31014,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesRestoreVersionResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesRestoreVersionResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -30229,6 +31492,21 @@
                         "shared",
                         null
                       ]
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "visibilityChanged": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -30305,6 +31583,744 @@
           "next"
         ]
       },
+      "EntriesSetVisibilityInput": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string",
+            "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+            "examples": [
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+              "/docs/routes"
+            ],
+            "x-aronia-reason": "badRef"
+          },
+          "visibility": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "[\"public\"], [\"signedIn\"], or visibility groups the model declares; a reader in one of them may read it."
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entry",
+          "visibility"
+        ],
+        "additionalProperties": false
+      },
+      "EntriesSetVisibilityResult": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sys": {
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
+                  "version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "enum": [
+                      "unpublished",
+                      "published",
+                      "changed"
+                    ]
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "alternates": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "locales": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "publishedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "firstPublishedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "parent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "leases": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "locale": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "layer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "actor": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "user",
+                                "service",
+                                "system"
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id",
+                            "client"
+                          ]
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "since": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "locale",
+                        "layer",
+                        "actor",
+                        "name",
+                        "since",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "conflicts": {
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
+                  }
+                },
+                "required": [
+                  "site",
+                  "version",
+                  "revision",
+                  "status",
+                  "title",
+                  "url",
+                  "createdAt",
+                  "updatedAt",
+                  "publishedAt",
+                  "firstPublishedAt",
+                  "parent"
+                ]
+              },
+              "fields": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "locale",
+              "sys",
+              "fields"
+            ]
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "changeset": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "owner": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "user",
+                          "service",
+                          "system"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "client"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "draft": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "revision": {
+                "type": "integer"
+              },
+              "changedFields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "conflicts": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "revision",
+              "changedFields",
+              "conflicts"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "before": true,
+                "after": true,
+                "component": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "before",
+                "after"
+              ]
+            }
+          },
+          "sideEffects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntriesSetVisibilityResult/properties/changes/items"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "entries": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "path",
+                "message"
+              ]
+            }
+          },
+          "links": {
+            "type": "object",
+            "properties": {
+              "preview": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "admin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "live": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "preview",
+              "admin",
+              "live"
+            ]
+          },
+          "undo": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "input": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "operation",
+              "input"
+            ]
+          },
+          "published": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "version": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "routes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "site": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "site",
+                    "locale",
+                    "path"
+                  ]
+                }
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "version",
+                    "number"
+                  ]
+                }
+              },
+              "locales": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "version",
+              "number",
+              "routes"
+            ]
+          },
+          "moved": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "routes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "site": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "site",
+                    "locale",
+                    "from",
+                    "to"
+                  ]
+                }
+              },
+              "total": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "routes",
+              "total"
+            ]
+          },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesSetVisibilityResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesSetVisibilityResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entry",
+          "draft",
+          "changes",
+          "warnings",
+          "links",
+          "undo",
+          "unchanged",
+          "dryRun"
+        ]
+      },
+      "EntriesSetVisibilityBody": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "[\"public\"], [\"signedIn\"], or visibility groups the model declares; a reader in one of them may read it."
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "visibility"
+        ]
+      },
       "EntriesSingletonInput": {
         "type": "object",
         "properties": {
@@ -30366,6 +32382,24 @@
                   "string",
                   "null"
                 ]
+              },
+              "visibility": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "effectiveVisibility": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "visibilityChanged": {
+                "type": "boolean"
               },
               "version": {
                 "type": [
@@ -30641,6 +32675,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -31180,6 +33232,72 @@
               "total"
             ]
           },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesUnpublishResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesUnpublishResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
           "unchanged": {
             "type": "boolean"
           },
@@ -31371,6 +33489,24 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -31908,6 +34044,72 @@
             "required": [
               "routes",
               "total"
+            ]
+          },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesUpdateResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesUpdateResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
             ]
           },
           "unchanged": {
@@ -32656,6 +34858,21 @@
                       "enum": [
                         "shared",
                         null
+                      ]
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "visibilityChanged": {
+                      "type": [
+                        "boolean",
+                        "null"
                       ]
                     }
                   },
@@ -34829,6 +37046,15 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   }
                 }
@@ -35549,6 +37775,7 @@
                         "localize",
                         "index",
                         "route",
+                        "addGroup",
                         "unsupported"
                       ]
                     },
@@ -35565,6 +37792,12 @@
                       ]
                     },
                     "field": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "group": {
                       "type": [
                         "string",
                         "null"
@@ -35615,7 +37848,11 @@
                               "setSingletonKeys",
                               "clearSingletonKeys",
                               "createVariants",
-                              "rewriteDrafts"
+                              "renameGroup",
+                              "recomputeVisibility",
+                              "dropSearchDocuments",
+                              "rewriteDrafts",
+                              "purgeType"
                             ]
                           },
                           "site": {
@@ -35637,6 +37874,12 @@
                             ]
                           },
                           "from": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "group": {
                             "type": [
                               "string",
                               "null"
@@ -35758,6 +38001,7 @@
                         "localize",
                         "index",
                         "route",
+                        "addGroup",
                         "unsupported"
                       ]
                     },
@@ -35774,6 +38018,12 @@
                       ]
                     },
                     "field": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "group": {
                       "type": [
                         "string",
                         "null"
@@ -35824,7 +38074,11 @@
                               "setSingletonKeys",
                               "clearSingletonKeys",
                               "createVariants",
-                              "rewriteDrafts"
+                              "renameGroup",
+                              "recomputeVisibility",
+                              "dropSearchDocuments",
+                              "rewriteDrafts",
+                              "purgeType"
                             ]
                           },
                           "site": {
@@ -35846,6 +38100,12 @@
                             ]
                           },
                           "from": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "group": {
                             "type": [
                               "string",
                               "null"
@@ -35999,6 +38259,7 @@
                         "localize",
                         "index",
                         "route",
+                        "addGroup",
                         "unsupported"
                       ]
                     },
@@ -36015,6 +38276,12 @@
                       ]
                     },
                     "field": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "group": {
                       "type": [
                         "string",
                         "null"
@@ -36065,7 +38332,11 @@
                               "setSingletonKeys",
                               "clearSingletonKeys",
                               "createVariants",
-                              "rewriteDrafts"
+                              "renameGroup",
+                              "recomputeVisibility",
+                              "dropSearchDocuments",
+                              "rewriteDrafts",
+                              "purgeType"
                             ]
                           },
                           "site": {
@@ -36087,6 +38358,12 @@
                             ]
                           },
                           "from": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "group": {
                             "type": [
                               "string",
                               "null"
@@ -36487,6 +38764,27 @@
                     null
                   ]
                 },
+                "effectiveVisibility": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "visibility": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "visibilityChanged": {
+                  "type": "boolean"
+                },
                 "rights": {
                   "type": [
                     "object",
@@ -36707,6 +39005,18 @@
                       "duration",
                       "name"
                     ]
+                  }
+                },
+                "visibility": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               },
@@ -37033,6 +39343,18 @@
                           "duration",
                           "name"
                         ]
+                      }
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     }
                   },
@@ -40296,6 +42618,12 @@
               "string",
               "null"
             ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -40389,6 +42717,12 @@
                 ]
               },
               "select": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "visibility": {
                 "type": [
                   "string",
                   "null"
@@ -40733,6 +43067,12 @@
               "null"
             ]
           },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reader": {
             "type": [
               "object",
@@ -40898,6 +43238,12 @@
                   ]
                 },
                 "select": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "visibility": {
                   "type": [
                     "string",
                     "null"
@@ -41280,6 +43626,12 @@
               "string",
               "null"
             ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -41369,6 +43721,12 @@
             ]
           },
           "select": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
             "type": [
               "string",
               "null"
@@ -41531,6 +43889,12 @@
               "string",
               "null"
             ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -41619,6 +43983,7 @@
               "entryExists",
               "environmentPolicy",
               "fieldConflict",
+              "fieldHidden",
               "fieldInvalid",
               "gone",
               "handler",
@@ -41660,11 +44025,13 @@
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
+              "referenceRestricted",
               "referenced",
               "referencesWillBreak",
               "requiredMissing",
               "requiredRefNotLive",
               "restoredDatabase",
+              "restricted",
               "revisionMismatch",
               "route",
               "routeTaken",
@@ -41817,6 +44184,12 @@
           },
           {
             "code": "usage",
+            "reason": "fieldHidden",
+            "description": "A where or sort names a field whose visibility doesn't admit the reader (it is left out of their documents).",
+            "hint": "Filter and sort on fields every reader of the query gets, or read with a token (and visitor groups) the field admits."
+          },
+          {
+            "code": "usage",
             "reason": "notSortable",
             "description": "A sort names a field that isn't a system field or [Sortable].",
             "hint": "Sort on the fields the problem lists, or mark the field [Sortable] in the model."
@@ -41916,6 +44289,12 @@
             "reason": "tokenRevoked",
             "description": "The token was revoked.",
             "hint": "Create a new token, or ask whoever revoked it."
+          },
+          {
+            "code": "unauthenticated",
+            "reason": "restricted",
+            "description": "The entry is live, but only signed-in readers may read it; the request read as an anonymous visitor.",
+            "hint": "Sign the visitor in, then read with the site's read token naming their groups (Aronia-Visitor-Groups); visibility says which are needed."
           },
           {
             "code": "refused",
@@ -42024,6 +44403,12 @@
             "reason": "draftLeased",
             "description": "Someone else holds the edit lease on the part (an open form), and this environment makes edit leases blocking (Aronia:Leases:Blocking): only the holder writes to it.",
             "hint": "Wait until they close it (a lease lapses two minutes after its last renewal), or take it over with drafts.lease and takeOver: true."
+          },
+          {
+            "code": "refused",
+            "reason": "restricted",
+            "description": "The entry is live, but its visibility doesn't admit the reader (the read token's groups, narrowed to the visitor's).",
+            "hint": "Show the visitor that the page is for others (visibility says who); a read token or visitor groups that include one of them read it."
           },
           {
             "code": "refused",
@@ -42378,6 +44763,12 @@
             "reason": "entryDeleted",
             "description": "The entry is deleted, so its drafts can't be published.",
             "hint": "Restore it first."
+          },
+          {
+            "code": "validation",
+            "reason": "referenceRestricted",
+            "description": "A required reference points to an entry fewer readers may read than the referrer, so some would get null where the type promises a value.",
+            "hint": "Make the referenced entry at least as visible as the referrer, narrow the referrer, or make the reference optional."
           },
           {
             "code": "validation",

@@ -85,6 +85,114 @@ internal static class Publishing
     }
 
     /// <summary>
+    /// A required reference's target must be readable by everyone who can read the referrer (docs/spec/09-security.md#visibility):
+    /// in this state, the referrer's effective visibility implies the target's. Checked both ways: the entry's own
+    /// required references, and, when its effective visibility narrows, the required references published content holds
+    /// to it. Optional references stay <c>null</c> for readers who can't see the target.
+    /// </summary>
+    public static async ValueTask CheckReferenceVisibilityAsync(OperationContext ctx, FutureState state, LoadedEntry before, LoadedEntry after, CancellationToken ct)
+    {
+        var live = state.LiveKeys(after);
+        if (live.Count == 0)
+        {
+            return;
+        }
+        var type = after.Type;
+        var own = await state.EffectiveVisibilityAsync(after.Entry.Id, ct).ConfigureAwait(false);
+        var problems = new List<(string Pointer, string Message, Guid Target, VisibilityRule Needs)>();
+        var targets = live
+            .SelectMany(key => ValueWalker.References(ctx.Schema, type, type.Upgrade(PublishedValues(after, key.Locale))).Where(r => r.Required))
+            .Where(r => r.Target != after.Entry.Id)
+            .DistinctBy(r => (r.Pointer, r.Target))
+            .ToList();
+        await state.PrefetchEffectiveAsync(targets.Select(r => r.Target), ct).ConfigureAwait(false);
+        foreach (var reference in targets)
+        {
+            var target = await state.EffectiveVisibilityAsync(reference.Target, ct).ConfigureAwait(false);
+            if (!own.Implies(target))
+            {
+                problems.Add((reference.Pointer, $"'{reference.Path}' requires '{reference.Target}', which fewer readers may read ({target.Describe()}) than '{after.Entry.Id}' ({own.Describe()})",
+                    reference.Target, target));
+            }
+        }
+        // The other direction, only when this entry's effective visibility narrows (or it is new to its readers).
+        var was = VisibilityRule.Parse(before.Entry.EffectiveVisibility);
+        if (!was.Implies(own))
+        {
+            var referrers = await state.RequiredReferrersAsync(after.Entry.Id, ct).ConfigureAwait(false);
+            await state.PrefetchEffectiveAsync(referrers.Select(r => r.FromEntryId), ct).ConfigureAwait(false);
+            foreach (var row in referrers)
+            {
+                var referrer = await state.EffectiveVisibilityAsync(row.FromEntryId, ct).ConfigureAwait(false);
+                if (!referrer.Implies(own))
+                {
+                    problems.Add(($"/referrers/{problems.Count}", $"'{row.FieldPath}' of '{row.FromEntryId}' ({referrer.Describe()}) requires it, and it would be {own.Describe()}",
+                        row.FromEntryId, own));
+                }
+            }
+        }
+        if (!was.Implies(own) && type.IsTreePage && after.Placement is not null)
+        {
+            // The pages under it narrow with it (publishing recomputes them after the writes): what requires one of them
+            // must stay as narrow as it becomes, as for the entry itself.
+            await CheckDescendantReferrersAsync(ctx, state, after.Entry.Id, own, problems, ct).ConfigureAwait(false);
+        }
+        if (problems.Count == 0)
+        {
+            return;
+        }
+        throw Fail.Validation(ValidationReason.ReferenceRestricted, "The entry can't be published",
+            string.Join(" ", problems.Select(p => p.Message + ".").Distinct()),
+            "A required reference's target must be readable by everyone who can read the entry that holds it: make the target as public as the referrer, make the referrer as narrow, or make the reference optional.",
+            [.. problems.Select(p => new ProblemError(p.Pointer, "referenceRestricted", p.Message) { Target = p.Target })]);
+    }
+
+    /// <summary>
+    /// The required-reference rule for the placed descendants of a page whose effective visibility narrows: each one that
+    /// narrows with it (as <see cref="Visibilities.CascadeAsync"/> will recompute it; one the publish changes itself is
+    /// checked on its own) must stay readable by everyone who can read what requires it. Referrers under the page are read
+    /// as they will be too.
+    /// </summary>
+    private static async ValueTask CheckDescendantReferrersAsync(OperationContext ctx, FutureState state, Guid root, VisibilityRule rootAfter,
+        List<(string Pointer, string Message, Guid Target, VisibilityRule Needs)> problems, CancellationToken ct)
+    {
+        var computed = new Dictionary<Guid, VisibilityRule> { [root] = rootAfter };
+        var narrowed = new Dictionary<Guid, VisibilityRule>();
+        foreach (var row in await ctx.Content.GetVisibilityTreeAsync([root], ct).ConfigureAwait(false))
+        {
+            if (state.Get(row.EntryId) is not null)
+            {
+                computed[row.EntryId] = await state.EffectiveVisibilityAsync(row.EntryId, ct).ConfigureAwait(false);
+                continue;
+            }
+            var above = row.ParentId is { } p && computed.TryGetValue(p, out var parent) ? parent.Encoded : null;
+            var now = Visibilities.Effective(ctx.Schema.FindType(row.Type), row.Visibility, above);
+            computed[row.EntryId] = now;
+            if (!VisibilityRule.Parse(row.EffectiveVisibility).Implies(now))
+            {
+                narrowed[row.EntryId] = now;
+            }
+        }
+        if (narrowed.Count == 0)
+        {
+            return;
+        }
+        var referrers = await state.RequiredReferrersAsync([.. narrowed.Keys], ct).ConfigureAwait(false);
+        await state.PrefetchEffectiveAsync(referrers.Select(r => r.FromEntryId).Where(id => !computed.ContainsKey(id)), ct).ConfigureAwait(false);
+        foreach (var row in referrers.OrderBy(r => r.ToEntryId).ThenBy(r => r.FromEntryId))
+        {
+            var target = narrowed[row.ToEntryId];
+            var referrer = computed.TryGetValue(row.FromEntryId, out var known) ? known : await state.EffectiveVisibilityAsync(row.FromEntryId, ct).ConfigureAwait(false);
+            if (!referrer.Implies(target))
+            {
+                problems.Add(($"/referrers/{problems.Count}",
+                    $"'{row.FieldPath}' of '{row.FromEntryId}' ({referrer.Describe()}) requires '{row.ToEntryId}', which is under it and would be {target.Describe()}",
+                    row.FromEntryId, target));
+            }
+        }
+    }
+
+    /// <summary>
     /// The other direction: an entry can't stop being live where published content requires it. Every required
     /// reference published content will hold to the entry must still resolve, through the referrer's locale fallback
     /// chain, once the change is made (a referrer changed by the same publish counts as it will be). No force flag.

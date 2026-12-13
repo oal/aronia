@@ -29,6 +29,7 @@ internal sealed class FutureState
     {
         public Dictionary<(string, string, Guid), RouteRow?> Canonical { get; } = [];
         public Dictionary<Guid, PlacementRow?> Placements { get; } = [];
+        public Dictionary<Guid, string> Effective { get; } = [];
         public Dictionary<(string, string?, string), Guid?> Singletons { get; } = [];
 
         /// <summary>Entries whose stored routes were read in bulk (<see cref="PrefetchRoutesAsync"/>): a route missing for them is none.</summary>
@@ -178,6 +179,36 @@ internal sealed class FutureState
         return rows;
     }
 
+    /// <summary>
+    /// <see cref="RequiredReferrersAsync"/> for many entries at once (one statement): the required references published
+    /// content will hold to any of them.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
+    {
+        var targets = entryIds.ToHashSet();
+        var rows = (await _ctx.Content.GetPublishedReferencesToAsync(entryIds, ct).ConfigureAwait(false))
+            .Where(r => r.Required && r.FromEntryId != r.ToEntryId && !_entries.ContainsKey(r.FromEntryId))
+            .ToList();
+        foreach (var (id, after) in _entries)
+        {
+            if (after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)
+            {
+                continue;
+            }
+            foreach (var part in after.AllParts.Where(p => p.Published is not null))
+            {
+                foreach (var reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(part.Published!.Data)))
+                {
+                    if (reference.Required && reference.Target != id && targets.Contains(reference.Target))
+                    {
+                        rows.Add(new ReferenceRow(id, part.Locale, part.Published.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true));
+                    }
+                }
+            }
+        }
+        return rows;
+    }
+
     /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale.</summary>
     public async ValueTask<Guid?> FindDuplicateAsync(string type, string? siteId, string locale, string field, JsonNode value, Guid except, CancellationToken ct)
     {
@@ -217,6 +248,43 @@ internal sealed class FutureState
             _stored.Placements[entryId] = placement;
         }
         return placement;
+    }
+
+    /// <summary>Reads the stored effective visibility of entries the state doesn't overlay, in one query, for <see cref="EffectiveVisibilityAsync"/>.</summary>
+    public async ValueTask PrefetchEffectiveAsync(IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var missing = ids.Where(id => !_entries.ContainsKey(id) && !_stored.Effective.ContainsKey(id)).Distinct().ToList();
+        if (missing.Count == 0)
+        {
+            return;
+        }
+        var stored = await _ctx.Content.GetEffectiveVisibilitiesAsync(missing, ct).ConfigureAwait(false);
+        foreach (var id in missing)
+        {
+            _stored.Effective[id] = stored.GetValueOrDefault(id) ?? VisibilityRule.PublicName;
+        }
+    }
+
+    /// <summary>
+    /// An entry's effective visibility in this state (docs/spec/09-security.md#visibility): an overlaid entry's own, its
+    /// type's minimum and, for a placed tree page, its parent's in this state; another entry's as stored. (A page under an
+    /// overlaid ancestor reads as stored: publishing recomputes it after validation, <see cref="Visibilities.CascadeAsync"/>.)
+    /// </summary>
+    public async ValueTask<VisibilityRule> EffectiveVisibilityAsync(Guid entryId, CancellationToken ct, int depth = 0)
+    {
+        if (_entries.TryGetValue(entryId, out var after))
+        {
+            var parent = after.Type.IsTreePage && after.Placement?.ParentId is { } parentId && depth < 256
+                ? (await EffectiveVisibilityAsync(parentId, ct, depth + 1).ConfigureAwait(false)).Encoded
+                : null;
+            return Visibilities.Effective(after.Type, after.Visibility, parent);
+        }
+        if (!_stored.Effective.TryGetValue(entryId, out var stored))
+        {
+            stored = (await _ctx.Content.GetEffectiveVisibilitiesAsync([entryId], ct).ConfigureAwait(false)).GetValueOrDefault(entryId) ?? VisibilityRule.PublicName;
+            _stored.Effective[entryId] = stored;
+        }
+        return VisibilityRule.Parse(stored);
     }
 
     /// <summary>An entry's tree parent in this state: an overlaid entry's after-state, or its stored placement.</summary>

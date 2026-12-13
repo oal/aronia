@@ -59,7 +59,7 @@ internal sealed partial class IdentityEndpoints : IAroniaEndpoints
         // Every sign-in, OAuth and account endpoint counts against the identity rate limits (per network; docs/spec/06-api.md#rate-limits),
         // besides the per-flow throttles kept in storage.
         routes.MapGet(AuthPage.StylePath, AuthPage.StylesheetAsync).ExcludeFromDescription();
-        routes.MapGet("/auth/assets/{font}", AuthPage.FontAsync).ExcludeFromDescription();
+        routes.MapGet("/auth/assets/{file}", AuthPage.FileAsync).ExcludeFromDescription();
         var endpoints = routes.MapGroup("");
         endpoints.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Identity);
         endpoints.MapGet("/.well-known/oauth-authorization-server", Guard(AuthorizationServerMetadata)).ExcludeFromDescription();

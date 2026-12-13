@@ -17,7 +17,7 @@ namespace Aronia.Operations.Entries;
 [OperationExample("A page right after a sibling", """{ "type": "landingPage", "site": "main", "parent": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "after": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "fields": { "slug": "pricing", "heading": "Pricing" } }""")]
 [OperationReasons(UsageReason.UnknownType, UsageReason.UnknownField, UsageReason.ReadOnlyField, ValidationReason.FieldInvalid, ValidationReason.NotAllowedChild, ValidationReason.CrossSite, ConflictReason.EntryExists, ConflictReason.SingletonExists, ConflictReason.ChangesetNotOpen, ConflictReason.NoRoomBetween, NotFoundReason.Entry, NotFoundReason.Site, NotFoundReason.Changeset, RefusedReason.MissingPermission)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOperation
+public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOperation, IRequiresPermissions
 {
     /// <summary>The content type's key.</summary>
     public required string Type { get; init; }
@@ -57,7 +57,17 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     /// <summary><c>shared</c> for the shared draft. With neither this nor <c>changeset</c>, the policy chooses (agents write to their per-client changeset).</summary>
     public string? Target { get; init; }
 
+    /// <summary>
+    /// Who may read it once published: <c>["public"]</c> (the default), <c>["signedIn"]</c> or visibility groups. Anything
+    /// but public needs the <c>content.visibility</c> permission (M20).
+    /// </summary>
+    [Description("Who may read it once published: [\"public\"] (the default), [\"signedIn\"] or visibility groups the model declares. Anything but public needs content.visibility.")]
+    public IReadOnlyList<string>? Visibility { get; init; }
+
     public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+
+    IEnumerable<string> IRequiresPermissions.RequiredPermissions =>
+        Visibility is { Count: > 0 } names && !(names.Count == 1 && names[0] == Content.VisibilityRule.PublicName) ? [Access.Permissions.ContentVisibility] : [];
 }
 
 [McpTool("update_entry", Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which.")]
@@ -470,13 +480,41 @@ public sealed record ComponentResult(EntryWriteResult Entry, Guid Component, str
     string IVersionedResult.ETag => ((IVersionedResult)Entry).ETag;
 }
 
+[McpTool("set_entry_visibility", Title = "Set who may read an entry",
+    Description = "Set an entry's visibility on the published site: [\"public\"], [\"signedIn\"] or visibility groups the model declares (a reader in one of them may read it). A tree page's subtree is never more public than it. It goes to your per-client changeset unless you name a changeset or target shared; making something more public needs the confirm token from a dry run.")]
+[Operation("entries.setVisibility", Effect = Effect.Write, Scope = Scopes.ContentWrite, Permissions = [Access.Permissions.ContentVisibility],
+    Summary = "Set who may read an entry on the Query API: public, signedIn or visibility groups the model declares (a reader in one of them may read it). A tree page's effective visibility also takes its type's minimum and every ancestor's, so the pages under it are never more public than it. Drafted like a move: with a changeset (or for an agent) it is recorded there and applies when the changeset publishes; in the shared draft it applies now for a live entry (through publishing), and when it first publishes for one that isn't. The dry run lists the pages whose effective visibility changes; making anything more public (widening) needs the dry run's confirm token, narrowing doesn't.")]
+[HttpEndpoint("POST", "entries/{entry}/visibility")]
+[OperationExample("Make a section members-only in a changeset", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "visibility": ["members"], "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationExample("Make a page public again", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "visibility": ["public"] }""")]
+[OperationReasons(UsageReason.BadInput, ValidationReason.ReferenceRestricted, NotFoundReason.Entry, NotFoundReason.Changeset, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired,
+    RefusedReason.MissingPermission)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SetEntryVisibility : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary><c>["public"]</c>, <c>["signedIn"]</c>, or the visibility groups (a reader in one of them may read it).</summary>
+    [Description("[\"public\"], [\"signedIn\"], or visibility groups the model declares; a reader in one of them may read it.")]
+    public required IReadOnlyList<string> Visibility { get; init; }
+
+    /// <summary>Record the change in this changeset, to apply when it publishes.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>"shared"</c> sets it in the shared draft even for an agent client, whose changes otherwise go to its per-client changeset.</summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
+}
+
 [McpTool("move_entry", Title = "Move a tree page", Description = "Move a tree page to another parent and/or among its siblings. Its URLs follow and the old ones redirect.")]
 [Operation("entries.move", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
-    Summary = "Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes.")]
+    Summary = "Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. A move under a more public parent makes its pages more public: that needs content.visibility and the dry run's confirm token, in a changeset too ('visibility' lists the pages).")]
 [HttpEndpoint("POST", "entries/{entry}/move")]
 [OperationExample("Move a page under another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Move it to the top of its siblings", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "before": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
-[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ConflictReason.NoRoomBetween, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired)]
+[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ConflictReason.NoRoomBetween, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired,
+    RefusedReason.MissingPermission, ValidationReason.ReferenceRestricted)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MoveEntry : IOperation<EntryWriteResult>, IValidatableOperation
 {

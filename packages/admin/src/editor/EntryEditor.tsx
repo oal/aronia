@@ -47,6 +47,7 @@ import { PreviewPane, usePreviewPages } from "./preview/PreviewPane.js";
 import { EditorSession, type Entry, type EditorTarget, type SaveState } from "./session.js";
 import { editorRegistry, sessionOptions, useFormValue, type PlacedProblem } from "./useFormValue.js";
 import { WhereUsedPanel } from "./WhereUsed.js";
+import { VisibilityPanel } from "./VisibilityPanel.js";
 import { PublishEntryDialog, publishesDirectly } from "./PublishEntry.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
@@ -1032,6 +1033,21 @@ function Editor({
           </div>
           <div className="inspector-panel" {...panel("details")}>
             <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} />
+            <VisibilityPanel
+              sys={sys}
+              target={target}
+              model={model}
+              type={type}
+              onChanged={(message) => {
+                announce(message);
+                // The entry's sys read again (its own visibility, and whether the changeset changes it), in the form
+                // as it is: nothing in the draft changed, so the form and its tab stay.
+                void api
+                  .call("entries.get", { entry: target.entry, locale: target.locale, changeset: target.changeset })
+                  .then((now) => session.refreshed(now))
+                  .catch(() => undefined);
+              }}
+            />
             {type.assetKind !== null ? <WhereUsedPanel target={target} model={model} /> : null}
           </div>
         </>,

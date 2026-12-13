@@ -24,6 +24,8 @@
     <!-- Figtree, as the admin bundles it (one copy, in packages/admin/src/fonts): pages.css names the files beside it. -->
     <EmbeddedResource Include="../../packages/admin/src/fonts/figtree-latin.woff2" LogicalName="Aronia.Identity.figtree-latin.woff2" />
     <EmbeddedResource Include="../../packages/admin/src/fonts/figtree-latin-ext.woff2" LogicalName="Aronia.Identity.figtree-latin-ext.woff2" />
+    <!-- The product mark, as the admin shows it (one copy, in packages/admin/src/brand). -->
+    <EmbeddedResource Include="../../packages/admin/src/brand/aronia-berry.webp" LogicalName="Aronia.Identity.aronia-berry.webp" />
     <None Include="../../packages/admin/src/fonts/OFL.txt" Pack="true" PackagePath="licenses/Figtree-OFL.txt" Visible="false" />
   </ItemGroup>
   <ItemGroup>
