@@ -8,7 +8,7 @@ using Aronia.Schema;
 namespace Aronia.Operations.Access;
 
 [Operation("access.mine", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (the same everywhere today; grant limits fit in here when they come), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.")]
+    Summary = "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.")]
 [HttpEndpoint("GET", "access")]
 [OperationExample("What I may do", "{}")]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -47,16 +47,55 @@ public sealed record AccessActor(ActorKind Kind, string Id, string? Name, string
 public sealed record SiteAccess(string Site, IReadOnlyList<TypeAccess> Types);
 
 /// <summary>
-/// What the actor may do with a content type's entries in a site: its content permissions, whether it may publish them
-/// directly (and why not, when the approval policy is the reason), and the fields whose permission it lacks.
+/// What the actor may do with a content type's entries in a site: its content permissions for every entry of the type there,
+/// whether it may publish them directly (and why not, when the approval policy is the reason), and the fields whose
+/// permission it lacks. <see cref="Limited"/> adds what grant limits allow only for some of them.
 /// </summary>
-public sealed record TypeAccess(string Type, IReadOnlyList<string> Permissions, bool PublishDirectly, string? PublishApproval, IReadOnlyList<string> ReadOnlyFields);
+public sealed record TypeAccess(string Type, IReadOnlyList<string> Permissions, bool PublishDirectly, string? PublishApproval, IReadOnlyList<string> ReadOnlyFields)
+{
+    /// <summary>
+    /// The content permissions a limited grant gives only under a subtree, in some locales or for the actor's own entries
+    /// (docs/spec/09-security.md#grant-limits-m21), one item per such grant; empty without limits.
+    /// </summary>
+    public IReadOnlyList<LimitedAccess> Limited { get; init; } = [];
+}
+
+/// <summary>
+/// Permissions a grant gives for some of a type's entries: under the page <see cref="Subtree"/> (its descendants and what is
+/// anchored under them), in <see cref="Locales"/>, and only the actor's own (<see cref="OwnOnly"/>); null for no such limit.
+/// </summary>
+public sealed record LimitedAccess(IReadOnlyList<string> Permissions, Guid? Subtree, IReadOnlyList<string>? Locales, bool OwnOnly);
 
 internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatalog catalog) : IOperationHandler<GetMyAccess, AccessView>
 {
     /// <summary>The permissions that apply to a content type's entries.</summary>
     private static readonly string[] ContentPermissions =
-        [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ChangesetsApprove];
+        [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility, Permissions.ChangesetsApprove];
+
+    /// <summary>
+    /// What the actor may do with a type's entries in a site (null: entries of no site): the permissions a grant gives for
+    /// every such entry, and those a grant with a subtree, locale or own-entries limit gives for some of them.
+    /// </summary>
+    private static TypeAccess Of(Actor actor, ContentTypeSchema type, string? site, bool publishDirectly, string? why)
+    {
+        if (actor.Grants is not { } grants)
+        {
+            return new TypeAccess(type.Key, [.. ContentPermissions.Where(actor.HasPermission)], publishDirectly, why,
+                [.. type.Fields.Where(f => f.Manifest.RequiresPermission is { } p && !actor.HasPermission(p)).Select(f => f.Key)]);
+        }
+        var reaching = grants.Where(g => (g.Limits.Site is null || g.Limits.Site == site) && (g.Limits.Types is null || g.Limits.Types.Contains(type.Key, StringComparer.Ordinal))).ToList();
+        var whole = reaching.Where(g => g.Limits.Subtree is null && g.Limits.Locales is null && !g.Limits.OwnOnly).ToList();
+        var everywhere = ContentPermissions.Where(p => whole.Any(g => g.Allows(p))).ToList();
+        var limited = reaching.Except(whole)
+            .Select(g => new LimitedAccess([.. ContentPermissions.Where(p => g.Allows(p) && !everywhere.Contains(p))], g.Limits.Subtree, g.Limits.Locales, g.Limits.OwnOnly))
+            .Where(l => l.Permissions.Count > 0)
+            .ToList();
+        return new TypeAccess(type.Key, everywhere, publishDirectly && everywhere.Contains(Permissions.ContentPublish), why,
+            [.. type.Fields.Where(f => f.Manifest.RequiresPermission is { } p && !reaching.Any(g => g.Allows(p))).Select(f => f.Key)])
+        {
+            Limited = limited,
+        };
+    }
 
     public async ValueTask<AccessView> Handle(GetMyAccess op, OperationContext ctx, CancellationToken ct)
     {
@@ -85,21 +124,25 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
             foreach (var type in schema.Types.Where(t => t.CanBeEntry && !t.Retired && (t.AllowedSites is null || t.AllowedSites.Contains(site.Id))))
             {
                 var why = ctx.Approvals.Requires(new ApprovalSubject(actor, [type.Key], [site.Id], false));
-                types.Add(new TypeAccess(type.Key, [.. ContentPermissions.Where(actor.HasPermission)], mayPublish && why is null, why,
-                    [.. type.Fields.Where(f => f.Manifest.RequiresPermission is { } p && !actor.HasPermission(p)).Select(f => f.Key)]));
+                types.Add(Of(actor, type, site.Id, mayPublish && why is null, why));
             }
-            sites.Add(new SiteAccess(site.Id, types));
+            if (actor.ReadsSite(site.Id))
+            {
+                sites.Add(new SiteAccess(site.Id, types));
+            }
         }
 
         var unsited = new List<TypeAccess>();
         foreach (var type in schema.Types.Where(t => t.CanBeEntry && !t.Retired && !t.IsPage))
         {
             var why = ctx.Approvals.Requires(new ApprovalSubject(actor, [type.Key], [null], false));
-            unsited.Add(new TypeAccess(type.Key, [.. ContentPermissions.Where(actor.HasPermission)], mayPublish && why is null, why,
-                [.. type.Fields.Where(f => f.Manifest.RequiresPermission is { } p && !actor.HasPermission(p)).Select(f => f.Key)]));
+            unsited.Add(Of(actor, type, null, mayPublish && why is null, why));
         }
 
         UserPreferences? preferences = null;
+        // A site limit narrows reading too: permissions only where a grant reaches.
+        permissions = actor.Grants is null ? permissions : [.. permissions.Where(p => !ContentPermissions.Contains(p) || sites.Any(s => s.Types.Any(t => t.Permissions.Contains(p) || t.Limited.Any(l => l.Permissions.Contains(p))))
+            || unsited.Any(t => t.Permissions.Contains(p) || t.Limited.Any(l => l.Permissions.Contains(p))))];
         if (actor.Kind == ActorKind.User && await ctx.Session.Identity.GetUserAsync(actor.Id, ct).ConfigureAwait(false) is { } user)
         {
             preferences = new UserPreferences(user.Language);

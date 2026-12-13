@@ -39,10 +39,24 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// user's first token. Without a grant the user may do nothing.
     /// </summary>
     public static Actor ForUser(string userId, Access.AccessOptions access, IReadOnlyList<string> scopes, string? client = null) =>
-        new(ActorKind.User, userId, userId == LocalDeveloperId ? "Local developer" : userId, client, scopes)
+        userId == LocalDeveloperId
+            ? new(ActorKind.User, userId, "Local developer", client, scopes) { Permissions = Access.AccessRules.Effective(LocalDeveloperPermissions, scopes) }
+            : new Actor(ActorKind.User, userId, userId, client, scopes).WithGrants(access.GrantsOf(userId), access);
+
+    /// <summary>
+    /// The actor with the rights these grants give with its scopes: <see cref="Permissions"/> (what they give somewhere) and,
+    /// when a grant is limited, <see cref="Grants"/>.
+    /// </summary>
+    public Actor WithGrants(IReadOnlyList<Access.GrantedRole> grants, Access.AccessOptions access)
+    {
+        ArgumentNullException.ThrowIfNull(grants);
+        ArgumentNullException.ThrowIfNull(access);
+        return this with
         {
-            Permissions = Access.AccessRules.Effective(access.GrantedTo(userId), scopes),
+            Permissions = Access.AccessRules.EffectiveSomewhere(grants, access.AllRoles, Scopes),
+            Grants = Access.AccessRules.EffectiveGrants(grants, access.AllRoles, Scopes),
         };
+    }
 
     /// <summary>
     /// The site's own code acting through operations (docs/spec/10-platform.md#event-handlers): an event handler or a job,
@@ -55,8 +69,16 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(access);
         var id = CodePrefix + name;
-        var granted = access.GrantedTo(id).Append(Access.Permissions.ContentRead).Distinct(StringComparer.Ordinal).ToList();
-        return new(ActorKind.System, id, name, null, ["*"]) { Permissions = Access.AccessRules.Effective(granted, ["*"]), Origin = origin };
+        // Reading content always, everywhere (a grant's site limit narrows what it gives, not this).
+        var reader = new Access.Role("$code-reader", [Access.Permissions.ContentRead]);
+        var grants = access.GrantsOf(id).Append(new Access.GrantedRole(reader.Name, Access.GrantLimits.None)).ToList();
+        var roles = access.AllRoles.Append(reader).ToList();
+        return new(ActorKind.System, id, name, null, ["*"])
+        {
+            Permissions = Access.AccessRules.EffectiveSomewhere(grants, roles, ["*"]),
+            Grants = Access.AccessRules.EffectiveGrants(grants, roles, ["*"]),
+            Origin = origin,
+        };
     }
 
     /// <summary>
@@ -94,6 +116,35 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     public IReadOnlyList<string> Permissions { get; init; } = [];
 
     public bool HasPermission(string permission) => Access.AccessRules.Allows(Permissions, permission);
+
+    /// <summary>
+    /// The actor's grants with their limits (docs/spec/09-security.md#grant-limits-m21), each narrowed by the token's
+    /// scopes; null when no grant is limited, and then <see cref="Permissions"/> apply everywhere. With limits,
+    /// <see cref="Permissions"/> is what the grants give somewhere, and <see cref="MayAt"/> decides for an entry.
+    /// </summary>
+    public IReadOnlyList<Access.ActorGrant>? Grants { get; init; }
+
+    /// <summary>Whether a grant limit can narrow what this actor may do.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Limited => Grants is not null;
+
+    /// <summary>Whether a grant without limits gives the permission (so no entry's place matters).</summary>
+    public bool HasPermissionEverywhere(string permission) =>
+        Grants is null ? HasPermission(permission) : Grants.Any(g => g.Limits.IsEmpty && g.Allows(permission));
+
+    /// <summary>Whether one of the actor's grants gives the permission for an entry at this place (limits and within a grant, or across grants).</summary>
+    public bool MayAt(string permission, Access.EntryPlace place) =>
+        Grants is null ? HasPermission(permission) : Grants.Any(g => g.Allows(permission) && g.Limits.Covers(place, Id));
+
+    /// <summary>Whether the actor may read entries of a site at all: a site limit narrows reading too.</summary>
+    public bool ReadsSite(string? site) =>
+        Grants is null || site is null || Grants.Any(g => g.Allows(Access.Permissions.ContentRead) && (g.Limits.Site is null || g.Limits.Site == site));
+
+    /// <summary>The sites the actor reads, when a site limit narrows them; null for every site.</summary>
+    public IReadOnlyList<string>? ReadableSites =>
+        Grants is null || Grants.Any(g => g.Allows(Access.Permissions.ContentRead) && g.Limits.Site is null)
+            ? null
+            : [.. Grants.Where(g => g.Allows(Access.Permissions.ContentRead)).Select(g => g.Limits.Site!).Distinct(StringComparer.Ordinal)];
 
     /// <summary>The token this actor signed in with (its id), if any: client identity and audit come from it.</summary>
     public Guid? TokenId { get; init; }

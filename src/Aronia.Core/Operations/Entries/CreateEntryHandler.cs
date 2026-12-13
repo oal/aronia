@@ -112,6 +112,9 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         var defaults = type.CreateDefaults();
         var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, op.Fields, null, siteId, ct, target.Layer).ConfigureAwait(false);
         const long revision = 1;
+        // Grant limits: a page is created where its parent (or its route's anchor) is, in the layer written (ADR 0033).
+        await EntryLimits.RequireCreateAsync(ctx, id, siteId, type, parentId, outcome.Snapshot, target.Layer, type.HasVariants ? [null, locale] : [null], ct).ConfigureAwait(false);
+        ctx.LimitChecked.Add(id);
 
         await ctx.Content.InsertEntryAsync(entry, ct).ConfigureAwait(false);
         ctx.CreatedEntries.Add(id);
@@ -130,6 +133,9 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
                 outcome.ChangedFields.Where(f => part.Schema.FindField(f) is not null)).ConfigureAwait(false);
             saved.Add(part with { Draft = draft });
         }
+        // The create's own writes were judged at its place above; any later write in this operation (a plan's step that
+        // fills the entry in, a duplicate's other locales) is checked as every other write is.
+        ctx.LimitChecked.Remove(id);
         DraftPlaceRow? place = null;
         if (type.IsTreePage && target.Changeset is null)
         {

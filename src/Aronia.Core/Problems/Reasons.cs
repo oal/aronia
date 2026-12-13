@@ -401,6 +401,9 @@ public static class Fail
             : Create(ProblemCode.Unauthenticated, nameof(UnauthenticatedReason.Restricted), "The content is restricted", detail,
                 "Sign the visitor in and read with a read token that names their groups.", null, extensions);
     }
+    /// <summary>A refusal naming what it refuses, one error each (the entries outside a grant's limits).</summary>
+    public static ProblemException Refused(RefusedReason reason, string detail, string? hint, IReadOnlyList<ProblemError> errors) =>
+        Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint, errors);
 
     public static ProblemException NotFound(NotFoundReason reason, string detail, string? hint = null) =>
         Create(ProblemCode.NotFound, reason.ToString(), "Not found", detail, hint);

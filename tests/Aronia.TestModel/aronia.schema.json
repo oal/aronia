@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:3a283b124f6a3110e9dee80dcbf9fd470efa7352bfed836a666379695e35cbbe",
+  "hash": "sha256:dc564d35c0ef021faa2bdbc650d0c1d9e495ed4992396e0cf9f3aa2ecb369214",
   "sites": [
     {
       "id": "canonical",
@@ -260,6 +260,19 @@
           "constraints": {},
           "builtIn": false,
           "visibility": ["nobody"]
+        },
+        {
+          "key": "memberFile",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["file"],
+          "visibility": ["members"]
         }
       ]
     },
@@ -307,6 +320,18 @@
           "builtIn": false,
           "targets": ["image"],
           "interface": "IImage"
+        },
+        {
+          "key": "attachment",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["file"]
         },
         {
           "key": "email",
@@ -488,6 +513,50 @@
           "required": true,
           "nullable": false,
           "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "file",
+      "name": "File",
+      "kind": "asset",
+      "localized": true,
+      "titleField": "title",
+      "route": null,
+      "assetKind": "file",
+      "fields": [
+        {
+          "key": "blob",
+          "kind": "blob",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "description",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
           "default": null,
           "constraints": {},
           "builtIn": false

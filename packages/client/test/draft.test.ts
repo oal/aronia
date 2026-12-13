@@ -44,6 +44,7 @@ type Article = Entry<
     // Fields with a visibility (M20-B): optional in codegen, since a Query API reader may get the entry without them.
     memberNote?: string | null;
     editorNote?: string | null;
+    memberFile?: AssetStub<"file"> | null;
   }
 >;
 
@@ -70,6 +71,7 @@ const draft: Draft<Article> = {
     conflicts: [],
     visibility: ["public"],
     effectiveVisibility: [],
+    visibilityChanged: false,
   },
   fields: {
     slug: "child",
@@ -93,6 +95,7 @@ const draft: Draft<Article> = {
     callToAction: null,
     memberNote: null,
     editorNote: null,
+    memberFile: null,
   },
 };
 

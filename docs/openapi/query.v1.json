@@ -23,7 +23,7 @@
     "/assets/{id}/{name}": {
       "get": {
         "operationId": "assets.get",
-        "summary": "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt webp or jpeg), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
+        "summary": "A published asset's file, or a transform of an image (docs/spec/10-platform.md#media); with preview, the file a preview showed; a restricted asset's only with access. Unsigned: a preset (with an optional w bucket and fmt among its formats) or a w bucket (with fmt webp or jpeg), dpr up to 2, never larger than the source; anything else needs sig (GET /media/policy).",
         "parameters": [
           {
             "name": "id",
@@ -139,6 +139,15 @@
             "in": "query",
             "required": false,
             "description": "A preview's grant, which reads through a preview token add to every asset URL: serves the blob the preview showed (published or not) while the token is live, private, no-store.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "access",
+            "in": "query",
+            "required": false,
+            "description": "A restricted asset's signature (M20-C), which reads by a reader who sees the asset add to its URL: needed for its file and every transform of it, valid until the end of the hour after it was given; private. Not part of sig.",
             "schema": {
               "type": "string"
             }

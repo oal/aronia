@@ -314,6 +314,15 @@ by the text, `spark` among them.
 ### Badges, chips and tokens
 - 22 px, 4 px corners, a soft fill and the tone's ink, 12 px/600; tones accent, changeset (with its dot), success,
   warning (amber with its line), danger. No pills.
+- Restricted (M20-D): a 14 px lock in `--text-2` (`.restricted-mark`) where a row is tight (the tree; its words are
+  visually hidden and its title), a neutral badge with the lock and who reads it (`.badge-restricted`) where there is
+  room (the media library), and the lock with "Only Members" beside a field's label (`.field-visibility`). A visibility
+  change in a review is amber like a move (`.badge-visibility`); a widening sits in a warning notice.
+- **Read-only** (M21-B, `.chip-readonly`): `--surface-3` with `--text-2`, on a tree row outside the actor's grant
+  limits; quieter than every tone, as it says what isn't there rather than a state.
+- **A role's limits** (M21-B, `.role-limits`): after the role in a People chip (`.role-chip[data-limited]`), in
+  `--text-2`; the roles dialog lists limited grants as `.grant-item` rows (role, limits, Remove) above `.grant-form`, a
+  fieldset with the role, site and page selects in one wrapping row and the type and language checkboxes in columns.
 
 ### Panels
 - White, 1 px `--border`, 10 px, `--shadow`; a header row with a 28 px icon tile and a hairline under it.

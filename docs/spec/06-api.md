@@ -219,7 +219,10 @@ changeset's entries, 0 once it is published or abandoned, when its drafts are go
 A page loads only its own entries' plans; `contentHash` is the whole changeset's on every page (for an open changeset
 computing it still reads every draft in it, [v1-readiness](../perf/v1-readiness.md)), so a reader of several pages
 (the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid` and
-the `problem` publishing would raise. `changesets.publish` returns the changeset and, per entry, the versions written,
+the `problem` publishing would raise. *M20-D*: an entry whose own visibility the changeset changes carries
+`visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
+visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
+`entries.setVisibility`'s dry run is. `changesets.publish` returns the changeset and, per entry, the versions written,
 the parts unpublished, its lifecycle and routes. Since M8-B2 a changeset read and `changesets.diff` carry its `review`
 (`requested`, `approvals` with `by`, `at`, `method`, `contentHash`, `current` and `comment`, `rejected`, `approved`,
 `approvalStale`, `approvalPath`; since M8-C also `history`, every review step oldest first with its `kind`
@@ -333,6 +336,11 @@ As built: an id, `id@version` and `id:locale`. `entries.get` with `id@version` r
 version: the version's part, with the other part as it was published at the time (the newest version created no
 later); `sys.version` is the version read and `sys.status` is `published` only when that is what is published now.
 Every write refuses a version ref (`badRef`).
+
+For an actor with a limited grant ([09](09-security.md#grant-limits-m21), M21-B), `entries.get` adds `sys.rights`
+(`{ variant, invariant }`: which of `content.write`, `content.publish`, `content.delete` and `changesets.approve` the
+actor holds where the entry is in the layer read, for the locale read and for the shared part), and each `sites.tree`
+item carries the same `rights`. It is advice for a UI; every call is still checked.
 
 Paths and URLs are built too. The executor's JSON binding (`BindInputAsync`, used by the HTTP endpoints and the remote
 MCP server; the CLI and the stdio MCP go through HTTP) replaces each one at an entry-reference position of the
@@ -852,7 +860,11 @@ statement, it steps through sibling ranges (three index ranges cut at the page s
 with a draft key, and, keyless ones last by id) and asks which of each range's
 pages have children in one statement, so a page costs a few statements per level it visits, never the tree's size. Each item is the page's
 summary in the view (title, status, each locale's status, locales, URL, last edit), its depth, parent and whether it
-has children. The cursor is the last item's path from depth 0. *As built (M11-D)*: each item carries the page's live
+has children. *M20-D*: each item also carries `effectiveVisibility` (the requirements its published documents would
+carry in the view: its own visibility, its type's minimum and every ancestor's, drafted changes in a changeset's view
+included, ancestors above `root` read once per level), its own `visibility` (null when public) and `visibilityChanged`
+(the view's changeset records a change of it, like `moved`); `entries.find`'s summaries carry `visibility` and
+`visibilityChanged` the same way, and `entries.get`'s `sys.visibilityChanged`. The cursor is the last item's path from depth 0. *As built (M11-D)*: each item carries the page's live
 edit leases (`leases`, read for the whole page at once), as `entries.get` (`sys.leases`) and `entries.find`'s rows do.
 *M15-A*: in a changeset's view a page that exists only as a never-published shared draft is summarised from that draft
 (its title, statuses and locales), with `layer: "shared"`, as `entries.find` does.
@@ -1043,10 +1055,14 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   components) add `e:{id}`; stubs add none (their anchored URLs add `a:{anchorRouteId}`); listings add
   `l:{site}:{type}:{locale}` per queried type (every type without `type`); trees, routes and resolve misses
   `r:{site}:{locale}`; singletons `s:{site}`. Over `Aronia:Cache:MaxTags` (200) the response carries `s:{site}` alone.
-  A publish emits `r:{site}:{locale}` when a path in the locale changes, and when a tree page's placement changes (its
-  parent or its place among its siblings) for every locale it is or was live in, so a move among siblings, which
-  changes no path, purges the trees that show the old order. Tree versions (`meta.treeVersion`) count the same
-  `r:` tags.
+  Every publish of an entry (published, unpublished, deleted, moved) emits `l:{site}:{type}:{locale}` for the lists
+  it is or was live in: its site's (every site of the model for a shared entry) in each locale whose fallback chain
+  reaches a locale it is or was live in, so a type without variants has them in every locale of its site. A list
+  doesn't name an entry it doesn't show yet, and its `where` and `sort` may read any field, so an edit emits them too,
+  not only coming live or going. A publish emits `r:{site}:{locale}` when a path in the locale changes, and when a
+  tree page's placement changes (its parent or its place among its siblings) for every locale it is or was live in, so
+  a move among siblings, which changes no path, purges the trees that show the old order. Tree versions
+  (`meta.treeVersion`) count the same `r:` tags.
   Every GET has a strong `ETag` over the body and answers `If-None-Match` with 304; responses carry
   `Vary: Authorization`, are `private` when they include restricted content or were read with a token (read tokens,
   and so every read of a private site; M4-B), `private, no-store` with a preview token, and the feed is `no-store`. A problem
@@ -1174,7 +1190,10 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `fp` is the spec's focal-point parameter as `x,y` (each 0–1). *M14-A*: `preview`, a grant bound to a preview token,
   serves an asset that isn't published: a read through a preview token appends it to every asset URL it returns, and
   the endpoint serves the blob it names, under the same policy, `private, no-store`, while the token is live; an
-  invalid, altered, expired or revoked grant is `not_found`/`asset` ([07](07-frontend.md#images-in-a-preview)).
+  invalid, altered, expired or revoked grant is `not_found`/`asset` ([07](07-frontend.md#images-in-a-preview)). *M20-C*:
+  `access`, a restricted asset's signature: a read by a reader who sees the asset appends it to the asset's URL, and the
+  file and its transforms are served only with it, `private` until it expires; without it, or with one that doesn't verify
+  or has expired, the file is `refused`/`signatureRequired` (403) ([09](09-security.md#visibility-m20)).
 - `GET /media/policy` returns the transform policy: the unsigned set (`widths`, `formats` webp and jpeg, `dpr` 1–2,
   `enlarge: false`, `presets` with name, width, height, fit and formats), `defaultQuality`, `maxDimension`, and
   `signed` (the parameters, formats, fits, quality range and `dpr` a signature allows, and how to sign). An unsigned
@@ -1510,7 +1529,9 @@ into content. *Since M17-C*: a rich-text text node that held nothing but marks i
   body (`meta.cacheTags`), so an SSR framework can merge the tags of every fetch a page made:
   - `e:{id}` for each entry whose fields the response includes: the entry itself, selected references and shared
     components;
-  - `l:{site}:{type}:{locale}` for listings of a type;
+  - `l:{site}:{type}:{locale}` for listings of a type; every publish of an entry emits it for each list the entry is
+    or was in (its site's lists, every site's for a shared entry, in each locale whose fallback chain reaches one it is
+    live in), because a list's filter and sort can depend on any field and a list never names an entry it doesn't show;
   - `r:{site}:{locale}` for route sets (resolve misses, trees, sitemaps and the routes listing); a publish emits it when a
     path in the locale changes or a tree page's placement does (a new parent, or a new place among its siblings);
   - `a:{anchorRouteId}` (as built, M2-E) for a page whose route hangs off an anchor (a mount or a reference prefix), and

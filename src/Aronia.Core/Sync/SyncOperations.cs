@@ -797,6 +797,15 @@ internal static class SyncApplier
         var restores = accepted.Where(a => a.Item.Live && a.Here is { Deleted: true }).Select(a => a.Item.Entry).ToList();
         var forks = accepted.Where(a => a.ToPublish.Count > 0).Select(a => (a.Item.Entry, a.ToPublish)).ToList();
         var steps = Steps(ctx, Order(ctx.Schema, [.. accepted.Select(a => a.Item)]), accepted.ToDictionary(a => a.Item.Entry, a => a.Here));
+        if (steps.Any(s => s.Visibility is not null) && !ctx.Actor.HasPermission(Operations.Access.Permissions.ContentVisibility))
+        {
+            // Changing an entry's visibility needs content.visibility, as entries.setVisibility does, whichever way it goes:
+            // a page item that is public carries no visibility, but it makes a members-only entry here public.
+            var changed = steps.Count(s => s.Visibility is not null);
+            throw Fail.Refused(RefusedReason.MissingPermission,
+                $"The page changes the visibility of {(changed == 1 ? "1 entry" : $"{changed} entries")} here, which needs the permission '{Operations.Access.Permissions.ContentVisibility}'.",
+                "Sync with a token whose actor has content.visibility (an editor's), or don't sync those entries.");
+        }
         var withdrawn = Withdrawn(accepted, steps);
         var plan = new PlanDocument
         {
@@ -821,12 +830,12 @@ internal static class SyncApplier
             }
             if ((restores.Count > 0 || forks.Count > 0) && changeset is null)
             {
-                var created = await new CreateChangesetHandler().Handle(new CreateChangeset
+                var created = await ctx.StepAsync(new CreateChangesetHandler(), new CreateChangeset
                 {
                     Title = plan.Changeset.Title,
                     Description = plan.Changeset.Description,
                     Kind = ChangesetKinds.Sync,
-                }, ctx, ct).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 changeset = created.Id;
                 // A confirm token binds to what the sync changes, not to the new changeset's id (as a plan's does).
                 ctx.ObserveAs(created.Id, "plan-changeset");
@@ -834,7 +843,7 @@ internal static class SyncApplier
             }
             foreach (var (entry, parts) in withdrawn)
             {
-                await new RemoveChangesetEntryHandler().Handle(new RemoveChangesetEntry { Changeset = changeset!.Value, Entry = new EntryRef(entry), Parts = parts }, ctx, ct)
+                await ctx.StepAsync(new RemoveChangesetEntryHandler(), new RemoveChangesetEntry { Changeset = changeset!.Value, Entry = new EntryRef(entry), Parts = parts }, ct)
                     .ConfigureAwait(false);
             }
             if (restores.Count > 0)
@@ -843,12 +852,12 @@ internal static class SyncApplier
                     .Where(c => c.Kind == ChangeKinds.Restore).Select(c => c.EntryId).ToHashSet();
                 foreach (var entry in restores.Where(e => !recorded.Contains(e)))
                 {
-                    await new RestoreEntryHandler().Handle(new RestoreEntry { Entry = new EntryRef(entry), Changeset = changeset }, ctx, ct).ConfigureAwait(false);
+                    await ctx.StepAsync(new RestoreEntryHandler(), new RestoreEntry { Entry = new EntryRef(entry), Changeset = changeset }, ct).ConfigureAwait(false);
                 }
             }
             foreach (var (entry, parts) in forks)
             {
-                await new AddChangesetEntryHandler().Handle(new AddChangesetEntry { Changeset = changeset!.Value, Entry = new EntryRef(entry), Parts = parts, From = Forking.FromShared }, ctx, ct)
+                await ctx.StepAsync(new AddChangesetEntryHandler(), new AddChangesetEntry { Changeset = changeset!.Value, Entry = new EntryRef(entry), Parts = parts, From = Forking.FromShared }, ct)
                     .ConfigureAwait(false);
             }
             var applied = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Sync, ct).ConfigureAwait(false);
@@ -1094,11 +1103,11 @@ internal static class SyncApplier
                         $"This step publishes the sync changeset {id}, and this client confirms changes to published content with the token from a dry run.",
                         $"Run '{ctx.Operation.Name}' with dryRun=true, then repeat the call with Aronia-Confirm-Token.");
                 }
-                await new PublishChangesetHandler().Handle(new PublishChangeset { Changeset = id }, ctx, ct).ConfigureAwait(false);
+                await ctx.StepAsync(new PublishChangesetHandler(), new PublishChangeset { Changeset = id }, ct).ConfigureAwait(false);
                 step = "published";
                 break;
             case ChangesetStates.Open:
-                await new RequestChangesetReviewHandler().Handle(new RequestChangesetReview { Changeset = id, Comment = $"Content synced from {row.SourceName} ({row.SourceKind})." }, ctx, ct)
+                await ctx.StepAsync(new RequestChangesetReviewHandler(), new RequestChangesetReview { Changeset = id, Comment = $"Content synced from {row.SourceName} ({row.SourceKind})." }, ct)
                     .ConfigureAwait(false);
                 return await WaitingAsync(ctx, row, id, ct).ConfigureAwait(false);
             case ChangesetStates.Published:
@@ -1191,7 +1200,7 @@ internal static class SyncApplier
         await ctx.Content.LockEntriesAsync([.. setAside.Order()], ct).ConfigureAwait(false);
         foreach (var conflict in Enumerable.Reverse(aside))
         {
-            await new RemoveChangesetEntryHandler().Handle(new RemoveChangesetEntry { Changeset = changeset.Id, Entry = new EntryRef(conflict.Entry) }, ctx, ct).ConfigureAwait(false);
+            await ctx.StepAsync(new RemoveChangesetEntryHandler(), new RemoveChangesetEntry { Changeset = changeset.Id, Entry = new EntryRef(conflict.Entry) }, ct).ConfigureAwait(false);
         }
         ctx.Emit(EventTypes.SyncApplied, null, changeset.Id, new SyncAppliedPayload(row.Name, row.Direction, "setAside", row.SourceId, changeset.Id, 0, aside.Count, row.Cursor),
             AroniaJson.Context.SyncAppliedPayload);

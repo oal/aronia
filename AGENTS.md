@@ -48,7 +48,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   and Razor's handling. M20-B field visibility (done): `[Visibility]` on an entry type's own fields, left out for readers it
   doesn't admit wherever `DocumentShaper` shapes (`FieldSchema.Admits`), `fieldHidden` on `where`/`sort`
   (`QueryEngine.CheckHidden`), never in a search index (`QueryEngine.SearchFields`), `visibility: public` webhooks; sync and
-  plan steps carry an entry's own visibility. M20-C (restricted files) and M20-D (the admin) are planned.
+  plan steps carry an entry's own visibility. M20-C restricted files (done): signed, hour-stable `access=` URLs for restricted assets' files.
+  M20-D the admin (done): `editor/VisibilityPanel.tsx` in the Details tab, the tree's locks (`sites.tree`'s
+  `effectiveVisibility`), the media library's badge, the review's visibility row (`changesets.diff`'s `visibility`); M20 is done.
 
 ## Build and test
 
@@ -74,6 +76,18 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldPermissions`. Don't
   check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
+- Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
+  any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's
+  `AuthorizeEntries` (`GrantLimitRules.Decide`) with the entry's `EntryPlace` in the layer written. The checks sit at
+  the shared choke points (`EntryWrites.SaveDraftAsync`, creates, `entries.move`, `Publisher`, `ChangesetPublishing`,
+  approvals, recorded deletes and restores, discards, forks, removing and abandoning); a new way to write, move, publish
+  or decide on entries goes through one of them or calls `EntryLimits` itself, and does nothing for actors without a
+  limited grant (`EntryLimits.Unlimited`). A limited grant never gives a platform permission (`Permissions.Platform`).
+  The checks: `GrantLimitTests`, the matrix's limited actors, and the property suite's own-entries writer
+  (`NoteModel.Foreign`) and subtree mover (`LimitedMove`). M21-B: the admin reads what the core says the actor may change per
+  entry (`entries.get`'s `sys.rights`, `sites.tree` items' `rights`, from `EntryLimits.RightsAsync`; only for limited
+  actors) through `packages/admin/src/model/rights.ts`, never a limit rule of its own; People's limited grants are
+  `pages/Grants.tsx`. `M21AFixTests` holds the verification fixes; `E2E_ONLY=m21b` runs its admin flow.
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the
@@ -341,6 +355,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   otherwise). A direct read of something live the reader isn't admitted to answers `QueryResult.RestrictedRead`; every
   other read leaves it out. The visitor header's `public` is a visitor who isn't signed in: front ends that read with
   one token for every visitor send it (`withVisitor(null)`), or the token's groups reach them.
+- Restricted files (M20-C, `Media/RestrictedAssets.cs`): a restricted asset's file is served only with `access`, which
+  the engine appends where it makes an asset URL for a reader who sees the asset (`ReadScope.RestrictedAssets`, set by
+  `ReadScopes` for any reader who sees more than public content; `ExpandOptions.RestrictedAssets` for stubs, with the
+  stub's `ReferencedEntry.Visibility`; `EntryLoader` for authoring reads). A new place that makes an asset URL binds it
+  there too. `AssetServer.ServeAsync` checks it before reading anything else (`GetPublishedFileAsync`'s `Restricted`);
+  `RestrictedFileTests`, the visibility sweep and `SiteOnlyDatabaseTests` are the checks.
 - Typed reads in process (M19-A, `src/Aronia.Core/Reading`, [07](docs/spec/07-frontend.md#reading)): `SiteReaders` →
   `SiteReader`/`SiteQuery` call `QueryEngine` and nothing else; `ReadModel` turns includes into the engine's `Selection` and
   its answers into model instances. `ReadScopes` is the one place that says what a token or a visitor's groups read; the

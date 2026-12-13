@@ -179,6 +179,36 @@ internal sealed class FutureState
         return rows;
     }
 
+    /// <summary>
+    /// <see cref="RequiredReferrersAsync"/> for many entries at once (one statement): the required references published
+    /// content will hold to any of them.
+    /// </summary>
+    public async ValueTask<IReadOnlyList<ReferenceRow>> RequiredReferrersAsync(IReadOnlyCollection<Guid> entryIds, CancellationToken ct)
+    {
+        var targets = entryIds.ToHashSet();
+        var rows = (await _ctx.Content.GetPublishedReferencesToAsync(entryIds, ct).ConfigureAwait(false))
+            .Where(r => r.Required && r.FromEntryId != r.ToEntryId && !_entries.ContainsKey(r.FromEntryId))
+            .ToList();
+        foreach (var (id, after) in _entries)
+        {
+            if (after.Entry.Lifecycle != "active" || after.Entry.CreatedIn is not null)
+            {
+                continue;
+            }
+            foreach (var part in after.AllParts.Where(p => p.Published is not null))
+            {
+                foreach (var reference in ValueWalker.References(_ctx.Schema, part.Schema, part.Schema.Upgrade(part.Published!.Data)))
+                {
+                    if (reference.Required && reference.Target != id && targets.Contains(reference.Target))
+                    {
+                        rows.Add(new ReferenceRow(id, part.Locale, part.Published.Id, null, false, true, reference.Path, reference.Target, EntryWrites.Kind(reference.Kind), true));
+                    }
+                }
+            }
+        }
+        return rows;
+    }
+
     /// <summary>A live entry of a type, other than <paramref name="except"/>, with a field value in a site and locale.</summary>
     public async ValueTask<Guid?> FindDuplicateAsync(string type, string? siteId, string locale, string field, JsonNode value, Guid except, CancellationToken ct)
     {

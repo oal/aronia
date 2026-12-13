@@ -116,8 +116,10 @@ internal static class PlanExecutor
         var names = new PlanNames(plan);
         Guid IdOf(string key) => names.IdOf(key);
 
-        // Every entry the plan touches is locked before its first write (ADR 0022), with what publishing it may move.
-        await LockAsync(ctx, plan, IdOf, ct).ConfigureAwait(false);
+        // Every entry the plan touches is locked before its first write (ADR 0022), with what publishing it may move;
+        // the entries keyless create steps make get their ids now, so they are among them.
+        var keyless = KeylessIds(ctx, plan, 0, plan.Steps.Count);
+        await LockAsync(ctx, plan, IdOf, ct, keyless.Values).ConfigureAwait(false);
 
         // The changeset: the open one the plan names, or a new one.
         Guid changesetId;
@@ -132,20 +134,20 @@ internal static class PlanExecutor
         }
         else
         {
-            var created = await new CreateChangesetHandler().Handle(new CreateChangeset
+            var created = await ctx.StepAsync(new CreateChangesetHandler(), new CreateChangeset
             {
                 Title = plan.Changeset?.Title ?? "Plan",
                 Description = plan.Changeset?.Description,
                 Kind = kind,
                 Id = plan.Changeset?.Id,
-            }, ctx, ct).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
             changesetId = created.Id;
             createdHere = true;
             // A confirm token binds to what the plan changes, not to the new changeset's id.
             ctx.ObserveAs(changesetId, "plan-changeset");
         }
 
-        var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, ct).ConfigureAwait(false);
+        var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
         // Markdown's key links (aronia:$routes) name the plan's entries as $key does.
@@ -187,7 +189,7 @@ internal static class PlanExecutor
             ctx.SealObservations();
             try
             {
-                await new PublishChangesetHandler().Handle(new PublishChangeset { Changeset = changesetId }, ctx, ct).ConfigureAwait(false);
+                await ctx.StepAsync(new PublishChangesetHandler(), new PublishChangeset { Changeset = changesetId }, ct).ConfigureAwait(false);
             }
             catch (ProblemException e) when (createdHere && e.Problem.Reason is "approvalRequired" or "approvalStale")
             {
@@ -211,8 +213,9 @@ internal static class PlanExecutor
         var chunk = plan with { Steps = [.. plan.Steps.Skip(offset).Take(count)] };
         var names = new PlanNames(plan);
         Guid IdOf(string key) => names.IdOf(key);
-        await LockAsync(ctx, chunk, IdOf, ct).ConfigureAwait(false);
-        var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, ct).ConfigureAwait(false);
+        var keyless = KeylessIds(ctx, plan, offset, chunk.Steps.Count);
+        await LockAsync(ctx, chunk, IdOf, ct, keyless.Values).ConfigureAwait(false);
+        var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         ctx.MarkdownKeys = key => IdOf(key);
         try
@@ -250,7 +253,7 @@ internal static class PlanExecutor
             throw Fail.Usage(UsageReason.BadInput, $"{names.Describe(step, index)}: visibility goes on a create or set step.", errors: [new ProblemError($"/steps/{index}/visibility", "badInput", step.Action)]);
         }
         // The entry's own visibility, in the plan's changeset (applied when it publishes), as entries.setVisibility sets it.
-        var set = await new SetVisibilityHandler().Handle(new SetEntryVisibility { Entry = new EntryRef(result.Entry), Visibility = visibility, Changeset = changeset }, ctx, ct)
+        var set = await ctx.StepAsync(new SetVisibilityHandler(), new SetEntryVisibility { Entry = new EntryRef(result.Entry), Visibility = visibility, Changeset = changeset }, ct)
             .ConfigureAwait(false);
         return set.Unchanged || result.Outcome != "unchanged" ? result : result with { Outcome = "updated" };
     }
@@ -308,13 +311,13 @@ internal static class PlanExecutor
                 if ((step.After ?? step.Before) is not null)
                 {
                     // An existing page goes where the step says, unless it is there already.
-                    var placed = await new MoveEntryHandler().Handle(new MoveEntry
+                    var placed = await ctx.StepAsync(new MoveEntryHandler(), new MoveEntry
                     {
                         Entry = new EntryRef(id),
                         After = Neighbour(step.After, idOf),
                         Before = Neighbour(step.Before, idOf),
                         Changeset = changeset,
-                    }, ctx, ct).ConfigureAwait(false);
+                    }, ct).ConfigureAwait(false);
                     outcome = placed.Unchanged || outcome != "unchanged" ? outcome : "moved";
                 }
                 return new PlanStepResult(index, "create", id, outcome);
@@ -328,7 +331,7 @@ internal static class PlanExecutor
             {
                 var id = Target(step.Move!, idOf);
                 var parent = step.Parent is null ? (Guid?)null : await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false);
-                var moved = await new MoveEntryHandler().Handle(new MoveEntry
+                var moved = await ctx.StepAsync(new MoveEntryHandler(), new MoveEntry
                 {
                     Entry = new EntryRef(id),
                     Parent = parent is { } p ? new EntryRef(p) : null,
@@ -336,25 +339,25 @@ internal static class PlanExecutor
                     After = Neighbour(step.After, idOf),
                     Before = Neighbour(step.Before, idOf),
                     Changeset = changeset,
-                }, ctx, ct).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 return new PlanStepResult(index, "move", id, moved.Unchanged ? "unchanged" : "moved");
             }
             case "delete":
             {
                 var id = Target(step.Delete!, idOf);
-                var deleted = await new DeleteEntryHandler().Handle(new DeleteEntry { Entry = new EntryRef(id), Changeset = changeset }, ctx, ct).ConfigureAwait(false);
+                var deleted = await ctx.StepAsync(new DeleteEntryHandler(), new DeleteEntry { Entry = new EntryRef(id), Changeset = changeset }, ct).ConfigureAwait(false);
                 return new PlanStepResult(index, "delete", id, deleted.Unchanged ? "unchanged" : "deleted");
             }
             case "unpublish":
             {
                 var id = Target(step.Unpublish!, idOf);
                 // With a locale, only that variant comes down.
-                var done = await new UnpublishEntryHandler().Handle(new UnpublishEntry
+                var done = await ctx.StepAsync(new UnpublishEntryHandler(), new UnpublishEntry
                 {
                     Entry = new EntryRef(id),
                     Locales = step.Locale is { } locale ? [locale] : null,
                     Changeset = changeset,
-                }, ctx, ct).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 return new PlanStepResult(index, "unpublish", id, done.Unchanged ? "unchanged" : "unpublished");
             }
             default:
@@ -375,7 +378,7 @@ internal static class PlanExecutor
         bool place = true)
     {
         var parent = step.Parent is null ? (EntryRef?)null : new EntryRef(await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false));
-        var created = await new CreateEntryHandler().Handle(new CreateEntry
+        var created = await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry
         {
             Type = step.Create!,
             Id = id,
@@ -386,8 +389,30 @@ internal static class PlanExecutor
             Fields = fields,
             Locale = step.Locale,
             Changeset = changeset,
-        }, ctx, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
         return created.Entry.Id;
+    }
+
+    /// <summary>
+    /// A fresh id for each create step from <paramref name="offset"/> (of <paramref name="count"/>) that names its entry
+    /// by neither key nor id, by step index. Made before <see cref="LockAsync"/>, which locks them with the plan's other
+    /// entries: <see cref="CreateFirstAsync"/> creates them, and their create steps write them through the handlers. Each is
+    /// observed under its step's index, so a dry run's confirm token holds for the real call, which makes other ids.
+    /// </summary>
+    private static Dictionary<int, Guid> KeylessIds(OperationContext ctx, PlanDocument plan, int offset, int count)
+    {
+        var keyless = new Dictionary<int, Guid>();
+        for (var i = offset; i < offset + count; i++)
+        {
+            var step = plan.Steps[i];
+            if (step.Action == "create" && Mode(step) != "update" && step.Id is null && step.Key is null)
+            {
+                keyless[i] = ctx.NewId();
+                // A confirm token binds to what the plan changes, not to the fresh id: the entry loader observes it.
+                ctx.ObserveAs(keyless[i], $"plan-step-{i}");
+            }
+        }
+        return keyless;
     }
 
     /// <summary>
@@ -398,12 +423,11 @@ internal static class PlanExecutor
     /// create steps then write their fields. Returns the entry each such step created, by step index.
     /// </summary>
     private static async ValueTask<Dictionary<int, Guid>> CreateFirstAsync(OperationContext ctx, PlanDocument plan, int offset, int count, Guid changeset,
-        PlanNames names, CancellationToken ct)
+        PlanNames names, IReadOnlyDictionary<int, Guid> keyless, CancellationToken ct)
     {
         Guid IdOf(string key) => names.IdOf(key);
         // The first create step of each entry with a known id (a key or an id), and the ids the slice's steps name.
         var creates = new Dictionary<Guid, int>();
-        var keyless = new Dictionary<int, Guid>();
         for (var i = 0; i < plan.Steps.Count; i++)
         {
             var step = plan.Steps[i];
@@ -414,10 +438,6 @@ internal static class PlanExecutor
             if ((step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } id)
             {
                 creates.TryAdd(id, i);
-            }
-            else if (i >= offset && i < offset + count)
-            {
-                keyless[i] = ctx.NewId();
             }
         }
         var wanted = new SortedSet<int>(keyless.Keys);
@@ -474,9 +494,27 @@ internal static class PlanExecutor
                 }
                 // A keyed singleton is created with its key (it is fixed once created).
                 JsonObject? fields = null;
-                if (ctx.Schema.FindType(step.Create!)?.SingletonKey is { } keyField && step.Fields?[keyField] is { } keyValue)
+                var type = ctx.Schema.FindType(step.Create!);
+                if (type?.SingletonKey is { } keyField && step.Fields?[keyField] is { } keyValue)
                 {
                     fields = new JsonObject { [keyField] = keyValue.DeepClone() };
+                }
+                // An entry whose route hangs from a reference (an article's category) is created with it: grant limits
+                // judge a create where it is (docs/spec/09-security.md#grant-limits-m21), and without its anchor it would be
+                // nowhere. A referenced entry the plan creates comes first.
+                if (type?.Route?.Reference?.Field is { } anchorField && step.Fields?[anchorField] is { } anchorValue)
+                {
+                    var anchor = ResolveKeys(anchorValue.DeepClone(), IdOf, names, null);
+                    if (anchor is JsonObject reference && Guid.TryParse((string?)reference["id"], out var anchorId) && creates.TryGetValue(anchorId, out var anchorStep))
+                    {
+                        await MakeAsync(anchorStep).ConfigureAwait(false);
+                    }
+                    else if (anchor is JsonValue text && Guid.TryParse((string?)text, out var anchorText) && creates.TryGetValue(anchorText, out var anchorTextStep))
+                    {
+                        await MakeAsync(anchorTextStep).ConfigureAwait(false);
+                    }
+                    fields ??= [];
+                    fields[anchorField] = anchor;
                 }
                 made[index] = await CreateAsync(ctx, step, id, fields, changeset, IdOf, ct, place: false).ConfigureAwait(false);
             }
@@ -551,11 +589,13 @@ internal static class PlanExecutor
     /// Locks, in one statement and in id order, the entries the plan's steps name (and parents), and, when it publishes,
     /// the stored subtrees of the tree pages among them and the drafted pages below anchors they may move.
     /// </summary>
-    internal static async ValueTask LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct)
+    internal static async ValueTask LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct,
+        IEnumerable<Guid>? keyless = null)
     {
         // The steps' placement locks come as each step places a page, after the steps before it wrote.
         ctx.PlacesInSteps = true;
-        var ids = new SortedSet<Guid>();
+        // The entries keyless create steps make (their ids are made before this, KeylessIds) are written too.
+        var ids = new SortedSet<Guid>(keyless ?? []);
         foreach (var step in plan.Steps)
         {
             if (step.Action == "create")
@@ -681,7 +721,7 @@ internal static class PlanExecutor
             assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
             if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is null)
             {
-                await new CreateEntryHandler().Handle(new CreateEntry { Type = type, Id = id, Fields = assetFields, Locale = locale, Changeset = changeset }, ctx, ct).ConfigureAwait(false);
+                await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry { Type = type, Id = id, Fields = assetFields, Locale = locale, Changeset = changeset }, ct).ConfigureAwait(false);
             }
             else
             {
@@ -707,7 +747,7 @@ internal static class PlanExecutor
         {
             return "unchanged";
         }
-        var updated = await new UpdateEntryHandler().Handle(new UpdateEntry { Entry = new EntryRef(id), Locale = locale, Set = fields, Changeset = changeset }, ctx, ct)
+        var updated = await ctx.StepAsync(new UpdateEntryHandler(), new UpdateEntry { Entry = new EntryRef(id), Locale = locale, Set = fields, Changeset = changeset }, ct)
             .ConfigureAwait(false);
         warn(updated.Warnings);
         return updated.Unchanged || updated.Changes.Count == 0 ? "unchanged" : "updated";

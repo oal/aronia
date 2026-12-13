@@ -113,9 +113,11 @@ public sealed record CreateToken : IOperation<CreatedToken>, IValidatableOperati
         }
         foreach (var group in Groups ?? [])
         {
-            if (group is not { Length: > 0 and <= 64 } || group is "public" or "signedIn")
+            // A stored visibility joins names with | and requirements with &, and the visitor header lists names with commas:
+            // a group name holding one of them (or a space) would read as several names.
+            if (group is not { Length: > 0 and <= 64 } || group is "public" or "signedIn" || group.Any(c => c is '|' or '&' or ',' || char.IsWhiteSpace(c) || char.IsControl(c)))
             {
-                yield return new ProblemError("/groups", "badInput", $"'{group}' isn't a group name (1 to 64 characters; public and signedIn are implied)");
+                yield return new ProblemError("/groups", "badInput", $"'{group}' isn't a group name (1 to 64 characters without spaces, '|', '&' or ','; public and signedIn are implied)");
             }
         }
     }
@@ -245,7 +247,9 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
         {
             throw Fail.Usage(UsageReason.BadInput, $"There is no role '{unknown}'.", $"Roles: {string.Join(", ", access.AllRoles.Select(r => r.Name))}.");
         }
-        if (AccessRules.Granted(roles, access.AllRoles).FirstOrDefault(p => !actor.HasPermission(p)) is { } beyond)
+        // A service token's roles hold everywhere: a permission a grant limit narrows for the actor isn't the actor's to give
+        // (docs/spec/09-security.md#grant-limits-m21, M21-B's verification).
+        if (AccessRules.Granted(roles, access.AllRoles).FirstOrDefault(p => !actor.HasPermissionEverywhere(p)) is { } beyond)
         {
             // tokens.manage issues tokens; it doesn't make its holder an administrator through a service token's roles.
             throw Fail.Refused(RefusedReason.MissingPermission,
@@ -364,12 +368,13 @@ internal sealed class CreatePreviewTokenHandler : IOperationHandler<CreatePrevie
 {
     public async ValueTask<CreatedToken> Handle(CreatePreviewToken op, OperationContext ctx, CancellationToken ct)
     {
-        if (ctx.Schema.FindSite(op.Site) is null)
+        // A site a grant's site limit leaves out isn't there for the actor (docs/spec/09-security.md#grant-limits-m21).
+        if (ctx.Schema.FindSite(op.Site) is null || !ctx.Actor.ReadsSite(op.Site))
         {
-            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
+            throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.", $"Sites: {string.Join(", ", ctx.Schema.Sites.Where(s => ctx.Actor.ReadsSite(s.Id)).Select(s => s.Id))}.");
         }
         // A preview token reads drafts, so its creator must be able to read them: the site's content and every changeset
-        // in the stack (content.read; grant limits by site arrive with v1's grants, checked here too).
+        // in the stack (content.read; a site limit narrows the site, above).
         if (!ctx.Actor.HasPermission(Permissions.ContentRead))
         {
             throw Fail.Refused(RefusedReason.MissingPermission, $"Previewing '{op.Site}' needs the permission 'content.read'.", "Ask for a role that reads content.");
@@ -713,6 +718,8 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         // A service token, or a service client's access token (client credentials: OAuth, no user), acts as a service with its roles.
         var service = row.Kind == TokenKinds.Service || (row.Kind == TokenKinds.OAuth && row.UserId is null);
         var granted = service ? AccessRules.Granted(row.Roles, access.AllRoles) : userAccess?.Permissions ?? access.GrantedTo(row.UserId!);
+        // A user's grants with their limits (docs/spec/09-security.md#grant-limits-m21): the local developer's are everything.
+        var grants = service ? null : userAccess?.Grants ?? access.GrantsOf(row.UserId!);
         var serviceId = row.Kind == TokenKinds.OAuth && (string?)row.Details["clientId"] is { } clientId ? OAuthClients.ActorId(clientId) : "service:" + row.Id;
         return service
             ? new Actor(ActorKind.Service, serviceId, row.Name, row.Client, row.Scopes)
@@ -722,6 +729,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             : new Actor(ActorKind.User, row.UserId!, row.UserId == Actor.LocalDeveloperId ? "Local developer" : (string?)row.Details["userName"] ?? row.UserId, row.Client ?? row.Name, row.Scopes)
             {
                 Agent = row.Agent, Permissions = AccessRules.Effective(granted, row.Scopes), TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since,
+                Grants = grants is null ? null : AccessRules.EffectiveGrants(grants, access.AllRoles, row.Scopes),
                 SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
             };
     }

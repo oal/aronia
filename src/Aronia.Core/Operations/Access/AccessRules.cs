@@ -47,6 +47,22 @@ public static class Permissions
     /// developer, an identity of development only, has them too).
     /// </summary>
     public static IReadOnlyList<string> Explicit { get; } = [SyncReadPersonalData];
+
+    /// <summary>
+    /// The built-in permissions that administer the platform rather than content: a limited grant
+    /// (docs/spec/09-security.md#grant-limits-m21) never gives them, since none of them is about an entry.
+    /// </summary>
+    public static IReadOnlyList<string> Platform { get; } =
+    [
+        SchemaApply, UsersManage, RolesManage, SettingsManage, WebhooksManage, JobsRun, HandlersManage, TokensManage, AuditRead, GraphQLRegister,
+        SyncReadPersonalData,
+    ];
+
+    /// <summary>
+    /// Whether a grant's limits can narrow a permission: every permission about content (reading, writing, publishing,
+    /// deleting, approving, uploading, setting visibility, a field's permission), not those that administer the platform.
+    /// </summary>
+    public static bool Limitable(string permission) => permission != All && !Platform.Contains(permission);
 }
 
 /// <summary>A role: a named bundle of permissions.</summary>
@@ -131,6 +147,63 @@ public static class AccessRules
 
     /// <summary>Stands for every field permission (not built in) in an effective list.</summary>
     public const string FieldPermissions = "fields.*";
+
+    /// <summary>
+    /// An actor's grants as they apply with a token's scopes (docs/spec/09-security.md#grant-limits-m21): each grant's
+    /// permissions narrowed by the scopes, a limited grant's to the <see cref="Permissions.Limitable"/> ones. Null when no
+    /// grant is limited, so the actor's permissions apply everywhere.
+    /// </summary>
+    public static IReadOnlyList<ActorGrant>? EffectiveGrants(IReadOnlyList<GrantedRole> grants, IReadOnlyList<Role> known, IReadOnlyList<string> scopes)
+    {
+        ArgumentNullException.ThrowIfNull(grants);
+        if (grants.All(g => g.Limits.IsEmpty))
+        {
+            return null;
+        }
+        var result = new List<ActorGrant>();
+        foreach (var group in grants.GroupBy(g => g.Limits.Key, StringComparer.Ordinal))
+        {
+            var limits = group.First().Limits;
+            var effective = Effective(Granted(group.Select(g => g.Role), known), scopes);
+            if (!limits.IsEmpty)
+            {
+                effective = Limited(effective);
+            }
+            if (effective.Count > 0)
+            {
+                result.Add(new ActorGrant(effective, limits));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The permissions a set of grants gives somewhere (with the token's scopes): every unlimited grant's, and the
+    /// <see cref="Permissions.Limitable"/> ones of the limited grants. What the executor checks before an operation runs;
+    /// grant limits narrow it per entry.
+    /// </summary>
+    public static IReadOnlyList<string> EffectiveSomewhere(IReadOnlyList<GrantedRole> grants, IReadOnlyList<Role> known, IReadOnlyList<string> scopes)
+    {
+        ArgumentNullException.ThrowIfNull(grants);
+        var unlimited = Effective(Granted(grants.Where(g => g.Limits.IsEmpty).Select(g => g.Role), known), scopes);
+        var limited = Limited(Effective(Granted(grants.Where(g => !g.Limits.IsEmpty).Select(g => g.Role), known), scopes));
+        return [.. unlimited.Concat(limited).Distinct(StringComparer.Ordinal)];
+    }
+
+    /// <summary>The permissions a set of grants gives somewhere, without a token (<see cref="EffectiveSomewhere"/> with every scope).</summary>
+    public static IReadOnlyList<string> GrantedSomewhere(IReadOnlyList<GrantedRole> grants, IReadOnlyList<Role> known) =>
+        [.. Granted(grants.Where(g => g.Limits.IsEmpty).Select(g => g.Role), known)
+            .Concat(Limited(Granted(grants.Where(g => !g.Limits.IsEmpty).Select(g => g.Role), known)))
+            .Distinct(StringComparer.Ordinal)];
+
+    /// <summary>An effective list as a limited grant gives it: <c>*</c> becomes the content permissions it stands for, and platform permissions go.</summary>
+    private static IReadOnlyList<string> Limited(IReadOnlyList<string> effective)
+    {
+        var expanded = effective.Contains(Permissions.All)
+            ? effective.Where(p => p != Permissions.All).Concat(Permissions.BuiltIn.Where(p => !Permissions.Explicit.Contains(p))).Append(FieldPermissions)
+            : effective;
+        return [.. expanded.Where(Permissions.Limitable).Distinct(StringComparer.Ordinal)];
+    }
 
     /// <summary>Whether an effective permission list allows a permission.</summary>
     public static bool Allows(IReadOnlyList<string> effective, string permission) =>

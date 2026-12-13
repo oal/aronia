@@ -100,13 +100,13 @@ internal static class PlanRuns
         }
         else
         {
-            var created = await new CreateChangesetHandler().Handle(new CreateChangeset
+            var created = await ctx.StepAsync(new CreateChangesetHandler(), new CreateChangeset
             {
                 Title = plan.Changeset?.Title ?? "Plan",
                 Description = plan.Changeset?.Description,
                 Kind = kind,
                 Id = plan.Changeset?.Id,
-            }, ctx, ct).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
             changesetId = created.Id;
         }
 
@@ -202,7 +202,7 @@ internal static class PlanRuns
                 if (plan.Publish && hasContent)
                 {
                     // The atomic step: everything the run wrote goes live in one transaction, or nothing does.
-                    await new PublishChangesetHandler().Handle(new PublishChangeset { Changeset = changesetId }, ctx, token).ConfigureAwait(false);
+                    await ctx.StepAsync(new PublishChangesetHandler(), new PublishChangeset { Changeset = changesetId }, token).ConfigureAwait(false);
                     published = true;
                 }
                 if (migration is not null && hasContent)

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:78b46eaddc57bbabc2d7e488842c9f86de40395f410b6bd0a58c4ddfdc9f0050",
+  "hash": "sha256:d8f3beadf2238510ae609b383ab3f9a2f7b299cdb8b6013c3e664c13b14c2608",
   "sites": [
     {
       "id": "main",
@@ -990,6 +990,13 @@
       "fields": ["text"]
     }
   ],
+  "visibilityGroups": [
+    {
+      "key": "members",
+      "label": "Members",
+      "description": "Readers with a membership"
+    }
+  ],
   "labels": {
     "nb": {
       "ArticleKind.guide": "Veiledning",
@@ -1077,7 +1084,9 @@
       "siteSettings.newsPage": "Journal",
       "siteSettings.newsPage:description": "Artiklene listes under denne siden.",
       "tag": "Emneord",
-      "tag.label": "Navn"
+      "tag.label": "Navn",
+      "visibility:members": "Medlemmer",
+      "visibility:members:description": "Lesere med medlemskap"
     }
   }
 }

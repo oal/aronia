@@ -440,6 +440,15 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
             var shape = group.Key.Source != DocumentSource.None;
             var source = group.Key.Source == DocumentSource.Draft ? (ReadSource)new StackSource([group.Key.Layer!.Value]) : ReadSource.Published;
             var ids = group.Select(i => i.Entry).Distinct().ToList();
+            if (reader.PublicOnly && group.Key.Source == DocumentSource.Draft)
+            {
+                // The public reads no draft (M20-D's verification of M20-B): a draft event goes out with ids only.
+                foreach (var id in ids)
+                {
+                    read[(group.Key.Webhook, id, group.Key.Source, group.Key.Layer, group.Key.Locale)] = (true, null, true);
+                }
+                continue;
+            }
             var (existing, matching, withheld) = await engine.DeliveryDocumentsAsync(new ReadScope(source, first.Site, Authoring), ids, group.Key.Locale,
                 reader.Types.Count > 0 ? reader.Types : null, reader.Where, reader.Selection, shape, ct, reader.PublicOnly ? Reader.Anonymous : null).ConfigureAwait(false);
             foreach (var id in ids)
@@ -496,11 +505,24 @@ internal sealed class WebhookDocumentReader(IStorage storage, QueryEngine engine
         return (deliveries, warnings);
     }
 
+    /// <summary>Whether the public reads the event's entry now (its effective visibility as dispatched; unknown is no).</summary>
+    private static bool ReadByThePublic(LoggedEvent logged, IReadOnlyDictionary<Guid, string>? visibilities) =>
+        WebhookDocuments.EntryOf(logged.Event) is { } entry && visibilities is not null && visibilities.TryGetValue(entry, out var stored) &&
+        Content.VisibilityRule.Parse(stored).IsPublic;
+
     private static DeliveryRow Delivery(WebhookRow webhook, LoggedEvent logged, string locale, JsonObject? document, string? reason, DateTimeOffset now, string? reader,
         IReadOnlyDictionary<Guid, string>? visibilities)
     {
         var payload = WebhookPayloads.ForEvent(logged, visibilities);
         var data = (JsonObject)payload["data"]!;
+        if (webhook.Visibility == WebhookDocuments.Public && (reason == WebhookDocuments.Withheld || !ReadByThePublic(logged, visibilities)))
+        {
+            // Ids only for what the public doesn't read (M20's verification fixes): an event's payload and cache tags name
+            // its routes, moved paths and changed fields. The entry's visibility stays, so the receiver can drop it.
+            data["payload"] = null;
+            data["cacheTags"] = new JsonArray();
+            reason ??= WebhookDocuments.Withheld;
+        }
         data["locale"] = locale;
         data["document"] = document;
         if (reason is not null)

@@ -347,6 +347,8 @@ export interface AuthoringSys {
   visibility?: string[];
   /** What the published documents carry: its own, its type's minimum and its ancestors', each a list of names one of which a reader must hold; empty for public. */
   effectiveVisibility?: string[][];
+  /** True when this read's changeset records a change of the entry's own visibility (M20-D), as it records a move. */
+  visibilityChanged?: boolean;
 }
 
 /** A live edit lease: the variant (null for an entry without variants), the layer (null for the shared draft, else a changeset's id), the holder, since when and until when unless renewed. */

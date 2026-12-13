@@ -554,7 +554,7 @@ dismissible notice, "Your work is in a changeset now", linking to the changeset 
 notice says the same while it is open ("The shared draft is in the changeset …, but it hasn't been sent for review
 yet"); nothing else explained the emptied shared draft before.
 
-### Visibility (M20, planned)
+### Visibility (M20)
 
 Who may read an entry ([09](09-security.md#visibility-m20)) sits beside its placement in the editor's page panel:
 
@@ -567,6 +567,36 @@ Who may read an entry ([09](09-security.md#visibility-m20)) sits beside its plac
 - **Changeset review** shows a visibility change as its own row, and widening is highlighted ("makes 14 pages readable
   by everyone").
 - Previewing as a visitor in a given group comes later; a preview shows every visibility.
+
+*As built (M20-D)*: the panel is `editor/VisibilityPanel.tsx`, in the editor's Details tab under the entry's facts (the
+Details tab is where placement lives since M16-C), for every entry type, assets included: that is where an asset's
+visibility is set, from the media library's card. It reads the pages above the entry one `entries.get` at a time in the
+editor's layer (nearest first; a requirement is named once, at the nearest page that sets it, ancestor types' minimums
+included), and shows who reads the entry on the site in the end (own, type minimum and inherited, as words: "Members or
+Staff", "Members and Signed-in visitors"). The dialog is everyone, signed-in visitors, or some of the model's groups
+(checkboxes by their labels, `visibility:{key}` translations from the manifest). Save runs the dry run; a dry run that
+doesn't widen is applied at once with its token, one that widens turns the dialog into an alert ("This makes 14 pages
+readable by everyone"; who comes from the dry run's `after` for the entry, so inherited requirements count), confirmed
+with the dry run's confirm token. Read-only is the hint from `access.mine` (`content.visibility` in the type's scoped
+permissions, else the global ones; `access.mine` left `content.visibility` out of a type's permissions until M20-D); for
+an actor with a limited grant, the entry's `sys.rights` (whether its `invariant` holds `content.visibility` where the
+entry is, [09](09-security.md#grant-limits-m21)) decides instead. A change recorded in the editor's changeset is marked "Changed in this changeset"
+from `sys.visibilityChanged` (added to `entries.get` for this; a read of the shared draft would leak another layer into
+the editor's). In the shared draft a change to a live entry applies on the site at once (through publishing, as
+`entries.setVisibility` does), so there is no drafted state to mark there; the panel says so beside the button. The
+tree (`sites.tree`) carries each page's effective visibility as the view would publish it (`effectiveVisibility`, with
+drafted changes in a changeset's view and what it inherits from pages above the page that aren't on it), its own
+`visibility` and `visibilityChanged`: the row shows a lock (its words, "Readable by Members", for screen readers and as
+a title) and a "Visibility changed in this changeset" chip like a moved page's. `entries.find`'s summaries carry the
+own `visibility` (null when public) and `visibilityChanged`; the media library shows a restricted badge from them and
+the type's minimum. Thumbnails are unaffected: the admin reads files through the Authoring API (`uploads.file`), which
+needs no signed address. `changesets.diff` carries a `visibility` object on an entry whose own visibility the changeset
+changes, or (since the M20 review) whose recorded move takes a published page under a parent readers read differently
+(`before`, `after`, `widens`, the pages whose effective visibility changes and their `count`, computed against
+what is published now as the dry run does, not when it was recorded); the review page shows it as its own row under the
+entry ("Visibility: Members → Everyone", or "Its new place changes who may read it" for a move, whose own visibility
+stays), a widening in a warning notice ("Makes 14 pages readable by everyone"), a narrowing in quiet text. A field
+with `[Visibility]` shows a lock and "Only Members" (or "Not published" for `nobody`) beside its label, described by it.
 
 ## Edit leases
 
@@ -1108,6 +1138,17 @@ The core added for it:
 row of that panel, separated by hairlines. Stories: the list, empty, a phone, and each dialog (invite, roles, disable,
 enable, delete) with the core's refusal of changing one's own roles (`People.stories.tsx`, on `peopleHost`).
 
+*As built (M21-B)*: grant limits ([09](09-security.md#grant-limits-m21)). A role held with limits shows them beside it
+in the list ("Author in main, under Blog"; `users.list`'s `limits`, pages by title and types by label). **Set roles…**
+keeps roles everywhere as checkboxes and lists the limited grants apart (`pages/Grants.tsx`, `LimitedGrants`): each
+assigned one with Remove, those held through configuration or a provider without it, and a form to add one (a role,
+then a site or every site, a page whose subtree it covers, content types, languages and own entries; every limit
+optional, at least one set). **Invite…** has the same form. Saving sends `roles` and `grants`; the core decides what may
+be given, and a grant wider than the caller's own comes back as its refusal in the dialog. Deviation: the page to limit
+to is chosen from the first three levels of the site's tree (200 pages), not a search over the whole tree; a deeper
+page is limited through the API or the CLI. Stories: `Grants.stories.tsx` (empty, with grants, adding, disabled, the
+limits in words).
+
 ## Settings
 
 The person's own **language** ([Languages](#languages)), **passkeys** and **connections** (as built in M8-C), and
@@ -1212,9 +1253,26 @@ environment's policy lets the actor publish directly. The admin uses it to hide 
 permissions come from the manifest's `requiresPermission`. It is a convenience: the core checks every call, and publish
 and approval decisions still come from dry runs. The CLI and agents can use it to explain what they can't do.
 
-*M21, planned* ([09](09-security.md#grant-limits-m21-planned)): with grant limits, `access.mine` fills the per-site and
+*M21* ([09](09-security.md#grant-limits-m21)): with grant limits, `access.mine` fills the per-site and
 per-type lists from them and adds the subtrees and locales each permission is limited to; the tree shows pages outside an
 actor's subtrees read-only, and People shows and edits each grant's limits (only within the editor's own).
+*As built (M21-A)*: the core half. Sites a site limit leaves out aren't listed; per type, `permissions` are what the
+actor's grants give for every entry of the type in the site, and `limited` lists each narrower grant
+(`{ permissions, subtree, locales, ownOnly }`; empty without limits). The top-level `permissions` and `operations`
+leave out what a limited grant can't give (platform permissions). The tree and People are M21-B.
+*As built (M21-B)*: the admin's half. The admin holds no limit rule: for an actor with a limited grant the core reports,
+per entry, what it may change where the entry is in the layer read (`entries.get`'s `sys.rights`, each `sites.tree`
+item's `rights`: `{ variant, invariant }`, [09](09-security.md#grant-limits-m21)), and `model/rights.ts` reads that,
+falling back to `access.mine`'s row for the type (everything when the row has no `limited` grants). The **tree** says
+once why part of it is read-only (`tree-limited`, when some type there has limited grants), marks a page whose rights
+lack `content.write` for its locale *Read-only* (a chip; no drag handle; its menu offers Open and Duplicate only, no
+New child page, Move, Cut, Unpublish or Delete; keyboard moves and paste skip it as a source or a target), and offers
+New page at the top level only for types the actor changes everywhere. The **editor** opens such an entry read-only
+with the reason (`editor-outside-limits`), takes no lease, and offers no publish, unpublish, request review or delete;
+with the variant writable and the invariant not (a locale limit), the shared fields are read-only. Publish and approve
+in the Changesets section still come from the dry runs, which carry the core's refusal naming the entries outside the
+limits. Deviation: type lists (`entries.find`) don't carry per-entry rights; an entry opened from one is judged in the
+editor.
 
 *As built (M11-A)*: `access.mine` (`GET /access`) asks the executor's own policy (`IOperationPolicy`, without an input)
 for each operation in the catalog and lists those it allows (`operations`); an input can need more (a field's
@@ -1225,7 +1283,7 @@ model's field permissions the actor holds, never `*`). Per served site, each ent
 for that type and site), `publishApproval` (the approval policy's reason when it does) and `readOnlyFields` (fields whose
 permission the actor lacks). **Permissions are the same in every site and type today**: grants have no site or type
 limits yet ([09](09-security.md#permissions)), so the per-type lists repeat the actor's; the shape is there so limits
-fit in when they come. The top level has the same `publishDirectly` and `publishApproval` without type or site rules,
+fit in when they come (they did in M21-A, above). The top level has the same `publishDirectly` and `publishApproval` without type or site rules,
 `approve` (a person, a user and not an agent, whom the policy lets run `changesets.approve`; approving one also needs a
 stepped-up session and, with four-eyes, not being its author), the actor (`kind`, `id`, `name`, `client`, `agent`), its
 `scopes`, and its `preferences` (null for an actor without a stored user). *M15-B*: `unsited` lists the same rows for the types whose

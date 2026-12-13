@@ -49,6 +49,7 @@ export interface AroniaMiddlewareOptions {
    * from the app's own sign-in (a session cookie it checks), never from a request header; `null` or `undefined` for a
    * visitor who isn't signed in, who then reads public content only (the read token's groups aren't used for them). The
    * client needs a read token holding the groups. A signed-in visitor's requests skip the page cache and are `private`.
+   * Without the hook every request reads as a visitor who isn't signed in.
    */
   visitor?: (context: Parameters<MiddlewareHandler>[0]) => Visitor | null | undefined | Promise<Visitor | null | undefined>;
 }
@@ -124,9 +125,10 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       return revalidate(request);
     }
 
-    // With the hook, a visitor who isn't signed in reads as such (null), never with the token's groups.
-    const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : undefined;
-    const signedIn = visitor !== undefined && visitor !== null;
+    // A visitor who isn't signed in (the hook says null, or there is no hook) reads as such, never with the token's groups:
+    // a page read with groups is the visitor's alone, and one read without them may be cached publicly.
+    const visitor = options.visitor ? ((await options.visitor(context)) ?? null) : null;
+    const signedIn = visitor !== null;
     const render = async (): Promise<Response> => {
       const session = await previewSessionOfRequest(request, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
       const tags = createTagCollector();

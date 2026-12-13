@@ -214,11 +214,31 @@ describe("the entry editor's form", () => {
   });
 
   it("makes the fields the actor can't change read-only", async () => {
-    const fake = host({ access: { sites: [{ site: "main", types: [{ type: "article", permissions: [], publishDirectly: true, publishApproval: null, readOnlyFields: ["heading"] }] }], operations: editorOperations } });
+    const fake = host({ access: { sites: [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write"], publishDirectly: true, publishApproval: null, readOnlyFields: ["heading"] }] }], operations: editorOperations } });
     const heading = await open(fake);
     await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
     expect(screen.getByText("You can't change this field")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Summary" })).toHaveProperty("readOnly", false);
+  });
+
+  it("is read-only outside the actor's grant limits, says why, and takes no lease (M21-B)", async () => {
+    const fake = host({ read: () => entryBody(startFields(), 3, { rights: { variant: [], invariant: [] } }) });
+    const heading = await open(fake);
+    await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
+    expect((await screen.findByTestId("editor-outside-limits")).textContent).toContain("Outside the part you may change");
+    expect(screen.getByRole("textbox", { name: "Summary" })).toHaveProperty("readOnly", true);
+    expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`)).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("keeps the shared fields read-only for a grant limited to locales (M21-B)", async () => {
+    const fake = host({ read: () => entryBody(startFields(), 3, { rights: { variant: ["content.write"], invariant: [] } }) });
+    const heading = await open(fake);
+    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`)).toBe(true));
+    expect(heading).toHaveProperty("readOnly", false);
+    expect(screen.queryByTestId("editor-outside-limits")).toBeNull();
+    // Published on is shared by every language: the translator's grant doesn't cover it.
+    await waitFor(() => expect((screen.getByLabelText("Published on").closest("[data-path]") as HTMLElement).textContent).toContain("You can't change this field"));
   });
 });
 

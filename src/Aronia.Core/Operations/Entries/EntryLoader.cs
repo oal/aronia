@@ -267,7 +267,9 @@ internal static class EntryLoader
             : await ctx.Content.GetEntryAsync(reference.Id, ct).ConfigureAwait(false);
         // An entry created in a changeset exists only there until the changeset publishes.
         if (entry is null || (entry.CreatedIn is { } createdIn && createdIn != layer)
-            || (entry.Lifecycle != "active" && !includeDeleted && !(layer is { } restoring && await RestoredInAsync(ctx, entry.Id, restoring, ct).ConfigureAwait(false))))
+            || (entry.Lifecycle != "active" && !includeDeleted && !(layer is { } restoring && await RestoredInAsync(ctx, entry.Id, restoring, ct).ConfigureAwait(false)))
+            // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): content of a site the actor can't read isn't there.
+            || !ctx.Actor.ReadsSite(entry.SiteId))
         {
             throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{reference.Id}'.");
         }
@@ -449,7 +451,7 @@ internal static class EntryLoader
             if (row.DocumentJson is { } json && JsonNode.Parse(json) is JsonObject doc)
             {
                 result[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)doc["sys"]?["title"], row.Url ?? (string?)doc["sys"]?["url"], true, doc["fields"] as JsonObject,
-                    row.UrlLocale ?? row.Locale);
+                    row.UrlLocale ?? row.Locale) { Visibility = row.Visibility };
             }
             else
             {
@@ -499,7 +501,10 @@ internal static class EntryLoader
                 computed[c.Key] = source[c.Key]?.DeepClone();
             }
         }
-        await ReferenceExpander.ExpandAsync(ctx.Schema, type, fields, StubLoader(ctx, entry.SiteId, readLocale), new ExpandOptions(DropNotLive: false, ctx.AssetUrls), ct).ConfigureAwait(false);
+        // An authoring reader sees every asset, so a restricted one's stub carries a signed URL (M20-C).
+        var restricted = ctx.AssetUrls is not null && ctx.AssetServer is { } server ? await server.RestrictedSignerAsync(ct).ConfigureAwait(false) : null;
+        await ReferenceExpander.ExpandAsync(ctx.Schema, type, fields, StubLoader(ctx, entry.SiteId, readLocale), new ExpandOptions(DropNotLive: false, ctx.AssetUrls) { RestrictedAssets = restricted }, ct)
+            .ConfigureAwait(false);
         foreach (var (key, value) in computed)
         {
             fields[key] = value?.DeepClone();
@@ -533,6 +538,7 @@ internal static class EntryLoader
                 Parent = type.IsPage ? loaded.CurrentParent : null,
                 Visibility = VisibilityRule.Parse(loaded.Visibility).ToNames(),
                 EffectiveVisibility = VisibilityRule.Parse(entry.EffectiveVisibility).Requirements,
+                VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility,
             },
             Fields = fields,
         };

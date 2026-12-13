@@ -461,7 +461,7 @@ scope's permission plus any it declares (or its input implies); the executor che
 refusal is recorded as `operation.refused`. A field with `[RequiresPermission<T>]` changes only for an actor with that
 permission, at any depth (inside a plain object, a list of them or a component), checked in the domain core on every
 write (sending a value back unchanged needs none). Grant limits (site,
-subtree, types, locales, own entries) come later. As built (M11-A): `access.mine` reports an actor's effective rights
+subtree, types, locales, own entries) narrow a grant since M21-A ([below](#grant-limits-m21)). As built (M11-A): `access.mine` reports an actor's effective rights
 by asking this same policy (without an input) for each operation, per site and type in the shape grant limits will
 fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every call is still checked.
 
@@ -475,10 +475,11 @@ fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every
   uses the agent token. v0 keeps CLI tokens in a user-only file; the OS keychain comes with the v1 native binaries
   ([08 Agents](08-agents.md#install-and-connect)).
 
-### Grant limits (M21, planned)
+### Grant limits (M21)
 
 Designed with M20 ([ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-layer-written.md), research in
-[subtree-access.md](../research/subtree-access.md)); nothing of it is built. A grant's limits narrow the role it gives:
+[subtree-access.md](../research/subtree-access.md)); M21-A built it in the core and M21-B the admin's side. A grant's
+limits narrow the role it gives:
 
 - **What the limits narrow.** A **site** limit narrows everything the grant gives, reading included. The **subtree**,
   **types**, **locales** and **own entries** limits narrow what the grant lets its holder *change*: writing drafts,
@@ -500,14 +501,138 @@ Designed with M20 ([ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-lay
   unchecked; they are inside the source already.
 - **Changesets.** Each write into a changeset is checked per entry (others may hold entries in it the writer can't
   change). Publishing a changeset needs the right for every entry at its place after the publish
-  (`refused`/`missingPermission` naming the entries), and approving needs the right for every entry, so four-eyes
-  never means "approved the part I could see".
+  (`refused`/`missingPermission` naming the entries), and, for an entry it deletes, `content.delete` there too (what
+  `entries.delete` asks); approving needs the same for every entry, so four-eyes never means "approved the part I
+  could see". Removing an entry from a changeset (or discarding its drafts there) is judged where the changeset places
+  it: a limited person may drop someone else's recorded move of an outside page into their subtree, but not a move of
+  a page out of it.
 - **No escalation.** Giving a grant needs `roles.manage`, every permission the role grants, and a grant of your own
   that covers those permissions with limits no narrower than the new grant's.
 - **One check.** The executor's policy decides limits, from one function over the entry's place in the layer; every
   authoring path that writes or decides goes through it (the research's advisories were endpoints that checked the
   section and not the page). `access.mine` reports the limits in the shape it already has. The property suite runs
   limited actors through its programs, moves into and out of subtrees included.
+
+As built (M21-A):
+
+- **Where limits are set.** A configuration grant takes `Site`, `Subtree` (a page id), `Types`, `Locales` and `OwnOnly`
+  beside `Roles` (`Aronia:Access:Grants:{name}:Site = main`); two grants of one user are allowed when their limits
+  differ, and an empty `Types` or `Locales` list is refused at startup (it would give nothing). Stored grants carry the
+  same columns ([05](05-storage.md#system-tables)); `users.setRoles` and `users.invite` take `grants` (`{ role, site?,
+  subtree?, types?, locales?, ownOnly? }`) beside `roles` (roles everywhere), and together they replace the assigned
+  ones. A grant's limits are checked against the model (a served site, entry types, the site's locales, a subtree that
+  is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`). The CLI's `users set-roles`
+  and `users invite` take `--grant role,site=main,subtree=<id>,types=a|b,locales=en|nb,own`.
+- **A limited grant gives content permissions only**: `content.*`, `changesets.approve`, `assets.upload` and field
+  permissions (`*` stands for those). Platform permissions (`schema.apply`, `users.manage`, `roles.manage`,
+  `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage`, `audit.read`,
+  `graphql.register`, `sync.readPersonalData`) aren't about an entry, so a grant with limits never gives them, and a
+  limited grant never counts as a role manager (`lastRoleManager`).
+- **One decision.** `IOperationPolicy.AuthorizeEntries` (default: `GrantLimitRules.Decide`) takes the actor, the
+  operation, the permissions it narrows and the places of the entries it changes, and refuses with
+  `refused`/`missingPermission`, naming up to 20 entries in `errors` (`/entries/{id}`). The executor checks first that
+  some grant gives each permission somewhere (the union); the core then asks the policy, through `EntryLimits`, at
+  the choke points every path shares: `EntryWrites.SaveDraftAsync` (every draft write, the anchor of a route reference
+  included), creates (by parent, or by a mount's or reference's anchor), `entries.move` (both ends), `Publisher`
+  (every direct publish, unpublish, delete and move, after the outcomes are prepared), `ChangesetPublishing` (publish,
+  schedule, and the scheduled publish as the stored actor), approvals (`changesets.approve`, and an approval counts
+  only while its approver's grants cover every entry the publish changes), recorded deletes and restores, restores,
+  discards, forks into a changeset, removing an entry from a changeset and abandoning one (every entry in it). Plans,
+  runs, sync, migrations, MCP and the CLI call the same handlers, and each step asks what its own operation asks (a
+  plan's `delete` step `content.delete`, its `move` step `content.publish` at both ends, as `entries.delete` and
+  `entries.move` do; `OperationContext.StepAsync`), not what the outer operation declared. Actors without a limited grant read nothing for this.
+- **The place** is an `EntryPlace`: the entry's site, type, creator, the locales the operation touches (null for the
+  invariant part) and its chain in the layer (the entry, then what its route hangs under: a tree page's parent as the
+  layer has it, a mounted entry's mount page as the layer's settings name it, a reference anchor's entry, and so up,
+  through deleted entries, to 256 steps). A publish is judged at each entry's place as the layer being published has it
+  (the changeset's places, or the shared draft's) and, for a move, at its place before (for a move a changeset
+  records, where the shared draft has the page: its published placement, else its drafted place); the destination of a move is
+  judged by the new parent's chain, so the root page of a subtree can't be moved out by its grantee. A move to where a
+  page already is, and a publish with nothing to publish, change nothing: the first answers `unchanged` before any
+  check; the second is still checked.
+- **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
+  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
+  limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
+  tokens are their own grants).
+- **Field permissions** a limited grant gives (`[RequiresPermission]`) hold only at its places: the patch notes them and
+  the entry's draft write (or a create's place) asks for them where the entry is.
+- **No escalation.** `users.setRoles` and `users.invite` need, for every grant added or removed, a grant of the caller's
+  that gives its permissions with limits no narrower (`GrantLimits.Contains`: the same site, a subtree that contains the
+  new one by the shared draft's chain, types and locales that are a superset, and not limited to own entries: since M21-B's verification an own-only grant
+  contains nothing, as another person's own entries aren't the giver's), and
+  every grant the target holds must be one the caller could give (as for other users' access).
+- **`access.mine`** lists sites a site limit leaves out not at all; per type, `permissions` are what grants give for
+  every entry of the type there, and `limited` lists each narrower grant (`{ permissions, subtree, locales, ownOnly }`).
+
+Deviations: the media library has no folders yet, so a subtree names a page only, and a types limit covers assets. A
+locale limit never covers the invariant part (shared fields, an entry's place, deleting or moving it). An entry of no
+site isn't in a site limit's reach for changes (a types grant without a site covers it). Changing the settings entry
+that mounts a collection is checked as an edit of that entry, not as a move of every entry mounted there.
+
+As built (M21-B):
+
+- **What an actor may change where an entry is.** For an actor with a limited grant, `entries.get` adds `sys.rights`
+  and each `sites.tree` item `rights`: `{ variant, invariant }`, the permissions of `content.write`, `content.publish`,
+  `content.delete`, `content.visibility` (since M20 joined; the editor's visibility panel reads it) and `changesets.approve` that the policy allows at the entry's place in the layer read (`variant`
+  for the locale read, `invariant` for the shared fields, the place and deleting). `EntryLimits.RightsAsync` asks the
+  same `AuthorizeEntries` the writes do; actors without a limited grant get neither field. The admin reads them so it
+  holds no rule of its own ([13](13-admin.md#permissions-in-the-admin)).
+- **People** shows each grant's limits and adds or removes limited grants in the invitation and roles dialogs; the
+  core's refusals (a grant wider than the giver's, a limit the model doesn't have) show in the dialog as they come.
+
+Verification fixes (M21-B), each with a test in `M21AFixTests` that failed on M21-A:
+
+- **Service tokens and clients** (`tokens.create` with `roles`, `clients.create`/`clients.update`) checked the roles'
+  permissions against the union of the caller's grants, so an author limited to `/blog` could mint a service token
+  with `editor` everywhere. They now need each permission everywhere (`Actor.HasPermissionEverywhere`).
+- **A create in a plan** marked the entry as checked for the rest of the operation (`ctx.LimitChecked`), so later draft
+  writes in the same plan (a field a limited grant's field permission covers only at its places) went unchecked; and a
+  reference-anchored entry a plan made was judged without its anchor (the placeholder had none), refusing a create a
+  grant covered. The create forgets the mark once its parts are saved, and a plan's placeholder carries its anchor.
+- **`changesets.reject` and `changesets.unschedule`** didn't check the limits; they now need the right for every entry,
+  as approving and scheduling do.
+- **`previewTokens.create`** ignored a site limit (a token for a site the actor can't read); the site is now `not_found`
+  and the token covers only readable sites.
+- **`changesets.get` and `changesets.diff`** showed the titles and diffs of entries in sites a site limit leaves out;
+  they now show the entry's id and type only.
+- **Publishing a reference-anchored entry** that the publish re-anchors (its anchor reference changed) was judged at
+  the new place only; it is now judged at its published place too, as `entries.move` is. (No integration test: the
+  test model has no reference anchor to a page; the code path is `EntryLimits.PublishPlacesAsync`.)
+- **`entries.lease`** took a lease on an entry outside the actor's limits (blocking leases would then lock others out);
+  it now needs `content.write` where the entry is.
+- **`GrantLimits`** compared by reference (a grant read twice was two grants, so removing one could fail) and an
+  own-only grant counted as containing a grant without that limit; both are fixed (equality by value; own-only
+  contains nothing wider).
+
+Review fixes (M21-B), each with a test in `M21BReviewFixTests` that failed before:
+
+- **A move a changeset records** was judged at its destination twice when the changeset was published, scheduled or
+  approved, and when an approval was counted: the changeset's layer already has the page where the move puts it. Its
+  place before is now read from the shared draft (`EntryLimits.PublishPlacesAsync`), so an editor limited to `/blog`
+  can't publish someone else's move of `/about` under `/blog`.
+- **Plan steps** (and sync's and migrations' steps) asked for the outer operation's permissions (`plans.apply`'s
+  `content.write`), so a limited author could delete, or move a page out of their subtree, as a plan step. Each step
+  now asks what its own operation asks where the entry is.
+- **Publishing a recorded delete** asked only `content.publish`; it now needs `content.delete` where the entry is too.
+- **`entries.whereUsed`** showed referring entries of sites a site limit leaves out; they are left out of the page.
+- **Counting an approval** asked only `changesets.approve` of the approver; it now asks what approving asks
+  (`content.publish` and `changesets.approve`, and `content.delete` where the publish deletes).
+- **Giving a limited grant** of a role with `*` (`fields.*` among what it gives) needed a literal `fields.*` grant;
+  an unlimited `*` grant now covers it.
+
+With visibility (M20 and M21 together):
+
+- **`content.visibility` is narrowed like the other content permissions.** A limited grant gives it only at its places:
+  `entries.setVisibility` (now or in a changeset, and a plan's or sync's `visibility` step, run through
+  `OperationContext.StepAsync` as its own operation) needs `content.write` and `content.visibility` where the entry is
+  in the layer written, and `entries.create` with a `visibility` asks for it by the parent. A widening needs it where
+  the page will be: a move in a changeset under the new parent (`EntryLimits.RequireUnderAsync`), a publish (direct or
+  of a changeset) at each widening entry's place after the publish, a moved page by its new parent's chain
+  (`EntryLimits.RequireWideningAsync`, from `Publisher.CheckWideningAsync`). The executor's and sync's first check (some
+  grant gives it somewhere) stays. Tested in `GrantLimitTests`.
+
+Not fixed, observed while testing: a plan's keyless `create` step under a limited actor can answer 500 ("lock on
+entry taken after first write"); the tests use a keyed step. It looks older than M21 and is left for its own change.
 
 ## Environments and policies
 
@@ -703,8 +828,8 @@ so production can't be mistaken for anything else.
 ### Visibility (M20)
 
 Designed after looking at fifteen other CMSs ([read-access.md](../research/read-access.md),
-[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility) and M20-B (field
-visibility) are built, as below; restricted files (M20-C) and the admin (M20-D) are planned. The read side above
+[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility), M20-B (field
+visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#visibility-m20)) are built, as below. The read side above
 (the engine's visibility check, read tokens with groups, `VisitorGroups`, private sites) stays as it is and gains these:
 
 - **Visibility is content.** An entry's visibility is a system property drafted and published like its placement: it
@@ -737,7 +862,8 @@ visibility) are built, as below; restricted files (M20-C) and the admin (M20-D) 
   `entries.move`. It needs the permission `content.visibility` (the built-in `editor` and `admin` roles have it, `author`
   doesn't; the scope `content:write` covers it, so an agent can propose a change in its changeset and a person approves).
   Its dry run names the pages whose effective visibility changes (the subtree), and widening (anyone gaining access)
-  needs the dry run's confirm token. Narrowing needs none.
+  needs the dry run's confirm token. Narrowing needs none. `content.visibility` is a content permission, so a
+  [grant's limits](#grant-limits-m21) narrow it as they narrow writing.
 - **One read token serves every visitor.** A read token carries the groups it may unlock; a request narrows them to the
   visitor's with `Aronia-Visitor-Groups: members, staff` (a subset of the token's; an empty header is a signed-in visitor
   in no group; without the header the token reads as it does now). The engine filters, so the front end doesn't
@@ -759,7 +885,8 @@ visibility) are built, as below; restricted files (M20-C) and the admin (M20-D) 
   index can drop what isn't public. A webhook can be told to withhold them (`include: document` with
   `visibility: public`: restricted entries' events go out with ids only).
 - **Caching and the feed.** A visibility change publishes like any change: its event, its cache tags (`e:`, listings,
-  `r:` when tree pages change), and `upsert`/`remove` in the feed for the readers it changes.
+  `r:` when routed pages change, and the `e:` tags of the entries that reference it), and `upsert`/`remove` in the feed
+  for the readers it changes.
 - **Checks.** The property suite's `NoteModel` gets visibility, and the read-model invariants check that no restricted
   document, field or file reaches a reader it doesn't admit on any read path (REST, batch, GraphQL, search, trees,
   routes, the feed, typed reads).
@@ -779,7 +906,8 @@ visibility) are built, as below; restricted files (M20-C) and the admin (M20-D) 
   entry's is written to the entry and applies when it first publishes. The dry run's `visibility` lists `before`,
   `after`, `widens` and the first 100 pages whose effective visibility changes (with `count`); the confirm token binds
   to them. Unchanged is a `nothingToChange` warning. `entry.visibilityChanged` is the event (tags `e:`, the type's
-  listings, and `r:` for tree pages), and the feed reports the readers' `upsert` or `remove`.
+  listings, and `r:` for routed pages; since the M20 review also the referrers' `e:`), and the feed reports the readers'
+  `upsert` or `remove`.
 - **Effective visibility** is the own visibility, the type's minimum and, for a placed tree page, its parent's
   effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). A preview
   stack's documents show the stack's own value with the type's minimum and the parent's *published* effective value:
@@ -800,7 +928,8 @@ visibility) are built, as below; restricted files (M20-C) and the admin (M20-D) 
   gives `ResolvedRestricted` (with `SignedIn` and `Visibility`) and `EntryAsync` throws the problem.
 - **Schema plans.** A group rename is `[VisibilityGroup("members", RenamedFrom = ["subscribers"])]` on the group's own
   attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values and read tokens' groups and
-  purges the site. Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
+  purges the site (`s:{site}`, which the revalidation contract reads as the whole site, and since the M20 review its
+  `r:` tags). Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
   tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with
   `recomputeVisibility`, `destructive` when it widens.
 - **Not yet** (as M20-A shipped; fixed in M20-B, below): environment sync didn't carry visibility changes; a group
@@ -868,6 +997,113 @@ fix (`M20AFixTests`):
   semantic search finds the group's entries without waiting for them to be indexed again.
 - **The EF Core bridge admits combined visibilities** with `visibility_admits`, after the fallback chain, as the Query
   API does (before, a document visible to `members|staff` was left out for a member).
+
+*As built (M20-C)*, restricted files, with these differences from the design above:
+
+- **The URL.** A restricted asset's URL is the one it always had with `&access={expiry}~{mac}` appended: in its stub, in
+  the `blob` value of the asset read whole, and so in its presets' URLs (the URL with `&preset=`). The expiry is the end of
+  the hour after the one the read was made in (Unix seconds, whole UTC hours), the same for every URL of one answer. The
+  MAC is the first 16 bytes (base64url) of HMAC-SHA256 over `{asset id}~{blob SHA-256}~{expiry}`, keyed with a key derived
+  from the media signing key for this use only (`RestrictedAssets.DeriveKey`, as the preview asset URL's, and since M20-D
+  with the host's environment name). It covers the
+  file, not the transform, so `@aronia-cms/client`'s and Razor's image helpers, which append their parameters to the stub's
+  URL, keep it in every `srcset`, preset and format without knowing about it (a case in `tests/fixtures/images` pins that);
+  a transform outside the unsigned policy still needs `sig`, computed without `access` (or `preview`).
+- **Who gets one.** `ReadScopes` gives every read whose reader sees more than public content (a read token, a visitor's
+  groups over the header, Razor's `VisitorGroups`, typed reads) a signer, and the engine binds the URL of each asset whose
+  effective visibility isn't `public`. Only assets the reader sees reach an answer at all, so no one else gets a URL: a
+  hidden asset is `null` as before. That covers REST, batch, GraphQL, typed reads and the Razor components built on them.
+  Authoring reads (`entries.get` and the rest, whose readers see everything) sign their stubs too, so the admin shows
+  restricted files. A preview keeps its token-bound URLs instead. Rich text has no image node: an image in rich text is a
+  component with an asset field, whose stub is signed like any other.
+- **Serving.** The asset endpoint takes `access` out of the query before reading the transform. When any published
+  document of the asset isn't `public`, the file and every transform of it (presets, widths, AVIF and WebP included) need
+  a valid `access` for the current blob: without one, or with one altered, for another asset or blob, expired, or reaching
+  beyond the end of the next hour, the answer is `refused`/`signatureRequired` (403, the reason an unsigned transform gets),
+  checked before anything else about the file is read. With one it is served `private, max-age=` the seconds left (an
+  AVIF fallback stays `no-store`). A public asset's URLs and caching are unchanged; with an `access` it is served
+  `private, max-age=3600` (a URL given while it was restricted), so a shared cache never keeps a signed URL.
+- **Site-only hosts** sign and verify with the key derived from `media.signing`, a shared system key the host with the CMS
+  makes (`SystemKeys.Shared`), and write nothing for it (`SiteOnlyDatabaseTests`).
+- **Not done:** webhook bodies read as an authoring actor through the preview reader, without a signer, so a restricted
+  asset's URL in a delivery is its plain one (refused): a stored, retried delivery shouldn't carry a two-hour capability, and
+  a receiver reads the file through the Query API. URLs an external transformer makes aren't signed; it fetches the plain
+  URL, which a restricted asset refuses, so they fail closed. A URL already given keeps working until it expires after its
+  reader loses access (a revoked read token, a narrowed group): that is the two-hour bound.
+- **Checks.** `RestrictedFileTests` (a members-only PDF: no URL for an anonymous reader or a visitor not admitted, the
+  member's URL the same across reads in the hour, working until the end of the next hour under the fake clock and refused
+  after, the plain URL, tampered, moved and stretched signatures refused; every transform of a restricted image needs the
+  signature; public assets unchanged). The visibility sweep adds a members-only image on a members-only article and
+  follows every signed URL each reader got: anonymous readers and visitors who aren't signed in never get the file, a
+  signed-in visitor does, and the plain URL never serves it. `SiteOnlyDatabaseTests` serves a member's Razor page with a
+  signed `<img>` from a host whose database user may only read.
+
+*Verification fixes (M20-D)*: M20-B and M20-C were checked again, merged, on every read path (batch, GraphQL fragments and
+aliases, `where` and `sort` everywhere they are parsed, field fallback, stega, search snippets, vector chunks, sort cursors,
+ETags and cache tags, typed reads and write-back, webhooks, sync) and on the signed URLs (replay for another asset, file or
+transform, the hour boundaries, caching, a reader losing access, the site-only host, restored mode). These failed a test
+before their fix (`M20BFixTests`, `M20CFixTests`):
+
+- **A public webhook carries no draft.** A `visibility: public` webhook subscribed to draft events (`entry.created`,
+  `entry.draftSaved` and the other events whose document is a draft's) delivered the draft's unpublished text. The public
+  reads no draft: those events go out with ids only (`documentWithheld`), as a restricted entry's do.
+- **Clocks a moment apart.** A URL made just after the hour turned on one host (the CMS) was refused by another whose clock
+  was a moment behind (a site-only host, a replica), since its expiry reached past what that host could sign. Verifying
+  allows five minutes of skew (`RestrictedAssets.ClockSkew`); a URL still stops working at its expiry, so the two-hour bound
+  holds.
+- **A restored copy's URLs work only there.** A database restored into another environment carries the media signing key,
+  so a URL given to a reader of the copy (staging, a developer's machine) worked on the source. The key restricted URLs
+  are signed with is derived with the host's environment name (`Aronia:EnvironmentName`, its kind when unset), so a
+  site-only host must have its CMS host's name.
+
+*Verification fixes (M20 review)*: an independent review of M20 found these; each failed a test before its fix
+(`M20ReviewFixTests`, and the adapters' own tests):
+
+- **Referrers are purged.** A visibility change purged the entry's responses, its listings and trees, but not those of
+  entries that reference it, which kept showing its title and URL (or `null`) from the cache: publishing tags a
+  referrer only when the stub changes, and visibility isn't in the stub. Every effective visibility change (a publish,
+  the pages under it that follow, a type's minimum) now tags `e:` of each entry whose published values reference it, and
+  a changeset's publish carries its visibility tags (and its cascaded pages') on its own event, the one revalidation
+  reads.
+- **A field's visibility step purges.** Adding, changing or removing `[Visibility]` on a field purged nothing, so a
+  shared cache kept serving the field to everyone. The step has a `purgeType` action: `s:{site}` for every site and the
+  type's listings, on `schema.applied`.
+- **Routed pages outside the tree** (pattern-routed, mounted) name their site's `r:` tags when their visibility changes,
+  as tree pages did: the routes listing carries only those.
+- **A public webhook sends ids only.** With `visibility: public`, an event of an entry the public doesn't read (its
+  effective visibility when dispatched; unknown counts as not public) went out without its document but with its
+  payload (routes, moved paths, changed fields) and cache tags. Its `payload` is `null` and its `cacheTags` empty now,
+  with `documentReason` `documentWithheld` (or `documentGone`) and the entry's `visibility`.
+- **Widening needs `content.visibility` however it comes about.** A move under a more public parent widens the page and
+  its subtree without a visibility change. `entries.move` (now or in a changeset) computes the pages whose effective
+  visibility the move changes as `entries.setVisibility` does (its result's `visibility`), binds its confirm token to
+  them, and a widening needs `content.visibility` and the dry run's confirm token (a move in a changeset too, and a plan's
+  move step). Publishing checks it again for everything it publishes (`Publisher.CheckWideningAsync`): an entry live
+  before and after whose effective visibility widens against what is published now needs the publisher to hold
+  `content.visibility`, so a changeset whose recorded visibility has become wider since it was recorded (the entry
+  narrowed meanwhile) can't be published by someone without it. The widening entries are observed, so an agent's
+  confirm token for `changesets.publish` binds to them; a person's publish asks no confirm token (a scheduled publish
+  has no dry run), the review shows the widening instead: `changesets.diff`'s `visibility` covers recorded moves and is
+  computed against what is published now.
+- **Sync asks for `content.visibility` when it changes a visibility.** `sync.push` asked for it only when a pushed item
+  carried a visibility, but a public item carries none and still made a members-only entry public. A pull or push whose
+  planned steps change any entry's visibility needs it.
+- **The required-reference rule covers the pages that narrow with a section.** Only the published entry's own referrers
+  were checked, so narrowing the home page narrowed the journal under it while the public site settings required it.
+  The placed descendants that narrow with a page are checked too (as the cascade will compute them, referrers under the
+  page included).
+- **The adapters fail closed.** `@aronia-cms/tanstack-start` and `@aronia-cms/astro` read with all of the read token's
+  groups when the app named no visitor, and cached the page publicly. Without a visitor they read as a visitor who isn't
+  signed in ([07](07-frontend.md#members-only-content)); Razor already did (no `VisitorGroups` is an anonymous visitor).
+- **Read tokens' group names** can't hold `|`, `&`, `,` or spaces (a model without declared groups takes free-form
+  names), which the stored visibility and the visitor header use as separators.
+
+Checked and kept as they are: a restricted asset in a field with a visibility (the field is left out before references
+load, so only a reader admitted to the field and the asset gets its signed URL; a member admitted to the field but not
+the asset gets `null`); sort cursors carry the last item's sort values readably, but only a reader admitted to a field may
+sort on it, and a cursor is bound to its query; ETags are over the body; a URL already given works until it expires (two
+hours at most) after its reader loses access; a public asset in a members-only field is as public as the asset (anyone who
+lists files finds it: make the asset restricted too).
 
 ## Content and upload safety
 

@@ -54,6 +54,12 @@ public sealed record EntrySys
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>> EffectiveVisibility { get; init; } = [];
 
+    /// <summary>
+    /// True when this read's changeset records a change of the entry's own visibility (M20-D), as it records a move;
+    /// otherwise false. The admin marks the change with it.
+    /// </summary>
+    public bool VisibilityChanged { get; init; }
+
     /// <summary>The published version this read is based on, or null when never published.</summary>
     public required Guid? Version { get; init; }
 
@@ -97,6 +103,15 @@ public sealed record EntrySys
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonArray? Conflicts { get; init; }
+
+    /// <summary>
+    /// What the reader's grants let it do with the entry where the layer read has it (M21-B, docs/spec/09-security.md#grant-limits-m21):
+    /// the content permissions for the variant read and for the invariant part. Read by <c>entries.get</c>, only for an
+    /// actor with a limited grant (left out otherwise: <c>access.mine</c>'s per-type permissions hold everywhere). Every
+    /// write is still checked.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Operations.Entries.EntryRights? Rights { get; init; }
 }
 
 /// <summary>A published document: the shape the Query API serves, projected at publish time.</summary>
@@ -199,7 +214,7 @@ public sealed record EntryWriteResult : Operations.IVersionedResult, Operations.
 /// What a visibility change does (M20): the entry's own visibility before and after (<c>["public"]</c>, <c>["signedIn"]</c>
 /// or groups), whether it lets anyone read something they couldn't (<see cref="Widens"/>: that needs the dry run's
 /// confirm token), and the pages whose effective visibility changes (the entry and its placed subtree), the first
-/// <see cref="Operations.Entries.SetVisibilityHandler.MaxListedPages"/> of <see cref="Count"/>.
+/// <see cref="Operations.Entries.Visibilities.MaxListedPages"/> of <see cref="Count"/>.
 /// </summary>
 public sealed record VisibilityInfo(IReadOnlyList<string> Before, IReadOnlyList<string> After, bool Widens, IReadOnlyList<VisibilityPage> Pages, int Count);
 

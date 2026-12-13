@@ -291,7 +291,10 @@ webhook with `include: document` and `visibility: public` withholds documents of
 events go out with ids only, as `documentWithheld`) and leaves fields with a visibility out of the rest. Without it,
 bodies carry everything the webhook's reader reads, as today. *As built (M20-B)*: `data.visibility` is a list of
 requirements (`[]` public, `[["members"]]`), read when the event is dispatched (`null` once the entry's row is gone);
-`visibility: "public"` needs `include` and refuses a `where` on a field with a visibility; `""` on update removes it.
+`visibility: "public"` needs `include` and refuses a `where` on a field with a visibility; `""` on update removes it. Since
+M20-D it withholds draft documents too (events whose document is a draft's go out with ids only): the public reads no draft.
+Since the M20 review "ids only" is literal: such an event's `payload` is `null` and its `cacheTags` empty (they named the
+page's routes, moved paths and changed fields), for every event of an entry the public doesn't read when it is dispatched.
 Without it a webhook reads every field, `Visibility.Nobody` ones included.
 
 ## Jobs
@@ -690,7 +693,7 @@ decompression-bomb checks):
   renders larger than the source (the whole box shrinks by one factor, so a crop keeps its aspect; a 64×64 upload asked
   for at `w=3840&dpr=2` comes back 64×64). Everything else (`h`, `fit`, `q`, `fp`, `png`, `dpr=3`, enlarging) needs
   `sig`: base64url of the first 16 bytes of HMAC-SHA256 over `{assetId}?{the other parameters sorted by name, as
-  name=value joined by &}`, keyed by `Aronia:Media:SigningKey` (base64) or a key the system keeps in `system_keys`
+  name=value joined by &}` (leaving out `preview` and, since M20-C, `access`, which grant the file rather than the transform), keyed by `Aronia:Media:SigningKey` (base64) or a key the system keeps in `system_keys`
   (`media.signing`). A missing or wrong signature is `refused`/`signatureRequired`. `GET /api/query/v1/media/policy`
   publishes the unsigned set (`widths`, `formats`, `dpr`, `enlarge: false`, `presets`, `defaultQuality`,
   `maxDimension`) and what a signature adds (`signed`: parameters, formats, fits, the quality range, `dpr`, `enlarge`,

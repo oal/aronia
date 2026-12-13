@@ -65,7 +65,8 @@ internal static class ChangesetViews
             return null;
         }
         var layer = row.State is ChangesetStates.Published or ChangesetStates.Abandoned ? (Guid?)null : row.Id;
-        if (entry.CreatedIn is { } createdIn && createdIn != layer)
+        // A site a grant's site limit leaves out: its entries' titles aren't the reader's (M21-B's verification).
+        if ((entry.CreatedIn is { } createdIn && createdIn != layer) || !ctx.Actor.ReadsSite(entry.SiteId))
         {
             return null;
         }
@@ -295,6 +296,8 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
         }
         if (op.Parts is null)
         {
+            // Its structural changes go too (a move, an unpublish): the entry where the changeset has it (ADR 0033).
+            await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
             await ctx.Content.DeleteChangesAsync(changeset.Id, entryId, null, ct).ConfigureAwait(false);
         }
         await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
@@ -327,6 +330,13 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
             {
                 var plan = plans[id];
                 var loaded = plan.Before;
+                if (!ctx.Actor.ReadsSite(loaded.Entry.SiteId))
+                {
+                    // An entry of a site a grant's site limit leaves out: named, its type and changes not shown
+                    // (docs/spec/09-security.md#grant-limits-m21; M21-B's verification).
+                    entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, null, plan.Create, [], []));
+                    continue;
+                }
                 var parts = loaded.AllParts.Where(p => p.Draft is not null).Select(p =>
                 {
                     var fields = p.Schema.ChangedFields(p.CurrentFields, p.BaseFields);
@@ -334,8 +344,25 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                     return new ChangesetPartDiff(p.IsInvariant ? null : p.Locale, changes, (JsonArray)p.Draft!.Conflicts.DeepClone());
                 }).ToList();
                 var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, null);
+                // What publishing does to who reads its pages, against what readers have now (not when it was recorded): a
+                // visibility change, and a move of a published page under another parent, with the pages whose effective
+                // visibility they change (as the setVisibility and move dry runs count them). A widening shows as one.
+                var placed = loaded.Moved ? await ctx.Content.GetPlacementAsync(loaded.Entry.Id, ct).ConfigureAwait(false) : null;
+                var moves = placed is not null && placed.ParentId != loaded.CurrentParent;
+                var changesOwn = loaded.VisibilityChange is { } changed && changed != loaded.Entry.Visibility;
+                var visibility = changesOwn || moves
+                    ? await Visibilities.AffectedAsync(ctx, loaded, loaded.Entry.Visibility, moves ? placed!.ParentId : loaded.CurrentParent,
+                        Content.VisibilityRule.Parse(loaded.Visibility), loaded.CurrentParent, ct).ConfigureAwait(false)
+                    : null;
+                if (visibility is { Count: 0 } && !changesOwn)
+                {
+                    visibility = null; // a move that changes nobody's reading
+                }
                 entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, EntryLoader.Title(loaded.Type, loaded.CurrentFields(locale)), plan.Create, parts,
-                    [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))]));
+                    [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))])
+                {
+                    Visibility = visibility,
+                });
             }
         }
         var hash = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned && changeset.ContentHash is { } stored
@@ -413,6 +440,7 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
         var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, op.ContentHash, ct).ConfigureAwait(false);
         // Scheduling is publishing later: it needs the approval publishing would (and it is checked again when due).
         await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
 
         // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
         var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
@@ -458,6 +486,9 @@ internal sealed class UnscheduleChangesetHandler : IOperationHandler<UnscheduleC
         {
             throw ChangesetRules.NotOpen(changeset, "Only a scheduled or failed changeset can be unscheduled.");
         }
+        // Taking a publish off the schedule decides it as scheduling does: the actor may publish every entry in it (grant
+        // limits; M21-B's verification).
+        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
         if (changeset.State == ChangesetStates.Scheduled)
         {
             // Taking it out of the future published state mustn't break a later scheduled changeset that relies on it.
@@ -496,6 +527,17 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
         foreach (var id in entries)
         {
             await ctx.Content.LockEntryAsync(id, ct).ConfigureAwait(false);
+        }
+        // Abandoning drops everyone's work in it: grant limits must cover every entry where the changeset has it (ADR 0033).
+        if (!EntryLimits.Unlimited(ctx))
+        {
+            var places = new List<Access.EntryPlace>();
+            foreach (var id in entries)
+            {
+                var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: changeset.Id).ConfigureAwait(false);
+                places.Add(await EntryLimits.PlaceAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false));
+            }
+            EntryLimits.Decide(ctx, places);
         }
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);

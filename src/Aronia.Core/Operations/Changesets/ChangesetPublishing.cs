@@ -219,16 +219,39 @@ internal static class ChangesetPublishing
     /// Validates a changeset (what <c>changesets.validate</c> and the publish check): its whole future published state,
     /// and that publishing it now breaks no scheduled changeset.
     /// </summary>
-    public static async ValueTask<List<EntryOutcome>> ValidateNowAsync(OperationContext ctx, ChangesetRow changeset, bool lockEntries, CancellationToken ct)
+    /// <param name="publishing">
+    /// The publish itself: whoever publishes a change that makes live content more public needs <c>content.visibility</c>
+    /// (<see cref="Publisher.CheckWideningAsync"/>), checked against what is published now, not when it was recorded.
+    /// </param>
+    public static async ValueTask<List<EntryOutcome>> ValidateNowAsync(OperationContext ctx, ChangesetRow changeset, bool lockEntries, CancellationToken ct,
+        bool publishing = false)
     {
         var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries, ct).ConfigureAwait(false);
         var outcomes = Publisher.Prepare(ctx, plans, changeset.Id);
         var baseline = new FutureState(ctx);
         var state = baseline.Clone();
         await Publisher.ValidateAsync(ctx, state, outcomes, changeset.Id, ct).ConfigureAwait(false);
+        if (publishing)
+        {
+            await Publisher.CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        }
         var scheduled = (await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false)).Where(s => s.Id != changeset.Id);
         await GuardScheduledAsync(ctx, scheduled, state, baseline, ct).ConfigureAwait(false);
         return outcomes;
+    }
+
+    /// <summary>
+    /// Grant limits for deciding a changeset's publish without publishing it now (scheduling it): the actor may publish every
+    /// entry where the publish leaves it (ADR 0033). Nothing is read for an actor without limited grants.
+    /// </summary>
+    public static async ValueTask RequireLimitsAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    {
+        if (EntryLimits.Unlimited(ctx))
+        {
+            return;
+        }
+        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false);
+        await EntryLimits.RequirePublishAsync(ctx, Publisher.Prepare(ctx, plans, changeset.Id), ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -242,7 +265,9 @@ internal static class ChangesetPublishing
         // The environment policy's approval, checked before any entry is locked or anything written (every surface,
         // scheduled publishes and plans included).
         await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
-        var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct).ConfigureAwait(false);
+        var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true).ConfigureAwait(false);
+        // Grant limits: the publisher may publish every entry where the publish leaves it (ADR 0033).
+        await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
 
         var published = ChangesetRules.Touch(ctx, changeset) with

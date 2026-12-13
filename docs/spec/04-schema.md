@@ -316,7 +316,8 @@ public partial record Guide : IPage
 
 *As built (M20-A)*: groups and type minimums. *As built (M20-B)*: field visibility, with its rules and plan step as
 in [09](09-security.md#visibility-m20) (the property must be nullable; a widening is `destructive`; a `[Searchable]`
-field's step drops the type's search documents, `dropSearchDocuments`).
+field's step drops the type's search documents, `dropSearchDocuments`; since the M20 review every field visibility step
+purges the type's cached responses in every site, `purgeType`: `s:{site}` and the type's listings).
 
 - `[assembly: VisibilityGroup("members", Label = "Members", Description = "…", RenamedFrom = ["subscribers"])]`: the
   label and description are the group's English texts, and `Labels.*.resx` translate them under `visibility:{key}` and

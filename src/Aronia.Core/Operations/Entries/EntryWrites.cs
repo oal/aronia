@@ -95,22 +95,40 @@ internal static class EntryWrites
             var now = Sites(ctx.Schema, field, after);
             foreach (var (path, site) in now)
             {
-                if (Ruled(ctx, site.Field) && !Same(site.Field, old.TryGetValue(path, out var prior) ? prior.Value : null, site.Value))
+                if ((Ruled(ctx, site.Field) || Narrowed(ctx, site.Field)) && !Same(site.Field, old.TryGetValue(path, out var prior) ? prior.Value : null, site.Value))
                 {
-                    Refuse(ctx, type, site);
+                    Written(ctx, type, site);
                 }
             }
             foreach (var (path, site) in old)
             {
                 // Gone with plain objects set to null around it (not with a removed item or component): its value is
                 // cleared, which is a write.
-                if (Ruled(ctx, site.Field) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null) && ClearedByObject(path, old, now))
+                if ((Ruled(ctx, site.Field) || Narrowed(ctx, site.Field)) && !now.ContainsKey(path) && !Same(site.Field, site.Value, null) && ClearedByObject(path, old, now))
                 {
-                    Refuse(ctx, type, site);
+                    Written(ctx, type, site);
                 }
             }
         }
     }
+
+    /// <summary>
+    /// A changed field with a rule: refused when the rule keeps the actor from changing it; a field permission a limited
+    /// grant gives only somewhere is asked for again where the entry is, with its draft write
+    /// (docs/spec/09-security.md#grant-limits-m21).
+    /// </summary>
+    private static void Written(OperationContext ctx, ContentTypeSchema type, FieldSite site)
+    {
+        if (Ruled(ctx, site.Field))
+        {
+            Refuse(ctx, type, site);
+        }
+        ctx.FieldPermissionsWritten.Add(site.Field.Manifest.RequiresPermission!);
+    }
+
+    /// <summary>Whether a field's permission is one the actor holds only through a limited grant.</summary>
+    private static bool Narrowed(OperationContext ctx, FieldSchema field) =>
+        ctx.Actor.Limited && field.Manifest.RequiresPermission is { } permission && !ctx.Actor.HasPermissionEverywhere(permission);
 
     /// <summary>Whether a rule keeps this actor from changing the field.</summary>
     private static bool Ruled(OperationContext ctx, FieldSchema field) =>
@@ -119,7 +137,7 @@ internal static class EntryWrites
     /// <summary>Whether a field, or any field its values can hold, has a rule (most don't: their values aren't walked).</summary>
     private static bool HasRules(OperationContext ctx, FieldSchema field, HashSet<string> seen)
     {
-        if (Ruled(ctx, field))
+        if (Ruled(ctx, field) || Narrowed(ctx, field))
         {
             return true;
         }
@@ -267,6 +285,8 @@ internal static class EntryWrites
     {
         if (autosave)
         {
+            // Grant limits: the entry where this layer has it, and where a changed route anchor takes it (ADR 0033).
+            await CheckLimitsAsync(ctx, part, view, ct).ConfigureAwait(false);
             // An edit: someone else's edit lease on the part warns it (or refuses it, with blocking leases).
             await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
             await Checkpoints.AutosaveAsync(ctx, part, parentId, ct).ConfigureAwait(false);
@@ -307,6 +327,25 @@ internal static class EntryWrites
         await ctx.Content.SaveDraftAsync(draft, ct).ConfigureAwait(false);
         await ctx.Content.ReplaceDraftReferencesAsync(entryId, part.Locale, layer, DraftReferences(ctx.Schema, part.Schema, entryId, part.Locale, layer, fields, changed), ct).ConfigureAwait(false);
         return draft;
+    }
+
+    /// <summary>
+    /// The grant limits a draft write keeps (docs/spec/09-security.md#grant-limits-m21): the actor may change the entry where
+    /// the layer written has it, and, when the write changes the reference its route is anchored by, where that takes it.
+    /// An entry this operation created was checked at its parent already.
+    /// </summary>
+    private static async ValueTask CheckLimitsAsync(OperationContext ctx, PartState part, JsonObject view, CancellationToken ct)
+    {
+        var permissions = EntryLimits.Take(ctx);
+        if (EntryLimits.Unlimited(ctx, permissions) || ctx.LimitChecked.Contains(part.Part.EntryId))
+        {
+            return;
+        }
+        var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(part.Part.EntryId), lockEntry: false, ct, includeDeleted: true, layer: part.Layer).ConfigureAwait(false);
+        var locales = EntryLimits.Of(part);
+        await EntryLimits.RequireAsync(ctx, loaded, locales, ct, permissions).ConfigureAwait(false);
+        var locale = part.IsInvariant ? (loaded.Entry.SiteId is { } site ? ctx.Schema.FindSite(site)?.DefaultLocale : null) : part.Locale;
+        await EntryLimits.RequireAnchorAsync(ctx, loaded, loaded.CurrentFields(locale), view, locales, ct).ConfigureAwait(false);
     }
 
     /// <summary>

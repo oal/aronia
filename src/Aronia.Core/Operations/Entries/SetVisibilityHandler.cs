@@ -17,9 +17,6 @@ namespace Aronia.Operations.Entries;
 /// </summary>
 internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibility, EntryWriteResult>
 {
-    /// <summary>How many pages a visibility change's result lists (it says how many there are).</summary>
-    public const int MaxListedPages = 100;
-
     public async ValueTask<EntryWriteResult> Handle(SetEntryVisibility op, OperationContext ctx, CancellationToken ct)
     {
         var rule = ctx.Schema.ParseVisibility(op.Visibility, "/visibility");
@@ -34,6 +31,8 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
         {
             return Unchanged(ctx, await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct).ConfigureAwait(false), null);
         }
+        // Grant limits: content.write and content.visibility where the entry is (ADR 0033).
+        await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
         var info = await AffectedAsync(ctx, loaded, rule, ct).ConfigureAwait(false);
         var live = loaded.AllParts.Any(p => p.Published is not null);
         if (live)
@@ -66,6 +65,8 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
         {
             return Unchanged(ctx, await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct).ConfigureAwait(false), WriteTarget.For(changeset));
         }
+        // Grant limits: the entry where the changeset has it.
+        await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
         var info = await AffectedAsync(ctx, loaded, rule, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesAsync(changeset.Id, loaded.Entry.Id, ChangeKinds.Visibility, ct).ConfigureAwait(false);
         if (rule.Encoded != loaded.Entry.Visibility)
@@ -105,38 +106,6 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
     /// The pages whose effective visibility the change changes: the entry (as its layer has it, under its parent's
     /// published effective visibility) and its placed subtree, each before and after. What the confirm token binds to.
     /// </summary>
-    internal static async ValueTask<VisibilityInfo> AffectedAsync(OperationContext ctx, LoadedEntry loaded, VisibilityRule rule, CancellationToken ct)
-    {
-        var entry = loaded.Entry;
-        var parent = loaded.Type.IsTreePage && loaded.CurrentParent is { } parentId
-            ? (await ctx.Content.GetEffectiveVisibilitiesAsync([parentId], ct).ConfigureAwait(false)).GetValueOrDefault(parentId)
-            : null;
-        var before = Visibilities.Effective(loaded.Type, loaded.Visibility, parent);
-        var after = Visibilities.Effective(loaded.Type, rule.Encoded, parent);
-        var pages = new List<VisibilityPage>();
-        if (before != after)
-        {
-            pages.Add(new VisibilityPage(entry.Id, before.Requirements, after.Requirements, after.Widens(before)));
-        }
-        if (loaded.Type.IsTreePage && loaded.Placement is not null && before != after)
-        {
-            // The placed subtree, as publishing will recompute it (parents first).
-            var known = new Dictionary<Guid, (VisibilityRule Before, VisibilityRule After)> { [entry.Id] = (VisibilityRule.Parse(entry.EffectiveVisibility), after) };
-            foreach (var row in await ctx.Content.GetVisibilityTreeAsync([entry.Id], ct).ConfigureAwait(false))
-            {
-                var stored = VisibilityRule.Parse(row.EffectiveVisibility);
-                var above = row.ParentId is { } p && known.TryGetValue(p, out var k) ? k.After : null;
-                var computed = Visibilities.Effective(ctx.Schema.FindType(row.Type), row.Visibility, above?.Encoded);
-                known[row.EntryId] = (stored, computed);
-                if (computed != stored)
-                {
-                    pages.Add(new VisibilityPage(row.EntryId, stored.Requirements, computed.Requirements, computed.Widens(stored)));
-                }
-            }
-        }
-        ctx.Observe($"visibility:{entry.Id}", string.Join(";", pages.Select(p => $"{p.Entry}:{VisibilityText(p.Before)}>{VisibilityText(p.After)}")) + "|" + rule.Encoded);
-        return new VisibilityInfo(VisibilityRule.Parse(loaded.Visibility).ToNames(), rule.ToNames(), pages.Any(p => p.Widens), [.. pages.Take(MaxListedPages)], pages.Count);
-    }
-
-    private static string VisibilityText(IReadOnlyList<IReadOnlyList<string>> requirements) => string.Join("&", requirements.Select(r => string.Join("|", r)));
+    internal static ValueTask<VisibilityInfo> AffectedAsync(OperationContext ctx, LoadedEntry loaded, VisibilityRule rule, CancellationToken ct) =>
+        Visibilities.AffectedAsync(ctx, loaded, loaded.Visibility, loaded.CurrentParent, rule, loaded.CurrentParent, ct);
 }

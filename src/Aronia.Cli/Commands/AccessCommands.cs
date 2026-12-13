@@ -336,7 +336,7 @@ internal static class AccessCommands
     private static Command Users(CliContext context, Func<CliOutput> output)
     {
         static string Line(JsonNode? user) =>
-            $"{user?["id"],-32} {user?["state"],-9} {string.Join(",", user?["roles"]?.AsArray().Select(r => (string?)r?["role"]).Distinct() ?? []),-20} " +
+            $"{user?["id"],-32} {user?["state"],-9} {string.Join(",", user?["roles"]?.AsArray().Select(r => r?["limits"] is null ? (string?)r?["role"] : $"{r?["role"]}(limited)").Distinct() ?? []),-20} " +
             $"{(user?["signIn"]?["passkeys"] is JsonNode n && (int)n > 0 ? $"{(int)n} passkey(s) " : "")}{((bool?)user?["signIn"]?["password"] == true ? "password " : "")}" +
             $"{string.Join(" ", user?["signIn"]?["providers"]?.AsArray().Select(p => (string?)p) ?? [])}".TrimEnd();
 
@@ -368,11 +368,12 @@ internal static class AccessCommands
         var email = new Argument<string>("email") { Description = "Who to invite." };
         var name = new Option<string?>("--name") { Description = "Their name.", HelpName = "name" };
         var inviteRoles = new Option<string[]>("--role") { Description = "A role to grant them (repeat it; needs roles.manage): aronia roles lists them.", HelpName = "role", AllowMultipleArgumentsPerToken = true };
+        var inviteGrants = GrantOption();
         var (inviteLink, inviteOpen) = LinkOptions();
         var invite = new Command("invite", "Invite someone by email (users.invite): they get a single-use link to register a passkey, valid for 7 days. Inviting an invited user again sends a new link. " +
             "Without an email sender, --link prints the link instead (valid for 24 hours) for you to pass on, and --open opens it in your browser (to set up your own passkey); both are for a person, and are confirmed first.")
         {
-            email, name, inviteRoles, inviteLink, inviteOpen,
+            email, name, inviteRoles, inviteGrants, inviteLink, inviteOpen,
         };
         var inviteWrite = Common.WriteOptions.Add(invite);
         Verb.Connected(invite, context, output, async (parse, connection, ct) =>
@@ -382,6 +383,10 @@ internal static class AccessCommands
             if (parse.GetValue(inviteRoles) is { Length: > 0 } roles)
             {
                 input["roles"] = new JsonArray([.. roles.Select(r => (JsonNode)r)]);
+            }
+            if (parse.GetValue(inviteGrants) is { Length: > 0 } inviteGrantValues)
+            {
+                input["grants"] = Grants(inviteGrantValues);
             }
             var handed = parse.GetValue(inviteLink) || parse.GetValue(inviteOpen);
             if (handed)
@@ -423,6 +428,54 @@ internal static class AccessCommands
             return Exec.Print(output(), result.Data, text: $"Sent a recovery link to {result.Data?["sentTo"]}{(result.DryRun ? " (dry run)" : $": it works until {result.Data?["expiresAt"]}")}.");
         });
 
+        static Option<string[]> GrantOption() => new("--grant")
+        {
+            Description = "A role granted within limits (repeat it): role,site=main,subtree=<page id>,types=article|tag,locales=en|nb,own. " +
+                "Limits combine: the grant covers entries that meet all of them (own: entries they created). You can only give a grant you hold yourself with limits no narrower.",
+            HelpName = "grant",
+        };
+
+        // A --grant value in the input's shape: the role first, then key=value limits; lists are separated by '|'.
+        static JsonArray Grants(string[] values)
+        {
+            var grants = new JsonArray();
+            foreach (var value in values)
+            {
+                var parts = value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 0 || parts[0].Contains('='))
+                {
+                    throw BadGrant(value, "it starts with the role");
+                }
+                var grant = new JsonObject { ["role"] = parts[0] };
+                foreach (var part in parts.Skip(1))
+                {
+                    var at = part.IndexOf('=');
+                    var key = at < 0 ? part : part[..at];
+                    var given = at < 0 ? null : part[(at + 1)..];
+                    switch (key)
+                    {
+                        case "site" or "subtree" when !string.IsNullOrEmpty(given):
+                            grant[key] = given;
+                            break;
+                        case "types" or "locales" when !string.IsNullOrEmpty(given):
+                            grant[key] = new JsonArray([.. given.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(v => (JsonNode)v)]);
+                            break;
+                        case "own" when given is null or "true":
+                            grant["ownOnly"] = true;
+                            break;
+                        default:
+                            throw BadGrant(value, $"'{part}' is not a limit");
+                    }
+                }
+                grants.Add((JsonNode)grant);
+            }
+            return grants;
+        }
+
+        static CliProblemException BadGrant(string value, string why) => new(new CliProblem("usage", "badInput",
+            $"The grant '{value}' can't be read: {why}.",
+            Hint: "Write it as role,site=main,subtree=<page id>,types=article|tag,locales=en|nb,own (every limit is optional)."));
+
         static (Option<bool> Link, Option<bool> Open) LinkOptions() =>
         (
             new Option<bool>("--link") { Description = "Print the link instead of emailing it (shown once, valid for 24 hours): pass it on yourself, over a channel you trust." },
@@ -450,11 +503,16 @@ internal static class AccessCommands
 
         var rolesUser = new Argument<string>("user") { Description = "The user." };
         var roleNames = new Argument<string[]>("role") { Description = "The roles to assign (none clears the assigned ones).", Arity = ArgumentArity.ZeroOrMore };
-        var setRoles = new Command("set-roles", "Set the roles assigned to a user (users.setRoles; needs roles.manage). Roles from configuration and identity providers stay.") { rolesUser, roleNames };
+        var setGrants = GrantOption();
+        var setRoles = new Command("set-roles", "Set the roles assigned to a user (users.setRoles; needs roles.manage): the roles given hold everywhere, each --grant only within its limits, and together they replace the assigned ones. Roles from configuration and identity providers stay.") { rolesUser, roleNames, setGrants };
         var setRolesWrite = Common.WriteOptions.Add(setRoles);
         Verb.Connected(setRoles, context, output, async (parse, connection, ct) =>
         {
             var input = new JsonObject { ["user"] = parse.GetValue(rolesUser), ["roles"] = new JsonArray([.. (parse.GetValue(roleNames) ?? []).Select(r => (JsonNode)r)]) };
+            if (parse.GetValue(setGrants) is { Length: > 0 } grantValues)
+            {
+                input["grants"] = Grants(grantValues);
+            }
             var result = await Exec.RunAsync(connection, "users.setRoles", input, setRolesWrite.From(parse), ct).ConfigureAwait(false);
             return Exec.Print(output(), result.Data, text: Line(result.Data));
         });

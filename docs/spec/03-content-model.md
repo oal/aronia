@@ -613,8 +613,9 @@ documents are rebuilt, they keep their previous values.
   the file name its URL uses and a focal point; dimensions and media type come from the blob. A project's asset type
   declares the same `[Invariant] public AssetBlob? Blob { get; init; }` (ARN0011 otherwise). An unpublished asset's file
   isn't served.
-- *M20, planned:* an asset's visibility covers its file: a restricted asset's file is served only on a signed URL that
-  expires within two hours, given to readers who can see the asset ([09](09-security.md#visibility-m20)).
+- *As built (M20-C):* an asset's visibility covers its file: a restricted asset's file (and every transform of it) is
+  served only on a signed URL (`access=`) that expires at the end of the hour after it was given, given to readers who can
+  see the asset ([09](09-security.md#visibility-m20)).
 
 ## Sites and routing
 

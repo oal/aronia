@@ -386,6 +386,14 @@ public sealed class CliCommandTests
         Assert.Equal("invited", (string?)(await cli.RunAsync("users", "show", "ola@example.com")).Ok().Data!["state"]);
         var set = (await cli.RunAsync("users", "set-roles", "ola@example.com", "editor", "viewer")).Ok();
         Assert.Equal(2, set.Data!["roles"]!.AsArray().Count);
+        // Grants with limits (M21-A): --grant role,limit=value,…, lists separated by '|'.
+        var limited = (await cli.RunAsync("users", "set-roles", "ola@example.com", "viewer", "--grant", "editor,site=main,types=author|tag,own")).Ok();
+        var grant = limited.Data!["roles"]!.AsArray().Single(r => (string?)r!["role"] == "editor")!;
+        Assert.Equal("main", (string?)grant["limits"]!["site"]);
+        Assert.Equal(["author", "tag"], grant["limits"]!["types"]!.AsArray().Select(t => (string?)t));
+        Assert.True((bool)grant["limits"]!["ownOnly"]!);
+        Assert.Equal("usage", (string?)(await cli.RunAsync("users", "set-roles", "ola@example.com", "--grant", "site=main")).Problem["code"]);
+        Assert.Equal("usage", (string?)(await cli.RunAsync("users", "set-roles", "ola@example.com", "--grant", "editor,colour=blue")).Problem["code"]);
         Assert.Equal("disabled", (string?)(await cli.RunAsync("users", "disable", "ola@example.com")).Ok().Data!["user"]!["state"]);
         Assert.Equal("invited", (string?)(await cli.RunAsync("users", "enable", "ola@example.com")).Ok().Data!["state"]);
         // Deleting is confirmed first: without a terminal, the CLI stops with the dry run's token, then runs with it.
