@@ -12,6 +12,7 @@
     <Project Path="src/Aronia.Identity/Aronia.Identity.csproj" />
     <Project Path="src/Aronia.Mcp/Aronia.Mcp.csproj" />
     <Project Path="src/Aronia.Admin/Aronia.Admin.csproj" />
+    <Project Path="src/Aronia.Admin.Demo/Aronia.Admin.Demo.csproj" />
     <Project Path="src/Aronia.Razor/Aronia.Razor.csproj" />
     <Project Path="src/Aronia.Razor.Analyzers/Aronia.Razor.Analyzers.csproj" />
     <Project Path="src/Aronia.GraphQL/Aronia.GraphQL.csproj" />
