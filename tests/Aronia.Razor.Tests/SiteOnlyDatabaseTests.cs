@@ -128,7 +128,7 @@ public sealed class SiteOnlyDatabaseTests
         // A read token and a preview link, made on the host with the CMS.
         await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("relish")}'");
         var read = (string)(await host.SendAsync("tokens", new JsonObject { ["kind"] = "read", ["site"] = "main", ["name"] = "The app", ["groups"] = new JsonArray("members") })).Json["secret"]!;
-        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("relish")}?site=main&locale=en")).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("relish")}?site=main&locale=en")).Status);
         await OkAsync(app, $"/__aronia/api/query/v1/entries/{Id("relish")}?site=main&locale=en", ("Authorization", "Bearer " + read));
         await host.EditAsync("jam", new JsonObject { ["heading"] = "Drafted" });
         var changeset = (string)(await host.SendAsync("changesets", new JsonObject { ["title"] = "Labels" })).Json["id"]!;

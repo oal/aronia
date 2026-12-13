@@ -403,13 +403,32 @@ public sealed class SiteTests
             ValueTask.FromResult<IReadOnlyCollection<string>?>(context.Request.Headers["X-Test-Groups"] is { Count: > 0 } groups ? groups.ToString().Split(',') : null)).SeededAsync();
         await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("jam")}'");
 
+        // Members-only (M20): without a visitors' scheme, a plain 401 for someone not signed in and 403 for someone signed in.
         var anyone = await host.GetAsync("/en/jam");
-        Assert.Equal(HttpStatusCode.NotFound, anyone.Status);
+        Assert.Equal((HttpStatusCode.Unauthorized, "private, no-store"), (anyone.Status, anyone.Header("Cache-Control")));
         Assert.Contains("Cookie", anyone.Header("Vary"), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.GetAsync("/en/jam", headers: ("X-Test-Groups", "staff"))).Status);
         var member = await host.GetAsync("/en/jam", headers: ("X-Test-Groups", "members"));
         Assert.Equal((HttpStatusCode.OK, "private, max-age=0"), (member.Status, member.Header("Cache-Control")));
         Assert.Contains("Jam", (await host.GetAsync("/en", headers: ("X-Test-Groups", "members"))).Text, StringComparison.Ordinal);
         Assert.DoesNotContain(">Jam<", (await host.GetAsync("/en")).Text, StringComparison.Ordinal);
         Assert.DoesNotContain("/en/jam<", (await host.GetAsync("/sitemap.xml", headers: ("X-Test-Groups", "members"))).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnRestricted_answers_a_members_only_page_in_place_of_the_challenge()
+    {
+        await using var host = await SiteHost.StartAsync(o =>
+        {
+            o.VisitorGroups = context => ValueTask.FromResult<IReadOnlyCollection<string>?>(context.Request.Headers["X-Test-Groups"] is { Count: > 0 } groups ? groups.ToString().Split(',') : null);
+            o.OnRestricted = (context, restricted) => context.Response.WriteAsync(
+                $"{(restricted.SignedIn ? "forbidden" : "sign in")}: {string.Join('&', restricted.Visibility.Select(r => string.Join('|', r)))}", context.RequestAborted);
+        }).SeededAsync();
+        await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("jam")}'");
+
+        var anyone = await host.GetAsync("/en/jam");
+        Assert.Equal((HttpStatusCode.Unauthorized, "sign in: members", "private, no-store"), (anyone.Status, anyone.Text, anyone.Header("Cache-Control")));
+        var staff = await host.GetAsync("/en/jam", headers: ("X-Test-Groups", "staff"));
+        Assert.Equal((HttpStatusCode.Forbidden, "forbidden: members"), (staff.Status, staff.Text));
     }
 }

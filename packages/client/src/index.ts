@@ -9,6 +9,7 @@ export {
   QUERY_API_PATH,
   MAX_BATCH,
   DEFAULT_TREE_NODES,
+  visitorHeader,
 } from "./client.js";
 export type {
   BatchableKind,
@@ -38,6 +39,7 @@ export type {
   TagCollector,
   TreeOptions,
   TreeWalkOptions,
+  Visitor,
 } from "./client.js";
 export { compileSelect, canonicalJson } from "./query.js";
 export { documentId, documentText, operationNameOf, resolveDocument, sameDocument } from "./graphql.js";
@@ -58,7 +60,7 @@ export { jsonLd, jsonLdText } from "./jsonld.js";
 export type { JsonLdContext, JsonLdGraph, JsonLdIds, JsonLdInput, JsonLdNode, JsonLdOptions, JsonLdPieces } from "./jsonld.js";
 export { nestTree } from "./navigation.js";
 export type { AlternateLink, BaseOptions, SiteOrigin, SitemapOptions } from "./seo.js";
-export { AroniaError, isAroniaError, toProblem, codeForStatus } from "./errors.js";
+export { AroniaError, RestrictedError, isAroniaError, isRestrictedError, problemError, toProblem, codeForStatus } from "./errors.js";
 export type { JsonValue, ProblemCode, ProblemDetails, ProblemError, ProblemFix } from "./errors.js";
 export type * from "./types.js";
 export { snippetParts } from "./search.js";

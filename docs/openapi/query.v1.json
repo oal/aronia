@@ -2764,11 +2764,13 @@
               "queryTimeout",
               "readOnlyField",
               "redirectLoop",
+              "referenceRestricted",
               "referenced",
               "referencesWillBreak",
               "requiredMissing",
               "requiredRefNotLive",
               "restoredDatabase",
+              "restricted",
               "revisionMismatch",
               "route",
               "routeTaken",
@@ -3022,6 +3024,12 @@
             "hint": "Create a new token, or ask whoever revoked it."
           },
           {
+            "code": "unauthenticated",
+            "reason": "restricted",
+            "description": "The entry is live, but only signed-in readers may read it; the request read as an anonymous visitor.",
+            "hint": "Sign the visitor in, then read with the site's read token naming their groups (Aronia-Visitor-Groups); visibility says which are needed."
+          },
+          {
             "code": "refused",
             "reason": "missingPermission",
             "description": "The actor's grants don't include a permission the operation (or a field it writes) needs.",
@@ -3128,6 +3136,12 @@
             "reason": "draftLeased",
             "description": "Someone else holds the edit lease on the part (an open form), and this environment makes edit leases blocking (Aronia:Leases:Blocking): only the holder writes to it.",
             "hint": "Wait until they close it (a lease lapses two minutes after its last renewal), or take it over with drafts.lease and takeOver: true."
+          },
+          {
+            "code": "refused",
+            "reason": "restricted",
+            "description": "The entry is live, but its visibility doesn't admit the reader (the read token's groups, narrowed to the visitor's).",
+            "hint": "Show the visitor that the page is for others (visibility says who); a read token or visitor groups that include one of them read it."
           },
           {
             "code": "refused",
@@ -3482,6 +3496,12 @@
             "reason": "entryDeleted",
             "description": "The entry is deleted, so its drafts can't be published.",
             "hint": "Restore it first."
+          },
+          {
+            "code": "validation",
+            "reason": "referenceRestricted",
+            "description": "A required reference points to an entry fewer readers may read than the referrer, so some would get null where the type promises a value.",
+            "hint": "Make the referenced entry at least as visible as the referrer, narrow the referrer, or make the reference optional."
           },
           {
             "code": "validation",

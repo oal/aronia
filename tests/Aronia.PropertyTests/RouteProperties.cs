@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using CsCheck;
 using Npgsql;
+using Aronia.Content;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -79,11 +80,20 @@ public sealed record PublishNb(int Page, int Slug, bool InChangeset) : RouteComm
 /// <summary>Unpublishes an article's nb variant: nb serves it from en's content again, at nb's fallback route.</summary>
 public sealed record UnpublishNb(int Page) : RouteCommand;
 
+/// <summary>
+/// Sets a page's own visibility (M20-A) from a small pool, now or recorded in a changeset published right after: its
+/// subtree's effective visibility follows, and widening goes through the dry run's confirm token.
+/// </summary>
+public sealed record SetVisibility(int Page, int Value, bool InChangeset) : RouteCommand;
+
 /// <summary>Generators for route programs.</summary>
 public static class RoutePrograms
 {
     /// <summary>A small slug pool, so collisions, swaps and returns to an old path all happen.</summary>
     public static readonly string[] Slugs = ["a", "b", "c", "news"];
+
+    /// <summary>Own visibilities a program sets: the test model's groups, alone and together, signedIn and public.</summary>
+    public static readonly string[][] Visibilities = [["public"], ["signedIn"], ["members"], ["staff"], ["members", "staff"]];
 
     private static readonly Gen<int> Page = Gen.Int[0, 6];
     private static readonly Gen<int> Slug = Gen.Int[0, Slugs.Length - 1];
@@ -106,6 +116,7 @@ public static class RoutePrograms
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new RevertEdit(p, d))),
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new DiscardEdit(p, d))),
         (2, Gen.Select(Page, Gen.Bool, (p, d) => (RouteCommand)new ChangesetEdit(p, d))),
+        (3, Gen.Select(Page, Gen.Int[0, Visibilities.Length - 1], Gen.Bool, (p, v, c) => (RouteCommand)new SetVisibility(p, v, c))),
     ];
 
     public static readonly Gen<RouteCommand> Command = Gen.Frequency(Commands);
@@ -188,6 +199,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
 
     public async Task RunAsync(IReadOnlyList<RouteCommand> program)
     {
+        await CreateReaderAsync();
         await CreateAuthorAsync();
         var root = await CreatePageAsync("home", null);
         _pages.Add(root!.Value);
@@ -234,6 +246,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
     public async Task RunConcurrentAsync(IReadOnlyList<RouteCommand[]> rounds)
     {
         _concurrent = true;
+        await CreateReaderAsync();
         await CreateAuthorAsync();
         var root = await CreatePageAsync("home", null);
         _pages.Add(root!.Value);
@@ -398,6 +411,20 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
                 await AllowedAsync(changeset is null ? $"entries/{localized}/publish" : $"changesets/{changeset}/publish");
                 break;
             }
+            case SetVisibility(var page, var value, var inChangeset):
+            {
+                Guid? changeset = inChangeset ? await ChangesetAsync() : null;
+                var body = new JsonObject { ["visibility"] = new JsonArray([.. RoutePrograms.Visibilities[value].Select(v => (JsonNode)v)]) };
+                if (changeset is not null)
+                {
+                    body["changeset"] = changeset.ToString();
+                }
+                if (await ConfirmedAsync($"entries/{Page(page)}/visibility", body) && changeset is not null)
+                {
+                    await AllowedAsync($"changesets/{changeset}/publish");
+                }
+                break;
+            }
             case UnpublishNb(var page):
                 if (Article(page) is { } taken)
                 {
@@ -485,6 +512,19 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
     }
 
     private Guid? _author;
+
+    /// <summary>A read token in every visibility group: it reads every live page, members-only ones included.</summary>
+    private string? _reader;
+
+    private async Task CreateReaderAsync()
+    {
+        var (status, json) = await SendAsync(HttpMethod.Post, "tokens", new JsonObject
+        {
+            ["kind"] = "read", ["site"] = site, ["name"] = "Every group", ["groups"] = new JsonArray("members", "staff"),
+        });
+        Expect(status is HttpStatusCode.OK or HttpStatusCode.Created, $"creating a read token: {json}");
+        _reader = (string)json!["secret"]!;
+    }
 
     /// <summary>
     /// The articles' author, made once before the program (a concurrent round's articles would each make one, and the
@@ -850,6 +890,34 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
             }
         }
 
+        // Visibility (M20-A): every live document carries its entry's effective visibility, which is its own and, for a
+        // placed page, its parent's (the test model's types have no minimum).
+        var visibility = new Dictionary<Guid, (string Own, string Effective)>();
+        await using (var command = new NpgsqlCommand("SELECT id, visibility, effective_visibility FROM aronia.entries", connection))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                visibility[reader.GetGuid(0)] = (reader.GetString(1), reader.GetString(2));
+            }
+        }
+        await using (var command = new NpgsqlCommand($"SELECT entry_id, locale, visibility FROM aronia.published_documents WHERE site_id = '{site}'", connection))
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                var (entry, locale, shown) = (reader.GetGuid(0), reader.GetString(1), reader.GetString(2));
+                var (own, effective) = visibility[entry];
+                Expect(shown == effective, $"The live document of {entry} in {locale} carries '{shown}', its entry's effective visibility is '{effective}'.");
+                var expected = VisibilityRule.Parse(own);
+                if (placements.TryGetValue(entry, out var placed) && placed.Parent is { } parent)
+                {
+                    expected = expected.And(VisibilityRule.Parse(visibility[parent].Effective));
+                }
+                Expect(effective == expected.Encoded, $"{entry}'s effective visibility is '{effective}'; its own ('{own}') and its parent's give '{expected.Encoded}'.");
+            }
+        }
+
         foreach (var locale in _locales)
         {
             // Every canonical route with its full path, and every live page (a published document) with its slug.
@@ -1037,10 +1105,43 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
         return await command.ExecuteScalarAsync() is string id ? Guid.Parse(id) : null;
     }
 
+    /// <summary>
+    /// Resolves a path as a reader in every group; first as nobody, who gets only what is public there and is told a
+    /// members-only page is restricted (never a 404, and never its content).
+    /// </summary>
     private async Task<(HttpStatusCode Status, JsonNode? Json)> ResolveAsync(string path, string locale)
     {
-        using var response = await host.Query.GetAsync($"sites/{site}/resolve?path={Uri.EscapeDataString(path)}&locale={locale}");
+        var url = $"sites/{site}/resolve?path={Uri.EscapeDataString(path)}&locale={locale}";
+        var anonymous = await QueryAsync(url, null);
+        var member = await QueryAsync(url, _reader);
+        if (member.Status == HttpStatusCode.OK && (string?)member.Json?["kind"] == "entry")
+        {
+            var effective = VisibilityRule.Parse((string?)(await ScalarAsync($"SELECT effective_visibility FROM aronia.entries WHERE id = '{(string)member.Json!["entry"]!["id"]!}'")));
+            Expect(effective.IsPublic
+                    ? anonymous.Status == HttpStatusCode.OK && (string?)anonymous.Json?["entry"]?["id"] == (string?)member.Json["entry"]!["id"]
+                    : anonymous.Status == HttpStatusCode.Unauthorized && (string?)anonymous.Json?["reason"] == "restricted",
+                $"Resolving '{path}' in {locale} as nobody answered {(int)anonymous.Status} for a page whose effective visibility is '{effective.Encoded}': {anonymous.Json}");
+        }
+        return member;
+    }
+
+    private async Task<(HttpStatusCode Status, JsonNode? Json)> QueryAsync(string url, string? token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (token is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+        using var response = await host.Query.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         return (response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text));
+    }
+
+    private async Task<object?> ScalarAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteScalarAsync();
     }
 }

@@ -80,6 +80,7 @@ internal static class ChangesetPublishing
             Changes = changes,
             // The loader put a recorded move in the layer's view of the placement.
             Move = loaded.Moved && !delete ? loaded.Placement : null,
+            Visibility = !delete && loaded.VisibilityChange is { } visibility && visibility != loaded.Entry.Visibility ? visibility : null,
         };
     }
 
@@ -122,7 +123,7 @@ internal static class ChangesetPublishing
         }
         return loaded with
         {
-            Entry = loaded.Entry with { Lifecycle = future.Entry.Lifecycle },
+            Entry = loaded.Entry with { Lifecycle = future.Entry.Lifecycle, Visibility = future.Entry.Visibility, EffectiveVisibility = future.Entry.EffectiveVisibility },
             Invariant = invariant,
             Variants = variants,
             Placement = loaded.Moved ? loaded.Placement : future.Placement,

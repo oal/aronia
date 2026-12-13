@@ -30,7 +30,15 @@ public sealed record Reader(IReadOnlySet<string> Visibility)
     public static Reader WithGroups(IEnumerable<string> groups) =>
         new(new HashSet<string>([PublicVisibility, SignedInVisibility, .. groups], StringComparer.Ordinal));
 
-    public bool Sees(string visibility) => SeesEverything || Visibility.Contains(visibility);
+    /// <summary>
+    /// Whether the reader is admitted by a stored (effective) visibility: a single name it unlocks, or every requirement of
+    /// a combined one (<see cref="VisibilityRule.Admits"/>; <c>visibility_admits</c> in SQL is the same rule).
+    /// </summary>
+    public bool Sees(string visibility) => SeesEverything || Visibility.Contains(visibility) ||
+        (visibility.AsSpan().IndexOfAny('|', '&') >= 0 && VisibilityRule.Parse(visibility).Admits(Visibility));
+
+    /// <summary>Whether the reader is signed in (holds more than <c>public</c>): who a restricted read refuses with 403, not 401.</summary>
+    public bool SignedIn => SeesEverything || Visibility.Contains(SignedInVisibility);
 }
 
 /// <summary>
@@ -166,6 +174,10 @@ public sealed record QueryResult(JsonObject? Body, IReadOnlyList<string> CacheTa
     public JsonObject? Meta { get; init; }
 
     public static QueryResult Failed(Problem problem, IReadOnlyList<string> tags) => new(null, tags, false) { Problem = problem };
+
+    /// <summary>A direct read of live content the reader isn't admitted to: <c>restricted</c>, never stored by shared caches.</summary>
+    public static QueryResult RestrictedRead(Reader reader, string visibility, string detail, IReadOnlyList<string> tags) =>
+        new(null, tags, true) { Problem = Fail.Restricted(reader.SignedIn, VisibilityRule.Parse(visibility).Requirements, detail).Problem };
 }
 
 /// <summary>The warning a response carries when a vector search ranked by full text instead (REST's and batch's <c>meta.warnings</c>, GraphQL's <c>extensions.warnings</c>).</summary>
@@ -300,9 +312,14 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var requested = Locale(site, locale);
         var rows = await Store.GetReferencedAsync(scope.Source, site.Id, site.FallbackChain(requested), [id], null, ct).ConfigureAwait(false);
         var row = rows.FirstOrDefault();
+        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is not null)
+        {
+            // Live, but not for this reader: a direct read says so (docs/spec/09-security.md#visibility).
+            return QueryResult.RestrictedRead(scope.Reader, row.Visibility, $"Entry '{id}' in '{site.Id}' ({row.Locale}) is restricted.", [$"e:{id}"]);
+        }
         if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
         {
-            // Content the reader can't see is not found, like content that doesn't exist.
+            // Content that doesn't exist is not found.
             return QueryResult.Failed(Fail.NotFound(NotFoundReason.Entry, $"No entry '{id}' is published in '{site.Id}' ({requested}).").Problem, [$"e:{id}"]);
         }
         // By id, any entry can come back, a standalone component's too.
@@ -461,6 +478,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         EventTypes.EntryPublished.Name, EventTypes.EntryUnpublished.Name, EventTypes.EntryDeleted.Name, EventTypes.EntryMoved.Name, EventTypes.ChangesetPublished.Name,
         // A schema plan that moves reference prefixes (a pattern's literals changed) moves the pages below them.
         EventTypes.SchemaApplied.Name,
+        // Who may read an entry changed (its own, or above it in the tree): an upsert or a remove, as the reader sees it.
+        EventTypes.EntryVisibilityChanged.Name,
     };
 
     /// <summary>
@@ -746,10 +765,12 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         }
     }
 
-    /// <summary>An entry's canonical routes in the scope that the reader may see.</summary>
+    /// <summary>
+    /// An entry's canonical routes in the scope, members-only ones included (M20): a fallback route or a redirect leads to
+    /// the page, which then answers <c>restricted</c> to a reader it doesn't admit, as at its own path.
+    /// </summary>
     private async ValueTask<List<RouteRow>> LiveRoutesAsync(ReadScope scope, Guid entryId, CancellationToken ct) =>
-        [.. (await Store.GetCanonicalRoutesAsync(scope.Source, scope.Site.Id, [entryId], ct).ConfigureAwait(false))
-            .Where(r => scope.Reader.Sees(r.Visibility ?? Reader.PublicVisibility))];
+        [.. await Store.GetCanonicalRoutesAsync(scope.Source, scope.Site.Id, [entryId], ct).ConfigureAwait(false)];
 
     /// <summary>
     /// What a path matches in the scope. Published reads match the routes table. A stack first looks for draft routes
@@ -815,6 +836,11 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             // A cache would keep a 404 past the deploy that brings the type.
             throw Fail.Unavailable(UnavailableReason.SchemaAhead, $"What is at '{path}' is a '{row.Type}', a type the database's newer model has and this host's doesn't.", "Deploy the newer model to this host.");
+        }
+        if (row is { DocumentJson: not null, Locale: not null } && !scope.Reader.Sees(row.Visibility) && Schema.FindType(row.Type) is not null)
+        {
+            // Live at the path, but not for this reader: the visitor had the URL, so it says so (and what it needs).
+            return QueryResult.RestrictedRead(scope.Reader, row.Visibility, $"What is at '{path}' in '{site.Id}' is restricted.", [.. tags, $"e:{route.EntryId}", .. miss]);
         }
         if (row?.DocumentJson is null || row.Locale is null || !scope.Reader.Sees(row.Visibility) || Schema.FindType(row.Type) is not { } type)
         {

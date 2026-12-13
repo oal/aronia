@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRootRoute, createRouter, HeadContent, RouterProvider } from "@tanstack/react-router";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createClient, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
+import { createClient, RestrictedError, signWebhook, type Entry, type ResolvedEntry } from "@aronia-cms/client";
 import { seoHead } from "../src/index.js";
 
 const headers = new Map<string, string>();
+let status = 200;
 let cookie: string | undefined;
 let requestUrl = "https://www.example.com/";
 vi.mock("@tanstack/react-start/server", () => ({
@@ -12,6 +13,7 @@ vi.mock("@tanstack/react-start/server", () => ({
   getRequestUrl: () => new URL(requestUrl),
   getResponseHeader: (name: string) => headers.get(name),
   setResponseHeader: (name: string, value: string) => void headers.set(name, value),
+  setResponseStatus: (code: number) => void (status = code),
 }));
 const { loadPage, aroniaHandler, createTagCache, withRequest } = await import("../src/server.js");
 
@@ -48,6 +50,21 @@ const cms: typeof fetch = async (input, init) => {
     );
   }
   const path = url.searchParams.get("path");
+  if (path === "/members") {
+    // Members-only: a read token's visitor in the group reads it; anyone else is told it is restricted.
+    const member = request.headers.get("aronia-visitor-groups") === "members";
+    if (!member) {
+      const groups = request.headers.get("aronia-visitor-groups");
+      const signedIn = groups !== null && groups !== "public";
+      return Response.json(
+        { code: signedIn ? "refused" : "unauthenticated", reason: "restricted", title: "Restricted", status: signedIn ? 403 : 401, visibility: [["members"]] },
+        { status: signedIn ? 403 : 401 },
+      );
+    }
+    return Response.json(
+      { kind: "entry", entry: { id: "0195-members", type: "landingPage", locale: "en", sys, fields: { heading: "Members" } }, route: { site: "main", locale: "en", path: "/members" }, breadcrumbs: [], meta: { cacheTags: ["e:0195-members"] } },
+    );
+  }
   if (path === "/old") return Response.json({ kind: "redirect", location: "/", status: 301, meta: { cacheTags: ["r:main:en"] } });
   if (path !== "/") return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
   const heading = preview ? "Draft home" : "Home";
@@ -86,6 +103,30 @@ describe("loadPage", () => {
     await expect(loadPage(client, "/old", options)).rejects.toMatchObject({ options: { href: "/", statusCode: 301 } });
     await expect(loadPage(client, "/missing", options)).rejects.toMatchObject({ isNotFound: true });
     expect(headers.get("Cache-Tag")).toBe("r:main:en");
+  });
+});
+
+describe("loadPage and members-only pages", () => {
+  beforeEach(() => {
+    headers.clear();
+    cookie = undefined;
+    status = 200;
+  });
+
+  const member = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms, token: "arr_server" });
+
+  it("reads for the visitor's groups, privately", async () => {
+    const { page } = await loadPage(member, "/members", { ...options, visitor: { groups: ["members"] } });
+    expect(page.entry.fields.heading).toBe("Members");
+    expect(headers.get("Cache-Control")).toBe("private, max-age=0");
+  });
+
+  it("throws RestrictedError with a 401 for a visitor who isn't signed in and a 403 for one in another group, never cached", async () => {
+    await expect(loadPage(member, "/members", { ...options, visitor: null })).rejects.toBeInstanceOf(RestrictedError);
+    expect(status).toBe(401);
+    expect(headers.get("Cache-Control")).toBe("private, no-store");
+    await expect(loadPage(member, "/members", { ...options, visitor: { groups: ["staff"] } })).rejects.toMatchObject({ signedIn: true, visibility: [["members"]] });
+    expect(status).toBe(403);
   });
 });
 

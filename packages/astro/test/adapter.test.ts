@@ -29,6 +29,16 @@ const cms: typeof fetch = async (input, init) => {
       origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: true, meta: { cacheTags: [] } });
   }
   const path = url.searchParams.get("path");
+  if (path === "/members") {
+    // Members-only (M20): a read token's request for a visitor in "members" reads it; anyone else is refused.
+    const groups = request.headers.get("aronia-visitor-groups");
+    if (groups === null || groups === "public") return Response.json({ code: "unauthenticated", reason: "restricted", title: "Sign in", status: 401, visibility: [["members"]] }, { status: 401 });
+    if (groups !== "members") return Response.json({ code: "refused", reason: "restricted", title: "Members only", status: 403, visibility: [["members"]] }, { status: 403 });
+    return Response.json(
+      { kind: "entry", entry: { id: "0195-members", type: "landingPage", locale: "en", sys: { ...sys, url: "/members" }, fields: { heading: "For members" } }, route: { site: "main", locale: "en", path: "/members" }, breadcrumbs: [], meta: { cacheTags: ["e:0195-members"] } },
+      { headers: { "Cache-Tag": "e:0195-members" } },
+    );
+  }
   if (path === "/old") return Response.json({ kind: "redirect", location: "/", status: 301, meta: { cacheTags: ["r:main:en"] } });
   if (path !== "/") return Response.json({ code: "not_found", reason: "route", title: "Not found", status: 404 }, { status: 404, headers: { "Cache-Tag": "r:main:en" } });
   const heading = preview ? "Draft home" : "Home";
@@ -90,6 +100,36 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(response.headers.get("Cache-Tag")).toBe("e:0195-home,r:main:en");
     expect(response.headers.get("Cache-Control")).toContain("s-maxage");
     expect(context.locals.aronia?.preview).toBeNull();
+  });
+
+  it("reads members-only pages for the app's signed-in visitor, privately, and answers 401 or 403 otherwise", async () => {
+    const reader = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms, token: "aru_read_token" });
+    const cache = createTagCache();
+    const middleware = aroniaMiddleware(reader, {
+      ...options, cache,
+      visitor: (context) => {
+        const cookie = context.request.headers.get("cookie") ?? "";
+        return cookie.includes("member") ? { groups: ["members"] } : cookie.includes("guest") ? { groups: [] } : null;
+      },
+    });
+    const visit = async (cookie?: string) => {
+      const context = contextFor(new Request("https://www.example.com/members", cookie ? { headers: { cookie } } : {}));
+      const response = (await middleware(context, async () => {
+        const result = await resolvePage(context);
+        if (result.kind === "restricted") return result.response;
+        return result.kind === "page" ? new Response(result.page.entry.fields.heading) : result.response;
+      })) as Response;
+      return response;
+    };
+    const member = await visit("session=member");
+    expect(await member.text()).toBe("For members");
+    expect(member.headers.get("Cache-Control")).toBe("private, max-age=0");
+    const anonymous = await visit();
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers.get("Cache-Control")).toBe("private, no-store");
+    const guest = await visit("session=guest");
+    expect(guest.status).toBe(403);
+    expect(cache.size).toBe(0);
   });
 
   it("reads the preview stack with the cookie's token, with editable attributes, never cached", async () => {

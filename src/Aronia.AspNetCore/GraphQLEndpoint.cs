@@ -274,7 +274,7 @@ internal static class GraphQLEndpoint
             context.Response.Headers.WWWAuthenticate = "Bearer";
         }
         context.Response.Headers.CacheControl = "no-store";
-        context.Response.Headers.Vary = "Authorization";
+        context.Response.Headers.Vary = QueryEndpoints.VaryOn(context);
         context.Response.ContentType = mediaType + "; charset=utf-8";
         await context.Response.WriteAsync(body.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
     }

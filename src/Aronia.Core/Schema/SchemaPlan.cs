@@ -36,6 +36,9 @@ public enum SchemaStepKind
     /// <summary>A page type's route pattern changes: every route of the type is recomputed, the old paths kept as redirects.</summary>
     Route,
 
+    /// <summary>A visibility group is declared (<c>[assembly: VisibilityGroup]</c>): content and read tokens may name it.</summary>
+    AddGroup,
+
     /// <summary>A change no plan can apply (kind changes, unlocalizing, removing sites or locales): it needs a content migration.</summary>
     Unsupported,
 }
@@ -81,6 +84,18 @@ public enum SchemaActionKind
     CreateVariants,
 
     /// <summary>
+    /// Renames a visibility group in stored content (entries' own and effective visibility, versions, the read model's
+    /// documents, recorded visibility changes) and in read tokens' groups.
+    /// </summary>
+    RenameGroup,
+
+    /// <summary>
+    /// Recomputes the effective visibility of every entry of a type (its minimum changed) and of the placed pages under
+    /// them, through the read model's documents.
+    /// </summary>
+    RecomputeVisibility,
+
+    /// <summary>
     /// Rewrites the drafts of every entry of a type in the current shape: values under earlier keys (of fields and of
     /// embedded component types) move to the current keys, and pruned values go. Versions are never rewritten; they are
     /// read through the key history.
@@ -102,8 +117,11 @@ public sealed record SchemaAction
 
     public string? Field { get; init; }
 
-    /// <summary><see cref="SchemaActionKind.RenameTypeKey"/>: the earlier key.</summary>
+    /// <summary><see cref="SchemaActionKind.RenameTypeKey"/> and <see cref="SchemaActionKind.RenameGroup"/>: the earlier key.</summary>
     public string? From { get; init; }
+
+    /// <summary><see cref="SchemaActionKind.RenameGroup"/>: the visibility group's key.</summary>
+    public string? Group { get; init; }
 
     /// <summary>Index actions: the index's name (<c>aronia_f_{type}_{field}</c>) and method (<c>btree</c> or <c>gin</c>).</summary>
     public string? Index { get; init; }
@@ -140,6 +158,9 @@ internal enum SchemaCheck
 
     /// <summary>Stored values of a field (or entries of a type) a prune would remove; with none, it isn't destructive.</summary>
     PruneData,
+
+    /// <summary>Entries whose visibility (own, or a recorded change) names a visibility group the model stops declaring.</summary>
+    GroupInUse,
 }
 
 /// <summary>One step of a schema plan, classified for storage, for consumers and for older replicas.</summary>
@@ -152,6 +173,9 @@ public sealed record SchemaStep
     public string? Type { get; init; }
 
     public string? Field { get; init; }
+
+    /// <summary>A step about a visibility group (added, renamed or removed): its key.</summary>
+    public string? Group { get; init; }
 
     /// <summary>A step about a plain object type's field (a nested prune): the object type's name.</summary>
     public string? Object { get; init; }
@@ -227,10 +251,15 @@ public static class SchemaPlanner
         }
 
         PlanSites(applied, code, steps);
+        PlanGroups(applied, code, steps);
         PlanTypes(applied, code, steps);
         PlanObjects(applied, code, steps);
         return new SchemaPlan { FromHash = applied?.Hash, ToHash = code.Hash, Steps = steps };
     }
+
+    /// <summary>The visibility groups a plan renames, from the earlier key to the new one.</summary>
+    internal static IReadOnlyDictionary<string, string> GroupRenames(IEnumerable<SchemaStep> steps) =>
+        steps.Where(s => s.Kind == SchemaStepKind.Rename && s.Group is not null).ToDictionary(s => s.From!, s => s.Group!, StringComparer.Ordinal);
 
     /// <summary>Whether an older replica can keep running after this step was applied by a newer one.</summary>
     public static bool IsExpandCompatible(SchemaStep step) => step.ExpandCompatible;
@@ -330,6 +359,70 @@ public static class SchemaPlanner
         }
     }
 
+    /// <summary>
+    /// Visibility groups (docs/spec/04-schema.md#visibility-groups): added ones; renamed ones (<c>RenamedFrom</c> on the
+    /// group), whose stored names and read tokens move to the new key; and removed ones, which the analysis refuses while
+    /// content names them, so a schema change never makes content more public.
+    /// </summary>
+    private static void PlanGroups(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
+    {
+        var before = applied?.Manifest.VisibilityGroups ?? [];
+        var now = code.Manifest.VisibilityGroups ?? [];
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in now)
+        {
+            if (before.Any(g => g.Key == group.Key))
+            {
+                matched.Add(group.Key);
+                continue;
+            }
+            if (applied is not null && (group.RenamedFrom ?? []).FirstOrDefault(k => before.Any(g => g.Key == k) && now.All(g => g.Key != k)) is { } earlier)
+            {
+                matched.Add(earlier);
+                steps.Add(new SchemaStep
+                {
+                    Kind = SchemaStepKind.Rename, Group = group.Key, From = earlier, ConsumerSafe = false,
+                    Description = $"Rename visibility group '{earlier}' to '{group.Key}' (stored visibility and read tokens move to the new key; front ends that send '{earlier}' as a visitor's group must move)",
+                    Actions = [new SchemaAction { Kind = SchemaActionKind.RenameGroup, Group = group.Key, From = earlier }],
+                });
+                continue;
+            }
+            steps.Add(new SchemaStep { Kind = SchemaStepKind.AddGroup, Group = group.Key, ConsumerSafe = true, ExpandCompatible = true, Description = $"Add visibility group '{group.Key}'" });
+        }
+        foreach (var group in before.Where(g => !matched.Contains(g.Key)))
+        {
+            steps.Add(new SchemaStep
+            {
+                Kind = SchemaStepKind.Prune, Group = group.Key, ConsumerSafe = false, Check = SchemaCheck.GroupInUse,
+                Description = $"Remove visibility group '{group.Key}' (read tokens holding it read as if they didn't)",
+            });
+        }
+    }
+
+    /// <summary>
+    /// A type's minimum visibility changed (<c>[Visibility]</c> on the type): the effective visibility of its entries and
+    /// the pages under them is recomputed. Widening makes content more public, so it is destructive (it needs
+    /// <c>allowDestructive</c> and, outside development, an approved plan).
+    /// </summary>
+    private static void PlanMinimum(ContentTypeSchema previous, ContentTypeSchema type, List<SchemaStep> steps, IReadOnlyDictionary<string, string> groupRenames)
+    {
+        var was = previous.MinimumVisibility.Rename(groupRenames);
+        var now = type.MinimumVisibility;
+        if (was == now || !type.CanBeEntry)
+        {
+            return;
+        }
+        var widens = now.Widens(was);
+        steps.Add(new SchemaStep
+        {
+            Kind = SchemaStepKind.AlterType, Type = type.Key, ConsumerSafe = true, Destructive = widens,
+            Description = $"Change the minimum visibility of '{type.Key}' from {was.Describe()} to {now.Describe()} " +
+                (widens ? "(more readers may read its entries: confirm it with allowDestructive)" : "(fewer readers may read its entries)") +
+                "; its entries' effective visibility and the pages' under them are recomputed",
+            Actions = [new SchemaAction { Kind = SchemaActionKind.RecomputeVisibility, Type = type.Key }],
+        });
+    }
+
     private static void PlanTypes(ContentSchema? applied, ContentSchema code, List<SchemaStep> steps)
     {
         var matched = new HashSet<string>(StringComparer.Ordinal);
@@ -378,6 +471,7 @@ public static class SchemaPlanner
             }
             matched.Add(previous.Key);
             PlanType(previous, type, code, renames, steps);
+            PlanMinimum(previous, type, steps, GroupRenames(steps));
         }
 
         foreach (var type in applied?.Types ?? [])

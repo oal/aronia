@@ -97,7 +97,12 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         }
 
         // An entry created in a changeset exists only there until the changeset publishes.
-        var entry = new EntryRow(id, type.Key, siteId, "active", ctx.Now, ctx.Actor.ToRef(), Revision: 1) { CreatedIn = target.Layer, SingletonKey = singletonKey };
+        var entry = new EntryRow(id, type.Key, siteId, "active", ctx.Now, ctx.Actor.ToRef(), Revision: 1) {
+            CreatedIn = target.Layer,
+            SingletonKey = singletonKey,
+            // Its own visibility: it takes effect when the entry first publishes (with its type's minimum and its parent's).
+            Visibility = op.Visibility is { } names ? ctx.Schema.ParseVisibility(names, "/visibility").Encoded : VisibilityRule.Public.Encoded,
+        };
         var locale = EntryLoader.ResolveLocale(ctx, entry, type, op.Locale);
         if (!type.HasVariants)
         {

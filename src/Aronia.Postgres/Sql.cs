@@ -167,7 +167,7 @@ internal static class RouteSql
         LEFT JOIN LATERAL (SELECT r.path, r.anchor_route_id FROM {Effective(source)} r
                            WHERE r.entry_id = {entry} AND r.site_id = {site} AND r.locale = {locale} AND ld.locale = {locale} LIMIT 1) lc ON true
         LEFT JOIN LATERAL ({Fallback(entry, site, locale)} AND ld.locale <> {locale} LIMIT 1) lf ON true
-        WHERE coalesce(lc.path, lf.path) IS NOT NULL AND ({visibilities} IS NULL OR ld.visibility = ANY({visibilities}))
+        WHERE coalesce(lc.path, lf.path) IS NOT NULL AND ({visibilities} IS NULL OR (ld.visibility = ANY({visibilities}) OR visibility_admits(ld.visibility, {visibilities})))
         """;
 
     public static string Effective(Aronia.Query.ReadSource source) => source switch

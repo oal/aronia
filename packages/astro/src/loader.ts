@@ -3,7 +3,7 @@
 
 import type { Loader, LoaderContext } from "astro/loaders";
 import { z } from "astro/zod";
-import { isAroniaError, type EntryOf, type FeedItem, type AroniaClient, type ResolvedEntry, type SchemaShape } from "@aronia-cms/client";
+import { isAroniaError, isRestrictedError, type EntryOf, type FeedItem, type AroniaClient, type ResolvedEntry, type SchemaShape } from "@aronia-cms/client";
 
 /** One page of the collection: a canonical route and what resolving it gives (the page a template renders). */
 export interface AroniaPage<S extends SchemaShape> {
@@ -63,7 +63,8 @@ async function inParallel<T>(items: readonly T[], limit: number, work: (item: T)
  * knows (a database reset) starts over with a full load.
  */
 export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions<S>): Loader & { schema: z.ZodType<AroniaPage<S>> } {
-  const { client } = options;
+  // A static page has no visitor: it reads what a visitor who isn't signed in reads, whatever groups the token holds.
+  const client = options.client.withVisitor(null);
   const concurrency = Math.max(1, options.concurrency ?? 8);
   const wanted = (type: string, locale: string) =>
     (options.types === undefined || (options.types as readonly string[]).includes(type)) && (options.locale === undefined || options.locale === locale);
@@ -88,6 +89,9 @@ export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions
    * Resolves a path in a locale into a page of the collection, or null when nothing (or another entry) is published
    * there. The locale goes along: a site with a host per locale has the same paths in every locale.
    */
+  /** Pages left out of this load because they are members-only (`restricted`); reported in the build output. */
+  let restricted: string[] = [];
+
   async function page(path: string, locale: string, expected?: string): Promise<AroniaPage<S> | null> {
     try {
       const result = await client.resolve(path, { ...siteOption, locale } as Parameters<typeof client.resolve>[1]);
@@ -98,6 +102,11 @@ export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions
       return { path: entry.sys.url ?? path, locale: entry.locale, id: entry.id, type: entry.type as S["pageTypes"], page: resolved };
     } catch (error) {
       if (isAroniaError(error, "not_found")) return null;
+      // A members-only page (M20): a static build has no visitor, so it leaves the page out (and says so).
+      if (isRestrictedError(error)) {
+        restricted.push(`${locale}:${path}`);
+        return null;
+      }
       throw error;
     }
   }
@@ -128,6 +137,14 @@ export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions
     }
     if (next !== undefined) context.meta.set(metaKey, next);
     context.logger.info(`${seen.size} pages from ${routes.length} routes`);
+    reportRestricted(context);
+  }
+
+  function reportRestricted(context: LoaderContext): void {
+    if (restricted.length > 0) {
+      context.logger.info(`${restricted.length} members-only pages left out: ${restricted.sort().join(", ")}`);
+    }
+    restricted = [];
   }
 
   /** Where an entry's page is now in a locale: its URL, or null when it has none (not live there, or gone). */
@@ -137,6 +154,10 @@ export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions
       return (entry as { sys: { url: string | null } }).sys.url;
     } catch (error) {
       if (isAroniaError(error, "not_found")) return null;
+      if (isRestrictedError(error)) {
+        restricted.push(`${locale}:${id}`);
+        return null;
+      }
       throw error;
     }
   }
@@ -174,6 +195,7 @@ export function aroniaLoader<S extends SchemaShape>(options: AroniaLoaderOptions
     });
     if (next !== undefined) context.meta.set(metaKey, next);
     context.logger.info(`${items.length} changes from the feed, ${again.size} pages resolved again`);
+    reportRestricted(context);
   }
 
   return {

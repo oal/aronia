@@ -1,7 +1,7 @@
 # Visibility is content, inherited down the tree, and never wider than its parent
 
 An entry's **visibility** decides who may read it on the Query API: everyone, signed-in visitors, or named visibility
-groups ([09](../spec/09-security.md#visibility-m20-planned)). It is designed for M20 after reading how fifteen other CMSs
+groups ([09](../spec/09-security.md#visibility-m20)). It is designed for M20 after reading how fifteen other CMSs
 do it ([read-access.md](../research/read-access.md)). Three parts are hard to reverse once sites depend on them.
 
 1. **Visibility is part of the content.** It is a system property of the entry, drafted into the shared draft or a

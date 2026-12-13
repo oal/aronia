@@ -118,6 +118,65 @@ internal sealed partial class PostgresContentStore
             "SELECT e.id FROM entries e WHERE e.type = $1 AND e.lifecycle = 'active' AND (e.site_id IS NULL OR NOT e.site_id = ANY($2)) ORDER BY e.id",
             r => r.GetGuid(0), ct, Sql.Text(type), Sql.TextArray(sites)).ConfigureAwait(false);
 
+    /// <summary>Whether a stored visibility value (<c>a|b&amp;c</c>) names the group <c>$1</c>.</summary>
+    private static string NamesGroup(string column) => $"string_to_array(replace({column}, '&', '|'), '|') @> ARRAY[$1::text]";
+
+    public async ValueTask<(IReadOnlyList<Guid> Entries, int Count)> GetEntriesNamingGroupAsync(string group, int limit, CancellationToken ct)
+    {
+        var ids = await ListAsync(
+            $"""
+            SELECT e.id FROM entries e
+            WHERE e.lifecycle = 'active' AND ({NamesGroup("e.visibility")} OR {NamesGroup("e.effective_visibility")}
+               OR EXISTS (SELECT 1 FROM changes c WHERE c.entry_id = e.id AND c.kind = 'visibility' AND {NamesGroup("c.payload ->> 'visibility'")}))
+            ORDER BY e.id
+            """,
+            r => r.GetGuid(0), ct, Sql.Text(group)).ConfigureAwait(false);
+        return ([.. ids.Take(limit)], ids.Count);
+    }
+
+    public async ValueTask<IReadOnlyList<string>> GetVisibilityValuesNamingAsync(string group, CancellationToken ct) =>
+        await ListAsync(
+            $"""
+            SELECT v FROM (
+                SELECT visibility AS v FROM entries UNION SELECT effective_visibility FROM entries
+                UNION SELECT visibility FROM versions WHERE visibility IS NOT NULL
+                UNION SELECT visibility FROM published_documents UNION SELECT visibility FROM draft_documents UNION SELECT visibility FROM search_documents
+                UNION SELECT payload ->> 'visibility' FROM changes WHERE kind = 'visibility'
+            ) x WHERE v IS NOT NULL AND {NamesGroup("v")} ORDER BY v
+            """,
+            r => r.GetString(0), ct, Sql.Text(group)).ConfigureAwait(false);
+
+    public async ValueTask ReplaceVisibilityValueAsync(string from, string to, CancellationToken ct)
+    {
+        foreach (var sql in new[]
+        {
+            "UPDATE entries SET visibility = $2 WHERE visibility = $1",
+            "UPDATE entries SET effective_visibility = $2 WHERE effective_visibility = $1",
+            "UPDATE versions SET visibility = $2 WHERE visibility = $1",
+            "UPDATE published_documents SET visibility = $2 WHERE visibility = $1",
+            "UPDATE draft_documents SET visibility = $2 WHERE visibility = $1",
+            "UPDATE search_documents SET visibility = $2 WHERE visibility = $1",
+            "UPDATE changes SET payload = jsonb_set(payload, '{visibility}', to_jsonb($2::text)) WHERE kind = 'visibility' AND payload ->> 'visibility' = $1",
+        })
+        {
+            await WriteAsync(sql, ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask RenameTokenGroupAsync(string from, string to, CancellationToken ct) =>
+        await WriteAsync(
+            """
+            UPDATE api_tokens SET details = jsonb_set(details, '{groups}',
+                (SELECT coalesce(jsonb_agg(DISTINCT CASE WHEN g = $1 THEN $2 ELSE g END), '[]'::jsonb) FROM jsonb_array_elements_text(details -> 'groups') AS g))
+            WHERE jsonb_typeof(details -> 'groups') = 'array' AND details -> 'groups' ? $1
+            """,
+            ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyList<(VisibilityTreeRow Row, string? Site)>> GetVisibilityRowsAsync(string type, CancellationToken ct) =>
+        await ListAsync(
+            "SELECT e.id, p.parent_id, e.type, e.visibility, e.effective_visibility, e.site_id FROM entries e LEFT JOIN placements p ON p.entry_id = e.id WHERE e.type = $1 ORDER BY e.id",
+            r => (new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4)), r.GetText(5)), ct, Sql.Text(type)).ConfigureAwait(false);
+
     public async ValueTask RenameTypeKeyAsync(string from, string to, CancellationToken ct)
     {
         TouchFindKeyType(from);

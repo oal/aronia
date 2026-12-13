@@ -395,7 +395,7 @@ below). The principles below hold in both.
 |---|---|
 | `content.read` | Reading drafts, versions and history through the Authoring API |
 | `content.write` | Creating entries and writing drafts (field-level `[RequiresPermission]` narrows it) |
-| `content.visibility` | *M20, planned:* changing an entry's visibility ([below](#visibility-m20-planned)); `editor` and `admin` have it, covered by the `content:write` scope |
+| `content.visibility` | *As built (M20-A):* changing an entry's visibility ([below](#visibility-m20)); `editor` and `admin` have it, covered by the `content:write` scope |
 | `content.publish` | Publishing and scheduling changesets, unpublishing |
 | `content.delete` | Deleting and restoring entries |
 | `changesets.approve` | Approving changesets (see [Approvals](#approvals)) |
@@ -666,7 +666,7 @@ so production can't be mistaken for anything else.
 ## Who can read published content
 
 - An entry has a **visibility**: `public` (the default), `signedIn`, or named
-  [visibility groups](#visibility-m20-planned). Setting it is designed for M20 below; the read side is built.
+  [visibility groups](#visibility-m20). Since M20-A editors set it (below).
 - A Query API request without a token sees `public` entries only. A read token carries the visibility groups it
   unlocks.
   Authenticating site visitors is the front end's job: it uses a server-side read token for members-only
@@ -684,9 +684,8 @@ so production can't be mistaken for anything else.
   and its responses are `private, no-store`. Creating one needs `content.read` (the right to read drafts; site and
   changeset grant limits come with v1's grants, checked in the same place) and open changesets; it lasts an hour by
   default and at most 24 hours, and never outlives the token that created it. The development token counts only for a
-  loopback `Host` without a foreign `Origin` or `Sec-Fetch-Site: cross-site`, like `POST /auth/local`. Setting an entry's visibility isn't modelled in v0 (every
-  published entry is `public`): it is a v1 surface (a system field drafted and published like placement), and the
-  read side is in place for it.
+  loopback `Host` without a foreign `Origin` or `Sec-Fetch-Site: cross-site`, like `POST /auth/local`. Setting an entry's visibility wasn't modelled in v0 (every
+  published entry was `public`); since M20-A it is a system property drafted and published like placement ([below](#visibility-m20)).
 - Drafts are reachable only with a preview token. There is no "signed-in authors get drafts by default" mode. That mode causes draft leaks and publicly cached draft responses.
 - *As built (M14-A)*: an asset that isn't published shows in a preview through an asset URL bound to the preview token
   (`preview=`, [07](07-frontend.md#images-in-a-preview)): a grant for one asset's one file, MAC'd with a key derived from
@@ -701,10 +700,11 @@ so production can't be mistaken for anything else.
   a page read with them is `private`. `ReadRequest.VisitorGroups` is trusted as given, so
   only code that has authenticated the visitor may set it, while `ReadRequest.PreviewToken` is always checked.
 
-### Visibility (M20, planned)
+### Visibility (M20)
 
 Designed after looking at fifteen other CMSs ([read-access.md](../research/read-access.md),
-[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)); nothing of it is built. The read side above
+[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility) is built, as below;
+field visibility (M20-B), restricted files (M20-C) and the admin (M20-D) are planned. The read side above
 (the engine's visibility check, read tokens with groups, `VisitorGroups`, private sites) stays as it is and gains these:
 
 - **Visibility is content.** An entry's visibility is a system property drafted and published like its placement: it
@@ -718,7 +718,7 @@ Designed after looking at fifteen other CMSs ([read-access.md](../research/read-
   the tree (a mounted collection, shared entries) don't inherit.
 - **A type can declare a minimum** in code (`[Visibility("members")]` on the type), a level above each of its entries:
   an entry can narrow it, never widen it.
-- **Groups are declared in the model** (`[VisibilityGroup("members")]` with en/nb labels; [04](04-schema.md#visibility-groups-m20-planned)) and recorded
+- **Groups are declared in the model** (`[VisibilityGroup("members")]` with en/nb labels; [04](04-schema.md#visibility-groups-m20)) and recorded
   in the manifest. Read tokens' groups, the visitor-groups header and Razor's `VisitorGroups` are checked against them.
   A schema plan renames a group (`[RenamedFrom]`) and refuses to remove one that entries or field rules still name,
   listing them, so a schema change never makes content more public.
@@ -763,6 +763,55 @@ Designed after looking at fifteen other CMSs ([read-access.md](../research/read-
 - **Checks.** The property suite's `NoteModel` gets visibility, and the read-model invariants check that no restricted
   document, field or file reaches a reader it doesn't admit on any read path (REST, batch, GraphQL, search, trees,
   routes, the feed, typed reads).
+
+*As built (M20-A)*, with these differences from the design above:
+
+- **Storage.** `entries.visibility` is the entry's own visibility as the shared draft has it (the published one for a
+  live entry) and `entries.effective_visibility` what its documents carry; an invariant part's version records the own
+  visibility it went live with. A stored value is `public`, or requirements joined by `&` (all must hold), each names
+  joined by `|` (one is enough), sorted: `members|staff&vip`. `visibility_admits` in SQL and `VisibilityRule` in the core
+  are the one rule (single names keep the old plain comparison). On the wire an own visibility is a list of names
+  (`["members", "staff"]`) and an effective one a list of requirements (`[["members"], ["vip"]]`): `sys.visibility` and
+  `sys.effectiveVisibility` in Authoring API reads, and the `visibility` of a `restricted` problem.
+- **Drafted like a move.** With a changeset (or for an agent) the change is recorded there (`visibility`, a change kind
+  like `move`) and applies when it publishes; setting it back to the entry's own removes it. In the shared draft a live
+  entry's change publishes at once through the publishing pipeline (events, cache tags, the subtree), and a not-live
+  entry's is written to the entry and applies when it first publishes. The dry run's `visibility` lists `before`,
+  `after`, `widens` and the first 100 pages whose effective visibility changes (with `count`); the confirm token binds
+  to them. Unchanged is a `nothingToChange` warning. `entry.visibilityChanged` is the event (tags `e:`, the type's
+  listings, and `r:` for tree pages), and the feed reports the readers' `upsert` or `remove`.
+- **Effective visibility** is the own visibility, the type's minimum and, for a placed tree page, its parent's
+  effective visibility; publishing a change or a move recomputes the subtree (`Visibilities.CascadeAsync`). A preview
+  stack's documents show the stack's own value with the type's minimum and the parent's *published* effective value:
+  a stack that changes an ancestor's visibility shows its descendants as published until it publishes.
+- **The required-reference rule** checks both ways at publish: a referrer whose required reference's target fewer
+  readers may read, and a target narrowed while live referrers require it (the problem lists them). Descendants whose
+  ancestor changes in the same publish are checked with their stored effective visibility.
+- **The visitor header.** `signedIn` is a signed-in visitor in no group (HTTP clients drop an empty header), and
+  `public` alone is a visitor who isn't signed in: a front end with one read token for every visitor sends it for
+  them, so the token's groups never reach an anonymous visitor (and a private site's token still works). Without the
+  header the token reads with all its groups, as before. A preview token ignores the header. The response varies on
+  `Authorization, Aronia-Visitor-Groups`.
+- **Declared groups** are checked (`tokens.create`'s groups, Razor's `VisitorGroups` and `ReadRequest.VisitorGroups`)
+  only when the model declares groups, so a model from before M20 keeps its free-form groups until it declares them.
+- **`restricted`** is 401 `unauthenticated` for a reader who isn't signed in and 403 `refused` for one who is, with
+  `visibility` and `Cache-Control: no-store`. A fallback route or a route-history redirect leads to the page, which
+  then says `restricted`. A singleton the reader isn't admitted to is still `not_found`. Typed reads: `ResolveAsync`
+  gives `ResolvedRestricted` (with `SignedIn` and `Visibility`) and `EntryAsync` throws the problem.
+- **Schema plans.** A group rename is `[VisibilityGroup("members", RenamedFrom = ["subscribers"])]` on the group's own
+  attribute (`[RenamedFrom]` is for types and members): `rename` rewrites stored values and read tokens' groups and
+  purges the site. Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
+  tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with
+  `recomputeVisibility`, `destructive` when it widens.
+- **Not yet:** environment sync doesn't carry visibility changes; a group rename leaves vector search chunks under the
+  old name until they are indexed again; the EF Core bridge's `Published<T>` matches single-name visibilities only, so
+  it leaves out entries with combined ones (it fails closed).
+- **Checks.** The route programs of the property suite set visibility (now and in changesets) and check after every
+  step that every live document carries its entry's effective visibility, that it is its own with its parent's, and
+  that resolving every page as nobody gives it only when it is public and `restricted` otherwise; the note programs check
+  the documents' column. `NoteModel` doesn't model visibility (the note entries aren't tree pages, and the route programs
+  hold the cascade). `VisibilitySweepTests` reads a members-only article on every surface anonymously, as a visitor
+  who isn't signed in, with the read token and as a signed-in visitor; `EntryVisibilityTests` holds the rest.
 
 ## Content and upload safety
 

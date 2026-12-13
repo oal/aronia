@@ -556,7 +556,7 @@ yet"); nothing else explained the emptied shared draft before.
 
 ### Visibility (M20, planned)
 
-Who may read an entry ([09](09-security.md#visibility-m20-planned)) sits beside its placement in the editor's page panel:
+Who may read an entry ([09](09-security.md#visibility-m20)) sits beside its placement in the editor's page panel:
 
 - **The editor** shows the entry's own visibility (everyone, signed-in visitors, or groups by their labels), what it
   inherits and from where ("Members, from /members"), and the type's minimum. Changing it is a dry run of

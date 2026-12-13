@@ -209,7 +209,9 @@ public sealed class TypedReadTests : IDisposable
         // Signed in, in no group: not a member.
         var signedIn = await OpenAsync(host, new ReadRequest { VisitorGroups = [] });
         Assert.Null((await signedIn.EntryAsync<Essay>(Id("valley"), ["Author"], Ct))!.Entry.Author.Entry);
-        Assert.Null(await signedIn.EntryAsync<Person>(Id("nora"), cancellationToken: Ct));
+        // A direct read of it says restricted (M20-A): signed in, so forbidden rather than a sign-in away.
+        var restricted = await Assert.ThrowsAsync<Aronia.Problems.ProblemException>(() => signedIn.EntryAsync<Person>(Id("nora"), cancellationToken: Ct));
+        Assert.Equal(("refused", "restricted"), (restricted.Problem.Code.WireName(), restricted.Problem.Reason));
         Assert.True(signedIn.Personal);
     }
 

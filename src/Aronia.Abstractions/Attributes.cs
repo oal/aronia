@@ -538,3 +538,46 @@ public static class TextFormats
     /// <summary>A colour as <c>#rgb</c> or <c>#rrggbb</c> (hexadecimal).</summary>
     public const string Color = "color";
 }
+
+/// <summary>
+/// A visibility group: a named set of site visitors that an entry's visibility, a type's minimum and read tokens can
+/// name (docs/spec/04-schema.md#visibility-groups). Declared once per model assembly
+/// (<c>[assembly: VisibilityGroup("members")]</c>). A name starts with a lowercase letter and holds letters, digits and
+/// hyphens; <c>public</c>, <c>signedIn</c> and <c>nobody</c> are reserved. Its label comes from <see cref="Label"/> and the
+/// <c>Labels.*.resx</c> files (key <c>visibility:{name}</c>).
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, Inherited = false, AllowMultiple = true)]
+public sealed class VisibilityGroupAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+
+    /// <summary>The group's label in the admin (English, or the model's default language).</summary>
+    public string? Label { get; set; }
+
+    /// <summary>What the group is for, shown beside its label.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>Earlier names of the group: a schema plan rewrites stored visibility and read tokens under the new name.</summary>
+    public string[]? RenamedFrom { get; set; }
+}
+
+/// <summary>
+/// On an entry type: the least restricted visibility its entries can have (<c>[Visibility("members")]</c>; an entry
+/// narrows it, never widens it). Names are <see cref="Visibility.SignedIn"/> or declared visibility groups, any of which
+/// admits a reader (docs/spec/09-security.md#visibility).
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class VisibilityAttribute(params string[] names) : Attribute
+{
+    public IReadOnlyList<string> Names { get; } = names;
+}
+
+/// <summary>The visibilities that aren't groups.</summary>
+public static class Visibility
+{
+    /// <summary>Everyone, signed in or not (the default).</summary>
+    public const string Public = "public";
+
+    /// <summary>Any signed-in visitor, whatever their groups.</summary>
+    public const string SignedIn = "signedIn";
+}

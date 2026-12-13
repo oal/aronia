@@ -42,6 +42,21 @@ public sealed class RazorSiteOptions
     public Func<HttpContext, ValueTask<IReadOnlyCollection<string>?>>? VisitorGroups { get; set; }
 
     /// <summary>
+    /// The authentication scheme visitors sign in with (docs/spec/07-frontend.md#members-only-content): a members-only page
+    /// a visitor isn't admitted to is answered with its <c>Challenge</c> (not signed in) or <c>Forbid</c> (signed in, not in
+    /// a group that admits them). Null answers a plain <c>401</c> or <c>403</c>: never the app's default scheme, which may be
+    /// the CMS's own sign-in.
+    /// </summary>
+    public string? VisitorScheme { get; set; }
+
+    /// <summary>
+    /// Answers a members-only page the visitor isn't admitted to in place of the challenge or forbid: a "sign in to read this"
+    /// page of the app's own, say (with <see cref="Reading.ResolvedRestricted.SignedIn"/> and what the page needs in
+    /// <see cref="Reading.ResolvedRestricted.Visibility"/>). The response is <c>private, no-store</c> before it runs.
+    /// </summary>
+    public Func<HttpContext, Reading.ResolvedRestricted, Task>? OnRestricted { get; set; }
+
+    /// <summary>
     /// The pages an editor hid from search engines, by entry id, left out of <c>sitemap.xml</c>. It is asked once per locale
     /// with a reader in that locale, whose cache tags the sitemap then carries. The page's own <c>noindex</c> is
     /// <see cref="PageHead"/>'s.

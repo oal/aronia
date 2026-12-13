@@ -104,7 +104,7 @@ public sealed partial class AuthorizationServer(
             : AccessRules.PermissionOf(scope) is { } permission && AccessRules.Allows(granted, permission));
 
     private static readonly HashSet<string> ContentPermissions =
-        [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ChangesetsApprove, Permissions.AssetsUpload,
+        [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility, Permissions.ChangesetsApprove, Permissions.AssetsUpload,
             Permissions.SchemaApply];
 
     public static string CliClientId(string issuer) => issuer + CliClientPath;

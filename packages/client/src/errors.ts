@@ -53,7 +53,7 @@ export interface ProblemDetails {
  * reason `unreachable` or `timeout`.
  */
 export class AroniaError extends Error {
-  override readonly name = "AroniaError";
+  override readonly name: string = "AroniaError";
   readonly status: number;
   readonly code: ProblemCode;
   readonly reason: string | null;
@@ -82,6 +82,37 @@ export class AroniaError extends Error {
     this.traceId = problem.traceId ?? null;
     this.extensions = problem.extensions ?? {};
   }
+}
+
+/**
+ * A direct read of live content the reader isn't admitted to (docs/spec/09-security.md#visibility): a REST problem or a
+ * GraphQL error with the reason `restricted`. `signedIn` says whether to ask the visitor to sign in (false: 401) or to say
+ * they may not read it (true: 403); `visibility` is what it needs: requirements that must all hold, each a list of names
+ * (`signedIn` or groups) any of which admits a reader.
+ */
+export class RestrictedError extends AroniaError {
+  override readonly name: string = "RestrictedError";
+  readonly visibility: readonly (readonly string[])[];
+  readonly signedIn: boolean;
+
+  constructor(problem: ProblemDetails, options?: { cause?: unknown; cacheTags?: readonly string[] }) {
+    super(problem, options);
+    const raw = problem.extensions?.["visibility"];
+    this.visibility = Array.isArray(raw)
+      ? raw.filter((r): r is JsonValue[] => Array.isArray(r)).map((r) => r.filter((n): n is string => typeof n === "string"))
+      : [];
+    this.signedIn = problem.code === "refused";
+  }
+}
+
+/** The error a problem throws: a RestrictedError for `restricted`, an AroniaError otherwise. */
+export function problemError(problem: ProblemDetails, options?: { cause?: unknown; cacheTags?: readonly string[] }): AroniaError {
+  return problem.reason === "restricted" ? new RestrictedError(problem, options) : new AroniaError(problem, options);
+}
+
+/** True when `error` is a RestrictedError: live content the visitor may read once signed in (or in another group). */
+export function isRestrictedError(error: unknown): error is RestrictedError {
+  return error instanceof RestrictedError;
 }
 
 /** True when `error` is an AroniaError, optionally with the given code. */

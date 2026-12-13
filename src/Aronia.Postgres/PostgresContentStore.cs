@@ -41,10 +41,16 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         }
     }
 
-    private const string EntryColumns = "id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key";
+    private const string EntryColumns = "id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key, visibility, effective_visibility";
 
     private static EntryRow MapEntry(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3), r.GetTime(4), r.GetActor(5), r.GetInt64(6)) { CreatedIn = r.GetUuid(7), SingletonKey = r.GetText(8) };
+        new(r.GetGuid(0), r.GetString(1), r.GetText(2), r.GetString(3), r.GetTime(4), r.GetActor(5), r.GetInt64(6))
+        {
+            CreatedIn = r.GetUuid(7),
+            SingletonKey = r.GetText(8),
+            Visibility = r.GetString(9),
+            EffectiveVisibility = r.GetString(10),
+        };
 
     public ValueTask<EntryRow?> GetEntryAsync(Guid id, CancellationToken ct) =>
         SingleAsync($"SELECT {EntryColumns} FROM entries WHERE id = $1", MapEntry, ct, Sql.Uuid(id));
@@ -226,9 +232,37 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         _createdEntries.Add(entry.Id);
         TouchFindKeys(entry.Id);
         await WriteAsync(
-            "INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision, created_in, singleton_key, visibility, effective_visibility) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             ct, Sql.Uuid(entry.Id), Sql.Text(entry.Type), Sql.Text(entry.SiteId), Sql.Text(entry.Lifecycle), Sql.Time(entry.CreatedAt), Sql.Actor(entry.CreatedBy),
-            Sql.Long(entry.Revision), Sql.Uuid(entry.CreatedIn), Sql.Text(entry.SingletonKey)).ConfigureAwait(false);
+            Sql.Long(entry.Revision), Sql.Uuid(entry.CreatedIn), Sql.Text(entry.SingletonKey), Sql.Text(entry.Visibility), Sql.Text(entry.EffectiveVisibility)).ConfigureAwait(false);
+    }
+
+    public async ValueTask SetEntryVisibilityAsync(Guid id, string visibility, CancellationToken ct) =>
+        await WriteAsync("UPDATE entries SET visibility = $2 WHERE id = $1", ct, Sql.Uuid(id), Sql.Text(visibility)).ConfigureAwait(false);
+
+    public async ValueTask<IReadOnlyDictionary<Guid, string>> GetEffectiveVisibilitiesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0 ? new Dictionary<Guid, string>() :
+        (await ListAsync("SELECT id, effective_visibility FROM entries WHERE id = ANY($1)", r => (r.GetGuid(0), r.GetString(1)), ct, Sql.UuidArray(ids)).ConfigureAwait(false))
+            .ToDictionary(x => x.Item1, x => x.Item2);
+
+    public async ValueTask SetEffectiveVisibilityAsync(IReadOnlyCollection<(Guid Entry, string Visibility)> entries, CancellationToken ct)
+    {
+        if (entries.Count == 0)
+        {
+            return;
+        }
+        // The entries, then what the read model holds of them: documents and search documents follow the entry's.
+        var ids = Sql.UuidArray([.. entries.Select(e => e.Entry)]);
+        await WriteAsync(
+            "UPDATE entries e SET effective_visibility = v.visibility FROM unnest($1::uuid[], $2::text[]) AS v(id, visibility) WHERE e.id = v.id",
+            ct, ids, Sql.TextArray([.. entries.Select(e => e.Visibility)])).ConfigureAwait(false);
+        await WriteAsync(
+            "UPDATE published_documents d SET visibility = e.effective_visibility FROM entries e WHERE e.id = d.entry_id AND d.entry_id = ANY($1) AND d.visibility <> e.effective_visibility",
+            ct, Sql.UuidArray([.. entries.Select(e => e.Entry)])).ConfigureAwait(false);
+        await WriteAsync(
+            "UPDATE search_documents d SET visibility = e.effective_visibility FROM entries e WHERE e.id = d.entry_id AND d.entry_id = ANY($1) AND d.visibility <> e.effective_visibility",
+            ct, Sql.UuidArray([.. entries.Select(e => e.Entry)])).ConfigureAwait(false);
     }
 
     public async ValueTask SetSingletonKeyAsync(Guid id, string? key, CancellationToken ct) =>
@@ -275,7 +309,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await ListAsync($"SELECT {DraftColumns} FROM drafts WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, locale COLLATE \"C\"", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
-    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note";
+    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility";
 
     private static VersionRow MapVersion(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetObject(5), r.GetUuid(6), r.GetString(7),
@@ -283,6 +317,7 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         {
             Reason = r.GetText(12),
             Note = r.GetText(13),
+            Visibility = r.GetText(14),
         };
 
     public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
@@ -427,11 +462,12 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
 
     public async ValueTask InsertVersionAsync(VersionRow version, CancellationToken ct) =>
         await WriteAsync(
-            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
             ct, Sql.Uuid(version.Id), Sql.Uuid(version.EntryId), Sql.Text(version.Locale), Sql.Int(version.Number), Sql.Text(version.Kind),
             Sql.Jsonb(version.Data), Sql.Uuid(version.ParentId), Sql.Text(version.SchemaHash), Sql.UuidArray(version.ParentVersionIds),
-            Sql.Uuid(version.ChangesetId), Sql.Actor(version.Actor), Sql.Time(version.CreatedAt), Sql.Text(version.Reason), Sql.Text(version.Note)).ConfigureAwait(false);
+            Sql.Uuid(version.ChangesetId), Sql.Actor(version.Actor), Sql.Time(version.CreatedAt), Sql.Text(version.Reason), Sql.Text(version.Note),
+            Sql.Text(version.Visibility)).ConfigureAwait(false);
 
     public async ValueTask<int> GetLastVersionNumberAsync(Guid entryId, string locale, CancellationToken ct)
     {
@@ -448,13 +484,14 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         TouchFindKeyTitles(document.EntryId);
         await WriteAsync(
             $"""
-            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key)
-            SELECT $1, $2, $3, $4, $5, $9, $6, $7, $8, {EtagOf("$5::jsonb")}, p.parent_id, p.sort_key
-            FROM (SELECT 1) one LEFT JOIN placements p ON p.entry_id = $2 AND p.site_id = $1
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, visibility)
+            SELECT $1, $2, $3, $4, $5, $9, $6, $7, $8, {EtagOf("$5::jsonb")}, p.parent_id, p.sort_key, e.effective_visibility
+            FROM entries e LEFT JOIN placements p ON p.entry_id = $2 AND p.site_id = $1
+            WHERE e.id = $2
             ON CONFLICT ON CONSTRAINT published_documents_key DO UPDATE SET
                 type = EXCLUDED.type, doc = EXCLUDED.doc, ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags,
                 schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag,
-                parent_id = EXCLUDED.parent_id, sort_key = EXCLUDED.sort_key
+                parent_id = EXCLUDED.parent_id, sort_key = EXCLUDED.sort_key, visibility = EXCLUDED.visibility
             """,
             ct, Sql.Text(document.SiteId), Sql.Uuid(document.EntryId), Sql.Text(document.Locale), Sql.Text(document.Type),
             Sql.Jsonb(document.DocumentJson), Sql.TextArray(document.CacheTags), Sql.Text(document.SchemaHash),
@@ -888,14 +925,15 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         {
             await WriteAsync(
                 $"""
-                INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag)
-                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11, $13, {EtagOf("$7::jsonb")} WHERE {current}
+                INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, doc, ref_ids, cache_tags, schema_hash, published_at, etag, visibility)
+                SELECT $1, $2, $3, $4, $5, $6, $7, $8, $10, $11, $13, {EtagOf("$7::jsonb")}, $14 WHERE {current}
                 ON CONFLICT ON CONSTRAINT draft_documents_key DO UPDATE SET tombstone = EXCLUDED.tombstone, type = EXCLUDED.type, doc = EXCLUDED.doc,
-                    ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags, schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag
+                    ref_ids = EXCLUDED.ref_ids, cache_tags = EXCLUDED.cache_tags, schema_hash = EXCLUDED.schema_hash, published_at = EXCLUDED.published_at, etag = EXCLUDED.etag,
+                    visibility = EXCLUDED.visibility
                 """,
                 ct, Sql.Uuid(d.LayerId), Sql.Text(d.SiteId), Sql.Uuid(d.EntryId), Sql.Text(d.Locale), Sql.Bool(d.Tombstone), Sql.Text(d.Type),
                 Sql.Jsonb(d.DocumentJson), Sql.UuidArray(d.RefIds), Sql.Long(sourceRevision), Sql.TextArray(d.CacheTags), Sql.Text(d.SchemaHash), Sql.Uuid(changesetId),
-                Sql.Time(d.PublishedAt)).ConfigureAwait(false);
+                Sql.Time(d.PublishedAt), Sql.Text(d.Visibility)).ConfigureAwait(false);
         }
         foreach (var r in routes)
         {

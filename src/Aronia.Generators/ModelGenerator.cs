@@ -44,6 +44,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
             static (ctx, _) => ModelParser.ParseType((INamedTypeSymbol)ctx.TargetSymbol, ctx.Attributes[0], ctx.SemanticModel.Compilation));
 
         var builtIns = context.CompilationProvider.Select(static (c, _) => ModelParser.ParseBuiltIns(c));
+        var groups = context.CompilationProvider.Select(static (c, _) => ModelParser.ParseGroups(c));
 
         var sites = context.SyntaxProvider.ForAttributeWithMetadataName(
             ModelParser.SiteAttribute,
@@ -71,20 +72,25 @@ public sealed class ModelGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (l, _) => l.OrderBy(x => x.Path, StringComparer.Ordinal).ToEquatableArray());
 
-        context.RegisterSourceOutput(types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels), static (spc, input) =>
+        context.RegisterSourceOutput(types.Combine(builtIns).Combine(allSites).Combine(allMarkers).Combine(labels).Combine(groups), static (spc, input) =>
         {
-            var ((((typeModels, builtInModels), siteModels), markerModels), labelFiles) = input;
-            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles);
+            var (((((typeModels, builtInModels), siteModels), markerModels), labelFiles), groupModels) = input;
+            Emit(spc, typeModels, builtInModels, siteModels, markerModels, labelFiles, groupModels);
         });
     }
 
     private static void Emit(SourceProductionContext context, EquatableArray<TypeModel> declared, EquatableArray<TypeModel> builtIns, EquatableArray<SiteModel> sites, EquatableArray<ModelMarker> markers,
-        EquatableArray<LabelFile> labelFiles)
+        EquatableArray<LabelFile> labelFiles, GroupsModel groups)
     {
         var resolved = ModelResolver.Resolve(declared.Items, builtIns.Items);
         var types = resolved.Types;
         var hasErrors = false;
-        foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)))
+        foreach (var diagnostic in ModelParser.CheckVisibility(declared, groups))
+        {
+            context.ReportDiagnostic(diagnostic);
+            hasErrors = true;
+        }
+        foreach (var diagnostic in declared.SelectMany(t => t.Diagnostics).Concat(sites.SelectMany(s => s.Diagnostics)).Concat(groups.Diagnostics))
         {
             context.ReportDiagnostic(diagnostic.ToDiagnostic());
             hasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;
@@ -142,7 +148,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
         if (!hasErrors)
         {
             var labelDiagnostics = new List<Diagnostic>();
-            labels = LabelFiles.Build(labelFiles.Items, types, resolved.Objects, resolved.Enums, labelDiagnostics);
+            labels = LabelFiles.Build(labelFiles.Items, types, resolved.Objects, resolved.Enums, labelDiagnostics, groups.Groups.Items);
             foreach (var diagnostic in labelDiagnostics)
             {
                 context.ReportDiagnostic(diagnostic);
@@ -159,7 +165,7 @@ public sealed class ModelGenerator : IIncrementalGenerator
 
         var orderedTypes = types.OrderBy(t => t.Key, StringComparer.Ordinal).ToList();
         var orderedSites = sites.OrderBy(s => s.Id, StringComparer.Ordinal).ToList();
-        var (manifest, hash) = BuildManifest(orderedTypes, orderedSites, resolved.Objects, resolved.Enums, marker.Presets.Items, resolved.Interfaces, labels);
+        var (manifest, hash) = BuildManifest(orderedTypes, orderedSites, resolved.Objects, resolved.Enums, marker.Presets.Items, resolved.Interfaces, labels, groups.Groups.Items);
         context.AddSource("aronia.schema.g.cs", EmitManifest(marker, manifest, hash));
         // The GraphQL schema from the same manifest (the build target writes it to aronia.graphql).
         var graphql = Aronia.GraphQL.Sdl.SdlWriter.Write(manifest);
@@ -177,7 +183,8 @@ public sealed class ModelGenerator : IIncrementalGenerator
 
     /// <summary>Builds the manifest text and its hash. The hash covers the manifest rendered without the hash property.</summary>
     internal static (string Json, string Hash) BuildManifest(IReadOnlyList<TypeModel> types, IReadOnlyList<SiteModel> sites, IReadOnlyList<ObjectModel> objects,
-        IReadOnlyList<EnumModel>? enums = null, IReadOnlyList<PresetModel>? presets = null, IReadOnlyList<InterfaceModel>? interfaces = null, JObject? labels = null)
+        IReadOnlyList<EnumModel>? enums = null, IReadOnlyList<PresetModel>? presets = null, IReadOnlyList<InterfaceModel>? interfaces = null, JObject? labels = null,
+        IReadOnlyList<GroupModel>? groups = null)
     {
         var objectNames = objects.ToDictionary(o => o.FullName, o => o, StringComparer.Ordinal);
         var enumNames = (enums ?? []).ToDictionary(e => e.FullName, e => e, StringComparer.Ordinal);
@@ -274,6 +281,27 @@ public sealed class ModelGenerator : IIncrementalGenerator
                     .Add("types", new JArray(i.Types.Select(t => (JNode)new JString(t))))
                     .Add("fields", new JArray(i.Fields.Select(f => (JNode)new JString(f)))))));
             }
+            // Only a model that declares groups has the member, so a model without them keeps its manifest.
+            if (groups is { Count: > 0 })
+            {
+                root.Add("visibilityGroups", new JArray(groups.Select(g =>
+                {
+                    var node = new JObject().Add("key", g.Name);
+                    if (g.Label is not null)
+                    {
+                        node.Add("label", g.Label);
+                    }
+                    if (g.Description is not null)
+                    {
+                        node.Add("description", g.Description);
+                    }
+                    if (g.RenamedFrom.Count > 0)
+                    {
+                        node.Add("renamedFrom", new JArray(g.RenamedFrom.Select(r => (JNode)new JString(r))));
+                    }
+                    return (JNode)node;
+                })));
+            }
             if (labels is not null)
             {
                 root.Add("labels", labels);
@@ -325,6 +353,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
         if (type.Plural is not null)
         {
             node.Add("plural", type.Plural);
+        }
+        if (type.Visibility.Count > 0)
+        {
+            node.Add("visibility", new JArray(type.Visibility.Select(v => (JNode)new JString(v))));
         }
         // Members only a type that declares them has, so a model without them keeps its manifest.
         if (type.HasChildRule)

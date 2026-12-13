@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:642d02178b177dd5928257b0300fc7bbb59a2cb19526c6c1a150a503f2e32690",
+  "hash": "sha256:a29907683b8c329ab7fe327daab87587225cc03bd9187a86cf0dccb4abb261d7",
   "sites": [
     {
       "id": "canonical",
@@ -1522,6 +1522,17 @@
       "kind": "component",
       "types": ["faq", "hero"],
       "fields": []
+    }
+  ],
+  "visibilityGroups": [
+    {
+      "key": "members",
+      "label": "Members",
+      "description": "Signed-in members"
+    },
+    {
+      "key": "staff",
+      "label": "Staff"
     }
   ]
 }

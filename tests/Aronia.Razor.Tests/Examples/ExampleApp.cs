@@ -32,11 +32,16 @@ public static class ExampleApp
 
     public static void Cms(AroniaBuilder cms) => cms
         #region visitor-groups
-        .AddRazorSite<App>(site => site.VisitorGroups = async context =>
+        .AddRazorSite<App>(site =>
         {
-            // Null is a visitor who isn't signed in: they get the public pages, which caches may keep.
-            var visitor = await context.AuthenticateAsync("Visitors");
-            return visitor.Principal?.FindAll("group").Select(claim => claim.Value).ToList();
+            site.VisitorGroups = async context =>
+            {
+                // Null is a visitor who isn't signed in: they get the public pages, which caches may keep.
+                var visitor = await context.AuthenticateAsync("Visitors");
+                return visitor.Principal?.FindAll("group").Select(claim => claim.Value).ToList();
+            };
+            // A members-only page they aren't admitted to: the scheme's Challenge (its sign-in page) or Forbid.
+            site.VisitorScheme = "Visitors";
         })
         #endregion
         ;

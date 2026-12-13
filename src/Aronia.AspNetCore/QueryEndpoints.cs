@@ -314,11 +314,18 @@ internal static class QueryEndpoints
     private static bool StegaRequested(HttpContext context) =>
         context.Request.Headers[StegaHeader].ToString().Trim() == "1";
 
+    /// <summary>
+    /// What a Query API response varies on: <c>Authorization</c>, and the visitor's groups when the request names them
+    /// (they narrow a read token's; docs/spec/06-api.md#tokens).
+    /// </summary>
+    internal static string VaryOn(HttpContext context) =>
+        context.Request.Headers.ContainsKey(Aronia.Reading.ReadScopes.VisitorGroupsHeader) ? "Authorization, " + Aronia.Reading.ReadScopes.VisitorGroupsHeader : "Authorization";
+
     /// <summary>A response with stega marks says so (<c>Aronia-Stega: on</c>) and varies by the header that asked for them.</summary>
     internal static void MarkStega(HttpContext context)
     {
         context.Response.Headers[StegaHeader] = "on";
-        context.Response.Headers.Vary = "Authorization, " + StegaHeader;
+        context.Response.Headers.Vary = VaryOn(context) + ", " + StegaHeader;
     }
 
     /// <summary>
@@ -398,7 +405,7 @@ internal static class QueryEndpoints
 
     private static void WriteTags(HttpContext context, QueryOptions options, IReadOnlyList<string> tags)
     {
-        context.Response.Headers.Vary = "Authorization";
+        context.Response.Headers.Vary = QueryEndpoints.VaryOn(context);
         if (tags.Count > 0)
         {
             context.Response.Headers[options.TagHeader] = string.Join(",", tags);

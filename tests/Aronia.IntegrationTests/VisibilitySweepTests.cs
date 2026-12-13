@@ -42,10 +42,13 @@ public sealed class VisibilitySweepTests : IDisposable
     private const string Retired = "zebraretired";
     private static readonly string[] Markers = [Shared, DraftOnly, InA, InB, Retired];
 
+    /// <summary>A published article only signed-in readers may read (M20-A): never shown to anyone else, on any surface.</summary>
+    private const string Members = "zebramembers";
+
     private static readonly Guid Ns = Guid.Parse("5b0c7e9a-3f1d-4c2b-8a6e-0d9f1e2c3b4a");
 
     private sealed record World(string Article, string Home, string DraftOnly, string CreatedInB, string Retired, string UnpublishedAsset,
-        string PublishedAsset, string DraftSha, byte[] PublishedBytes, byte[] DraftBytes, string ChangesetA, string ChangesetB, string TrustedId);
+        string PublishedAsset, string DraftSha, byte[] PublishedBytes, byte[] DraftBytes, string ChangesetA, string ChangesetB, string TrustedId, string MembersOnly);
 
     private async Task<AroniaTestHost> StartAsync() =>
         await AroniaTestHost.StartAsync<Example.Model.ExampleModel>(cms => cms.AddSite<Example.Model.MainSite>().UseFileSystemBlobs(_blobs).UseNetVips(),
@@ -75,6 +78,14 @@ public sealed class VisibilitySweepTests : IDisposable
         var home = Key("home");
         var retired = Key("retired");
         (await host.Authoring.PostJson($"entries/{retired}/unpublish")).Expect(HttpStatusCode.OK);
+
+        // A published article for signed-in readers only (narrowing needs no confirm token).
+        var membersOnly = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "article", ["site"] = "main", ["locale"] = "en",
+            ["fields"] = new JsonObject { ["slug"] = "members-only", ["heading"] = $"For {Members}", ["summary"] = $"Signed in {Members}", ["publishedOn"] = "2027-03-05" },
+        });
+        (await host.Authoring.PostJson($"entries/{membersOnly}/visibility", new JsonObject { ["visibility"] = new JsonArray("signedIn") })).Expect(HttpStatusCode.OK);
 
         // The shared draft: a published article edited, and a page that was never published.
         (await host.Authoring.PatchJson($"entries/{article}", new JsonObject { ["set"] = new JsonObject { ["heading"] = $"Hello {Shared} world", ["summary"] = $"Edited {Shared}" } }))
@@ -119,7 +130,7 @@ public sealed class VisibilitySweepTests : IDisposable
         var trustedId = (string)registered["items"]![0]!["id"]!;
 
         await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
-        return new World(article, home, draftOnly, createdInB, retired, unpublishedAsset, publishedAsset, draftSha, publishedBytes, draftBytes, a, b, trustedId);
+        return new World(article, home, draftOnly, createdInB, retired, unpublishedAsset, publishedAsset, draftSha, publishedBytes, draftBytes, a, b, trustedId, membersOnly);
     }
 
     private const string TrustedDocument = """
@@ -138,14 +149,15 @@ public sealed class VisibilitySweepTests : IDisposable
           draft: resolve(path: "/news/2027/draft-only") { __typename ... on EntryRoute { entry { id } } }
           planned: resolve(path: "/news/2027/in-b") { __typename ... on EntryRoute { entry { id } } }
           retired: resolve(path: "/news/2027/retired") { __typename ... on EntryRoute { entry { id } } }
+          members: resolve(path: "/news/2027/members-only") { __typename ... on EntryRoute { entry { id ... on Article { heading summary } } } }
           s1: search(q: "zebrashared", first: 20) { hits { node { id } snippet { text } } }
-          s2: search(q: "zebradraftonly or zebrachangeseta or zebrachangesetb or zebraretired", first: 20) { hits { node { id } snippet { text } } }
+          s2: search(q: "zebradraftonly or zebrachangeseta or zebrachangesetb or zebraretired or zebramembers", first: 20) { hits { node { id } snippet { text } } }
           s3: search(q: "hello or home or planned or draft", first: 20) { hits { node { id } snippet { text } } }
         }
         """;
 
     /// <summary>Every read the sweep makes, as (what, status, body).</summary>
-    private static async Task<List<(string What, HttpStatusCode Status, string Body)>> ReadEverythingAsync(AroniaTestHost host, World w, string? token)
+    private static async Task<List<(string What, HttpStatusCode Status, string Body)>> ReadEverythingAsync(AroniaTestHost host, World w, string? token, string? visitor = null)
     {
         var reads = new List<(string, HttpStatusCode, string)>();
         async Task Get(string url)
@@ -154,6 +166,10 @@ public sealed class VisibilitySweepTests : IDisposable
             if (token is not null)
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+            if (visitor is not null)
+            {
+                request.Headers.Add("Aronia-Visitor-Groups", visitor);
             }
             using var response = await host.Query.SendAsync(request, Ct);
             var bytes = await response.Content.ReadAsByteArrayAsync(Ct);
@@ -166,6 +182,10 @@ public sealed class VisibilitySweepTests : IDisposable
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             }
+            if (visitor is not null)
+            {
+                request.Headers.Add("Aronia-Visitor-Groups", visitor);
+            }
             using var response = await host.Query.SendAsync(request, Ct);
             reads.Add(($"POST {url} {body.ToJsonString()}", response.StatusCode, await response.Content.ReadAsStringAsync(Ct)));
         }
@@ -175,11 +195,11 @@ public sealed class VisibilitySweepTests : IDisposable
             await Get($"entries?site=main&type={type}&limit=100");
         }
         await Get("entries?site=main&limit=100&where[updatedAt][gte]=2000-01-01");
-        foreach (var id in new[] { w.Article, w.Home, w.DraftOnly, w.CreatedInB, w.Retired, w.UnpublishedAsset, w.PublishedAsset })
+        foreach (var id in new[] { w.Article, w.Home, w.DraftOnly, w.CreatedInB, w.Retired, w.UnpublishedAsset, w.PublishedAsset, w.MembersOnly })
         {
             await Get($"entries/{id}?site=main");
         }
-        foreach (var path in new[] { "/", "/news", "/news/2027/hello-world", "/news/2027/draft-only", "/news/2027/in-b", "/news/2027/retired" })
+        foreach (var path in new[] { "/", "/news", "/news/2027/hello-world", "/news/2027/draft-only", "/news/2027/in-b", "/news/2027/retired", "/news/2027/members-only" })
         {
             await Get($"sites/main/resolve?path={Uri.EscapeDataString(path)}");
             await Get($"resolve?url={Uri.EscapeDataString("https://www.example.com" + path)}");
@@ -187,7 +207,7 @@ public sealed class VisibilitySweepTests : IDisposable
         await Get("sites/main/tree?depth=6");
         await Get("sites/main/routes?limit=500");
         await Get("sites/main/singletons/siteSettings?select=newsPage{heading,summary}");
-        foreach (var q in new[] { Shared, DraftOnly, InA, InB, Retired, "hello", "home", "planned", "draft", "retired" })
+        foreach (var q in new[] { Shared, DraftOnly, InA, InB, Retired, Members, "hello", "home", "planned", "draft", "retired", "signed" })
         {
             await Get($"search?site=main&q={q}&snippet=true&select=heading,summary");
         }
@@ -203,13 +223,15 @@ public sealed class VisibilitySweepTests : IDisposable
             ["e"] = new JsonObject { ["tree"] = new JsonObject { ["site"] = "main", ["depth"] = 6 } },
             ["f"] = new JsonObject { ["resolve"] = new JsonObject { ["site"] = "main", ["path"] = "/news/2027/in-b" } },
             ["g"] = new JsonObject { ["entry"] = new JsonObject { ["site"] = "main", ["id"] = w.Home } },
+            ["h"] = new JsonObject { ["entry"] = new JsonObject { ["site"] = "main", ["id"] = w.MembersOnly } },
+            ["i"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "main", ["q"] = Members, ["snippet"] = true } },
         };
         await Get($"batch?q={Uri.EscapeDataString(Canonical(batch).ToJsonString())}");
         await Post("batch", batch);
 
         await Post("graphql", new JsonObject { ["query"] = AdHocDocument });
         await Get($"graphql?query={Uri.EscapeDataString(AdHocDocument)}");
-        foreach (var q in new[] { $"{Shared} or {DraftOnly} or {InA} or {InB} or {Retired}", "hello or home or planned or draft" })
+        foreach (var q in new[] { $"{Shared} or {DraftOnly} or {InA} or {InB} or {Retired} or {Members}", "hello or home or planned or draft" })
         {
             await Post("graphql", new JsonObject { ["documentId"] = "sha256:" + w.TrustedId, ["variables"] = new JsonObject { ["q"] = q } });
         }
@@ -251,12 +273,13 @@ public sealed class VisibilitySweepTests : IDisposable
     {
         var errors = reads.Where(r => (int)r.Status >= 500).Select(r => $"{who}: {r.What} answered {(int)r.Status}: {r.Body}").ToList();
         Assert.True(errors.Count == 0, string.Join("\n", errors));
-        // GraphQL answers 200 with errors: the documents are meant to run, so the only errors are paths nothing is at.
+        // GraphQL answers 200 with errors: the documents are meant to run, so the only errors are paths nothing is at (or
+        // a members-only page the reader isn't admitted to).
         var graphQLErrors = (from r in reads
                              where r.What.Contains("graphql", StringComparison.Ordinal)
                              let body = JsonNode.Parse(r.Body)
                              from e in body?["errors"]?.AsArray() ?? []
-                             where (string?)e!["extensions"]?["code"] != "not_found"
+                             where (string?)e!["extensions"]?["code"] is not ("not_found" or "restricted")
                              select $"{who}: {r.What}: {e.ToJsonString()}").ToList();
         Assert.True(graphQLErrors.Count == 0, string.Join("\n", graphQLErrors));
     }
@@ -273,14 +296,34 @@ public sealed class VisibilitySweepTests : IDisposable
 
         // Anonymous, and with a read token (which unlocks visibility groups, never drafts).
         var read = (string)(await host.Authoring.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Front end", ["site"] = "main" })).Expect(HttpStatusCode.Created).Json["secret"]!;
-        foreach (var (who, token) in new[] { ("anonymous", (string?)null), ("read token", read) })
+        foreach (var (who, token, visitor) in new[] { ("anonymous", (string?)null, (string?)null), ("a visitor who isn't signed in", read, "public") })
         {
-            var reads = await ReadEverythingAsync(host, w, token);
+            var reads = await ReadEverythingAsync(host, w, token, visitor);
             AssertNoServerErrors(reads, who);
-            AssertNone(reads, who, [.. Markers, .. neverPublished]);
+            AssertNone(reads, who, [.. Markers, Members, .. neverPublished]);
             AssertSome(reads, who, "Hello world", "A first article.", "The front page.", w.PublishedAsset);
             Assert.False(Served(reads, w.DraftBytes), $"{who}: the published asset served the file a draft put on it.");
             Assert.True(Served(reads, w.PublishedBytes), $"{who}: the published asset's own file wasn't served.");
+            // The members-only page is known to be there: its direct reads say it is restricted (a sign-in away).
+            Assert.Contains(reads, r => r.What.Contains("members-only", StringComparison.Ordinal) && r.Status == HttpStatusCode.Unauthorized && r.Body.Contains("\"restricted\"", StringComparison.Ordinal));
+        }
+
+        // The read token by itself, and for a signed-in visitor, reads the members-only article on every surface, privately.
+        foreach (var (who, visitor) in new[] { ("read token", (string?)null), ("a signed-in visitor", "signedIn") })
+        {
+            var reads = await ReadEverythingAsync(host, w, read, visitor);
+            AssertNoServerErrors(reads, who);
+            AssertNone(reads, who, [.. Markers, .. neverPublished]);
+            AssertSome(reads, who, Members, "Hello world");
+        }
+        using (var visitorRequest = new HttpRequestMessage(HttpMethod.Get, $"entries/{w.MembersOnly}?site=main"))
+        {
+            visitorRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", read);
+            visitorRequest.Headers.Add("Aronia-Visitor-Groups", "signedIn");
+            using var visitorResponse = await host.Query.SendAsync(visitorRequest, Ct);
+            Assert.Equal(HttpStatusCode.OK, visitorResponse.StatusCode);
+            Assert.True(visitorResponse.Headers.CacheControl is { Private: true }, visitorResponse.Headers.CacheControl?.ToString());
+            Assert.Contains("Aronia-Visitor-Groups", visitorResponse.Headers.Vary);
         }
 
         // A preview token of changeset A alone (no shared drafts under it).

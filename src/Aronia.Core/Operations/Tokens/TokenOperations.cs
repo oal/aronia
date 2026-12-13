@@ -274,6 +274,14 @@ internal sealed class CreateTokenHandler(AccessOptions access) : IOperationHandl
             }
             expires = expires is { } e && e < cap ? e : cap;
         }
+        if (op.Groups is { Count: > 0 } named && ctx.Schema.VisibilityGroups is { Count: > 0 } declared &&
+            named.Where(g => !declared.Contains(g)).ToList() is { Count: > 0 } undeclared)
+        {
+            // Groups are declared in the model (docs/spec/04-schema.md#visibility-groups): a name it doesn't declare is a typo
+            // that would unlock nothing.
+            throw Fail.Usage(UsageReason.BadInput, $"The model declares no visibility group {string.Join(", ", undeclared.Select(g => $"'{g}'"))}.",
+                $"Declared groups: {string.Join(", ", declared.Order(StringComparer.Ordinal))}.", [new ProblemError("/groups", "badInput", string.Join(", ", undeclared))]);
+        }
         await Users.StepUps.RequireToMintAsync(ctx, "Creating a token", ct).ConfigureAwait(false);
         var details = new JsonObject();
         if (signIn is not null)

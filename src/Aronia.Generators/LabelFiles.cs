@@ -21,7 +21,7 @@ internal sealed record LabelFile(string Language, string Path, EquatableArray<La
 /// project, which the Aronia build passes to the generator as additional files. Keys name what they translate:
 /// <c>{type}</c> and <c>{type}:description</c>; <c>{type}.{field}</c> and <c>{type}.{field}:description</c> (a plain
 /// object's fields by their path in the type, <c>{type}.{field}.{field}</c>, or once for every use as
-/// <c>{object}.{field}</c>); <c>group:{name}</c>; <c>{enum}.{member}</c>. A key the model doesn't have is an error, and
+/// <c>{object}.{field}</c>); <c>group:{name}</c>; <c>{enum}.{member}</c>; <c>visibility:{group}</c> and <c>visibility:{group}:description</c>. A key the model doesn't have is an error, and
 /// a default text (<c>[Display]</c>) a language doesn't translate a warning. The translations go into the manifest's
 /// <c>labels</c>, by language and key.
 /// </summary>
@@ -37,6 +37,9 @@ internal static class LabelFiles
 
     /// <summary>The prefix of a group's key (<c>group:SEO</c>).</summary>
     public const string GroupPrefix = "group:";
+
+    /// <summary>The prefix of a visibility group's key (<c>visibility:members</c>).</summary>
+    public const string VisibilityPrefix = "visibility:";
 
     public static bool IsLabelFile(string path)
     {
@@ -132,7 +135,7 @@ internal static class LabelFiles
     /// warning per file.
     /// </summary>
     public static JObject? Build(IReadOnlyList<LabelFile> files, IReadOnlyList<TypeModel> types, IReadOnlyList<ObjectModel> objects, IReadOnlyList<EnumModel> enums,
-        List<Diagnostic> diagnostics)
+        List<Diagnostic> diagnostics, IReadOnlyList<GroupModel>? groups = null)
     {
         var objectsByName = objects.ToDictionary(o => o.FullName, o => o, StringComparer.Ordinal);
         var known = new HashSet<string>(StringComparer.Ordinal);
@@ -186,6 +189,19 @@ internal static class LabelFiles
         foreach (var obj in objects)
         {
             AddFields(obj.Name, obj.Fields, ImmutableStackSet.Empty.Add(obj.FullName), withDefaults: true);
+        }
+        foreach (var group in groups ?? [])
+        {
+            known.Add(VisibilityPrefix + group.Name);
+            known.Add(VisibilityPrefix + group.Name + DescriptionSuffix);
+            if (group.Label is not null)
+            {
+                defaults.Add(VisibilityPrefix + group.Name);
+            }
+            if (group.Description is not null)
+            {
+                defaults.Add(VisibilityPrefix + group.Name + DescriptionSuffix);
+            }
         }
         foreach (var e in enums)
         {

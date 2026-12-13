@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:642d02178b177dd5928257b0300fc7bbb59a2cb19526c6c1a150a503f2e32690). The model build writes it; don't edit it by hand.
+# manifest (sha256:a29907683b8c329ab7fe327daab87587225cc03bd9187a86cf0dccb4abb261d7). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query

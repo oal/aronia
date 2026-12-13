@@ -533,6 +533,24 @@ internal sealed partial class PostgresContentStore
             "SELECT p.entry_id FROM placements p, placements t WHERE t.entry_id = $1 AND p.tree_path LIKE t.tree_path || '/%' ORDER BY p.entry_id",
             r => r.GetGuid(0), ct, Sql.Uuid(entryId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<VisibilityTreeRow>> GetVisibilityTreeAsync(IReadOnlyCollection<Guid> roots, CancellationToken ct)
+    {
+        if (roots.Count == 0)
+        {
+            return [];
+        }
+        // A page's materialised path is longer than its parent's, so path length orders parents first.
+        var rows = await ListAsync(
+            """
+            SELECT DISTINCT p.entry_id, p.parent_id, e.type, e.visibility, e.effective_visibility, length(p.tree_path)
+            FROM placements t JOIN placements p ON p.tree_path LIKE t.tree_path || '/%' JOIN entries e ON e.id = p.entry_id
+            WHERE t.entry_id = ANY ($1)
+            """,
+            r => (Row: new VisibilityTreeRow(r.GetGuid(0), r.GetUuid(1), r.GetString(2), r.GetString(3), r.GetString(4)), Depth: r.GetInt32(5)), ct, Sql.UuidArray(roots))
+            .ConfigureAwait(false);
+        return [.. rows.OrderBy(x => x.Depth).ThenBy(x => x.Row.EntryId).Select(x => x.Row)];
+    }
+
     public ValueTask<DraftPlaceRow?> GetDraftPlaceAsync(Guid entryId, CancellationToken ct) =>
         SingleAsync("SELECT entry_id, parent_id, sort_key FROM draft_places WHERE entry_id = $1", r => new DraftPlaceRow(r.GetGuid(0), r.GetUuid(1), r.GetText(2)), ct,
             Sql.Uuid(entryId));

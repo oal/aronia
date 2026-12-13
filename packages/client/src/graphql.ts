@@ -1,7 +1,7 @@
 // GraphQL on the Query API (docs/spec/06-api.md#graphql, docs/spec/07-frontend.md#two-ways-to-query-one-engine): typed
 // documents from gql.tada or GraphQL Codegen, sent by their trusted-document id in production and as text in development.
 
-import { AroniaError, codeForStatus, type JsonValue, type ProblemCode } from "./errors.js";
+import { AroniaError, codeForStatus, problemError, type JsonValue, type ProblemCode, type ProblemDetails } from "./errors.js";
 
 /**
  * What typed GraphQL documents carry, as gql.tada's `TadaDocumentNode` and GraphQL Codegen's `TypedDocumentNode` and
@@ -39,7 +39,8 @@ export interface GraphQLError {
   readonly locations?: readonly { readonly line: number; readonly column: number }[];
   readonly path?: readonly (string | number)[];
   readonly extensions?: {
-    readonly code?: ProblemCode;
+    /** The problem's code; `restricted` for a restricted read (docs/spec/09-security.md#visibility). */
+    readonly code?: ProblemCode | "restricted";
     readonly reason?: string | null;
     readonly status?: number;
     readonly hint?: string | null;
@@ -313,18 +314,21 @@ export async function documentId(text: string): Promise<string> {
 export function graphqlProblem(status: number, body: unknown, cacheTags: readonly string[]): AroniaError {
   const first = (typeof body === "object" && body !== null ? (body as { errors?: unknown }).errors : undefined) as readonly GraphQLError[] | undefined;
   const error = Array.isArray(first) ? first[0] : undefined;
-  const code = error?.extensions?.code ?? codeForStatus(status);
-  return new AroniaError(
-    {
-      title: error?.message ?? `The GraphQL request failed with HTTP ${status}`,
-      status: error?.extensions?.status ?? status,
-      code,
-      reason: error?.extensions?.reason ?? (error ? null : "badResponse"),
-      detail: error?.message ?? null,
-      hint: error?.extensions?.hint ?? null,
-      fix: null,
-      errors: [],
-    },
-    { cacheTags: [...cacheTags] },
-  );
+  const restricted = error?.extensions?.code === "restricted";
+  const errorStatus = error?.extensions?.status ?? status;
+  // `restricted` is GraphQL's code for a restricted read; the problem's code follows its status (401 or 403).
+  const code = restricted ? codeForStatus(errorStatus) : ((error?.extensions?.code as ProblemCode | undefined) ?? codeForStatus(status));
+  const problem: ProblemDetails = {
+    title: error?.message ?? `The GraphQL request failed with HTTP ${status}`,
+    status: errorStatus,
+    code,
+    reason: error?.extensions?.reason ?? (error ? null : "badResponse"),
+    detail: error?.message ?? null,
+    hint: error?.extensions?.hint ?? null,
+    fix: null,
+    errors: [],
+  };
+  const visibility = error?.extensions?.["visibility"];
+  if (restricted && visibility !== undefined) problem.extensions = { visibility };
+  return problemError(problem, { cacheTags: [...cacheTags] });
 }

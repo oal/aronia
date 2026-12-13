@@ -32,13 +32,13 @@ public sealed partial class AuthorizationMatrixTests
     private static readonly Dictionary<string, string[]> Roles = new(StringComparer.Ordinal)
     {
         ["admin"] = ["*"],
-        ["editor"] = ["content.read", "content.write", "content.publish", "content.delete", "changesets.approve", "assets.upload"],
+        ["editor"] = ["content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload"],
         ["viewer"] = ["content.read"],
     };
 
     private static readonly HashSet<string> BuiltIn = new(StringComparer.Ordinal)
     {
-        "content.read", "content.write", "content.publish", "content.delete", "changesets.approve", "assets.upload", "schema.apply",
+        "content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "schema.apply",
         "users.manage", "roles.manage", "settings.manage", "webhooks.manage", "jobs.run", "handlers.manage", "tokens.manage", "audit.read",
         "graphql.register", "sync.readPersonalData",
     };
@@ -119,7 +119,7 @@ public sealed partial class AuthorizationMatrixTests
         scopes.Contains("admin") || permission switch
         {
             "content.read" or "sync.readPersonalData" => scopes.Contains("content:read"),
-            "content.write" or "assets.upload" => scopes.Contains("content:write"),
+            "content.write" or "assets.upload" or "content.visibility" => scopes.Contains("content:write"),
             "content.publish" => scopes.Contains("content:publish"),
             "content.delete" => scopes.Contains("content:delete"),
             "schema.apply" => scopes.Contains("schema:apply"),

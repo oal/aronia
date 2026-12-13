@@ -4,6 +4,10 @@
   "locale": "en",
   "sys": {
     "site": "docs",
+    "visibility": [
+      "public"
+    ],
+    "effectiveVisibility": [],
     "version": null,
     "revision": 1,
     "status": "unpublished",

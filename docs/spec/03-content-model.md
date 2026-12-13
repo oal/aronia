@@ -99,7 +99,7 @@ level and under `sys`, beside `fields`, never inside it, so they can't collide w
 | `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt` | Timestamps, per part |
 | `title` | The display title (from the field marked `[Title]`, or the type's title function). *M14-B2*: an asset whose title field is empty goes by its blob's file name, so every surface names an upload alike before anyone describes it; the name is never written into a field (an image's alt text stays empty) |
 | `parent`, `folder`, `path` | Placement |
-| `visibility` | *M20, planned:* who may read the entry on the Query API, drafted and published like placement, and its effective visibility down the tree ([09](09-security.md#visibility-m20-planned)) |
+| `visibility` | *As built (M20-A):* who may read the entry on the Query API (`["public"]`, `["signedIn"]` or group names), drafted and published like placement, and `effectiveVisibility`, its effective visibility down the tree as requirements that must all hold ([09](09-security.md#visibility-m20)) |
 | `url`, `alternates` | Canonical URL and other locales' URLs (pages only) |
 
 ## Invariant part and variants
@@ -566,10 +566,11 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   same publish also changes those referrers. There is no force flag for required references. Optional references
   to an entry that isn't live, or that the caller isn't allowed to see (its visibility), are returned as `null`, and their
   generated TS type says `| null`.
-- *M20, planned:* **a required reference's target is readable by everyone who can read the referrer.** Publishing
+- *As built (M20-A):* **a required reference's target is readable by everyone who can read the referrer.** Publishing
   refuses a required reference to an entry with a narrower effective visibility than the referrer's
   (`validation`/`referenceRestricted`), so a reader never gets `null` where the type promises a value
-  ([09](09-security.md#visibility-m20-planned)).
+  ([09](09-security.md#visibility-m20)). It is checked both ways: publishing the referrer, and narrowing a target that
+  live referrers require (the problem names them).
 - **As built:** a reference is *required* when its field is required (each item of a required `Refs<T>`, the internal
   target of a required `Link`), and always for a shared component. A required reference from a document in locale L
   is satisfied when its target is live somewhere in L's fallback chain. Rich-text links and optional references are
@@ -613,7 +614,7 @@ documents are rebuilt, they keep their previous values.
   declares the same `[Invariant] public AssetBlob? Blob { get; init; }` (ARN0011 otherwise). An unpublished asset's file
   isn't served.
 - *M20, planned:* an asset's visibility covers its file: a restricted asset's file is served only on a signed URL that
-  expires within two hours, given to readers who can see the asset ([09](09-security.md#visibility-m20-planned)).
+  expires within two hours, given to readers who can see the asset ([09](09-security.md#visibility-m20)).
 
 ## Sites and routing
 

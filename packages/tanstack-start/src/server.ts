@@ -3,19 +3,21 @@
 // preview routes and the revalidate endpoint, and keeps a page cache that a publish purges by tag.
 
 import { isNotFound, isRedirect, notFound, redirect } from "@tanstack/react-router";
-import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader } from "@tanstack/react-start/server";
+import { getRequestHeader, getRequestUrl, getResponseHeader, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
 import {
   ORIGIN_HEADER,
   createTagCache,
   createTagCollector,
   createRevalidateHandler,
   isAroniaError,
+  isRestrictedError,
   type AnyEntry,
   type AroniaClient,
   type ResolvedEntry,
   type SchemaShape,
   type Site,
   type TagCache,
+  type Visitor,
 } from "@aronia-cms/client";
 import {
   handlePreviewRequest,
@@ -55,6 +57,13 @@ export interface RequestOptions {
    * can't take marked strings. Default true.
    */
   stega?: boolean;
+  /**
+   * The visitor the page is read for (docs/spec/07-frontend.md#members-only-content), from the app's own sign-in, never
+   * from the request: a signed-in visitor's visibility groups (the client needs a read token holding them; the page is
+   * `private`), or `null` for a visitor who isn't signed in (public content only). Leave it out only on a site without
+   * members-only content: the read token then reads with all its groups.
+   */
+  visitor?: Visitor | null;
 }
 
 /** Environment variables where the runtime has them (Node, Bun, Deno's Node compatibility), none on others. */
@@ -96,7 +105,7 @@ export async function withRequest<S extends SchemaShape, T>(
   const selector = readsPreviewSelector(request);
   const preview = await previewSessionOf(getRequestHeader("cookie"), { baseUrl: cmsUrl(options), slot, selector, ...(options.fetch ? { fetch: options.fetch } : {}) });
   const tags = createTagCollector();
-  const client = (preview ? cms.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : cms).withTags(tags);
+  const client = (preview ? cms.withToken(preview.token).withStega(previewWantsStega(preview.session, options.stega)) : cms.withVisitor(options.visitor)).withTags(tags);
   // An error (a 500, the CMS unavailable) is never cached for a year: only a page, a redirect or a not-found is (each
   // tagged, so a publish purges it).
   let failed = false;
@@ -104,13 +113,25 @@ export async function withRequest<S extends SchemaShape, T>(
     return await run(client, preview?.session ?? null);
   } catch (error) {
     failed = !isRedirect(error) && !isNotFound(error);
+    if (isRestrictedError(error)) {
+      // A page the visitor isn't admitted to: 401 (sign in) or 403, never kept by a shared cache. The route's error
+      // component renders the starter's "sign in to read this" page for it.
+      setResponseStatus(error.status);
+      setResponseHeader("Cache-Control", "private, no-store");
+    }
     throw error;
   } finally {
     const tagHeader = options.tagHeader ?? "Cache-Tag";
     const merged = [...new Set([...tagsOf(getResponseHeader(tagHeader)), ...tags.tags])];
     if (merged.length > 0) setResponseHeader(tagHeader, merged.join(","));
     const previous = getResponseHeader("Cache-Control");
-    const mine = preview ? "private, no-store" : failed ? "no-store" : (options.cacheControl ?? "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60");
+    const mine = preview
+      ? "private, no-store"
+      : failed
+        ? "no-store"
+        : options.visitor
+          ? "private, max-age=0"
+          : (options.cacheControl ?? "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60");
     setResponseHeader("Cache-Control", previous && /\b(private|no-store)\b/i.test(previous) ? previous : mine);
   }
 }
@@ -148,6 +169,8 @@ export interface LoadedPage<E extends AnyEntry> {
  * Resolves the path for the catch-all route (docs/spec/07-frontend.md#routing-one-catch-all-route), in a server
  * function: a page comes back typed with the preview session and the site (read beside it); a redirect is thrown as the
  * router's redirect (an absolute location too) and a missing route as its not-found, so the response gets the right status.
+ * A page the visitor (`options.visitor`) isn't admitted to throws the client's `RestrictedError` with the response's
+ * status set to 401 or 403 (docs/spec/07-frontend.md#members-only-content).
  */
 export async function loadPage<S extends SchemaShape>(cms: AroniaClient<S>, path: string, options: RequestOptions = {}) {
   return withRequest(

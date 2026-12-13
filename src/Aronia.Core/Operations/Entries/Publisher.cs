@@ -29,10 +29,13 @@ internal sealed record EntryPlan(LoadedEntry Before)
     /// <summary>The page's routes are recomputed (its type's route pattern, or its site's routing, changed in a schema plan).</summary>
     public bool Reroute { get; init; }
 
+    /// <summary>The entry's new own visibility (<see cref="VisibilityRule.Encoded"/>), when it changes (M20).</summary>
+    public string? Visibility { get; init; }
+
     /// <summary>The structural changes a changeset holds for the entry (a changeset's plans; empty otherwise).</summary>
     public IReadOnlyList<ChangeRow> Changes { get; init; } = [];
 
-    public bool IsEmpty => Publish.Count == 0 && Unpublish.Count == 0 && Lifecycle is null && !Create && Move is null && !Reroute;
+    public bool IsEmpty => Publish.Count == 0 && Unpublish.Count == 0 && Lifecycle is null && !Create && Move is null && !Reroute && Visibility is null;
 }
 
 /// <summary>An entry's plan with its state after the publish, computed before anything is written.</summary>
@@ -101,8 +104,9 @@ internal static class Publisher
             {
                 Lifecycle = plan.Lifecycle ?? before.Entry.Lifecycle,
                 CreatedIn = plan.Create ? null : before.Entry.CreatedIn,
+                Visibility = plan.Visibility ?? before.Entry.Visibility,
             };
-            var after = before with { Entry = entry, Placement = plan.Move ?? before.Placement };
+            var after = before with { Entry = entry, Placement = plan.Move ?? before.Placement, VisibilityChange = null };
             var published = new List<(PartState, PartState)>();
             foreach (var part in plan.Publish)
             {
@@ -110,7 +114,10 @@ internal static class Publisher
                 var data = part.Schema.Carry(part.Schema.Upgrade(raw), raw);
                 var version = new VersionRow(
                     ctx.NewId(), entry.Id, part.Locale, 0, "published", data, part.IsInvariant ? after.CurrentParent : null, ctx.Schema.Hash,
-                    part.Base is null ? [] : [part.Base.Id], changesetId, ctx.Actor.ToRef(), ctx.Now);
+                    part.Base is null ? [] : [part.Base.Id], changesetId, ctx.Actor.ToRef(), ctx.Now)
+                {
+                    Visibility = part.IsInvariant ? entry.Visibility : null,
+                };
                 var row = part.Part with
                 {
                     PublishedVersionId = version.Id,
@@ -245,6 +252,7 @@ internal static class Publisher
         await Publishing.CheckUniqueAsync(ctx, state, after, ct).ConfigureAwait(false);
         await Publishing.CheckTermParentAsync(state, after, ct).ConfigureAwait(false);
         await Publishing.CheckRequiredReferencesAsync(ctx, state, after, ct).ConfigureAwait(false);
+        await Publishing.CheckReferenceVisibilityAsync(ctx, state, before, after, ct).ConfigureAwait(false);
 
         var liveBefore = state.LiveKeys(before);
         var liveAfter = state.LiveKeys(after);
@@ -341,7 +349,10 @@ internal static class Publisher
         foreach (var outcome in trees)
         {
             var stored = routes[outcome.After.Entry.Id].ToList();
-            if (stored.Count == 0 || stored.All(s => outcome.Routes.Any(r => r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path)))
+            // A page whose own visibility changes, or that moves under another parent, recomputes its subtree's effective visibility.
+            var visibility = outcome.After.Entry.Visibility != outcome.Before.Entry.Visibility ||
+                (outcome.Plan.Move is { } move && outcome.Before.Placement is { } placed && move.ParentId != placed.ParentId);
+            if (!visibility && (stored.Count == 0 || stored.All(s => outcome.Routes.Any(r => r.SiteId == s.SiteId && r.Locale == s.Locale && r.Path == s.Path))))
             {
                 continue;
             }
@@ -470,6 +481,14 @@ internal static class Publisher
         var parents = outcomes.Select(o => o.After.CurrentParent).Concat(outcomes.Select(o => o.Before.CurrentParent)).OfType<Guid>().Distinct().ToList();
         var tree = outcomes.Where(o => o.After.Type.IsTreePage && o.After.Entry.SiteId is not null).ToList();
         var writes = new PublishWrites(await ctx.Content.GetPublishInputsAsync(ids, changesetId, parents, SiblingProbes(tree), ct).ConfigureAwait(false), [.. ids, .. parents]);
+        foreach (var (id, effective) in await ctx.Content.GetEffectiveVisibilitiesAsync([.. parents.Where(p => !ids.Contains(p))], ct).ConfigureAwait(false))
+        {
+            writes.Effective[id] = effective;
+        }
+        foreach (var outcome in outcomes)
+        {
+            writes.Effective[outcome.After.Entry.Id] = outcome.Before.Entry.EffectiveVisibility;
+        }
         // The tree pages that keep their key hold it before any page is placed among them (docs/spec/03-content-model.md#entries).
         foreach (var outcome in tree.Where(o => Placed(ctx, o.After)))
         {
@@ -505,10 +524,19 @@ internal static class Publisher
             // A redirect from history at a path a page now holds is superseded (pages that swapped paths leave one behind).
             await ctx.Content.DeleteHistoryRedirectsAsync([.. outcomes.SelectMany(o => o.CanonicalRoutes).Select(r => (r.SiteId, r.Locale, r.Path))], ct).ConfigureAwait(false);
 
+            // Effective visibility down the tree: the placed subtrees of pages whose effective visibility changed (their
+            // descendants were locked with the subtrees, LockSubtreesAsync).
+            var cascaded = new List<Guid>();
+            foreach (var site in writes.EffectiveChanged.GroupBy(id => written[id].After.Entry.SiteId))
+            {
+                cascaded.AddRange(await Visibilities.CascadeAsync(ctx, [.. site], writes.Effective, written.Keys.ToHashSet(), site.Key, changesetId, ct).ConfigureAwait(false));
+            }
+
             // Draft documents and routes, projected again once everything is written: the published entries (their drafts
             // were consumed or rebased), descendants that moved with a page, and pages below a moved anchor. The last two
             // sets were locked before the first write (LockSubtreesAsync).
             var refresh = new SortedSet<Guid>(written.Values.SelectMany(w => w.Moved));
+            refresh.UnionWith(cascaded);
             refresh.UnionWith(lockedDrafted);
             await DraftProjection.RefreshAsync(ctx, [.. first.Concat(outcomes.Where(o => o.After.Type.IsPage && !o.After.Type.IsTreePage)).Select(o => o.After.Entry.Id),
                 .. refresh.Where(id => !written.ContainsKey(id))], ct).ConfigureAwait(false);
@@ -531,6 +559,15 @@ internal static class Publisher
     private sealed class PublishWrites(PublishInputs inputs, IEnumerable<Guid> placed)
     {
         public PublishInputs Inputs { get; } = inputs;
+
+        /// <summary>
+        /// The effective visibility of the publish's entries and their parents (read before the first write), kept current
+        /// as entries are written (parents before children).
+        /// </summary>
+        public Dictionary<Guid, string> Effective { get; } = [];
+
+        /// <summary>The publish's tree pages whose effective visibility changed: their placed subtrees are recomputed after the writes.</summary>
+        public List<Guid> EffectiveChanged { get; } = [];
 
         /// <summary>The sort keys the publish gives its tree pages, among the siblings outside it (read with the inputs).</summary>
         public SiblingPlacer Placer { get; } = new(inputs.Siblings);
@@ -715,6 +752,28 @@ internal static class Publisher
             await ctx.Content.ReplaceSourceRoutesAsync(entry.Id, live.Count > 0 ? outcome.Redirects : [], ct).ConfigureAwait(false);
         }
 
+        // Visibility (M20): the own one the plan sets, and the effective one the documents carry (written before they are
+        // projected, which read it from the entry).
+        var ownChanged = entry.Visibility != before.Entry.Visibility;
+        if (ownChanged)
+        {
+            await ctx.Content.SetEntryVisibilityAsync(entry.Id, entry.Visibility, ct).ConfigureAwait(false);
+        }
+        var effectiveParent = type.IsTreePage && after.Placement?.ParentId is { } placedUnder ? writes.Effective.GetValueOrDefault(placedUnder) : null;
+        var effective = Visibilities.Effective(type, entry.Visibility, effectiveParent).Encoded;
+        var effectiveChanged = effective != before.Entry.EffectiveVisibility;
+        if (effectiveChanged)
+        {
+            await ctx.Content.SetEffectiveVisibilityAsync([(entry.Id, effective)], ct).ConfigureAwait(false);
+            if (type.IsTreePage && after.Placement is not null)
+            {
+                writes.EffectiveChanged.Add(entry.Id);
+            }
+        }
+        writes.Effective[entry.Id] = effective;
+        entry = entry with { EffectiveVisibility = effective };
+        after = after with { Entry = entry };
+
         var routeChanges = type.IsPage
             ? await Routing.WriteRoutesAsync(ctx, after, live.Count > 0 || outcome.Routes.Count > 0 ? outcome.Routes : [], existingRoutes, ct).ConfigureAwait(false)
             : new Routing.RouteChanges([], []);
@@ -763,6 +822,12 @@ internal static class Publisher
                     [.. outcome.CanonicalRoutes.Select(r => new PublishedRoute(r.SiteId, r.Locale, r.Path))], routeChanges.Moved),
                     AroniaJson.Context.EntryMovedPayload, tags);
             }
+        }
+        if ((ownChanged || effectiveChanged) && plan.Lifecycle != "deleted")
+        {
+            var visibilityTags = Visibilities.Tags(entry.Id, entry.Type, entry.SiteId, type.IsTreePage,
+                liveLocales.Concat(stubsBefore.Select(d => d.Locale)));
+            Visibilities.Emit(ctx, entry.Id, entry.Type, entry.SiteId, changesetId, entry.Visibility, effective, visibilityTags);
         }
         return new EntryPublication(entry.Id, after, publishedParts, unpublished, changes, outcome.CanonicalRoutes, tags) { Moved = routeChanges.Moved };
     }

@@ -1,6 +1,10 @@
 using System.Text.Json;
 using Aronia;
 
+// Visibility groups (M20): members-only content and a staff group.
+[assembly: VisibilityGroup("members", Label = "Members", Description = "Signed-in members")]
+[assembly: VisibilityGroup("staff", Label = "Staff")]
+
 namespace Aronia.TestModel;
 
 /// <summary>The test model, with two image presets.</summary>

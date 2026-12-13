@@ -140,7 +140,7 @@ internal sealed class QuerySql
         var sql = new QuerySql { _query = query };
         var from = sql.From(query);
         var where = query.Where is null ? "true" : sql.Predicate(query.Where);
-        var filter = query.Visibility is { } seen ? $"{where} AND d.visibility = ANY({sql.Param(Sql.TextArray(seen))})" : where;
+        var filter = query.Visibility is { } seen ? where + SearchSql.VisibilityFilter("d.visibility", sql.Param(Sql.TextArray(seen))) : where;
         string? count = query.Count ? $"SELECT count(*) FROM {from} WHERE {filter}" : null;
 
         var keys = query.Sort.Select(Sort).ToList();
