@@ -280,7 +280,7 @@ public sealed class BatchAndSearchTests
                       {"type":"paragraph","content":[{"type":"text","text":"Run the installer, then read the documentation."}]},
                       {"type":"heading","attrs":{"level":3},"content":[{"type":"text","text":"Usage"}]},
                       {"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Wrap <App> in the router to use the configuration."}]}]}]},
-                      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Filters"}]},
+                      {"type":"heading","attrs":{"level":2,"id":"filtering"},"content":[{"type":"text","text":"Filters"}]},
                       {"type":"paragraph","content":[{"type":"text","text":"Using posts, pass a Func<T, bool> predicate."}]},
                       {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Types"}]},
                       {"type":"paragraph","content":[{"type":"text","text":"A bool field is a checkbox."}]}]}
@@ -322,15 +322,17 @@ public sealed class BatchAndSearchTests
         var listed = (await host.Query.GetJson("search?site=docs&q=wrap&snippet=true")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("""{"field":"body","index":3,"heading":"Usage","level":3}""", listed["items"]![0]!["meta"]!["snippet"]!["section"]!.ToJsonString());
         // Not past what only looks like a tag: Postgres keeps "Func<T, bool>" as text, so its "bool" is placed under its own
-        // heading, not under the other "bool".
+        // heading, not under the other "bool". A heading with its own anchor names it.
         var generic = (await host.Query.GetJson("search?site=docs&q=bool&snippet=true")).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal("""{"field":"body","index":4,"heading":"Filters","level":2}""", generic["items"]![0]!["meta"]!["snippet"]!["section"]!.ToJsonString());
+        Assert.Equal("""{"field":"body","index":4,"heading":"Filters","level":2,"id":"filtering"}""", generic["items"]![0]!["meta"]!["snippet"]!["section"]!.ToJsonString());
         var above = (await host.Query.GetJson("search?site=docs&q=path&snippet=true")).Expect(HttpStatusCode.OK).Json;
         Assert.Null(above["items"]![0]!["meta"]!["snippet"]!["section"]);
 
-        // A prefix search's cursor is its own: a whole-word search refuses it.
+        // A prefix search pages on with its cursor; a whole-word search refuses it.
         var paged = (await host.Query.GetJson("search?site=docs&q=pa&prefix=true&limit=1")).Expect(HttpStatusCode.OK).Json;
         Assert.NotNull(paged["next"]);
+        var second = (await host.Query.GetJson("search?site=docs&q=pa&prefix=true&limit=1&cursor=" + Uri.EscapeDataString((string)paged["next"]!))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(new[] { guide, root }.Order(StringComparer.Ordinal), Ids(paged).Concat(Ids(second)).Order(StringComparer.Ordinal));
         (await host.Query.GetJson("search?site=docs&q=pa&limit=1&cursor=" + Uri.EscapeDataString((string)paged["next"]!))).Problem(HttpStatusCode.BadRequest, "usage", "badCursor");
 
         // The same through batch and GraphQL.
@@ -354,6 +356,18 @@ public sealed class BatchAndSearchTests
         Assert.Empty(await reader.Search<Aronia.TestModel.Article>("redir").ToListAsync(ct));
         var plain = Assert.Single(await reader.Search<Aronia.TestModel.Article>("redirect").ToListAsync(ct));
         Assert.Null(plain.Snippet);
+
+        // A search document without its words (as one written by a host from before they were kept) makes the next pass
+        // rebuild them all, whatever the recorded configurations say.
+        await using (var connection = new NpgsqlConnection(host.ConnectionString))
+        {
+            await connection.OpenAsync(ct);
+            await using var command = new NpgsqlCommand("UPDATE aronia.search_documents SET words = NULL", connection);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=usin&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(ct);
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=usin&prefix=true")).Expect(HttpStatusCode.OK).Json));
     }
 
     [Fact]

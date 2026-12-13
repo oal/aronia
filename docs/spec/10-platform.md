@@ -512,7 +512,8 @@ public sealed class NotifySlack : IEventHandler
   with `prefix=true` the last word of the query also finds the words it begins, for search as you type (both since
   0.1.0-preview.5, [06](06-api.md#query-api)). For that a search document also keeps its words as written
   (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; migration
-  0008 adds it and forgets `search.fts`, so the next pass rebuilds every search document and fills it). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+  0008 adds it and forgets `search.fts`, so the next pass rebuilds every search document and fills it; a pass also
+  rebuilds them all when one has no words, as one written by an older host during a rolling deploy would). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
 - As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
   `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
   - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec

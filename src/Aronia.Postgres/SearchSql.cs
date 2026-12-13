@@ -182,7 +182,8 @@ internal static class SearchSql
             return new Ts($"{{v}} @@ {tsquery}", $"ts_rank_cd({{v}}, {tsquery})", tsquery);
         }
         var starts = $"to_tsquery({Simple}, {param(Sql.Text(prefix.Prefix))})";
-        // The text's words that begin with the last word (at most 32), each quoted as a to_tsquery word.
+        // The text's words that begin with the last word (at most 32), each quoted as a to_tsquery word. Stop words have no
+        // stem to highlight in the locale's configuration: a prefix that begins only those ("th") marks nothing.
         var word = param(Sql.Text(prefix.Word));
         var begun = $"""
             coalesce((SELECT to_tsquery({config}, string_agg('''' || replace(replace(u.lexeme, '\', '\\'), '''', '''''') || '''', ' | '))
@@ -215,7 +216,8 @@ internal static class SearchSql
         var words = query.Prefix is null ? "NULL::tsvector" : query.Source is PublishedSource
             ? "s.words"
             : $"(CASE WHEN d.priority = 0 THEN s.words ELSE {Words(query.Fields)} END)";
-        static string Over(string sql, string v, string w) => sql.Replace("{v}", v, StringComparison.Ordinal).Replace("{w}", w, StringComparison.Ordinal);
+        // Both at once, so neither is looked for in what the other put in.
+        static string Over(string sql, string v, string w) => System.Text.RegularExpressions.Regex.Replace(sql, "\\{[vw]\\}", m => m.Value == "{v}" ? v : w);
         var join = query.Source is PublishedSource ? "JOIN" : "LEFT JOIN";
         // Ranking reads every match's vector, so a word most documents contain would rank the whole site: the newest
         // MaxCandidates matches (ids are UUIDv7, so the order is creation time) are ranked, the rest aren't returned.
