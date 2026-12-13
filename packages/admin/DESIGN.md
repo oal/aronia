@@ -314,6 +314,10 @@ by the text, `spark` among them.
 ### Badges, chips and tokens
 - 22 px, 4 px corners, a soft fill and the tone's ink, 12 px/600; tones accent, changeset (with its dot), success,
   warning (amber with its line), danger. No pills.
+- Restricted (M20-D): a 14 px lock in `--text-2` (`.restricted-mark`) where a row is tight (the tree; its words are
+  visually hidden and its title), a neutral badge with the lock and who reads it (`.badge-restricted`) where there is
+  room (the media library), and the lock with "Only Members" beside a field's label (`.field-visibility`). A visibility
+  change in a review is amber like a move (`.badge-visibility`); a widening sits in a warning notice.
 
 ### Panels
 - White, 1 px `--border`, 10 px, `--shadow`; a header row with a 28 px icon tile and a hairline under it.

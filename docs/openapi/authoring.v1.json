@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:26ecd00f321901c7e71a9c38ee9f34fbd9464136618c2d427c7b97b0c52c5a8a"
+    "x-aronia-catalog-hash": "sha256:c7003482221da4e2cdc872001d04a174403fe492a8bb2bc7bba3f6267a23e4a2"
   },
   "servers": [
     {
@@ -19810,6 +19810,9 @@
                           }
                         }
                       },
+                      "visibilityChanged": {
+                        "type": "boolean"
+                      },
                       "version": {
                         "type": [
                           "string",
@@ -20535,6 +20538,9 @@
                             "type": "string"
                           }
                         }
+                      },
+                      "visibilityChanged": {
+                        "type": "boolean"
                       },
                       "version": {
                         "type": [
@@ -22505,6 +22511,9 @@
                       }
                     }
                   },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
                   "version": {
                     "type": [
                       "string",
@@ -23243,6 +23252,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -24025,6 +24037,9 @@
                       }
                     }
                   },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
                   "version": {
                     "type": [
                       "string",
@@ -24698,6 +24713,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -25518,6 +25536,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -26762,6 +26783,9 @@
                   }
                 }
               },
+              "visibilityChanged": {
+                "type": "boolean"
+              },
               "version": {
                 "type": [
                   "string",
@@ -27220,6 +27244,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -27964,6 +27991,9 @@
                       }
                     }
                   },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
                   "version": {
                     "type": [
                       "string",
@@ -28671,6 +28701,9 @@
                       }
                     }
                   },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
                   "version": {
                     "type": [
                       "string",
@@ -29373,6 +29406,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -30086,6 +30122,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -31254,6 +31293,9 @@
                       }
                     }
                   },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
                   "version": {
                     "type": [
                       "string",
@@ -31958,6 +32000,9 @@
                   }
                 }
               },
+              "visibilityChanged": {
+                "type": "boolean"
+              },
               "version": {
                 "type": [
                   "string",
@@ -32223,6 +32268,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [
@@ -33010,6 +33058,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
                   },
                   "version": {
                     "type": [

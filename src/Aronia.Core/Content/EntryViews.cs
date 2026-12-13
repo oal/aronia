@@ -54,6 +54,12 @@ public sealed record EntrySys
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>> EffectiveVisibility { get; init; } = [];
 
+    /// <summary>
+    /// True when this read's changeset records a change of the entry's own visibility (M20-D), as it records a move;
+    /// otherwise false. The admin marks the change with it.
+    /// </summary>
+    public bool VisibilityChanged { get; init; }
+
     /// <summary>The published version this read is based on, or null when never published.</summary>
     public required Guid? Version { get; init; }
 

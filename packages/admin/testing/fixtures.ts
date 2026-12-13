@@ -38,6 +38,7 @@ export const ids = {
   oldExhibition: "0195f3b0-0000-7000-8000-00000000000b",
   mainMenu: "0195f3b0-0000-7000-8000-00000000000c",
   footerMenu: "0195f3b0-0000-7000-8000-00000000000d",
+  staffRoom: "0195f3b0-0000-7000-8000-00000000000e",
 } as const;
 
 export const changesets = {
@@ -79,7 +80,7 @@ export const manifest: Json = {
         { key: "place", kind: "text", label: "Place", nullable: true, group: "When and where", localized: true },
         { key: "speaker", kind: "ref", targets: ["author"], label: "Speaker", nullable: true, group: "When and where" },
         { key: "seats", kind: "number", label: "Seats", nullable: true, group: "Sign-up", constraints: { min: 1, max: 200 } },
-        { key: "signUp", kind: "link", label: "Sign-up link", nullable: true, group: "Sign-up" },
+        { key: "signUp", kind: "link", label: "Sign-up link", nullable: true, group: "Sign-up", visibility: ["members"] },
       ],
     }),
     page("newsList", "News list", { childTypes: ["newsStory"] }),
@@ -95,8 +96,16 @@ export const manifest: Json = {
   ],
   objects: [],
   enums: [],
+  visibilityGroups: [
+    { key: "members", label: "Members", description: "Readers with a library card" },
+    { key: "staff", label: "Staff", description: "The library's own people" },
+  ],
   labels: {
     nb: {
+      "visibility:members": "Medlemmer",
+      "visibility:members:description": "Lesere med lånekort",
+      "visibility:staff": "Ansatte",
+      "visibility:staff:description": "Bibliotekets egne folk",
       landingPage: "Landingsside",
       eventPage: "Arrangement",
       newsList: "Nyhetsliste",
@@ -164,8 +173,9 @@ export function treeLevel(root: string | null, changeset: string | null): Json[]
       node(ids.gardenTalk, "eventPage", "Garden talk in April", 1, ids.home, inApril ? "changed" : "published", "published"),
       node(ids.volunteer, "landingPage", "Volunteer with us", 1, ids.home, "changed", "published"),
       node(ids.news, "newsList", "News", 1, ids.home, "published", "published", { hasChildren: true }),
-      node(ids.board, "landingPage", "Board members", 1, ids.home, "unpublished", null, { moved: inApril }),
+      node(ids.board, "landingPage", "Board members", 1, ids.home, "unpublished", null, { moved: inApril, ...(inApril ? { visibilityChanged: true } : { effectiveVisibility: [["members"]], visibility: ["members"] }) }),
       node(ids.contact, "landingPage", "Contact", 1, ids.home, "published", "changed"),
+      node(ids.staffRoom, "landingPage", "Staff room", 1, ids.home, "published", null, { effectiveVisibility: [["staff"]], visibility: ["staff"] }),
     ];
   if (root === ids.news)
     return [
@@ -729,7 +739,15 @@ export function changesetDiff(id: string, options: ChangesetOptions = {}): Json 
             parts: [{ locale: "en", changes: [{ path: "slug", before: null, after: "spring-opening-hours" }, { path: "title", before: null, after: "Spring opening hours" }], conflicts: [] }],
             changes: [{ kind: "create", locale: null }],
           },
-          { entry: ids.board, type: "landingPage", title: "Board members", created: false, parts: [], changes: [{ kind: "move", locale: null }] },
+          {
+            entry: ids.board,
+            type: "landingPage",
+            title: "Board members",
+            created: false,
+            parts: [],
+            changes: [{ kind: "move", locale: null }, { kind: "visibility", locale: null }],
+            visibility: { before: ["members"], after: ["public"], widens: true, pages: [{ entry: ids.board, before: [["members"]], after: [], widens: true }], count: 3 },
+          },
         ];
   return { changeset: id, contentHash: "c0ffee", state: view["state"] ?? "open", review: view["review"] ?? null, total: items.length, next: null, entries: items };
 }
@@ -857,7 +875,7 @@ export function assetRows(): Json[] {
     assetRow(assetIds.readingRoom, "The reading room at dusk", "image", assetFile("a2".repeat(32), "reading-room.jpg", "image/jpeg", { width: 2400, height: 1600, size: 612_352 }), 90),
     assetRow(assetIds.childrensCorner, "Children's corner with the new shelves", "image", assetFile("a3".repeat(32), "childrens-corner.png", "image/png"), 60 * 5, { status: "changed" }),
     assetRow(assetIds.courtyard, null, "image", assetFile("a4".repeat(32), "courtyard-oak.jpg", "image/jpeg"), 30, { status: "unpublished", lastEdit: { by: people.claude, at: ago(30) } }),
-    assetRow(assetIds.programme, "Spring programme", "document", assetFile("a5".repeat(32), "spring-programme.pdf", "application/pdf", { width: null, height: null, size: 1_204_224 }), 60 * 30),
+    assetRow(assetIds.programme, "Spring programme", "document", assetFile("a5".repeat(32), "spring-programme.pdf", "application/pdf", { width: null, height: null, size: 1_204_224 }), 60 * 30, { visibility: ["members"] }),
   ];
 }
 
@@ -1398,6 +1416,87 @@ export function systemHost(options: SystemOptions = {}): Handler {
         return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_skip" }, body: { handler: name, skipped, cursor: "975.1" } } : ok({ handler: name, skipped, cursor: "975.2" });
       }
       return ok({ handler: name, cursor: true, failures: 1 });
+    }
+    return library(call);
+  };
+}
+
+/** The members' section and a page under it, for who may read an entry (M20-D). */
+export const visibilityIds = {
+  section: "0195f3b0-0000-7000-8000-0000000007a1",
+  page: "0195f3b0-0000-7000-8000-0000000007a2",
+} as const;
+
+export interface VisibilityOptions {
+  /** The changeset the panel reads in; with it the page's visibility is changed there. */
+  changeset?: string | null;
+  /** access.mine without content.visibility (the panel is read-only). */
+  readOnly?: boolean;
+}
+
+/** An entry as entries.get answers it, with its own visibility. */
+function visibilityEntry(id: string, title: string, url: string, parent: string | null, visibility: string[], changed = false): Json {
+  return {
+    id,
+    type: "landingPage",
+    locale: "en",
+    sys: {
+      site: "main",
+      visibility,
+      effectiveVisibility: visibility[0] === "public" ? [] : [visibility],
+      visibilityChanged: changed,
+      version: "v1",
+      revision: 2,
+      status: "published",
+      title,
+      url,
+      locales: ["en"],
+      createdAt: ago(60 * 24 * 30),
+      updatedAt: ago(60),
+      publishedAt: ago(60 * 24),
+      firstPublishedAt: ago(60 * 24 * 30),
+      parent,
+      leases: [],
+    },
+    fields: { title, slug: url.split("/").pop() ?? "" },
+  };
+}
+
+/**
+ * The library's host with the members' section (members only) and a page under it: entries.get for both, and
+ * entries.setVisibility, whose dry run widens (with its confirm token) when the choice is everyone and narrows otherwise.
+ */
+export function visibilityHost(options: VisibilityOptions = {}): Handler {
+  const library = libraryHost();
+  return (call: Call) => {
+    const url = new URL(call.path, "https://cms.example.com");
+    const path = url.pathname;
+    const changeset = url.searchParams.get("changeset");
+    if (path === `${BASE}/access`) return ok(accessOf(options.readOnly ? { permissions: ["content.read", "content.write"] } : {}));
+    if (path === `${BASE}/entries/${visibilityIds.section}`) return ok(visibilityEntry(visibilityIds.section, "For members", "/members", ids.home, ["members"]));
+    if (path === `${BASE}/entries/${visibilityIds.page}`) {
+      const inChangeset = options.changeset != null && changeset === options.changeset;
+      return ok(visibilityEntry(visibilityIds.page, "Reading circle", "/members/reading-circle", visibilityIds.section, inChangeset ? ["members", "staff"] : ["public"], inChangeset));
+    }
+    if (path === `${BASE}/entries/${ids.home}`) return ok(visibilityEntry(ids.home, "Home", "/", null, ["public"]));
+    if (path.endsWith("/visibility") && call.method === "POST") {
+      const id = path.split("/").at(-2) ?? visibilityIds.page;
+      const body = (call.body ?? {}) as { visibility?: string[] };
+      const after = body.visibility ?? ["public"];
+      const widens = after.includes("public");
+      const dry = url.searchParams.get("dryRun") === "true";
+      const visibility: Json = {
+        before: ["members"],
+        after,
+        widens,
+        pages: [
+          { entry: id, before: [["members"]], after: widens ? [] : [after], widens },
+          { entry: visibilityIds.page, before: [["members"]], after: widens ? [] : [after], widens },
+        ],
+        count: 14,
+      };
+      const result: Json = { entry: visibilityEntry(id, "For members", "/members", ids.home, after), visibility, dryRun: dry, warnings: [] };
+      return dry ? { status: 200, headers: { "aronia-confirm-token": "ct_visibility" }, body: result } : ok(result);
     }
     return library(call);
   };

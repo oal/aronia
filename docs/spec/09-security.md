@@ -704,7 +704,7 @@ so production can't be mistaken for anything else.
 
 Designed after looking at fifteen other CMSs ([read-access.md](../research/read-access.md),
 [ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility), M20-B (field
-visibility) and M20-C (restricted files) are built, as below; the admin (M20-D) is planned. The read side above
+visibility), M20-C (restricted files) and M20-D (the admin, [13](13-admin.md#visibility-m20)) are built, as below. The read side above
 (the engine's visibility check, read tokens with groups, `VisitorGroups`, private sites) stays as it is and gains these:
 
 - **Visibility is content.** An entry's visibility is a system property drafted and published like its placement: it

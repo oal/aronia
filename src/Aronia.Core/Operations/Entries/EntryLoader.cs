@@ -536,6 +536,7 @@ internal static class EntryLoader
                 Parent = type.IsPage ? loaded.CurrentParent : null,
                 Visibility = VisibilityRule.Parse(loaded.Visibility).ToNames(),
                 EffectiveVisibility = VisibilityRule.Parse(entry.EffectiveVisibility).Requirements,
+                VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility,
             },
             Fields = fields,
         };

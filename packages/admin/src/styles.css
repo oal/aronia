@@ -3244,6 +3244,95 @@ select.input {
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
 }
+/* Who may read an entry (M20-D): the Details tab's panel beside where the page sits, as the entry panel's facts. */
+.editor-visibility .panel-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+.editor-visibility .panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.editor-visibility .facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.editor-visibility .facts dd {
+  margin-bottom: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.editor-visibility .facts dt {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+.editor-visibility .panel-title,
+.editor-visibility .visibility-readers {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.editor-visibility .panel-title svg,
+.editor-visibility .facts dd svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.visibility-from {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.visibility-when {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.visibility-groups {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+/* A restricted page, asset or field: a lock in the ink of quiet text, its words for screen readers or beside it. */
+.restricted-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--text-2);
+}
+.restricted-mark svg,
+.field-visibility svg,
+.badge-restricted svg {
+  width: 14px;
+  height: 14px;
+}
+.badge-restricted {
+  gap: 4px;
+}
+.field-visibility {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+.badge-visibility {
+  background: var(--attn-soft);
+  border-color: var(--attn-line);
+  color: var(--attn);
+}
+.review-visibility {
+  display: grid;
+  gap: var(--space-2);
+}
+.review-visibility p {
+  margin: 0;
+}
 .locale-list {
   margin: 0;
   padding: 0;

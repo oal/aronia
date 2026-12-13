@@ -48,6 +48,8 @@ export interface FieldDef {
   requiresPermission: string | null;
   /** A rich-text field's allowed nodes and marks (`[RichText(Allow = …)]`), or null when it allows every one. */
   allow: RichTextAllow | null;
+  /** Who reads the field on the Query API (`[Visibility]`, M20-B): `signedIn`, group keys or `nobody`; null for every reader. */
+  visibility?: readonly string[] | null;
 }
 
 /** The nodes and marks a rich-text field allows: text, list items and table rows and cells come with their parents. */
@@ -74,7 +76,16 @@ export interface TypeDef {
   parentTypes: readonly string[] | null;
   childTypes: readonly string[] | null;
   leaf: boolean;
+  /** The type's minimum visibility (`[Visibility]` on the type, M20-A): `signedIn` or group keys; null for public. */
+  visibility?: readonly string[] | null;
   fields: readonly FieldDef[];
+}
+
+/** A visibility group the model declares (`[assembly: VisibilityGroup]`), labelled in the UI language. */
+export interface VisibilityGroupDef {
+  key: string;
+  label: string;
+  description: string | null;
 }
 
 export interface ObjectDef {
@@ -94,6 +105,8 @@ export interface FormModel {
   enums: ReadonlyMap<string, EnumDef>;
   /** The manifest's translations for the UI language (`labels.{language}`). */
   labels: { readonly [key: string]: string };
+  /** The visibility groups the model declares, in the manifest's order (M20). */
+  groups?: readonly VisibilityGroupDef[];
 }
 
 function str(value: JsonValue | undefined): string | null {
@@ -159,6 +172,7 @@ export function readField(f: JsonObject, index: number, computed = false): Field
     item,
     requiresPermission: str(f["requiresPermission"]),
     allow: isObject(f["allow"]) ? { nodes: strings(f["allow"]["nodes"]), marks: strings(f["allow"]["marks"]) } : null,
+    visibility: Array.isArray(f["visibility"]) && f["visibility"].length > 0 ? strings(f["visibility"]) : null,
   };
 }
 
@@ -178,7 +192,7 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
   const types = new Map<string, TypeDef>();
   const objects = new Map<string, ObjectDef>();
   const enums = new Map<string, EnumDef>();
-  if (!isObject(manifest)) return { types, objects, enums, labels: {} };
+  if (!isObject(manifest)) return { types, objects, enums, labels: {}, groups: [] };
   for (const t of Array.isArray(manifest["types"]) ? manifest["types"] : []) {
     if (!isObject(t)) continue;
     const key = str(t["key"]);
@@ -200,6 +214,7 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
       parentTypes: Array.isArray(t["parentTypes"]) ? strings(t["parentTypes"]) : null,
       childTypes: Array.isArray(t["childTypes"]) ? strings(t["childTypes"]) : null,
       leaf: t["leaf"] === true,
+      visibility: Array.isArray(t["visibility"]) && t["visibility"].length > 0 ? strings(t["visibility"]) : null,
       fields: [...fields, ...computed],
     });
   }
@@ -227,7 +242,18 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
       if (typeof v === "string") labels[k] = v;
     }
   }
-  return { types, objects, enums, labels };
+  const groups: VisibilityGroupDef[] = [];
+  for (const g of Array.isArray(manifest["visibilityGroups"]) ? manifest["visibilityGroups"] : []) {
+    if (!isObject(g)) continue;
+    const key = str(g["key"]);
+    if (key === null) continue;
+    groups.push({
+      key,
+      label: labels[`visibility:${key}`] ?? str(g["label"]) ?? humanizeKey(key),
+      description: labels[`visibility:${key}:description`] ?? str(g["description"]),
+    });
+  }
+  return { types, objects, enums, labels, groups };
 }
 
 /**

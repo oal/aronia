@@ -59,6 +59,18 @@ public sealed class VisibilityAdminReadsTests
         var summary = found.Single(i => (string?)i!["id"] == section)!;
         Assert.Equal("""["members"]""", Text(summary["visibility"]));
         Assert.True((bool)summary["visibilityChanged"]!);
+
+        // access.mine: content.visibility is one of a type's permissions, as the admin's hint reads it (the panel is
+        // read-only without it).
+        var access = (await host.Authoring.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+        var articleAccess = access["sites"]!.AsArray().Single(x => (string?)x!["site"] == "docs")!["types"]!.AsArray().Single(x => (string?)x!["type"] == "article")!;
+        Assert.Contains("content.visibility", articleAccess["permissions"]!.AsArray().Select(x => (string?)x));
+
+        // entries.get: marked as changed in the changeset's read, not in the shared draft's.
+        var read = (await host.Authoring.GetJson($"entries/{section}?changeset={changeset}")).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)read["sys"]!["visibilityChanged"]!);
+        var sharedRead = (await host.Authoring.GetJson($"entries/{section}")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)sharedRead["sys"]!["visibilityChanged"]!);
         Assert.Null(found.Single(i => (string?)i!["id"] == pages[0])!["visibility"]);
 
         // The review's row: narrowing four pages.

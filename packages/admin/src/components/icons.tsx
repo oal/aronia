@@ -252,6 +252,13 @@ const PATHS = {
       <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3" />
     </>
   ),
+  /** Who may read it is narrower than everyone (M20-D): a restricted page or file, a field with a visibility. */
+  lock: (
+    <>
+      <rect x="5.5" y="10.5" width="13" height="10" rx="1.5" />
+      <path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" />
+    </>
+  ),
   /** An agent's mark, always beside its name (agents get no colour of their own; the spark is drawn filled). */
   spark: (
     <path

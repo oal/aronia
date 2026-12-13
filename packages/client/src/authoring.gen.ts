@@ -1691,6 +1691,7 @@ export interface ComponentsExtractResult {
         site: string | null;
         visibility?: string[];
         effectiveVisibility?: (string[])[];
+        visibilityChanged?: boolean;
         version: string | null;
         revision: number;
         status: "unpublished" | "published" | "changed";
@@ -1830,6 +1831,7 @@ export interface ComponentsInlineResult {
         site: string | null;
         visibility?: string[];
         effectiveVisibility?: (string[])[];
+        visibilityChanged?: boolean;
         version: string | null;
         revision: number;
         status: "unpublished" | "published" | "changed";
@@ -2195,6 +2197,7 @@ export interface DraftsResolveConflictsResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -2331,6 +2334,7 @@ export interface EntriesAddLocaleResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -2476,6 +2480,7 @@ export interface EntriesCreateResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -2609,6 +2614,7 @@ export interface EntriesDeleteResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -2770,6 +2776,7 @@ export interface EntriesDuplicateResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -3001,6 +3008,7 @@ export interface EntriesGetResult {
     site: string | null;
     visibility?: string[];
     effectiveVisibility?: (string[])[];
+    visibilityChanged?: boolean;
     version: string | null;
     revision: number;
     status: "unpublished" | "published" | "changed";
@@ -3085,6 +3093,7 @@ export interface EntriesMoveResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -3218,6 +3227,7 @@ export interface EntriesPublishResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -3354,6 +3364,7 @@ export interface EntriesReplacePartResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -3487,6 +3498,7 @@ export interface EntriesRestoreResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -3623,6 +3635,7 @@ export interface EntriesRestoreVersionResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -3840,6 +3853,7 @@ export interface EntriesSetVisibilityResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -3973,6 +3987,7 @@ export interface EntriesSingletonResult {
     site: string | null;
     visibility?: string[];
     effectiveVisibility?: (string[])[];
+    visibilityChanged?: boolean;
     version: string | null;
     revision: number;
     status: "unpublished" | "published" | "changed";
@@ -4020,6 +4035,7 @@ export interface EntriesUnpublishResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";
@@ -4173,6 +4189,7 @@ export interface EntriesUpdateResult {
       site: string | null;
       visibility?: string[];
       effectiveVisibility?: (string[])[];
+      visibilityChanged?: boolean;
       version: string | null;
       revision: number;
       status: "unpublished" | "published" | "changed";

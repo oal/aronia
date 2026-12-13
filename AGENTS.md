@@ -49,7 +49,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   doesn't admit wherever `DocumentShaper` shapes (`FieldSchema.Admits`), `fieldHidden` on `where`/`sort`
   (`QueryEngine.CheckHidden`), never in a search index (`QueryEngine.SearchFields`), `visibility: public` webhooks; sync and
   plan steps carry an entry's own visibility. M20-C restricted files (done): signed, hour-stable `access=` URLs for restricted assets' files.
-  M20-D (the admin) is planned.
+  M20-D the admin (done): `editor/VisibilityPanel.tsx` in the Details tab, the tree's locks (`sites.tree`'s
+  `effectiveVisibility`), the media library's badge, the review's visibility row (`changesets.diff`'s `visibility`); M20 is done.
 
 ## Build and test
 

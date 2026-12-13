@@ -219,7 +219,10 @@ changeset's entries, 0 once it is published or abandoned, when its drafts are go
 A page loads only its own entries' plans; `contentHash` is the whole changeset's on every page (for an open changeset
 computing it still reads every draft in it, [v1-readiness](../perf/v1-readiness.md)), so a reader of several pages
 (the review UI, `aronia cs diff --all`) can tell the content changed between them. `changesets.validate` returns `valid` and
-the `problem` publishing would raise. `changesets.publish` returns the changeset and, per entry, the versions written,
+the `problem` publishing would raise. *M20-D*: an entry whose own visibility the changeset changes carries
+`visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
+visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
+`entries.setVisibility`'s dry run is. `changesets.publish` returns the changeset and, per entry, the versions written,
 the parts unpublished, its lifecycle and routes. Since M8-B2 a changeset read and `changesets.diff` carry its `review`
 (`requested`, `approvals` with `by`, `at`, `method`, `contentHash`, `current` and `comment`, `rejected`, `approved`,
 `approvalStale`, `approvalPath`; since M8-C also `history`, every review step oldest first with its `kind`
@@ -852,7 +855,11 @@ statement, it steps through sibling ranges (three index ranges cut at the page s
 with a draft key, and, keyless ones last by id) and asks which of each range's
 pages have children in one statement, so a page costs a few statements per level it visits, never the tree's size. Each item is the page's
 summary in the view (title, status, each locale's status, locales, URL, last edit), its depth, parent and whether it
-has children. The cursor is the last item's path from depth 0. *As built (M11-D)*: each item carries the page's live
+has children. *M20-D*: each item also carries `effectiveVisibility` (the requirements its published documents would
+carry in the view: its own visibility, its type's minimum and every ancestor's, drafted changes in a changeset's view
+included, ancestors above `root` read once per level), its own `visibility` (null when public) and `visibilityChanged`
+(the view's changeset records a change of it, like `moved`); `entries.find`'s summaries carry `visibility` and
+`visibilityChanged` the same way, and `entries.get`'s `sys.visibilityChanged`. The cursor is the last item's path from depth 0. *As built (M11-D)*: each item carries the page's live
 edit leases (`leases`, read for the whole page at once), as `entries.get` (`sys.leases`) and `entries.find`'s rows do.
 *M15-A*: in a changeset's view a page that exists only as a never-published shared draft is summarised from that draft
 (its title, statuses and locales), with `layer: "shared"`, as `entries.find` does.

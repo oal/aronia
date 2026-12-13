@@ -56,7 +56,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
 {
     /// <summary>The permissions that apply to a content type's entries.</summary>
     private static readonly string[] ContentPermissions =
-        [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ChangesetsApprove];
+        [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility, Permissions.ChangesetsApprove];
 
     public async ValueTask<AccessView> Handle(GetMyAccess op, OperationContext ctx, CancellationToken ct)
     {

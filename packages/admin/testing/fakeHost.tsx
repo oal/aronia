@@ -37,7 +37,7 @@ export function accessOf(overrides: { [key: string]: Json } = {}): { [key: strin
   return {
     actor: { kind: "user", id: "ola@example.com", name: "Ola Nordmann", client: null, agent: false },
     scopes: ["content:read", "content:write", "content:publish", "admin"],
-    permissions: ["content.read", "content.write", "content.publish", "changesets.approve", "tokens.manage", "users.manage"],
+    permissions: ["content.read", "content.write", "content.publish", "content.visibility", "changesets.approve", "tokens.manage", "users.manage"],
     publishDirectly: true,
     publishApproval: null,
     approve: true,
