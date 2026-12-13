@@ -23,7 +23,7 @@ public sealed class SearchHit<T> where T : class
         Matches = [.. (snippet["matches"] as JsonArray ?? []).OfType<JsonObject>().Select(m => new Range((int)m["start"]!, (int)m["end"]!))];
         if (snippet["section"] is JsonObject section)
         {
-            Section = new SnippetSection((string)section["field"]!, (int)section["index"]!, (string)section["heading"]!, (int)section["level"]!);
+            Section = new SnippetSection((string)section["field"]!, (int)section["index"]!, (string)section["heading"]!, (int)section["level"]!, (string?)section["id"]);
         }
     }
 
@@ -44,7 +44,8 @@ public sealed class SearchHit<T> where T : class
 /// <param name="Index">The heading's position among the field's top-level headings, 0 first.</param>
 /// <param name="Heading">The heading's text.</param>
 /// <param name="Level">The heading's level, 1 to 6.</param>
-public sealed record SnippetSection(string Field, int Index, string Heading, int Level);
+/// <param name="Id">The heading's own anchor (its <c>attrs.id</c>), when it names one; a renderer uses it before one made from the text.</param>
+public sealed record SnippetSection(string Field, int Index, string Heading, int Level, string? Id = null);
 
 /// <summary>
 /// A full-text search of a site's entries of a type (or of every type with an interface) in the reader's locale, as the

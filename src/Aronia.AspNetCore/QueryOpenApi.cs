@@ -153,8 +153,8 @@ public static class QueryOpenApi
                     {
                         ["text"] = Type("string"),
                         ["matches"] = Array(Object(("start", Type("integer")), ("end", Type("integer")))),
-                        ["section"] = Described(Object(("field", Type("string")), ("index", Type("integer")), ("heading", Type("string")), ("level", Type("integer"))),
-                            "The heading above the first match, when it is in a rich text field below a heading: the field, the heading's position among the field's top-level headings (0 first), its text and level."),
+                        ["section"] = Described(Object(("field", Type("string")), ("index", Type("integer")), ("heading", Type("string")), ("level", Type("integer")), ("id", Type("string"))),
+                            "The heading above the first match, when it is in a rich text field below a heading: the field, the heading's position among the field's top-level headings (0 first), its text, its level and its own anchor (attrs.id) when it names one."),
                     },
                     ["required"] = new JsonArray("text", "matches"),
                 },

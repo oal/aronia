@@ -1,34 +1,29 @@
 using System.Globalization;
-using System.Text;
 
 namespace Aronia.Query;
 
 /// <summary>
 /// Search as you type (docs/spec/06-api.md#search): with <c>prefix</c>, the last word of a query that doesn't end in a
-/// space also finds the words it begins. The rest of the query keeps web-search syntax; the last word becomes a
-/// <c>to_tsquery</c> of its own, in two parts joined by OR. <see cref="Split.Prefix"/> is the word as a prefix in the
-/// <c>simple</c> configuration, which drops no stop words, so "do" finds "document" and "in" "install".
-/// <see cref="Split.Last"/> is in the locale's: the word's stem as a prefix, or one of its last few shortenings as a
-/// whole word, because the index holds stems and an unfinished word can run past its stem ("searchin" is past "search",
-/// which is what "searching" is indexed as, and "configuratio" past "configur").
+/// space also finds the words it begins. The rest of the query keeps web-search syntax and is matched against the search
+/// vector (stems, in the locale's configuration); the last word is matched as a prefix of the words as written (the
+/// search document's <c>words</c>, in the <c>simple</c> configuration: no stemming, no stop words). Matching it against
+/// the stems instead would miss what runs past a short stem ("usin" isn't a prefix of "use", what "using" is indexed as)
+/// and find what a stem cut short ("postgres" past "post", what "posts" is indexed as).
 /// </summary>
 public static class SearchPrefix
 {
     /// <summary>The shortest last word that is matched as a prefix: one letter would find most of a site.</summary>
     public const int MinLength = 2;
 
-    /// <summary>How many letters an unfinished word may have past its stem ("configuratio" past "configur").</summary>
-    public const int MaxShortening = 5;
-
-    /// <summary>The shortest shortening that is tried as a whole word.</summary>
-    public const int MinShortening = 4;
-
     /// <summary>
     /// The query split for a prefix search: <paramref name="Head"/> in web-search syntax (empty when the query is one
-    /// word), <paramref name="Prefix"/> the last word as a prefix for the <c>simple</c> configuration (<c>'do':*</c>), and
-    /// <paramref name="Last"/> as a <c>to_tsquery</c> text for the locale's (<c>'searchin':* | 'searchi' | 'search' | 'searc'</c>).
+    /// word) and <paramref name="Word"/>, the last word as typed (letters, digits and combining marks only).
     /// </summary>
-    public sealed record Split(string Head, string Prefix, string Last);
+    public sealed record Split(string Head, string Word)
+    {
+        /// <summary>The word as a prefix, a <c>to_tsquery</c> text for the <c>simple</c> configuration (<c>'redir':*</c>).</summary>
+        public string Prefix => $"'{Word}':*";
+    }
 
     /// <summary>
     /// The query split for a prefix search, or null when its last word can't be a prefix: the query ends in a space or a
@@ -54,14 +49,7 @@ public static class SearchPrefix
         {
             return null;
         }
-        var last = new StringBuilder();
-        last.Append('\'').Append(word).Append("':*");
-        var letters = StringInfo.ParseCombiningCharacters(word);
-        for (var cut = 1; cut <= MaxShortening && letters.Length - cut >= MinShortening; cut++)
-        {
-            last.Append(" | '").Append(word, 0, letters[letters.Length - cut]).Append('\'');
-        }
-        return new Split(head.Trim(), $"'{word}':*", last.ToString());
+        return new Split(head.Trim(), word);
     }
 
     /// <summary>Whether the text's last word is <c>or</c>, the operator.</summary>

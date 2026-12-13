@@ -511,7 +511,7 @@ internal static class SdlWriter
                 sdl.Append("\"A search result and what matched in it.\"\ntype SearchHit {\n  node: Entry!\n  \"An excerpt of the entry's searchable text with the matches marked (null when it has none). Selecting it makes the search excerpt each result.\"\n  snippet: SearchSnippet\n}\n\n");
                 sdl.Append("\"An excerpt of an entry's searchable text.\"\ntype SearchSnippet {\n  text: String!\n  \"Where the matches are in text, as UTF-16 offsets.\"\n  matches: [SnippetMatch!]!\n  \"The heading above the first match, when it is in a rich text field below a heading.\"\n  section: SnippetSection\n}\n\n");
                 sdl.Append("\"A match in a snippet: text from start up to end.\"\ntype SnippetMatch {\n  start: Int!\n  end: Int!\n}\n\n");
-                sdl.Append("\"Where a snippet's first match is: under a heading of a rich text field.\"\ntype SnippetSection {\n  \"The rich text field's key.\"\n  field: String!\n  \"The heading's position among the field's top-level headings, 0 first.\"\n  index: Int!\n  heading: String!\n  level: Int!\n}\n\n");
+                sdl.Append("\"Where a snippet's first match is: under a heading of a rich text field.\"\ntype SnippetSection {\n  \"The rich text field's key.\"\n  field: String!\n  \"The heading's position among the field's top-level headings, 0 first.\"\n  index: Int!\n  heading: String!\n  level: Int!\n  \"The heading's own anchor (attrs.id), when it names one.\"\n  id: String\n}\n\n");
                 sdl.Append("\"How search finds and ranks: full text (the default), by meaning (vector search), or both fused by reciprocal rank.\"\nenum SearchMode {\n  FTS\n  SEMANTIC\n  HYBRID\n}\n\n");
             }
             sdl.Append("type Query {\n");

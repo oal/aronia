@@ -25,9 +25,18 @@ internal static class SearchSql
     public const int MaxCandidates = 1000;
 
     /// <summary>The search vector of the document <c>d</c>: per type, the title and the type's searchable fields.</summary>
-    public static string Vector(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields)
+    public static string Vector(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields) => Vector(fields, QuerySql.LocaleConfig);
+
+    /// <summary>
+    /// The words of the document <c>d</c> as written: its search vector in the <c>simple</c> configuration (no stemming, no
+    /// stop words), which a prefix search's last word is matched against (<c>search_documents.words</c>).
+    /// </summary>
+    public static string Words(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields) => Vector(fields, Simple);
+
+    private const string Simple = "'simple'::regconfig";
+
+    private static string Vector(IReadOnlyDictionary<string, IReadOnlyList<SearchField>> fields, string config)
     {
-        var config = QuerySql.LocaleConfig;
         string Weighted(string text, string weight) => $"setweight(to_tsvector({config}, coalesce({text}, '')), '{weight}')";
         var title = Weighted("d.doc -> 'sys' ->> 'title'", "A");
         var cases = new StringBuilder();
@@ -65,11 +74,11 @@ internal static class SearchSql
         }
         var site = Param(Sql.Text(query.SiteId));
         var locale = Param(Sql.Text(query.Locale));
-        var tsquery = TsQuery(query, locale, Param);
+        var ts = TsQuery(query, locale, Param);
         var types = query.Types is { Count: > 0 } list ? " AND d.type IN (" + string.Join(", ", list.Select(t => "'" + t.Replace("'", "''", StringComparison.Ordinal) + "'")) + ")" : "";
         var visibility = query.Visibility is { } seen ? VisibilityFilter("d.visibility", Param(Sql.TextArray(seen))) : "";
         var candidates = Param(Sql.Int(MaxCandidates));
-        var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, tsquery, types, visibility, candidates);
+        var fts = query.Mode == SearchMode.Semantic ? null : FullText(query, site, locale, ts, types, visibility, candidates);
         var vector = query.Mode == SearchMode.Fts ? null : Nearest(query, site, locale, types, visibility, Param);
         // h: the ranked hits (entry_id, site_id, locale, type, visibility, doc, rank).
         var from = query.Mode switch
@@ -101,18 +110,24 @@ internal static class SearchSql
         // Snippets are excerpted from the page's hits only, after the limit.
         var options = Param(Sql.Text($"StartSel={SearchSnippets.Start}, StopSel={SearchSnippets.Stop}, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \""));
         var marks = Param(Sql.Text(new string([SearchSnippets.Start, SearchSnippets.Stop])));
-        var headline = $"ts_headline(coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), 'simple'::regconfig), " +
-            $"translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, ''), {tsquery}, {options})";
+        var config = Config(locale);
+        // The tags the configuration's parser reads in the text (ts_headline gives each back as a space), for the section
+        // of the snippet (SearchSections); only looked for where the text has a '<'.
+        var tags = $"""
+            CASE WHEN strpos(s.src, '<') > 0 THEN (SELECT array_agg(t.token ORDER BY t.n) FROM pg_ts_config c, ts_parse(c.cfgparser, s.src) WITH ORDINALITY AS t(tokid, token, n)
+                WHERE c.oid = {config} AND t.tokid = (SELECT y.tokid FROM ts_token_type(c.cfgparser) y WHERE y.alias = 'tag')) END
+            """;
         var sql = $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text, d.rank::text, {headline}
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc::text, d.rank::text, ts_headline({config}, s.src, {ts.Headline}, {options}), {tags}
             FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.rank FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}) d
+            CROSS JOIN LATERAL (SELECT translate(left({SnippetText(query.Fields)}, {SnippetSourceLength}), {marks}, '') AS src) s
             ORDER BY d.rank DESC, d.entry_id
             """;
         return (sql, parameters);
     }
 
     /// <summary>How much of a document's searchable text a snippet is excerpted from: the first characters, so a long document costs what a short one does.</summary>
-    public const int SnippetSourceLength = 20_000;
+    public const int SnippetSourceLength = SearchSections.SourceLength;
 
     /// <summary>
     /// The text a snippet of the document <c>d</c> is excerpted from: its type's searchable fields in order (rich text as
@@ -146,40 +161,70 @@ internal static class SearchSql
     }
 
     /// <summary>
-    /// The query as a tsquery in the locale's configuration: web-search syntax, and with <see cref="SearchQuery.Prefix"/>
-    /// the last word as its own tsquery joined with AND: the word as a prefix in the <c>simple</c> configuration (no stop
-    /// words), or in the locale's its stem as a prefix or a shortening as a whole word. The locale names the configuration
-    /// once (a constant for the planner, so the GIN index applies).
+    /// The query as SQL: what a document's vectors (<c>{v}</c>, its stems, and <c>{w}</c>, its words as written) must match,
+    /// its rank, and the tsquery its snippet highlights (over the text <c>s.src</c>).
     /// </summary>
-    private static string TsQuery(SearchQuery query, string locale, Func<NpgsqlParameter, string> param)
+    private sealed record Ts(string Where, string Rank, string Headline);
+
+    /// <summary>
+    /// The query in the locale's configuration, in web-search syntax. With <see cref="SearchQuery.Prefix"/>, the words before
+    /// the last match the stems as before (unless they are only stop words), and the last word matches the words as
+    /// written as a prefix; the rank adds the two. A snippet highlights the words before and the words of the text the
+    /// last word begins, as the locale's configuration has them (so "usin" highlights "using"). The locale names the
+    /// configuration once (a constant for the planner, so the GIN indexes apply).
+    /// </summary>
+    private static Ts TsQuery(SearchQuery query, string locale, Func<NpgsqlParameter, string> param)
     {
-        var config = $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), 'simple'::regconfig)";
+        var config = Config(locale);
         if (query.Prefix is not { } prefix)
         {
-            return $"websearch_to_tsquery({config}, {param(Sql.Text(query.Text))})";
+            var tsquery = $"websearch_to_tsquery({config}, {param(Sql.Text(query.Text))})";
+            return new Ts($"{{v}} @@ {tsquery}", $"ts_rank_cd({{v}}, {tsquery})", tsquery);
         }
-        var last = $"(to_tsquery('simple'::regconfig, {param(Sql.Text(prefix.Prefix))}) || to_tsquery({config}, {param(Sql.Text(prefix.Last))}))";
-        return prefix.Head.Length == 0 ? last : $"(websearch_to_tsquery({config}, {param(Sql.Text(prefix.Head))}) && {last})";
+        var starts = $"to_tsquery({Simple}, {param(Sql.Text(prefix.Prefix))})";
+        // The text's words that begin with the last word (at most 32), each quoted as a to_tsquery word.
+        var word = param(Sql.Text(prefix.Word));
+        var begun = $"""
+            coalesce((SELECT to_tsquery({config}, string_agg('''' || replace(replace(u.lexeme, '\', '\\'), '''', '''''') || '''', ' | '))
+                      FROM (SELECT x.lexeme FROM unnest(to_tsvector({Simple}, s.src)) x WHERE starts_with(x.lexeme, lower({word})) LIMIT 32) u), {starts})
+            """;
+        if (prefix.Head.Length == 0)
+        {
+            return new Ts($"{{w}} @@ {starts}", $"ts_rank_cd({{w}}, {starts})", begun);
+        }
+        var head = $"websearch_to_tsquery({config}, {param(Sql.Text(prefix.Head))})";
+        return new Ts(
+            $"{{w}} @@ {starts} AND (numnode({head}) = 0 OR {{v}} @@ {head})",
+            $"ts_rank_cd({{w}}, {starts}) + CASE WHEN numnode({head}) = 0 THEN 0 ELSE ts_rank_cd({{v}}, {head}) END",
+            $"({head} && {begun})");
     }
+
+    /// <summary>The text-search configuration of the query's locale (<c>simple</c> for a locale without one).</summary>
+    private static string Config(string locale) => $"coalesce((SELECT l.fts_config FROM locales l WHERE l.code = {locale}), {Simple})";
 
     /// <summary>
     /// Full-text matches of the source in the site and locale, with their rank. A published document is matched through
     /// its search document (the GIN index); a stack's drafted ones by the vector computed from them.
     /// </summary>
-    private static string FullText(SearchQuery query, string site, string locale, string tsquery, string types, string visibility, string candidates)
+    private static string FullText(SearchQuery query, string site, string locale, Ts ts, string types, string visibility, string candidates)
     {
         var vector = query.Source is PublishedSource
             ? "s.tsv"
             : $"(CASE WHEN d.priority = 0 THEN s.tsv ELSE {Vector(query.Fields)} END)";
+        // The words as written only for a prefix search (a stack's drafted documents' computed, as their stems are).
+        var words = query.Prefix is null ? "NULL::tsvector" : query.Source is PublishedSource
+            ? "s.words"
+            : $"(CASE WHEN d.priority = 0 THEN s.words ELSE {Words(query.Fields)} END)";
+        static string Over(string sql, string v, string w) => sql.Replace("{v}", v, StringComparison.Ordinal).Replace("{w}", w, StringComparison.Ordinal);
         var join = query.Source is PublishedSource ? "JOIN" : "LEFT JOIN";
         // Ranking reads every match's vector, so a word most documents contain would rank the whole site: the newest
         // MaxCandidates matches (ids are UUIDv7, so the order is creation time) are ranked, the rest aren't returned.
         return $"""
-            (SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, ts_rank_cd(c.v, {tsquery}) AS rank FROM (
-                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, {vector} AS v
+            (SELECT c.entry_id, c.site_id, c.locale, c.type, c.visibility, c.doc, {Over(ts.Rank, "c.v", "c.w")} AS rank FROM (
+                SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc, {vector} AS v, {words} AS w
                 FROM {QuerySql.Relation(query.Source)} d
                 {join} search_documents s ON d.priority = 0 AND s.site_id IS NOT DISTINCT FROM d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
-                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility} AND {vector} @@ {tsquery}
+                WHERE (d.site_id = {site} OR d.site_id IS NULL) AND d.locale = {locale}{types}{visibility} AND {Over(ts.Where, vector, words)}
                 ORDER BY d.entry_id DESC
                 LIMIT {candidates}) c)
             """;

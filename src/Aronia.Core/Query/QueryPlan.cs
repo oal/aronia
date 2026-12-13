@@ -171,6 +171,12 @@ public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, st
 
     /// <summary>A search hit's excerpt when <see cref="SearchQuery.Snippet"/> asked for one: matches between <see cref="SearchSnippets.Start"/> and <see cref="SearchSnippets.Stop"/>.</summary>
     public string? Snippet { get; init; }
+
+    /// <summary>
+    /// What the locale's text-search parser read as tags in the text the snippet is excerpted from, in order: <c>ts_headline</c>
+    /// gives each back as a space (<see cref="SearchSections"/>). Null when the text has none.
+    /// </summary>
+    public IReadOnlyList<string>? SnippetTags { get; init; }
 }
 
 /// <summary>An entry as the change feed reports it: its type, site, and its documents' visibility by locale.</summary>

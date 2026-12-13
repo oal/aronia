@@ -18,25 +18,36 @@ public static class SearchSections
     /// <summary>How much of the text before a match is looked for with it when its whole fragment isn't found.</summary>
     private const int Context = 40;
 
+    /// <summary>How much of a document's searchable text a snippet is excerpted from, in characters (<c>SearchSql.SnippetSourceLength</c>).</summary>
+    public const int SourceLength = 20_000;
+
     /// <summary>
-    /// The section of the snippet's first match, <c>{ field, index, heading, level }</c>: the rich text field's key, the
-    /// heading's position among the field's top-level headings (0 first), its text and its level. Null when the snippet has
-    /// no match, the match is in a field that isn't rich text or above the field's first heading, or the snippet can't be
-    /// placed in the text.
+    /// The section of the snippet's first match, <c>{ field, index, heading, level, id }</c>: the rich text field's key, the
+    /// heading's position among the field's top-level headings (0 first), its text, its level and its <c>attrs.id</c> when
+    /// it has one. Null when the snippet has no match, the match is in a field that isn't rich text or above the field's
+    /// first heading, or the snippet can't be placed in the text for certain.
     /// </summary>
     /// <param name="document">The stored document (<c>fields</c> and <c>sys</c>).</param>
     /// <param name="fields">The searchable fields of the document's type, in order.</param>
     /// <param name="snippet">The snippet as the Query API returns it (<see cref="SearchSnippets.ToJson"/>).</param>
-    public static JsonObject? Find(JsonObject document, IReadOnlyList<SearchField> fields, JsonObject snippet)
+    /// <param name="tags">
+    /// What the text-search parser read as tags in the text, in order (<see cref="DocumentHit.SnippetTags"/>): <c>ts_headline</c>
+    /// gives each back as a space.
+    /// </param>
+    public static JsonObject? Find(JsonObject document, IReadOnlyList<SearchField> fields, JsonObject snippet, IReadOnlyList<string> tags)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(fields);
         ArgumentNullException.ThrowIfNull(snippet);
+        ArgumentNullException.ThrowIfNull(tags);
         if (snippet["matches"] is not JsonArray { Count: > 0 } matches || matches[0] is not JsonObject first || (string?)snippet["text"] is not { } text)
         {
             return null;
         }
-        var (start, end) = ((int)first["start"]!, (int)first["end"]!);
+        if (first["start"] is not JsonValue s || !s.TryGetValue<int>(out var start) || first["end"] is not JsonValue e || !e.TryGetValue<int>(out var end))
+        {
+            return null;
+        }
         if (start < 0 || end > text.Length || end <= start)
         {
             return null;
@@ -47,13 +58,13 @@ public static class SearchSections
             return null;
         }
         var fragmentStart = start < FragmentDelimiter.Length ? 0 : text.LastIndexOf(FragmentDelimiter, start - 1, StringComparison.Ordinal) is var d and >= 0 ? d + FragmentDelimiter.Length : 0;
-        var fragmentEnd = text.IndexOf(FragmentDelimiter, end, StringComparison.Ordinal) is var e and >= 0 ? e : text.Length;
-        // The text as ts_headline gives it back (what its parser reads as a tag is a space), and where each of its
-        // characters is in the source.
-        var (seen, at) = AsHeadlined(source);
+        var fragmentEnd = text.IndexOf(FragmentDelimiter, end, StringComparison.Ordinal) is var f and >= 0 ? f : text.Length;
+        // The text as ts_headline gives it back (each tag a space), and where each of its characters is in the source.
+        var (seen, at) = AsHeadlined(source, tags);
         int? offset = null;
         // The match with its whole fragment, with some text before it, or alone; the shorter ones only where they are once
-        // in the text, since a match found elsewhere would name the wrong section.
+        // in the text, since a match found elsewhere would name the wrong section. A whole fragment that is in the text more
+        // than once is taken where it is first: ts_headline prefers the earliest of fragments that score the same.
         var tries = new[] { (From: fragmentStart, To: fragmentEnd), (From: Math.Max(fragmentStart, start - Context), To: end), (From: start, To: end) }.Distinct().ToList();
         for (var i = 0; i < tries.Count && offset is null; i++)
         {
@@ -73,7 +84,7 @@ public static class SearchSections
         JsonObject? heading = null;
         for (var i = 0; i <= block.Top && i < content.Count; i++)
         {
-            if (content[i] is JsonObject node && (string?)node["type"] == "heading")
+            if (content[i] is JsonObject node && StringOf(node["type"]) == "heading")
             {
                 index++;
                 heading = node;
@@ -83,13 +94,19 @@ public static class SearchSections
         {
             return null;
         }
-        return new JsonObject
+        var section = new JsonObject
         {
             ["field"] = block.Field,
             ["index"] = index,
-            ["heading"] = string.Concat((heading["content"] as JsonArray ?? []).OfType<JsonObject>().Select(n => (string?)n["text"] ?? "")),
-            ["level"] = heading["attrs"]?["level"] is JsonValue level && level.TryGetValue<int>(out var l) ? l : 1,
+            ["heading"] = string.Concat((heading["content"] as JsonArray ?? []).OfType<JsonObject>().Select(n => StringOf(n["text"]) ?? "")),
+            ["level"] = heading["attrs"] is JsonObject levelAttrs && levelAttrs["level"] is JsonValue level && level.TryGetValue<int>(out var l) ? l : 1,
         };
+        // The anchor a heading is given where it names one (renderers use it before one made from the text).
+        if (heading["attrs"] is JsonObject attrs && attrs["id"] is JsonValue id && id.TryGetValue<string>(out var anchor) && anchor.Length > 0)
+        {
+            section["id"] = anchor;
+        }
+        return section;
     }
 
     /// <summary>A text block of a rich text field in the searchable text: where it is, and which top-level node of the field holds it.</summary>
@@ -135,31 +152,52 @@ public static class SearchSections
                 text.Append(found[i].Text);
             }
         }
+        // Only the first SourceLength characters are excerpted from (counted as Postgres counts them, by code point).
+        var length = text.Length;
+        for (int i = 0, points = 0; i < text.Length; i++, points++)
+        {
+            if (points == SourceLength)
+            {
+                length = i;
+                break;
+            }
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+        }
+        if (length < text.Length)
+        {
+            text.Length = length;
+            blocks = [.. blocks.Where(b => b.Start < length).Select(b => b with { End = Math.Min(b.End, length) })];
+        }
         return (text.ToString(), blocks);
     }
 
     /// <summary>
-    /// What Postgres's default text-search parser reads as a tag (<c>&lt;br&gt;</c>, <c>&lt;App /&gt;</c>, <c>List&lt;string&gt;</c>'s
-    /// <c>&lt;string&gt;</c>): <c>ts_headline</c> gives each back as one space.
+    /// The text with each tag as a space, and for each of its characters the position it came from. The tags are the
+    /// parser's, in order, so each is the next place its text is found.
     /// </summary>
-    private static readonly System.Text.RegularExpressions.Regex Tag = new(@"<[/!?]?[A-Za-z][^<>]*>", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
-    /// <summary>The text with each tag as a space, and for each of its characters the position it came from.</summary>
-    private static (string Text, int[] Positions) AsHeadlined(string source)
+    private static (string Text, int[] Positions) AsHeadlined(string source, IReadOnlyList<string> tags)
     {
         var text = new StringBuilder(source.Length);
         var positions = new List<int>(source.Length);
         var at = 0;
-        foreach (System.Text.RegularExpressions.Match tag in Tag.Matches(source))
+        foreach (var tag in tags)
         {
-            for (; at < tag.Index; at++)
+            var found = tag.Length == 0 ? -1 : source.IndexOf(tag, at, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                continue;
+            }
+            for (; at < found; at++)
             {
                 text.Append(source[at]);
                 positions.Add(at);
             }
             text.Append(' ');
-            positions.Add(tag.Index);
-            at = tag.Index + tag.Length;
+            positions.Add(found);
+            at = found + tag.Length;
         }
         for (; at < source.Length; at++)
         {
@@ -168,6 +206,18 @@ public static class SearchSections
         }
         return (text.ToString(), [.. positions]);
     }
+
+    /// <summary>A JSON value as Postgres's <c>-&gt;&gt;</c> reads it: a string as itself, null as null, anything else as its JSON text.</summary>
+    private static string? StringOf(JsonNode? node) => node switch
+    {
+        null => null,
+        JsonValue value when value.GetValueKind() == System.Text.Json.JsonValueKind.String => value.GetValue<string>(),
+        JsonValue value when value.GetValueKind() == System.Text.Json.JsonValueKind.Null => null,
+        _ => node.ToJsonString(),
+    };
+
+    /// <summary>Whether the node is a text node: <c>type</c> the string <c>"text"</c> (what jsonpath's <c>@.type == "text"</c> matches).</summary>
+    private static bool IsText(JsonNode? node) => node is JsonObject obj && obj["type"] is JsonValue type && type.GetValueKind() == System.Text.Json.JsonValueKind.String && type.GetValue<string>() == "text";
 
     private static void Append(StringBuilder text, string value)
     {
@@ -192,14 +242,14 @@ public static class SearchSections
         switch (node)
         {
             case JsonObject obj:
-                if (obj["content"] is JsonArray children && children.Any(c => c is JsonObject child && (string?)child["type"] == "text"))
+                if (obj["content"] is JsonArray children && children.Any(IsText))
                 {
                     var block = new StringBuilder();
                     foreach (var child in children.OfType<JsonObject>())
                     {
-                        block.Append((string?)child["type"] switch
+                        block.Append(StringOf(child["type"]) switch
                         {
-                            "text" => (string?)child["text"],
+                            "text" => StringOf(child["text"]),
                             "hardBreak" => " ",
                             _ => null,
                         });

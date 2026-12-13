@@ -735,6 +735,8 @@ type SnippetSection {
   index: Int!
   heading: String!
   level: Int!
+  "The heading's own anchor (attrs.id), when it names one."
+  id: String
 }
 
 "How search finds and ranks: full text (the default), by meaning (vector search), or both fused by reciprocal rank."

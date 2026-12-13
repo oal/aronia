@@ -279,20 +279,30 @@ public sealed class BatchAndSearchTests
                       {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Install"}]},
                       {"type":"paragraph","content":[{"type":"text","text":"Run the installer, then read the documentation."}]},
                       {"type":"heading","attrs":{"level":3},"content":[{"type":"text","text":"Usage"}]},
-                      {"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Wrap <App> in the router to use the configuration."}]}]}]}]}
+                      {"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Wrap <App> in the router to use the configuration."}]}]}]},
+                      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Filters"}]},
+                      {"type":"paragraph","content":[{"type":"text","text":"Using posts, pass a Func<T, bool> predicate."}]},
+                      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Types"}]},
+                      {"type":"paragraph","content":[{"type":"text","text":"A bool field is a checkbox."}]}]}
                     """),
             }));
         await host.Services.GetRequiredService<SearchIndexer>().RunAsync(ct);
 
-        // An unfinished word finds nothing as a whole word; as a prefix it finds the words it begins, also past their stem
-        // ("searchin" is past "search", which "searching" is indexed as), and the words before it keep web-search syntax.
+        // An unfinished word finds nothing as a whole word; as a prefix it finds the words it begins as written, also past
+        // their stem ("searchin" is past "search", which "searching" is indexed as; "usin" past "use", what "using" is), and
+        // the words before it keep web-search syntax.
         Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=redir")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=redir&prefix=true")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=searchin&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=usin&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // A word isn't matched by a shorter one's stem: "postgres" begins no word here, though it begins "post" ("posts").
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=postgres&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // Words before it that are only stop words don't stop it.
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=the%20redir&prefix=true")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=old%20pa&prefix=true")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal([root], Ids((await host.Query.GetJson("search?site=docs&q=-old%20pa&prefix=true")).Expect(HttpStatusCode.OK).Json));
-        // A prefix that is a stop word ("in", "do") still finds the words it begins, and an unfinished word may run five
-        // letters past its stem ("configuratio" past "configur").
+        // A prefix that is a stop word ("in", "do") still finds the words it begins, and an unfinished word runs past its
+        // stem as far as it likes ("configuratio" past "configur").
         Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=in&prefix=true")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=do&prefix=true")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=configuratio&prefix=true")).Expect(HttpStatusCode.OK).Json));
@@ -311,6 +321,10 @@ public sealed class BatchAndSearchTests
         // In a list, past text Postgres reads as a tag (which ts_headline gives back as a space).
         var listed = (await host.Query.GetJson("search?site=docs&q=wrap&snippet=true")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("""{"field":"body","index":3,"heading":"Usage","level":3}""", listed["items"]![0]!["meta"]!["snippet"]!["section"]!.ToJsonString());
+        // Not past what only looks like a tag: Postgres keeps "Func<T, bool>" as text, so its "bool" is placed under its own
+        // heading, not under the other "bool".
+        var generic = (await host.Query.GetJson("search?site=docs&q=bool&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("""{"field":"body","index":4,"heading":"Filters","level":2}""", generic["items"]![0]!["meta"]!["snippet"]!["section"]!.ToJsonString());
         var above = (await host.Query.GetJson("search?site=docs&q=path&snippet=true")).Expect(HttpStatusCode.OK).Json;
         Assert.Null(above["items"]![0]!["meta"]!["snippet"]!["section"]);
 

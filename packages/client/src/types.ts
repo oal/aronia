@@ -458,6 +458,8 @@ export interface SnippetSection {
   index: number;
   heading: string;
   level: number;
+  /** The heading's own anchor (`attrs.id`), when it names one; a renderer uses it before one made from the text. */
+  id?: string;
 }
 
 /** A scalar a `where` compares with. */

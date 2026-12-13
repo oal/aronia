@@ -7,22 +7,17 @@ namespace Aronia.Core.Tests;
 public sealed class SearchAsYouTypeTests
 {
     [Theory]
-    [InlineData("searchin", "", "'searchin':* | 'searchi' | 'search' | 'searc' | 'sear'")]
-    [InlineData("configuratio", "", "'configuratio':* | 'configurati' | 'configurat' | 'configura' | 'configur' | 'configu'")]
-    [InlineData("route", "", "'route':* | 'rout'")]
-    [InlineData("ro", "", "'ro':*")]
-    [InlineData("shared drafts and chan", "shared drafts and", "'chan':*")]
-    [InlineData("\"draft history\" -restore conf", "\"draft history\" -restore", "'conf':*")]
-    [InlineData("blåbær", "", "'blåbær':* | 'blåbæ' | 'blåb'")]
-    [InlineData("vue orm", "vue", "'orm':*")] // "or" begins the word but isn't it
-    public void The_last_word_of_a_query_is_a_prefix_or_a_shortening(string text, string head, string last)
+    [InlineData("searchin", "", "searchin")]
+    [InlineData("ro", "", "ro")]
+    [InlineData("shared drafts and chan", "shared drafts and", "chan")]
+    [InlineData("\"draft history\" -restore conf", "\"draft history\" -restore", "conf")]
+    [InlineData("blåbær", "", "blåbær")]
+    [InlineData("vue orm", "vue", "orm")] // "or" begins the word but isn't it
+    public void The_last_word_of_a_query_is_a_prefix(string text, string head, string word)
     {
         var split = SearchPrefix.Of(text);
         Assert.NotNull(split);
-        Assert.Equal(head, split.Head);
-        Assert.Equal(last, split.Last);
-        // The prefix for the configuration without stop words: the word as typed.
-        Assert.Equal($"'{text[(text.LastIndexOf(' ') + 1)..]}':*", split.Prefix);
+        Assert.Equal((head, word, $"'{word}':*"), (split.Head, split.Word, split.Prefix));
     }
 
     [Theory]
@@ -102,7 +97,7 @@ public sealed class SearchAsYouTypeTests
     [Fact]
     public void A_snippet_is_placed_under_the_heading_above_its_first_match()
     {
-        var section = SearchSections.Find(Body(), Fields, Snippet("Anchored routes A route follows its page when it [moves]. Moving a parent"));
+        var section = SearchSections.Find(Body(), Fields, Snippet("Anchored routes A route follows its page when it [moves]. Moving a parent"), []);
         Assert.NotNull(section);
         Assert.Equal("body", (string?)section["field"]);
         Assert.Equal(0, (int)section["index"]!);
@@ -110,24 +105,24 @@ public sealed class SearchAsYouTypeTests
         Assert.Equal(2, (int)section["level"]!);
 
         // In a list, in a component, and below a heading whose text comes again: the position tells them apart.
-        Assert.Equal(0, (int)SearchSections.Find(Body(), Fields, Snippet("[Moving] a parent moves its children."))!["index"]!);
-        Assert.Equal("Redirects", (string?)SearchSections.Find(Body(), Fields, Snippet("An old path [redirects] to the new one."))!["heading"]);
-        Assert.Equal(2, (int)SearchSections.Find(Body(), Fields, Snippet("The same [heading] twice."))!["index"]!);
+        Assert.Equal(0, (int)SearchSections.Find(Body(), Fields, Snippet("[Moving] a parent moves its children."), [])!["index"]!);
+        Assert.Equal("Redirects", (string?)SearchSections.Find(Body(), Fields, Snippet("An old path [redirects] to the new one."), [])!["heading"]);
+        Assert.Equal(2, (int)SearchSections.Find(Body(), Fields, Snippet("The same [heading] twice."), [])!["index"]!);
 
         // The first match counts, in a later fragment too; a match that is a heading is its own section.
-        Assert.Equal("Redirects", (string?)SearchSections.Find(Body(), Fields, Snippet("Every page has … old path [redirects] to the [new] one"))!["heading"]);
-        Assert.Equal(1, (int)SearchSections.Find(Body(), Fields, Snippet("children. [Redirects] An old path"))!["index"]!);
+        Assert.Equal("Redirects", (string?)SearchSections.Find(Body(), Fields, Snippet("Every page has … old path [redirects] to the [new] one"), [])!["heading"]);
+        Assert.Equal(1, (int)SearchSections.Find(Body(), Fields, Snippet("children. [Redirects] An old path"), [])!["index"]!);
     }
 
     [Fact]
     public void A_snippet_without_a_section_has_none()
     {
         // Above the first heading, in a field that isn't rich text, without matches, or not in the text at all.
-        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Every [page] has a path.")));
-        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("How [pages] get their addresses.")));
-        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Every page has a path.")));
-        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Nothing [like] this")));
-        Assert.Null(SearchSections.Find(Document(null), Fields, Snippet("[Routes]")));
+        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Every [page] has a path."), []));
+        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("How [pages] get their addresses."), []));
+        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Every page has a path."), []));
+        Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Nothing [like] this"), []));
+        Assert.Null(SearchSections.Find(Document(null), Fields, Snippet("[Routes]"), []));
     }
 
     [Fact]
@@ -137,18 +132,42 @@ public sealed class SearchAsYouTypeTests
         var document = Document(null,
             Heading(2, "Install"), Paragraph("Add the package because it is installed."),
             Heading(2, "Usage"), Paragraph("Wrap <App> to use the router; IPage<T> pages use it too."));
-        var section = SearchSections.Find(document, Fields, Snippet("Install Add the package because it is installed. Usage Wrap   to [use] the router; IPage  pages [use] it too."));
+        string[] tags = ["<App>", "<T>"];
+        var section = SearchSections.Find(document, Fields, Snippet("Install Add the package because it is installed. Usage Wrap   to [use] the router; IPage  pages [use] it too."), tags);
         Assert.Equal("Usage", (string?)section!["heading"]);
 
         // A match that can't be placed with its fragment, and is in the text more than once, names no section rather than a wrong one.
-        Assert.Null(SearchSections.Find(document, Fields, Snippet("something else entirely to [use]")));
+        Assert.Null(SearchSections.Find(document, Fields, Snippet("something else entirely to [use]"), tags));
+    }
+
+    [Fact]
+    public void Only_what_the_parser_read_as_a_tag_is_a_space()
+    {
+        // "Func<T, bool>" isn't a tag to Postgres (a comma can't be in one), so ts_headline keeps it and so does the text the
+        // snippet is looked for in: the match is placed under its own heading, not under the other "bool".
+        var document = Document(null,
+            Heading(2, "Filters"), Paragraph("Pass a Func<T, bool> predicate."),
+            Heading(2, "Types"), Paragraph("A bool field is a checkbox."));
+        var section = SearchSections.Find(document, Fields, Snippet("Filters Pass a Func<T, [bool]> predicate. Types A"), []);
+        Assert.Equal("Filters", (string?)section!["heading"]);
+    }
+
+    [Fact]
+    public void A_heading_with_its_own_anchor_names_it()
+    {
+        var heading = Heading(2, "Anchored routes");
+        ((JsonObject)heading["attrs"]!)["id"] = "anchors";
+        var document = Document(null, heading, Paragraph("A route follows its page when it moves."));
+        var section = SearchSections.Find(document, Fields, Snippet("A route follows its page when it [moves]."), []);
+        Assert.Equal("anchors", (string?)section!["id"]);
+        Assert.False(SearchSections.Find(Body(), Fields, Snippet("[Moving] a parent moves its children."), [])!.ContainsKey("id"));
     }
 
     [Fact]
     public void A_fragment_that_spans_blocks_is_placed_by_its_match()
     {
         // ts_headline joins blocks with a space, so a fragment can start in one block and match in the next.
-        var section = SearchSections.Find(Body(), Fields, Snippet("a path. Anchored routes A [route] follows"));
+        var section = SearchSections.Find(Body(), Fields, Snippet("a path. Anchored routes A [route] follows"), []);
         Assert.Equal("Anchored routes", (string?)section!["heading"]);
     }
 }
