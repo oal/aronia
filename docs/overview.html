@@ -243,9 +243,9 @@ svg text { font-family: var(--font-body); }
 <header class="hero">
   <span class="eyebrow">Specification overview</span>
   <h1>Aronia blueprint</h1>
-  <p class="lede">A headless CMS you host in your own ASP.NET Core app. Content types are C# code. Postgres is the only
-  stateful dependency besides blob storage. Websites render with any SSR framework from a separate, cacheable Query
-  API (REST, plus read-only GraphQL from v1). Agents get the same operations as people, through a CLI and an MCP server.</p>
+  <p class="lede">A CMS for people and agents that you host in your own ASP.NET Core app. Content types are C# code. Postgres is the only
+  stateful dependency besides blob storage. Websites render in the host with Razor, or with any SSR framework from a
+  separate, cacheable Query API (REST, plus read-only GraphQL from v1). Agents get the same operations as people, through a CLI and an MCP server.</p>
   <p class="lede">It is built in three cuts. <b>v0</b> is a dogfood cut with no production promise: the complete content
   model with thin surfaces. <b>v1</b> is the production cut. <b>v2</b> is the admin cut: the editor's surface at <code>/admin</code>.</p>
   <div class="stack" aria-label="Technology">

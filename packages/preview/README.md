@@ -1,9 +1,9 @@
 # @aronia-cms/preview
 
-Preview for [Aronia](https://github.com/oal/aronia), a headless CMS on .NET and PostgreSQL, without a framework: the
-preview handshake (a token in the URL fragment, swapped for an HttpOnly cookie) and exit, the bridge that refreshes the
-page when a draft changes, the preview badge, the visual-editing overlay the admin's preview pane talks to, and
-`editable()` attributes that tie markup to fields.
+Preview for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and agents on .NET and PostgreSQL,
+without a framework: the preview handshake (a token in the URL fragment, swapped for an HttpOnly cookie) and exit, the
+bridge that refreshes the page when a draft changes, the preview badge, the visual-editing overlay the admin's preview
+pane talks to, and `editable()` attributes that tie markup to fields.
 
 ```sh
 npm install @aronia-cms/preview

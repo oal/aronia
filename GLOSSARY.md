@@ -1,7 +1,7 @@
 # Aronia
 
-A headless CMS where editors, developers and AI agents create, change and publish structured content. Websites
-read it through a Query API.
+An open-source CMS where editors, developers and AI agents create, change and publish structured content. Websites
+read it through a Query API, or the host renders them itself with Razor.
 
 ## Content
 

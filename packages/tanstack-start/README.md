@@ -1,9 +1,9 @@
 # @aronia-cms/tanstack-start
 
-The [TanStack Start](https://tanstack.com/start) adapter for [Aronia](https://github.com/oal/aronia), a headless CMS on
-.NET and PostgreSQL: preview-aware page loading for one catch-all route, the template registry, the preview routes and
-bridge, the revalidate endpoint with a page cache that a publish purges by tag, and SEO head helpers. It re-exports
-`@aronia-cms/react`.
+The [TanStack Start](https://tanstack.com/start) adapter for [Aronia](https://github.com/oal/aronia), an open-source CMS
+for people and agents on .NET and PostgreSQL: preview-aware page loading for one catch-all route, the template registry,
+the preview routes and bridge, the revalidate endpoint with a page cache that a publish purges by tag, and SEO head
+helpers. It re-exports `@aronia-cms/react`.
 
 ```sh
 npm install @aronia-cms/tanstack-start @aronia-cms/client

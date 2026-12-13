@@ -9,7 +9,7 @@
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <PackageId>Aronia</PackageId>
-    <Description>Aronia, a headless CMS on .NET and PostgreSQL: the host's packages in one reference (Core, Postgres, AspNetCore with the Authoring and Query APIs, GraphQL, Identity, the admin at /admin and the remote MCP server).</Description>
+    <Description>Aronia, an open-source CMS for people and agents on .NET and PostgreSQL: the host's packages in one reference (Core, Postgres, AspNetCore with the Authoring and Query APIs, GraphQL, Identity, the admin at /admin and the remote MCP server).</Description>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <!-- A dependency-only package has no lib/ folder for its framework (NU5128). -->
     <NoWarn>$(NoWarn);NU5128</NoWarn>

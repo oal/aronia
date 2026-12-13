@@ -1,8 +1,8 @@
 # @aronia-cms/richtext
 
-Rich text for [Aronia](https://github.com/oal/aronia), a headless CMS on .NET and PostgreSQL: the types of the
-ProseMirror-shaped document format, pure renderers and Markdown in both directions. No dependencies, and it runs
-anywhere.
+Rich text for [Aronia](https://github.com/oal/aronia), an open-source CMS for people and agents on .NET and PostgreSQL:
+the types of the ProseMirror-shaped document format, pure renderers and Markdown in both directions. No dependencies,
+and it runs anywhere.
 
 ```sh
 npm install @aronia-cms/richtext

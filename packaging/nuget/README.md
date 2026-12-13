@@ -1,9 +1,10 @@
 # Aronia
 
-Aronia is a headless CMS for .NET teams. It runs as a library inside your own ASP.NET Core app, stores everything in
-PostgreSQL, and serves any server-rendered front end. Content types are C# records in git; every authoring operation
-is reached the same way over HTTP, from the `aronia` CLI and through MCP; editors get an admin at `/admin` with live
-preview, shared drafts and reviewed changesets.
+Aronia is an open-source CMS for .NET and PostgreSQL, built for people and agents. It runs as a library inside your own
+ASP.NET Core app. Render pages in Razor inside the host, or go headless with any server-rendered front end. Content
+types are C# records in git; every operation is reached the same way from the admin, over HTTP, from the `aronia` CLI
+and through MCP, with the same rules everywhere; agents work in changesets of their own, and people review and approve
+what goes live.
 
 Aronia is **pre-release**: APIs may change without notice before 1.0.
 
@@ -14,8 +15,8 @@ dotnet new install Aronia.Templates
 dotnet new aronia -o MySite
 ```
 
-The template makes a host, a content model, integration tests, an Aspire AppHost, a seed plan and a TanStack Start or
-Astro front end. The CLI is a .NET tool: `dotnet tool install -g Aronia.Cli`.
+The template makes a host, a content model, integration tests, an Aspire AppHost, a seed plan and a front end: Razor
+in the host (`--frontend razor`), TanStack Start or Astro. The CLI is a .NET tool: `dotnet tool install -g Aronia.Cli`.
 
 ## Packages
 
@@ -43,5 +44,6 @@ A host references `Aronia` and the optional packages it uses; a content-model pr
 | `Aronia.Cli` | The `aronia` CLI |
 | `Aronia.Templates` | `dotnet new aronia` |
 
-Documentation, the specification and the source are at [github.com/oal/aronia](https://github.com/oal/aronia).
+Documentation is at [getaronia.com](https://getaronia.com); the specification and the source are at
+[github.com/oal/aronia](https://github.com/oal/aronia).
 Licensed under MPL-2.0.
