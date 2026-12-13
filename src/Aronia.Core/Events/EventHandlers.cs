@@ -597,6 +597,11 @@ public sealed partial class EventHandlers(
         {
             throw new EventHandlerTimeoutException(TimedOut(definition));
         }
+        catch (Exception ex) when (storage.IsStatementTimeout(ex) && Stopwatch.GetElapsedTime(started) >= definition.Timeout && !cancellationToken.IsCancellationRequested)
+        {
+            // The database's own limit on the attempt's statements is the same time, and can end one just before the deadline here.
+            throw new EventHandlerTimeoutException(TimedOut(definition));
+        }
         WorkerTelemetry.HandlerEvents.Add(1, new KeyValuePair<string, object?>("handler", definition.Name));
         WorkerTelemetry.HandlerDuration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds, new KeyValuePair<string, object?>("handler", definition.Name));
     }
