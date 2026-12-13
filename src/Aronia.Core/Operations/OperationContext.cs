@@ -35,6 +35,34 @@ public sealed class OperationContext
 
     public OperationDescriptor Operation { get; }
 
+    /// <summary>The executor's policy: it decides grant limits for the entries the operation changes (<see cref="IOperationPolicy.AuthorizeEntries"/>).</summary>
+    internal IOperationPolicy Policy { get; init; } = new DefaultOperationPolicy();
+
+    /// <summary>
+    /// The permissions grant limits narrow for each entry the operation changes (docs/spec/09-security.md#grant-limits-m21):
+    /// those the operation needs (its scope's, the ones it declares and those its input adds) that apply to content, reading
+    /// left out. Set by the executor from the call's input; <see cref="LimitPermissionsOf"/> computes them.
+    /// </summary>
+    public IReadOnlyList<string> LimitPermissions { get; init; } = [];
+
+    /// <summary>Entries whose place grant limits were checked up front (a create, by its parent): their draft writes in this operation aren't asked again.</summary>
+    internal HashSet<Guid> LimitChecked { get; } = [];
+
+    /// <summary>
+    /// Field permissions (<c>[RequiresPermission]</c>) a patch used that a limited grant gives only somewhere: the next
+    /// grant-limit check of the entry asks for them where it is (<see cref="Entries.EntryLimits.Take"/>).
+    /// </summary>
+    internal HashSet<string> FieldPermissionsWritten { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The permissions grant limits narrow for an operation and its input (<see cref="LimitPermissions"/>).</summary>
+    public static IReadOnlyList<string> LimitPermissionsOf(OperationDescriptor operation, object? input)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        return [.. operation.Metadata.RequiredPermissions.Concat(input is IRequiresPermissions r ? r.RequiredPermissions : [])
+            .Where(p => Operations.Access.Permissions.Limitable(p) && p is not (Operations.Access.Permissions.ContentRead or Operations.Access.Permissions.AssetsUpload))
+            .Distinct(StringComparer.Ordinal)];
+    }
+
     public Actor Actor { get; }
 
     /// <summary>The operation runs for real and is rolled back at the end.</summary>

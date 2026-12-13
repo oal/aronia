@@ -1,0 +1,308 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Identity;
+using Aronia.Operations;
+using Aronia.Operations.Access;
+using Aronia.Operations.Changesets;
+using Aronia.Operations.Tokens;
+using Aronia.Testing;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// M21-A's done-when (docs/spec/12-roadmap.md, docs/spec/09-security.md#grant-limits-m21): an author limited to /blog
+/// writes, moves and publishes there and in a collection mounted under it; is refused moving a page out, publishing or
+/// approving a changeset that holds a page outside, and giving a wider grant; a site limit narrows reading too.
+/// </summary>
+public sealed class GrantLimitTests
+{
+    private const string Blogger = "blogger@example.com";
+    private const string Lead = "lead@example.com";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?>? extra = null)
+    {
+        var configuration = new Dictionary<string, string?>
+        {
+            // Reading everywhere from configuration (so a token can be made); the limited grants are stored ones.
+            [$"Aronia:Access:Grants:{Blogger}:Roles:0"] = "viewer",
+            ["Aronia:Access:Roles:manager:0"] = "roles.manage",
+            ["Aronia:Access:Roles:manager:1"] = "users.manage",
+            ["Aronia:Access:Roles:manager:2"] = "content.read",
+            [$"Aronia:Access:Grants:{Lead}:Roles:0"] = "manager",
+        };
+        foreach (var (key, value) in extra ?? [])
+        {
+            configuration[key] = value;
+        }
+        return AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>().AddIdentity(),
+            configuration: configuration);
+    }
+
+    private static async Task<string> TokenForAsync(AroniaTestHost host, string user)
+    {
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var created = await host.Executor.ExecuteAsync(new CreateToken { Name = user + "'s laptop", Scopes = ["admin"] },
+            new ExecutionOptions(Actor.ForUser(user, access, ["*"])), Ct);
+        return created.Secret;
+    }
+
+    private static JsonObject Grant(string role, string? site = null, string? subtree = null, string[]? types = null)
+    {
+        var grant = new JsonObject { ["role"] = role };
+        if (site is not null)
+        {
+            grant["site"] = site;
+        }
+        if (subtree is not null)
+        {
+            grant["subtree"] = subtree;
+        }
+        if (types is not null)
+        {
+            grant["types"] = new JsonArray([.. types.Select(t => (JsonNode)t)]);
+        }
+        return grant;
+    }
+
+    private sealed record Site(string Home, string Blog, string About, string Post, string Settings);
+
+    private static async Task<Site> SiteAsync(AroniaTestHost host)
+    {
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", site: "main"));
+        var blog = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("blog", site: "main", parent: home));
+        var about = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("about", site: "main", parent: home));
+        var post = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("first", site: "main", parent: blog));
+        var settings = await Routes.SettingsAsync(host, blog);
+        return new Site(home, blog, about, post, settings);
+    }
+
+    private static async Task<HttpClient> BloggerAsync(AroniaTestHost host, Site site)
+    {
+        (await host.Authoring.PostJson("users", new JsonObject
+        {
+            ["email"] = Blogger,
+            ["grants"] = new JsonArray(Grant("editor", site: "main", subtree: site.Blog)),
+        })).Expect(HttpStatusCode.Created);
+        return host.CreateAuthoringClient(await TokenForAsync(host, Blogger));
+    }
+
+    private static void RefusedFor(Reply reply, params string[] entries)
+    {
+        var problem = reply.Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        var named = problem["errors"]!.AsArray().Select(e => (string?)e!["entry"]).ToHashSet();
+        foreach (var entry in entries)
+        {
+            Assert.Contains(entry, named);
+        }
+    }
+
+    [Fact]
+    public async Task An_author_limited_to_the_blog_writes_moves_and_publishes_there_and_in_the_collection_mounted_under_it()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+
+        // Inside the subtree: edits, creates, publishes, moves.
+        (await blogger.PatchJson($"entries/{site.Post}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Edited" } })).Expect(HttpStatusCode.OK);
+        (await blogger.PostJson($"entries/{site.Post}/publish")).Expect(HttpStatusCode.OK);
+        var second = (string)(await blogger.PostJson("entries", Entries.LandingPage("second", site: "main", parent: site.Blog)))
+            .Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await blogger.PostConfirmed($"entries/{second}/move", new JsonObject { ["parent"] = site.Post })).Expect(HttpStatusCode.OK);
+        (await blogger.PostJson($"entries/{second}/publish")).Expect(HttpStatusCode.OK);
+
+        // The collection mounted under /blog (stories, through the site settings' news page) is in the subtree.
+        var story = (string)(await blogger.PostJson("entries", Routes.Story("hello"))).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await blogger.PostJson($"entries/{story}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(story, await Routes.EntryAtAsync(host, "/blog/2027/hello"));
+
+        // Outside it: refused, naming the entry, as a dry run and for real.
+        var patch = new JsonObject { ["set"] = new JsonObject { ["heading"] = "Not mine" } };
+        RefusedFor(await blogger.PatchJson($"entries/{site.About}?dryRun=true", patch), site.About);
+        RefusedFor(await blogger.PatchJson($"entries/{site.About}", patch), site.About);
+        RefusedFor(await blogger.PostJson($"entries/{site.About}/publish"), site.About);
+        RefusedFor(await blogger.PostJson("entries", Entries.LandingPage("outside", site: "main", parent: site.About)));
+        // The page /blog's subtree hangs from is outside it, and so are the site settings that mount the stories.
+        RefusedFor(await blogger.PatchJson($"entries/{site.Home}", patch), site.Home);
+        RefusedFor(await blogger.PatchJson($"entries/{site.Settings}", new JsonObject { ["set"] = new JsonObject { ["newsPage"] = site.About } }), site.Settings);
+
+        // Moving a page out of the subtree, published or not, in the shared draft or in a changeset: refused.
+        RefusedFor(await blogger.PostConfirmed($"entries/{site.Post}/move", new JsonObject { ["parent"] = site.About }), site.Post);
+        var draftOnly = (string)(await blogger.PostJson("entries", Entries.LandingPage("draft-only", site: "main", parent: site.Blog)))
+            .Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        RefusedFor(await blogger.PostConfirmed($"entries/{draftOnly}/move", new JsonObject { ["parent"] = site.About }), draftOnly);
+        var changeset = await Cs.CreateAsync(host);
+        RefusedFor(await blogger.PostJson($"entries/{site.Post}/move", new JsonObject { ["parent"] = site.About, ["changeset"] = changeset }), site.Post);
+        // And into it from outside.
+        RefusedFor(await blogger.PostConfirmed($"entries/{site.About}/move", new JsonObject { ["parent"] = site.Blog }), site.About);
+    }
+
+    [Fact]
+    public async Task A_changeset_holding_a_page_outside_the_subtree_is_neither_published_nor_approved_by_the_limited_author()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        var changeset = await Cs.CreateAsync(host);
+        (await blogger.PatchJson($"entries/{site.Post}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["heading"] = "In the campaign" } }))
+            .Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, site.About, changeset, new JsonObject { ["heading"] = "About, edited" })).Expect(HttpStatusCode.OK);
+
+        RefusedFor(await blogger.PostJson($"changesets/{changeset}/publish"), site.About);
+        RefusedFor(await blogger.PostJson($"changesets/{changeset}/publish?dryRun=true"), site.About);
+
+        // Approving: a person who stepped up, limited to /blog, can't approve a changeset reaching outside it.
+        var now = host.Clock.GetUtcNow();
+        var session = Guid.CreateVersion7(now);
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.user_sessions (id, user_id, secret_hash, method, authenticated_at, created_at, expires_at, stepped_up_at, step_up_method)
+            VALUES ($1, $2, $3, 'passkey', $4, $4, $5, $4, 'passkey')
+            """, session, Blogger, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), now, now.AddHours(1));
+        var access = host.Services.GetRequiredService<AccessOptions>();
+        var approver = Actor.ForUser(Blogger, access, ["admin"])
+            .WithGrants([new GrantedRole("viewer", GrantLimits.None), new GrantedRole("editor", new GrantLimits { Site = "main", Subtree = Guid.Parse(site.Blog) })], access)
+            with { SessionId = session };
+        (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
+        var hash = (string)(await Cs.GetAsync(host, changeset))["contentHash"]!;
+        var refused = await Assert.ThrowsAsync<Problems.ProblemException>(() => host.Executor.ExecuteAsync(
+            new ApproveChangeset { Changeset = Guid.Parse(changeset), ContentHash = hash }, new ExecutionOptions(approver), Ct));
+        Assert.True(refused.Problem.Reason == "missingPermission", $"{refused.Problem.Reason}: {refused.Problem.Detail}");
+
+        // Without the page outside, both work.
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{site.About}/remove")).Expect(HttpStatusCode.OK);
+        if ((string?)(await Cs.GetAsync(host, changeset))["state"] == "open")
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
+        }
+        hash = (string)(await Cs.GetAsync(host, changeset))["contentHash"]!;
+        await host.Executor.ExecuteAsync(new ApproveChangeset { Changeset = Guid.Parse(changeset), ContentHash = hash }, new ExecutionOptions(approver), Ct);
+        (await blogger.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_field_permission_from_a_limited_grant_holds_only_where_the_grant_does()
+    {
+        const string Seo = "seo-limited@example.com";
+        await using var host = await StartAsync(new()
+        {
+            ["Aronia:Access:Roles:seoOnly:0"] = "SeoPermission",
+            [$"Aronia:Access:Grants:{Seo}:Roles:0"] = "editor",
+        });
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var inside = await Entries.CreateAndPublishAsync(host, Entries.Article("inside", "Inside", author, parent: root));
+        var outside = await Entries.CreateAndPublishAsync(host, Entries.Article("outside", "Outside", author, parent: root));
+        (await host.Authoring.PostJson("users", new JsonObject
+        {
+            ["email"] = Seo,
+            ["grants"] = new JsonArray(Grant("seoOnly", site: "docs", subtree: inside)),
+        })).Expect(HttpStatusCode.Created);
+        using var seo = host.CreateAuthoringClient(await TokenForAsync(host, Seo));
+        JsonObject Patch(string title) => new() { ["locale"] = "en", ["set"] = new JsonObject { ["seo.title"] = title } };
+
+        (await seo.PatchJson($"entries/{inside}", Patch("Found here"))).Expect(HttpStatusCode.OK);
+        // The editor role writes the article outside, but the field's permission comes only from the limited grant.
+        RefusedFor(await seo.PatchJson($"entries/{outside}?dryRun=true", Patch("Not here")), outside);
+        RefusedFor(await seo.PatchJson($"entries/{outside}", Patch("Not here")), outside);
+        (await seo.PatchJson($"entries/{outside}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Other fields are fine" } }))
+            .Expect(HttpStatusCode.OK);
+        // Nor at birth outside it.
+        RefusedFor(await seo.PostJson("entries", Entries.Article("born", "Born", author, parent: root,
+            extra: new JsonObject { ["seo"] = new JsonObject { ["title"] = "At birth" } })));
+        (await seo.PostJson("entries", Entries.Article("born-inside", "Born", author, parent: inside,
+            extra: new JsonObject { ["seo"] = new JsonObject { ["title"] = "At birth" } }))).Expect(HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task Nobody_gives_a_grant_wider_than_one_they_hold()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        (await host.Authoring.PostJson("users", new JsonObject
+        {
+            ["email"] = Lead,
+            ["grants"] = new JsonArray(Grant("editor", site: "main", subtree: site.Blog)),
+        })).Expect(HttpStatusCode.Created);
+        using var lead = host.CreateAuthoringClient(await TokenForAsync(host, Lead));
+
+        // The same grant, and a narrower one (a page under /blog), are the lead's to give.
+        (await lead.PutJson($"users/{Blogger}/roles", new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(Grant("editor", "main", site.Blog)) }))
+            .Expect(HttpStatusCode.OK);
+        var narrowed = (await lead.PutJson($"users/{Blogger}/roles", new JsonObject
+        {
+            ["roles"] = new JsonArray(),
+            ["grants"] = new JsonArray(Grant("editor", "main", site.Post), Grant("editor", "main", site.Blog, types: ["landingPage"])),
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(narrowed["roles"]!.AsArray(), r => (string?)r!["limits"]?["subtree"] == site.Post);
+
+        // Wider: the whole site, every site, another subtree, or a role the lead holds nowhere.
+        foreach (var wider in new[]
+        {
+            new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(Grant("editor", "main")) },
+            new JsonObject { ["roles"] = new JsonArray("editor") },
+            new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(Grant("editor", "main", site.About)) },
+            new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(Grant("admin", "main", site.Post)) },
+        })
+        {
+            (await lead.PutJson($"users/{Blogger}/roles", wider)).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        }
+        // The blogger's grants are as the lead left them.
+        var roles = (await host.Authoring.GetJson($"users/{Blogger}")).Expect(HttpStatusCode.OK).Json["roles"]!.AsArray();
+        Assert.Contains(roles, r => (string?)r!["role"] == "editor" && (string?)r["limits"]?["subtree"] == site.Post);
+        Assert.DoesNotContain(roles, r => (string?)r!["role"] == "editor" && r["limits"] is null);
+
+        // A limit that names something the model doesn't have is bad input.
+        (await host.Authoring.PutJson($"users/{Blogger}/roles", new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(Grant("editor", "nowhere")) }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Authoring.PutJson($"users/{Blogger}/roles", new JsonObject { ["roles"] = new JsonArray(), ["grants"] = new JsonArray(Grant("editor", "main", site.Settings)) }))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
+    [Fact]
+    public async Task A_site_limit_narrows_reading_and_access_mine_shows_the_limits()
+    {
+        await using var host = await StartAsync(new()
+        {
+            [$"Aronia:Access:Grants:{Blogger}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{Blogger}:Site"] = "main",
+        });
+        var site = await SiteAsync(host);
+        var (author, docsRoot) = await Entries.DocsRootAsync(host);
+        using var blogger = host.CreateAuthoringClient(await TokenForAsync(host, Blogger));
+
+        (await blogger.GetJson($"entries/{site.About}")).Expect(HttpStatusCode.OK);
+        // An entry of no site is readable; one of another site isn't there at all.
+        (await blogger.GetJson($"entries/{author}")).Expect(HttpStatusCode.OK);
+        (await blogger.GetJson($"entries/{docsRoot}")).Expect(HttpStatusCode.NotFound);
+        (await blogger.GetJson("sites/docs/tree")).Expect(HttpStatusCode.NotFound);
+        var found = (await blogger.GetJson("entries?limit=100")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.DoesNotContain(found, e => (string?)e!["id"] == docsRoot);
+        Assert.Contains(found, e => (string?)e!["id"] == site.About);
+
+        // Writing an entry of no site needs a grant without a site limit.
+        RefusedFor(await blogger.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Ada" } }), author);
+
+        var mine = (await blogger.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["main"], mine["sites"]!.AsArray().Select(s => (string?)s!["site"]));
+        var pages = mine["sites"]![0]!["types"]!.AsArray().First(t => (string?)t!["type"] == "landingPage")!;
+        Assert.Contains("content.write", JsonAssert.Strings(pages["permissions"]));
+        Assert.DoesNotContain("users.manage", JsonAssert.Strings(mine["permissions"]));
+    }
+
+    [Fact]
+    public async Task Access_mine_lists_subtree_grants_per_type()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        var mine = (await blogger.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+        var pages = mine["sites"]!.AsArray().First(s => (string?)s!["site"] == "main")!["types"]!.AsArray().First(t => (string?)t!["type"] == "landingPage")!;
+        Assert.DoesNotContain("content.write", JsonAssert.Strings(pages["permissions"]));
+        var limited = Assert.Single(pages["limited"]!.AsArray());
+        Assert.Equal(site.Blog, (string?)limited!["subtree"]);
+        Assert.Contains("content.write", JsonAssert.Strings(limited["permissions"]));
+    }
+}

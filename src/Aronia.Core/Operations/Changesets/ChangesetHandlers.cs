@@ -295,6 +295,8 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
         }
         if (op.Parts is null)
         {
+            // Its structural changes go too (a move, an unpublish): the entry where the changeset has it (ADR 0033).
+            await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
             await ctx.Content.DeleteChangesAsync(changeset.Id, entryId, null, ct).ConfigureAwait(false);
         }
         await DraftProjection.RefreshAsync(ctx, entryId, ct).ConfigureAwait(false);
@@ -413,6 +415,7 @@ internal sealed class ScheduleChangesetHandler : IOperationHandler<ScheduleChang
         var hash = await ChangesetRules.CheckContentHashAsync(ctx, changeset, op.ContentHash, ct).ConfigureAwait(false);
         // Scheduling is publishing later: it needs the approval publishing would (and it is checked again when due).
         await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
+        await ChangesetPublishing.RequireLimitsAsync(ctx, changeset, ct).ConfigureAwait(false);
 
         // Validated against the future published state at publishAt: every scheduled changeset due before it applied.
         var (state, later) = await ChangesetPublishing.StateBeforeAsync(ctx, (publishAt, changeset.Id), changeset.Id, ct).ConfigureAwait(false);
@@ -496,6 +499,17 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
         foreach (var id in entries)
         {
             await ctx.Content.LockEntryAsync(id, ct).ConfigureAwait(false);
+        }
+        // Abandoning drops everyone's work in it: grant limits must cover every entry where the changeset has it (ADR 0033).
+        if (!EntryLimits.Unlimited(ctx))
+        {
+            var places = new List<Access.EntryPlace>();
+            foreach (var id in entries)
+            {
+                var loaded = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, includeDeleted: true, layer: changeset.Id).ConfigureAwait(false);
+                places.Add(await EntryLimits.PlaceAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false));
+            }
+            EntryLimits.Decide(ctx, places);
         }
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);

@@ -882,6 +882,7 @@ Invite someone by email (users.invite): they get a single-use link to register a
 |---|---|
 | `--name` `<name>` | Their name. |
 | `--role` `<role>` | A role to grant them (repeat it; needs roles.manage): aronia roles lists them. |
+| `--grant` `<grant>` | A role granted within limits (repeat it): role,site=main,subtree=<page id>,types=article\|tag,locales=en\|nb,own. Limits combine: the grant covers entries that meet all of them (own: entries they created). You can only give a grant you hold yourself with limits no narrower. |
 | `--link` | Print the link instead of emailing it (shown once, valid for 24 hours): pass it on yourself, over a channel you trust. |
 | `--open` | Open the link in your browser instead of emailing it: for setting up your own passkey. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
@@ -911,10 +912,11 @@ Make a recovery link for someone who can't sign in (users.recover; you need ever
 
 ## `aronia users set-roles <user> [role…]`
 
-Set the roles assigned to a user (users.setRoles; needs roles.manage). Roles from configuration and identity providers stay.
+Set the roles assigned to a user (users.setRoles; needs roles.manage): the roles given hold everywhere, each --grant only within its limits, and together they replace the assigned ones. Roles from configuration and identity providers stay.
 
 | Option | Description |
 |---|---|
+| `--grant` `<grant>` | A role granted within limits (repeat it): role,site=main,subtree=<page id>,types=article\|tag,locales=en\|nb,own. Limits combine: the grant covers entries that meet all of them (own: entries they created). You can only give a grant you hold yourself with limits no narrower. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |

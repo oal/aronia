@@ -80,6 +80,12 @@ public sealed record PublishNb(int Page, int Slug, bool InChangeset) : RouteComm
 public sealed record UnpublishNb(int Page) : RouteCommand;
 
 /// <summary>Generators for route programs.</summary>
+/// <summary>
+/// entries.move by a person whose editor grant is limited to the subtree of the section page (grant limits, M21-A): now,
+/// or recorded in a changeset they then publish. The runner predicts the refusal from where both ends are in the tree.
+/// </summary>
+public sealed record LimitedMove(int Page, int Parent, bool InChangeset) : RouteCommand;
+
 public static class RoutePrograms
 {
     /// <summary>A small slug pool, so collisions, swaps and returns to an old path all happen.</summary>
@@ -120,6 +126,13 @@ public static class RoutePrograms
         (3, Gen.Select(Page, Slug, (p, s) => (RouteCommand)new AddArticle(p, s))),
         (2, Page.Select(p => (RouteCommand)new UnpublishNb(p))),
     ]).Array[1, 18];
+
+    /// <summary>The commands above with moves by a person limited to the section's subtree, into, out of and within it.</summary>
+    public static readonly Gen<RouteCommand[]> LimitedProgram = Gen.Frequency(
+    [
+        .. Commands,
+        (8, Gen.Select(Page, Page, Gen.Bool, (p, q, c) => (RouteCommand)new LimitedMove(p, q, c))),
+    ]).Array[1, 16];
 
     /// <summary>Rounds of two to four commands that run at the same time.</summary>
     public static readonly Gen<RouteCommand[][]> Rounds = Command.Array[2, 4].Array[1, 6];
@@ -172,11 +185,41 @@ public sealed class RouteProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// The same programs with moves by a person whose grant covers only the section page's subtree (grant limits, M21-A):
+    /// a move whose page or new parent is outside the subtree, now or in a changeset, never takes effect and, when refused
+    /// for that, is refused with missingPermission; a move inside it is never refused for the limits, nor is publishing the
+    /// changeset that holds it.
+    /// </summary>
+    [Fact]
+    public async Task Moves_by_a_person_limited_to_a_subtree_stay_inside_it()
+    {
+        await RoutePrograms.LimitedProgram.SampleAsync(
+            async program =>
+            {
+                await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>(), configuration: new Dictionary<string, string?>
+                {
+                    [$"Aronia:Access:Grants:{RouteRunner.Mover}:Roles:0"] = "viewer",
+                });
+                await new RouteRunner(host, limitedMover: true).RunAsync(program);
+            },
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
 }
 
 /// <summary>Runs a route program against a host of its own and checks the invariants after every step.</summary>
-public sealed class RouteRunner(AroniaTestHost host, string site = "main")
+public sealed class RouteRunner(AroniaTestHost host, string site = "main", bool limitedMover = false)
 {
+    /// <summary>The person limited to the section's subtree (reading everywhere from configuration; the limited grant is stored).</summary>
+    public const string Mover = "mover@example.com";
+
+    private HttpClient? _mover;
+    private Guid _section;
+
     /// <summary>The site's locales: the invariants are checked in each.</summary>
     private readonly string[] _locales = site == "main" ? ["en"] : ["en", "nb"];
 
@@ -191,6 +234,27 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
         await CreateAuthorAsync();
         var root = await CreatePageAsync("home", null);
         _pages.Add(root!.Value);
+        if (limitedMover)
+        {
+            _section = (await CreatePageAsync("section", root))!.Value;
+            _pages.Add(_section);
+            // The host has no built-in users (nor email): the user row is made here, and users.setRoles stores the limited grant.
+            await using (var connection = new NpgsqlConnection(host.ConnectionString))
+            {
+                await connection.OpenAsync();
+                await using var insert = new NpgsqlCommand("INSERT INTO aronia.users (id, name, created_at) VALUES ($1, 'Mover', now())", connection);
+                insert.Parameters.Add(new NpgsqlParameter { Value = Mover });
+                await insert.ExecuteNonQueryAsync();
+            }
+            var (granted, json) = await SendAsync(HttpMethod.Put, $"users/{Mover}/roles", new JsonObject
+            {
+                ["roles"] = new JsonArray(),
+                ["grants"] = new JsonArray(new JsonObject { ["role"] = "editor", ["site"] = site, ["subtree"] = _section.ToString() }),
+            });
+            Expect(granted == HttpStatusCode.OK, $"granting the mover: {json}");
+            _mover = host.CreateAuthoringClient(await Aronia.AspNetCore.AroniaBootstrap.IssueUserTokenAsync(host.Services, Mover, "Mover",
+                ["content:read", "content:write", "content:publish"], CancellationToken.None));
+        }
         await CheckAsync();
         for (var step = 0; step < program.Count; step++)
         {
@@ -315,6 +379,9 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
                 }
                 break;
             }
+            case LimitedMove(var page, var parent, var inChangeset):
+                await LimitedMoveAsync(Page(page), Page(parent), inChangeset);
+                break;
             case PlacePage(var page, var next, var before, var inChangeset):
             {
                 Guid? changeset = inChangeset ? await ChangesetAsync() : null;
@@ -718,7 +785,66 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
         return ids;
     }
 
-    private async Task<(HttpStatusCode Status, JsonNode? Json, string? Token)> SendWithTokenAsync(string path, JsonObject body, string? token)
+    /// <summary>
+    /// A move by the person limited to the section's subtree: refused unless both the page and its new parent are in the
+    /// subtree as the shared draft has them (a fresh changeset has its pages where the shared draft does), and the
+    /// subtree's root page itself never moves (its new place would be under a parent outside it).
+    /// </summary>
+    private async Task LimitedMoveAsync(Guid page, Guid parent, bool inChangeset)
+    {
+        var inside = await UnderSectionAsync(parent) && await UnderSectionAsync(page) && page != _section;
+        Guid? changeset = inChangeset ? await ChangesetAsync() : null;
+        var body = new JsonObject { ["parent"] = parent.ToString() };
+        if (changeset is not null)
+        {
+            body["changeset"] = changeset.ToString();
+        }
+        var (dryStatus, dry, token) = await SendWithTokenAsync($"entries/{page}/move?dryRun=true", (JsonObject)body.DeepClone(), null, _mover);
+        var (status, json) = (dryStatus, dry);
+        if (dryStatus == HttpStatusCode.OK)
+        {
+            (status, json, _) = await SendWithTokenAsync($"entries/{page}/move", body, token, _mover);
+        }
+        var limited = status == HttpStatusCode.Forbidden && (string?)json?["reason"] == "missingPermission";
+        Expect(status == HttpStatusCode.OK || ((int)status is >= 400 and < 500 && json?["code"] is not null), $"the limited move of {page} answered {(int)status}: {json}");
+        if (!inside)
+        {
+            // A move to where the page already is changes nothing and answers so before anything is checked.
+            Expect(status != HttpStatusCode.OK || (bool?)json?["unchanged"] == true, $"The limited move of {page} under {parent}, outside the section {_section}, took effect: {json}");
+            Expect(status != HttpStatusCode.Forbidden || limited, $"The limited move of {page} under {parent} was refused as {json?["reason"]}: {json}");
+            return;
+        }
+        Expect(!limited, $"The limited move of {page} under {parent}, both inside the section {_section}, was refused for the grant's limits: {json}");
+        if (status == HttpStatusCode.OK && changeset is not null)
+        {
+            var (published, answer, _) = await SendWithTokenAsync($"changesets/{changeset}/publish", [], null, _mover);
+            Expect(published == HttpStatusCode.OK || ((int)published is >= 400 and < 500 && (string?)answer?["reason"] != "missingPermission" && answer?["code"] is not null),
+                $"Publishing the limited move of {page} inside the section answered {(int)published}: {answer}");
+        }
+    }
+
+    /// <summary>Whether a page is the section or under it in the shared draft (its drafted place, else its placement), deleted pages included.</summary>
+    private async Task<bool> UnderSectionAsync(Guid page)
+    {
+        await using var connection = new NpgsqlConnection(host.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("""
+            WITH RECURSIVE up(id, depth) AS (
+                SELECT $1::uuid, 0
+                UNION ALL
+                SELECT COALESCE(dp.parent_id, p.parent_id), up.depth + 1
+                FROM up
+                LEFT JOIN aronia.draft_places dp ON dp.entry_id = up.id
+                LEFT JOIN aronia.placements p ON p.entry_id = up.id
+                WHERE up.id IS NOT NULL AND up.depth < 64)
+            SELECT coalesce(bool_or(id = $2::uuid), false) FROM up
+            """, connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = page });
+        command.Parameters.Add(new NpgsqlParameter { Value = _section });
+        return (bool)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<(HttpStatusCode Status, JsonNode? Json, string? Token)> SendWithTokenAsync(string path, JsonObject body, string? token, HttpClient? client = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path)
         {
@@ -728,7 +854,7 @@ public sealed class RouteRunner(AroniaTestHost host, string site = "main")
         {
             request.Headers.Add("Aronia-Confirm-Token", token);
         }
-        using var response = await host.Authoring.SendAsync(request);
+        using var response = await (client ?? host.Authoring).SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         return (response.StatusCode, text.Length == 0 ? null : JsonNode.Parse(text),
             response.Headers.TryGetValues("Aronia-Confirm-Token", out var values) ? values.Single() : null);

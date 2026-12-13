@@ -214,6 +214,7 @@ internal sealed partial class PostgresContentStore
             Sql.TextArray(sites), Sql.TextArray(sites.Select(s => query.DefaultLocales[s])), Sql.Text(query.SharedDefaultLocale),
             Sql.Uuid(Guid.Empty) /* the shared layer's id (ChangesetRules.SharedLayer) */,
             Sql.Text(query.Types is { Count: 1 } one ? one.First() : null),
+            query.ReadableSites is null ? Sql.NullTextArray() : Sql.TextArray(query.ReadableSites),
         ];
     }
 
@@ -265,6 +266,7 @@ internal sealed partial class PostgresContentStore
             SELECT {columns}, {key} AS sort_key
             FROM {from} {lateral}
             WHERE ($1::text[] IS NULL OR e.type = ANY ($1)) AND ($2::text IS NULL OR e.site_id = $2) AND e.lifecycle = $3
+              AND ($23::text[] IS NULL OR e.site_id IS NULL OR e.site_id = ANY ($23))
               AND (e.created_in IS NULL OR e.created_in = $5)
               AND ($7::text IS NULL OR coalesce($6 IN ('draft', 'published', 'changed'), false)
                    OR EXISTS (SELECT 1 FROM ({FindStatuses}) st WHERE st.present AND {FindLocaleMatch}))
@@ -317,6 +319,11 @@ internal sealed partial class PostgresContentStore
         if (query.SiteId is not null)
         {
             conditions.Add("k.site_id = $2");
+        }
+        if (query.ReadableSites is not null)
+        {
+            // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): entries of no site stay.
+            conditions.Add("(k.site_id IS NULL OR k.site_id = ANY ($23))");
         }
         if (byEditor)
         {

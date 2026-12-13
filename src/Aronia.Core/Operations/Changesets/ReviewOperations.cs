@@ -248,7 +248,8 @@ public static class ChangesetReviews
     /// reads without it.
     /// </summary>
     private static async ValueTask<IReadOnlySet<Guid>> CountingAsync(OperationContext ctx, IReadOnlyList<ChangesetReviewRow> valid,
-        IReadOnlyList<ChangesetAuthorRow> authors, bool lockAccess, CancellationToken ct, bool firstOnly = false, Dictionary<string, Actor?>? approvers = null)
+        IReadOnlyList<ChangesetAuthorRow> authors, bool lockAccess, CancellationToken ct, bool firstOnly = false, Dictionary<string, Actor?>? approvers = null,
+        Func<Actor, ValueTask<bool>>? covers = null)
     {
         var counting = new HashSet<Guid>();
         foreach (var approval in valid)
@@ -275,7 +276,8 @@ public static class ChangesetReviews
                     continue;
                 }
                 if (approver.HasPermission(Access.Permissions.ChangesetsApprove) &&
-                    !(ctx.Approvals.Options.FourEyes && authors.Any(a => a.Kind == approver.Kind && a.Id == approver.Id)))
+                    !(ctx.Approvals.Options.FourEyes && authors.Any(a => a.Kind == approver.Kind && a.Id == approver.Id)) &&
+                    (covers is null || !approver.Limited || await covers(approver).ConfigureAwait(false)))
                 {
                     counting.Add(approval.Id);
                     if (firstOnly)
@@ -341,7 +343,15 @@ public static class ChangesetReviews
         var reviews = await ctx.Content.GetReviewsAsync(changeset.Id, ct).ConfigureAwait(false);
         var (valid, stale) = Approvals(reviews, hash);
         var authors = ctx.Approvals.Options.FourEyes ? await ctx.Content.GetAuthorsAsync(changeset.Id, ct).ConfigureAwait(false) : [];
-        var counting = await CountingAsync(ctx, valid, authors, lockAccess: true, ct, firstOnly: true).ConfigureAwait(false);
+        // A limited approver's approval counts only while their grants cover every entry where the publish leaves it (ADR 0033).
+        IReadOnlyList<Access.EntryPlace>? places = null;
+        async ValueTask<bool> Covers(Actor approver)
+        {
+            places ??= await EntryLimits.PublishPlacesAsync(ctx,
+                Publisher.Prepare(ctx, await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false), changeset.Id), ct).ConfigureAwait(false);
+            return places.All(p => approver.MayAt(Access.Permissions.ChangesetsApprove, p));
+        }
+        var counting = await CountingAsync(ctx, valid, authors, lockAccess: true, ct, firstOnly: true, covers: Covers).ConfigureAwait(false);
         if (counting.Count > 0)
         {
             ctx.Observe($"approval:{changeset.Id}", counting.First().ToString());
@@ -616,8 +626,10 @@ internal sealed class ApproveChangesetHandler : IOperationHandler<ApproveChanges
                 $"Four-eyes is on: you wrote to the changeset {ChangesetLabels.Of(changeset)} (yourself or through an agent), so someone else approves it.",
                 "Ask a colleague who didn't write to it to approve.");
         }
-        // What is approved must be publishable as it stands (validation runs before approval).
-        await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct).ConfigureAwait(false);
+        // What is approved must be publishable as it stands (validation runs before approval), and the approver must be able
+        // to change every entry where the publish leaves it: four-eyes never means "approved the part I could see" (ADR 0033).
+        var outcomes = await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct).ConfigureAwait(false);
+        await Entries.EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         await ctx.Content.InsertReviewAsync(new ChangesetReviewRow(ctx.NewId(), changeset.Id, ChangesetReviews.Approved, hash, ctx.Actor, method, op.Comment, ctx.Now), ct)
             .ConfigureAwait(false);
         var approved = ChangesetRules.Touch(ctx, changeset) with { State = ChangesetStates.Approved };

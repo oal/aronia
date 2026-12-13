@@ -20,7 +20,7 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         roles.Count == 0 ? [] : await ListAsync(
             """
             SELECT DISTINCT g.user_id FROM grants g JOIN users u ON u.id = g.user_id
-            WHERE g.role = ANY ($1) AND u.disabled_at IS NULL AND NOT (u.last_sign_in_at IS NULL AND u.invited_at IS NOT NULL) AND ($2 OR NOT g.local_developer)
+            WHERE g.role = ANY ($1) AND g.limits_key = '' AND u.disabled_at IS NULL AND NOT (u.last_sign_in_at IS NULL AND u.invited_at IS NOT NULL) AND ($2 OR NOT g.local_developer)
             ORDER BY g.user_id
             """, r => r.GetString(0), ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants)).ConfigureAwait(false);
 
@@ -417,25 +417,55 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         $"jsonb_set({column}, '{{id}}', to_jsonb($2::text)) || CASE WHEN strpos({column} ->> 'client', $1) > 0 " +
         $"THEN jsonb_build_object('client', replace({column} ->> 'client', $1, $2)) ELSE '{{}}'::jsonb END";
 
-    private const string RoleGrantColumns = "user_id, role, source, created_at, granted_by::text, local_developer";
+    private const string RoleGrantColumns = "user_id, role, source, created_at, granted_by::text, local_developer, site, subtree, types, locales, own_only";
 
     private static UserGrantRow MapRoleGrant(NpgsqlDataReader r) =>
-        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetTime(3)) { GrantedBy = r.IsDBNull(4) ? null : r.GetActor(4), LocalDeveloper = r.GetBoolean(5) };
+        new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetTime(3))
+        {
+            GrantedBy = r.IsDBNull(4) ? null : r.GetActor(4),
+            LocalDeveloper = r.GetBoolean(5),
+            Limits = new Operations.Access.GrantLimits
+            {
+                Site = r.IsDBNull(6) ? null : r.GetString(6),
+                Subtree = r.IsDBNull(7) ? null : r.GetGuid(7),
+                Types = r.IsDBNull(8) ? null : r.GetFieldValue<string[]>(8),
+                Locales = r.IsDBNull(9) ? null : r.GetFieldValue<string[]>(9),
+                OwnOnly = r.GetBoolean(10),
+            }.Normalized(),
+        };
 
     public async ValueTask<IReadOnlyList<UserGrantRow>> GetGrantsAsync(string userId, CancellationToken ct) =>
-        await ListAsync($"SELECT {RoleGrantColumns} FROM grants WHERE user_id = $1 ORDER BY role, source", MapRoleGrant, ct, Sql.Text(userId)).ConfigureAwait(false);
+        await ListAsync($"SELECT {RoleGrantColumns} FROM grants WHERE user_id = $1 ORDER BY role, source, limits_key", MapRoleGrant, ct, Sql.Text(userId)).ConfigureAwait(false);
 
-    public async ValueTask SetGrantsAsync(string userId, string source, IReadOnlyCollection<string> roles, DateTimeOffset now, CancellationToken ct,
+    public async ValueTask SetGrantsAsync(string userId, string source, IReadOnlyCollection<Operations.Access.GrantedRole> grants, DateTimeOffset now, CancellationToken ct,
         Operations.ActorRef? grantedBy = null, bool localDeveloper = false)
     {
-        await ExecuteAsync("DELETE FROM grants WHERE user_id = $1 AND source = $2 AND NOT (role = ANY ($3))", ct, Sql.Text(userId), Sql.Text(source), Sql.TextArray(roles))
-            .ConfigureAwait(false);
+        var rows = new System.Text.Json.Nodes.JsonArray();
+        foreach (var grant in grants.DistinctBy(g => (g.Role, g.Limits.Key)))
+        {
+            var limits = grant.Limits.Normalized();
+            rows.Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+            {
+                ["role"] = grant.Role,
+                ["site"] = limits.Site,
+                ["subtree"] = limits.Subtree?.ToString(),
+                ["types"] = limits.Types is null ? null : new System.Text.Json.Nodes.JsonArray([.. limits.Types.Select(t => (System.Text.Json.Nodes.JsonNode?)t)]),
+                ["locales"] = limits.Locales is null ? null : new System.Text.Json.Nodes.JsonArray([.. limits.Locales.Select(l => (System.Text.Json.Nodes.JsonNode?)l)]),
+                ["own_only"] = limits.OwnOnly,
+                ["limits_key"] = limits.Key,
+            });
+        }
+        var keys = grants.Select(g => g.Role + "\u0001" + g.Limits.Normalized().Key).ToList();
+        await ExecuteAsync("DELETE FROM grants WHERE user_id = $1 AND source = $2 AND NOT (role || chr(1) || limits_key = ANY ($3))", ct,
+            Sql.Text(userId), Sql.Text(source), Sql.TextArray(keys)).ConfigureAwait(false);
         // A role the local developer granted, granted again by someone else, becomes theirs (and applies everywhere).
         await ExecuteAsync("""
-            INSERT INTO grants (user_id, role, source, created_at, granted_by, local_developer) SELECT $1, r, $2, $4, $5, $6 FROM unnest($3::text[]) AS r
-            ON CONFLICT (user_id, role, source) DO UPDATE SET granted_by = EXCLUDED.granted_by, local_developer = false, created_at = EXCLUDED.created_at
+            INSERT INTO grants (user_id, role, source, created_at, granted_by, local_developer, site, subtree, types, locales, own_only, limits_key)
+            SELECT $1, g.role, $2, $4, $5, $6, g.site, g.subtree, g.types, g.locales, coalesce(g.own_only, false), g.limits_key
+            FROM jsonb_to_recordset($3::jsonb) AS g(role text, site text, subtree uuid, types text[], locales text[], own_only boolean, limits_key text)
+            ON CONFLICT (user_id, role, source, limits_key) DO UPDATE SET granted_by = EXCLUDED.granted_by, local_developer = false, created_at = EXCLUDED.created_at
             WHERE grants.local_developer AND NOT EXCLUDED.local_developer
-            """, ct, Sql.Text(userId), Sql.Text(source), Sql.TextArray(roles), Sql.Time(now), grantedBy is { } by ? Sql.Actor(by) : Sql.NullableJsonb(null),
+            """, ct, Sql.Text(userId), Sql.Text(source), Sql.Jsonb(rows.ToJsonString()), Sql.Time(now), grantedBy is { } by ? Sql.Actor(by) : Sql.NullableJsonb(null),
             Sql.Bool(localDeveloper)).ConfigureAwait(false);
     }
 

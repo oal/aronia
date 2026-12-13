@@ -461,7 +461,7 @@ scope's permission plus any it declares (or its input implies); the executor che
 refusal is recorded as `operation.refused`. A field with `[RequiresPermission<T>]` changes only for an actor with that
 permission, at any depth (inside a plain object, a list of them or a component), checked in the domain core on every
 write (sending a value back unchanged needs none). Grant limits (site,
-subtree, types, locales, own entries) come later. As built (M11-A): `access.mine` reports an actor's effective rights
+subtree, types, locales, own entries) narrow a grant since M21-A ([below](#grant-limits-m21)). As built (M11-A): `access.mine` reports an actor's effective rights
 by asking this same policy (without an input) for each operation, per site and type in the shape grant limits will
 fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every call is still checked.
 
@@ -475,10 +475,11 @@ fill ([13](13-admin.md#permissions-in-the-admin)); it decides nothing, and every
   uses the agent token. v0 keeps CLI tokens in a user-only file; the OS keychain comes with the v1 native binaries
   ([08 Agents](08-agents.md#install-and-connect)).
 
-### Grant limits (M21, planned)
+### Grant limits (M21)
 
 Designed with M20 ([ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-layer-written.md), research in
-[subtree-access.md](../research/subtree-access.md)); nothing of it is built. A grant's limits narrow the role it gives:
+[subtree-access.md](../research/subtree-access.md)); M21-A built it in the core (the admin's side is M21-B). A grant's
+limits narrow the role it gives:
 
 - **What the limits narrow.** A **site** limit narrows everything the grant gives, reading included. The **subtree**,
   **types**, **locales** and **own entries** limits narrow what the grant lets its holder *change*: writing drafts,
@@ -508,6 +509,58 @@ Designed with M20 ([ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-lay
   authoring path that writes or decides goes through it (the research's advisories were endpoints that checked the
   section and not the page). `access.mine` reports the limits in the shape it already has. The property suite runs
   limited actors through its programs, moves into and out of subtrees included.
+
+As built (M21-A):
+
+- **Where limits are set.** A configuration grant takes `Site`, `Subtree` (a page id), `Types`, `Locales` and `OwnOnly`
+  beside `Roles` (`Aronia:Access:Grants:{name}:Site = main`); two grants of one user are allowed when their limits
+  differ, and an empty `Types` or `Locales` list is refused at startup (it would give nothing). Stored grants carry the
+  same columns ([05](05-storage.md#system-tables)); `users.setRoles` and `users.invite` take `grants` (`{ role, site?,
+  subtree?, types?, locales?, ownOnly? }`) beside `roles` (roles everywhere), and together they replace the assigned
+  ones. A grant's limits are checked against the model (a served site, entry types, the site's locales, a subtree that
+  is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`). The CLI's `users set-roles`
+  and `users invite` take `--grant role,site=main,subtree=<id>,types=a|b,locales=en|nb,own`.
+- **A limited grant gives content permissions only**: `content.*`, `changesets.approve`, `assets.upload` and field
+  permissions (`*` stands for those). Platform permissions (`schema.apply`, `users.manage`, `roles.manage`,
+  `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage`, `audit.read`,
+  `graphql.register`, `sync.readPersonalData`) aren't about an entry, so a grant with limits never gives them, and a
+  limited grant never counts as a role manager (`lastRoleManager`).
+- **One decision.** `IOperationPolicy.AuthorizeEntries` (default: `GrantLimitRules.Decide`) takes the actor, the
+  operation, the permissions it narrows and the places of the entries it changes, and refuses with
+  `refused`/`missingPermission`, naming up to 20 entries in `errors` (`/entries/{id}`). The executor checks first that
+  some grant gives each permission somewhere (the union); the core then asks the policy, through `EntryLimits`, at
+  the choke points every path shares: `EntryWrites.SaveDraftAsync` (every draft write, the anchor of a route reference
+  included), creates (by parent, or by a mount's or reference's anchor), `entries.move` (both ends), `Publisher`
+  (every direct publish, unpublish, delete and move, after the outcomes are prepared), `ChangesetPublishing` (publish,
+  schedule, and the scheduled publish as the stored actor), approvals (`changesets.approve`, and an approval counts
+  only while its approver's grants cover every entry the publish changes), recorded deletes and restores, restores,
+  discards, forks into a changeset, removing an entry from a changeset and abandoning one (every entry in it). Plans,
+  runs, sync, MCP and the CLI call the same handlers. Actors without a limited grant read nothing for this.
+- **The place** is an `EntryPlace`: the entry's site, type, creator, the locales the operation touches (null for the
+  invariant part) and its chain in the layer (the entry, then what its route hangs under: a tree page's parent as the
+  layer has it, a mounted entry's mount page as the layer's settings name it, a reference anchor's entry, and so up,
+  through deleted entries, to 256 steps). A publish is judged at each entry's place as the layer being published has it
+  (the changeset's places, or the shared draft's) and, for a move, at its place before; the destination of a move is
+  judged by the new parent's chain, so the root page of a subtree can't be moved out by its grantee. A move to where a
+  page already is, and a publish with nothing to publish, change nothing: the first answers `unchanged` before any
+  check; the second is still checked.
+- **Reading.** A site limit narrows reading: an entry of another site is `not_found` (`entries.get`, `entries.find`,
+  `entries.search`, `sites.tree`, and every read through `EntryLoader`); entries of no site stay readable. A site
+  limit doesn't narrow the feeds (`sync.changes`, the change feed, the event log), nor the Query API (read and preview
+  tokens are their own grants).
+- **Field permissions** a limited grant gives (`[RequiresPermission]`) hold only at its places: the patch notes them and
+  the entry's draft write (or a create's place) asks for them where the entry is.
+- **No escalation.** `users.setRoles` and `users.invite` need, for every grant added or removed, a grant of the caller's
+  that gives its permissions with limits no narrower (`GrantLimits.Contains`: the same site, a subtree that contains the
+  new one by the shared draft's chain, types and locales that are a superset, own entries if the new one has it), and
+  every grant the target holds must be one the caller could give (as for other users' access).
+- **`access.mine`** lists sites a site limit leaves out not at all; per type, `permissions` are what grants give for
+  every entry of the type there, and `limited` lists each narrower grant (`{ permissions, subtree, locales, ownOnly }`).
+
+Deviations: the media library has no folders yet, so a subtree names a page only, and a types limit covers assets. A
+locale limit never covers the invariant part (shared fields, an entry's place, deleting or moving it). An entry of no
+site isn't in a site limit's reach for changes (a types grant without a site covers it). Changing the settings entry
+that mounts a collection is checked as an edit of that entry, not as a move of every entry mounted there.
 
 ## Environments and policies
 

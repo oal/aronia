@@ -1212,9 +1212,13 @@ environment's policy lets the actor publish directly. The admin uses it to hide 
 permissions come from the manifest's `requiresPermission`. It is a convenience: the core checks every call, and publish
 and approval decisions still come from dry runs. The CLI and agents can use it to explain what they can't do.
 
-*M21, planned* ([09](09-security.md#grant-limits-m21-planned)): with grant limits, `access.mine` fills the per-site and
+*M21, planned* ([09](09-security.md#grant-limits-m21)): with grant limits, `access.mine` fills the per-site and
 per-type lists from them and adds the subtrees and locales each permission is limited to; the tree shows pages outside an
 actor's subtrees read-only, and People shows and edits each grant's limits (only within the editor's own).
+*As built (M21-A)*: the core half. Sites a site limit leaves out aren't listed; per type, `permissions` are what the
+actor's grants give for every entry of the type in the site, and `limited` lists each narrower grant
+(`{ permissions, subtree, locales, ownOnly }`; empty without limits). The top-level `permissions` and `operations`
+leave out what a limited grant can't give (platform permissions). The tree and People are M21-B.
 
 *As built (M11-A)*: `access.mine` (`GET /access`) asks the executor's own policy (`IOperationPolicy`, without an input)
 for each operation in the catalog and lists those it allows (`operations`); an input can need more (a field's
@@ -1225,7 +1229,7 @@ model's field permissions the actor holds, never `*`). Per served site, each ent
 for that type and site), `publishApproval` (the approval policy's reason when it does) and `readOnlyFields` (fields whose
 permission the actor lacks). **Permissions are the same in every site and type today**: grants have no site or type
 limits yet ([09](09-security.md#permissions)), so the per-type lists repeat the actor's; the shape is there so limits
-fit in when they come. The top level has the same `publishDirectly` and `publishApproval` without type or site rules,
+fit in when they come (they did in M21-A, above). The top level has the same `publishDirectly` and `publishApproval` without type or site rules,
 `approve` (a person, a user and not an agent, whom the policy lets run `changesets.approve`; approving one also needs a
 stepped-up session and, with four-eyes, not being its author), the actor (`kind`, `id`, `name`, `client`, `agent`), its
 `scopes`, and its `preferences` (null for an actor without a stored user). *M15-B*: `unsited` lists the same rows for the types whose

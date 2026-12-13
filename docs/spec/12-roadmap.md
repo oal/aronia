@@ -197,12 +197,12 @@ research in [read-access.md](../research/read-access.md)). The engine's read sid
 ## Grant limits (M21)
 
 Limits on what a grant lets its holder change: a site, a subtree, content types, locales, their own entries
-([09](09-security.md#grant-limits-m21-planned), [ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-layer-written.md),
-research in [subtree-access.md](../research/subtree-access.md)). Designed with M20, built after it. Planned.
+([09](09-security.md#grant-limits-m21), [ADR 0033](../adr/0033-grant-limits-narrow-changes-in-the-layer-written.md),
+research in [subtree-access.md](../research/subtree-access.md)). Designed with M20. M21-A is done; M21-B is planned.
 
 | # | Phase | Contents | Done when |
 |---|---|---|---|
-| M21-A | **Limits in the core** | `grants` limits (site, subtree by page id, types, locales, own entries) from configuration and storage; the one check over an entry's place in the layer written, in the executor's policy; moves and route-anchoring references at both ends; changeset publish and approval for every entry; no escalation when giving grants; `access.mine` filled in; the authorization matrix and the property suite with limited actors | An author limited to `/blog` writes, moves and publishes there and in mounted collections under it, and is refused moving a page out, publishing a changeset holding a page outside it, approving one, or giving a wider grant, through every surface |
+| M21-A | **Limits in the core** (done) | `grants` limits (site, subtree by page id, types, locales, own entries) from configuration and storage; the one check over an entry's place in the layer written, in the executor's policy; moves and route-anchoring references at both ends; changeset publish and approval for every entry; no escalation when giving grants; `access.mine` filled in; the authorization matrix and the property suite with limited actors | An author limited to `/blog` writes, moves and publishes there and in mounted collections under it, and is refused moving a page out, publishing a changeset holding a page outside it, approving one, or giving a wider grant, through every surface |
 | M21-B | **The admin** | Read-only pages outside an actor's limits in the tree and the editor; grant limits in People | An administrator limits an author to a subtree from People, and the author sees the rest of the tree read-only |
 
 ## After v1

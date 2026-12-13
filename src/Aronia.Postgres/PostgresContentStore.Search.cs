@@ -82,6 +82,8 @@ internal sealed partial class PostgresContentStore
         var changeset = query.Layer != SharedLayer;
         var shared = changeset ? Param(Sql.Uuid(SharedLayer)) : layer;
         var site = query.SiteId is null ? "" : $" AND (s.site_id = {Param(Sql.Text(query.SiteId))} OR s.site_id IS NULL)";
+        // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): entries of no site stay.
+        site += query.ReadableSites is null ? "" : $" AND (s.site_id IS NULL OR s.site_id = ANY ({Param(Sql.TextArray(query.ReadableSites))}))";
         var types = query.Types is { Count: > 0 } list ? $" AND s.type = ANY ({Param(Sql.TextArray(list))})" : "";
         // One branch per locale, each naming its text-search configuration once (a constant for the planner: the GIN
         // indexes apply). In each, the layer's drafted documents through their draft search documents, the rest

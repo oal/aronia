@@ -103,7 +103,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
 {
     public async ValueTask<SiteTree> Handle(GetSiteTree op, OperationContext ctx, CancellationToken ct)
     {
-        var site = ctx.Schema.FindSite(op.Site) ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.",
+        var site = (ctx.Actor.ReadsSite(op.Site) ? ctx.Schema.FindSite(op.Site) : null) ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.",
             $"The sites are: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
         if (op.Locale is { } wanted && !site.Locales.Contains(wanted))
         {

@@ -67,7 +67,7 @@ public static class StoredActors
                 throw Gone(actor, "its service client was registered by the local developer, an identity of development only, and this isn't a development host");
             }
             var roles = token is { Kind: TokenKinds.Service } ? token.Roles : client!.Roles;
-            return actor with { Permissions = AccessRules.Effective(AccessRules.Granted(roles, access.AllRoles), actor.Scopes) };
+            return actor with { Permissions = AccessRules.Effective(AccessRules.Granted(roles, access.AllRoles), actor.Scopes), Grants = null };
         }
 
         if (lockAccess)
@@ -84,7 +84,8 @@ public static class StoredActors
             throw Gone(actor, "the user is disabled");
         }
         var userAccess = await AccessGrants.LoadAsync(session.Identity, access, actor.Id, cancellationToken).ConfigureAwait(false);
-        return actor with { Permissions = AccessRules.Effective(userAccess.Permissions, actor.Scopes) };
+        // Their grants with their limits as they are now (docs/spec/09-security.md#grant-limits-m21), narrowed by the stored scopes.
+        return actor.WithGrants(userAccess.Grants, access);
     }
 
     /// <summary>Why the local developer's stored work is refused outside development.</summary>

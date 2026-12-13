@@ -258,7 +258,9 @@ internal static class EntryLoader
             : await ctx.Content.GetEntryAsync(reference.Id, ct).ConfigureAwait(false);
         // An entry created in a changeset exists only there until the changeset publishes.
         if (entry is null || (entry.CreatedIn is { } createdIn && createdIn != layer)
-            || (entry.Lifecycle != "active" && !includeDeleted && !(layer is { } restoring && await RestoredInAsync(ctx, entry.Id, restoring, ct).ConfigureAwait(false))))
+            || (entry.Lifecycle != "active" && !includeDeleted && !(layer is { } restoring && await RestoredInAsync(ctx, entry.Id, restoring, ct).ConfigureAwait(false)))
+            // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): content of a site the actor can't read isn't there.
+            || !ctx.Actor.ReadsSite(entry.SiteId))
         {
             throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{reference.Id}'.");
         }

@@ -372,6 +372,10 @@ public static class Fail
     public static ProblemException Refused(RefusedReason reason, string detail, string? hint, ProblemFix? fix, System.Text.Json.Nodes.JsonObject? extensions) =>
         Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint, null, extensions, fix);
 
+    /// <summary>A refusal naming what it refuses, one error each (the entries outside a grant's limits).</summary>
+    public static ProblemException Refused(RefusedReason reason, string detail, string? hint, IReadOnlyList<ProblemError> errors) =>
+        Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint, errors);
+
     public static ProblemException NotFound(NotFoundReason reason, string detail, string? hint = null) =>
         Create(ProblemCode.NotFound, reason.ToString(), "Not found", detail, hint);
 

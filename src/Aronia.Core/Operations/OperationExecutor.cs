@@ -78,6 +78,8 @@ public sealed partial class OperationExecutor(
                 }
                 var context = new OperationContext(operation, current, false, clock, session, registry, changesetPolicy)
                 {
+                    Policy = policy,
+                    LimitPermissions = OperationContext.LimitPermissionsOf(operation, input),
                     AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
                     SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses,
                     History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
@@ -322,6 +324,8 @@ public sealed partial class OperationExecutor(
             : await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         var context = new OperationContext(operation, options.Actor, options.DryRun, clock, session, registry, changesetPolicy, call.Confirm is not null)
         {
+            Policy = policy,
+            LimitPermissions = OperationContext.LimitPermissionsOf(operation, call.Input),
             ConfirmsPublishedChanges = confirmationPolicy.RequiresConfirmation(options.Actor, operation),
             AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
             SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses,

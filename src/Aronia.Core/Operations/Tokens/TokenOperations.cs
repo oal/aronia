@@ -705,6 +705,8 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         // A service token, or a service client's access token (client credentials: OAuth, no user), acts as a service with its roles.
         var service = row.Kind == TokenKinds.Service || (row.Kind == TokenKinds.OAuth && row.UserId is null);
         var granted = service ? AccessRules.Granted(row.Roles, access.AllRoles) : userAccess?.Permissions ?? access.GrantedTo(row.UserId!);
+        // A user's grants with their limits (docs/spec/09-security.md#grant-limits-m21): the local developer's are everything.
+        var grants = service ? null : userAccess?.Grants ?? access.GrantsOf(row.UserId!);
         var serviceId = row.Kind == TokenKinds.OAuth && (string?)row.Details["clientId"] is { } clientId ? OAuthClients.ActorId(clientId) : "service:" + row.Id;
         return service
             ? new Actor(ActorKind.Service, serviceId, row.Name, row.Client, row.Scopes)
@@ -714,6 +716,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             : new Actor(ActorKind.User, row.UserId!, row.UserId == Actor.LocalDeveloperId ? "Local developer" : (string?)row.Details["userName"] ?? row.UserId, row.Client ?? row.Name, row.Scopes)
             {
                 Agent = row.Agent, Permissions = AccessRules.Effective(granted, row.Scopes), TokenId = row.Id, TokenExpiresAt = row.ExpiresAt, UserSince = userAccess?.Since,
+                Grants = grants is null ? null : AccessRules.EffectiveGrants(grants, access.AllRoles, row.Scopes),
                 SessionId = (string?)row.Details["session"] is { } boundTo && Guid.TryParse(boundTo, out var sessionId) ? sessionId : null,
             };
     }
