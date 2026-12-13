@@ -1,18 +1,27 @@
 # The sample host (samples/Example.Cms), built from this repository's source. Build from the repository root:
 #   docker build -f deploy/kitchensink/cms.Dockerfile .
-#
+FROM node:24-slim AS admin
+RUN npm install -g pnpm@12.4.1
+WORKDIR /src
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/ packages/
+RUN pnpm install --frozen-lockfile --filter "@aronia-cms/admin..."
+RUN pnpm --filter "@aronia-cms/admin..." build
+
 # The SDK's runtime version must be the one the committed lock files name (Microsoft.NET.ILLink.Tasks follows it, 10.0.15
 # now), or the locked restore fails: move this tag when they move. global.json stays out, because it names a feature band
 # (10.0.1xx) that has no image of this runtime.
 FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
 WORKDIR /src
 # NuGet audit findings (NU1901-NU1904) stay warnings here, so a new advisory doesn't block a deploy.
-ARG BUILD_PROPS="-p:ContinuousIntegrationBuild=true -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904"
+# The admin is built in the stage above, so this one needs no Node.
+ARG BUILD_PROPS="-p:BuildAdminUi=false -p:ContinuousIntegrationBuild=true -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904"
 COPY Directory.Build.props Directory.Build.targets Directory.Packages.props ./
 COPY packaging/nuget/ packaging/nuget/
 COPY src/ src/
 # The host's own pages embed the admin's fonts.
 COPY packages/admin/src/fonts/ packages/admin/src/fonts/
+COPY --from=admin /src/packages/admin/dist/ packages/admin/dist/
 COPY samples/Example.Model/ samples/Example.Model/
 COPY samples/Example.Cms/ samples/Example.Cms/
 RUN dotnet restore samples/Example.Cms/Example.Cms.csproj $BUILD_PROPS

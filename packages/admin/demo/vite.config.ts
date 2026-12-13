@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 
 // The admin demonstration (demo/main.tsx): self-contained static files in artifacts/admin-demo with relative URLs, so
 // a site can serve it from any folder (the marketing site serves it from /admin-demo/). Its own build: the admin's
-// (vite.config.ts, dist/, src/Aronia.Admin/bundle) is untouched.
+// (vite.config.ts, dist/) is untouched.
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export default defineConfig({

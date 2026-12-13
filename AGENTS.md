@@ -73,9 +73,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   packages build to `dist/` with `tsc`, the front end with Vite) and `pnpm test` (typecheck + Vitest in each
   project; it needs `pnpm build` first, because the front end typechecks against the packages' `dist/`). Commit
   `pnpm-lock.yaml`.
-- The review UI (`packages/admin`, private) is built into `src/Aronia.Admin/bundle`, which is committed so `dotnet
-  build` needs no Node. After changing the UI (or a package it uses): `pnpm build && pnpm --filter @aronia-cms/admin bundle`
-  and commit the bundle; `pnpm test` fails while it differs from the build. Its tests are Vitest with Testing Library
+- The review UI (`packages/admin`, private) is built and embedded by `src/Aronia.Admin`'s own build, so
+  `dotnet build` needs Node and pnpm. The `BuildAdminUi` target runs pnpm only when `packages/admin/dist` is missing or older
+  than the sources under `packages/`; `-p:BuildAdminUi=false` embeds a `dist` built elsewhere. Never commit built files. Its tests are Vitest with Testing Library
   on happy-dom against a fake host (`packages/admin/test/harness.tsx`); keep it free of `any`, and of rules (it calls
   the Authoring API only). The page's CSP allows no inline script or style: host settings go in the
   `aronia-config` meta tag `Aronia.Admin` fills in. Storybook (M16-A, local only): `pnpm --filter @aronia-cms/admin
@@ -98,7 +98,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   router on the fake host, answered by `demo/host.ts` from content kept in memory (the editor on an article in a
   changeset, with a preview page in `demo/public/preview` fed over a BroadcastChannel, and an agent's changeset to
   review and approve). `pnpm --filter @aronia-cms/admin build:demo` writes static files with relative URLs to
-  `artifacts/admin-demo` (its own Vite config; `dist/` and the bundle are untouched). The app never imports `demo/`;
+  `artifacts/admin-demo` (its own Vite config; `dist/` is untouched). The app never imports `demo/`;
   `pnpm test` typechecks it. A change to an operation the editor or review page calls may need its answer there too.
 - The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
   model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer.
