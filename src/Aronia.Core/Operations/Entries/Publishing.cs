@@ -301,8 +301,9 @@ internal static class Publishing
     /// <summary>
     /// The listing tags (<c>l:{site}:{type}:{locale}</c>, as the query engine and <c>SiteReader</c> tag a list) of the
     /// lists an entry's documents can be in: for each document, its site (every site of the model for a shared entry,
-    /// which every site lists, whichever host serves it) in each locale whose fallback chain reaches the document's locale (a list in nb shows an entry live
-    /// only in en). A type without variants has a document in every locale it is live in, so it is tagged in each.
+    /// which every site lists, whichever host serves it) in each locale whose fallback chain reaches the document's
+    /// locale (a list in nb shows an entry live only in en). A type without variants has a document in every locale it
+    /// is live in, so it is tagged in each.
     /// </summary>
     public static IEnumerable<string> ListTags(ContentSchema schema, string type, IEnumerable<DocumentStub> documents)
     {
