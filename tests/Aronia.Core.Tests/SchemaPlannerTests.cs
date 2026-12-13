@@ -70,6 +70,47 @@ public sealed class SchemaPlannerTests
         Assert.False(changed.CanApply);
     }
 
+    private const string SummaryField =
+        """{ "key": "summary", "kind": "text", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false },""";
+
+    [Fact]
+    public void A_field_renamed_without_RenamedFrom_stays_an_add_and_a_prune_whose_description_names_the_rename()
+    {
+        var newer = TestSchemas.With("sha256:newer", ("\"key\": \"summary\"", "\"key\": \"excerpt\""));
+
+        var plan = SchemaPlanner.Plan(TestSchemas.Schema, newer);
+
+        Assert.Equal([SchemaStepKind.AddField, SchemaStepKind.Prune], plan.Steps.Select(s => s.Kind));
+        var prune = plan.Steps[1];
+        Assert.True(prune.Destructive);
+        Assert.Equal(
+            "Remove field 'article.summary' (if 'article.excerpt' is this field renamed, add [RenamedFrom(\"summary\")] to it to keep the values; " +
+            "otherwise mark it [Retired] first to keep serving it until consumers move off it)",
+            prune.Description);
+    }
+
+    [Fact]
+    public void A_removed_field_names_no_rename_when_the_added_field_differs_or_more_than_one_could_be_meant()
+    {
+        const string Generic = "Remove field 'article.summary' (mark it [Retired] first to keep serving it until consumers move off it, or [RenamedFrom] on its replacement)";
+
+        // A different definition (a constraint) isn't a rename.
+        var different = TestSchemas.With("sha256:different", (SummaryField, SummaryField.Replace("\"summary\"", "\"excerpt\"", StringComparison.Ordinal)
+            .Replace("\"constraints\": {}", "\"constraints\": { \"maxLength\": 40 }", StringComparison.Ordinal)));
+        Assert.Equal(Generic, SchemaPlanner.Plan(TestSchemas.Schema, different).Steps.Single(s => s.Kind == SchemaStepKind.Prune).Description);
+
+        // Two added fields that both match: either could be meant.
+        var two = TestSchemas.With("sha256:two", (SummaryField,
+            SummaryField.Replace("\"summary\"", "\"excerpt\"", StringComparison.Ordinal) + SummaryField.Replace("\"summary\"", "\"teaser\"", StringComparison.Ordinal)));
+        Assert.Equal(Generic, SchemaPlanner.Plan(TestSchemas.Schema, two).Steps.Single(s => s.Kind == SchemaStepKind.Prune).Description);
+
+        // Two removed fields that match the one added field: either could be its old name.
+        var older = TestSchemas.With("sha256:older", (SummaryField, SummaryField + SummaryField.Replace("\"summary\"", "\"standfirst\"", StringComparison.Ordinal)));
+        var newer = TestSchemas.With("sha256:newer", (SummaryField, SummaryField.Replace("\"summary\"", "\"excerpt\"", StringComparison.Ordinal)));
+        Assert.All(SchemaPlanner.Plan(older, newer).Steps.Where(s => s.Kind == SchemaStepKind.Prune),
+            s => Assert.DoesNotContain("is this field renamed", s.Description, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Constraint_and_default_changes_are_safe_alterField_steps()
     {
