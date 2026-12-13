@@ -631,8 +631,8 @@ With visibility (M20 and M21 together):
   (`EntryLimits.RequireWideningAsync`, from `Publisher.CheckWideningAsync`). The executor's and sync's first check (some
   grant gives it somewhere) stays. Tested in `GrantLimitTests`.
 
-Not fixed, observed while testing: a plan's keyless `create` step under a limited actor can answer 500 ("lock on
-entry taken after first write"); the tests use a keyed step. It looks older than M21 and is left for its own change.
+Observed while testing and fixed separately (#49): a plan's keyless `create` step answered 500 ("lock on entry taken
+after first write"); its id is now made before the plan's locks (`PlanKeylessCreateTests`).
 
 ## Environments and policies
 
