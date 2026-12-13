@@ -127,13 +127,13 @@ internal static class PlanExecutor
         }
         else
         {
-            var created = await new CreateChangesetHandler().Handle(new CreateChangeset
+            var created = await ctx.StepAsync(new CreateChangesetHandler(), new CreateChangeset
             {
                 Title = plan.Changeset?.Title ?? "Plan",
                 Description = plan.Changeset?.Description,
                 Kind = kind,
                 Id = plan.Changeset?.Id,
-            }, ctx, ct).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
             changesetId = created.Id;
             createdHere = true;
             // A confirm token binds to what the plan changes, not to the new changeset's id.
@@ -182,7 +182,7 @@ internal static class PlanExecutor
             ctx.SealObservations();
             try
             {
-                await new PublishChangesetHandler().Handle(new PublishChangeset { Changeset = changesetId }, ctx, ct).ConfigureAwait(false);
+                await ctx.StepAsync(new PublishChangesetHandler(), new PublishChangeset { Changeset = changesetId }, ct).ConfigureAwait(false);
             }
             catch (ProblemException e) when (createdHere && e.Problem.Reason is "approvalRequired" or "approvalStale")
             {
@@ -285,13 +285,13 @@ internal static class PlanExecutor
                 if ((step.After ?? step.Before) is not null)
                 {
                     // An existing page goes where the step says, unless it is there already.
-                    var placed = await new MoveEntryHandler().Handle(new MoveEntry
+                    var placed = await ctx.StepAsync(new MoveEntryHandler(), new MoveEntry
                     {
                         Entry = new EntryRef(id),
                         After = Neighbour(step.After, idOf),
                         Before = Neighbour(step.Before, idOf),
                         Changeset = changeset,
-                    }, ctx, ct).ConfigureAwait(false);
+                    }, ct).ConfigureAwait(false);
                     outcome = placed.Unchanged || outcome != "unchanged" ? outcome : "moved";
                 }
                 return new PlanStepResult(index, "create", id, outcome);
@@ -305,7 +305,7 @@ internal static class PlanExecutor
             {
                 var id = Target(step.Move!, idOf);
                 var parent = step.Parent is null ? (Guid?)null : await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false);
-                var moved = await new MoveEntryHandler().Handle(new MoveEntry
+                var moved = await ctx.StepAsync(new MoveEntryHandler(), new MoveEntry
                 {
                     Entry = new EntryRef(id),
                     Parent = parent is { } p ? new EntryRef(p) : null,
@@ -313,25 +313,25 @@ internal static class PlanExecutor
                     After = Neighbour(step.After, idOf),
                     Before = Neighbour(step.Before, idOf),
                     Changeset = changeset,
-                }, ctx, ct).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 return new PlanStepResult(index, "move", id, moved.Unchanged ? "unchanged" : "moved");
             }
             case "delete":
             {
                 var id = Target(step.Delete!, idOf);
-                var deleted = await new DeleteEntryHandler().Handle(new DeleteEntry { Entry = new EntryRef(id), Changeset = changeset }, ctx, ct).ConfigureAwait(false);
+                var deleted = await ctx.StepAsync(new DeleteEntryHandler(), new DeleteEntry { Entry = new EntryRef(id), Changeset = changeset }, ct).ConfigureAwait(false);
                 return new PlanStepResult(index, "delete", id, deleted.Unchanged ? "unchanged" : "deleted");
             }
             case "unpublish":
             {
                 var id = Target(step.Unpublish!, idOf);
                 // With a locale, only that variant comes down.
-                var done = await new UnpublishEntryHandler().Handle(new UnpublishEntry
+                var done = await ctx.StepAsync(new UnpublishEntryHandler(), new UnpublishEntry
                 {
                     Entry = new EntryRef(id),
                     Locales = step.Locale is { } locale ? [locale] : null,
                     Changeset = changeset,
-                }, ctx, ct).ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
                 return new PlanStepResult(index, "unpublish", id, done.Unchanged ? "unchanged" : "unpublished");
             }
             default:
@@ -352,7 +352,7 @@ internal static class PlanExecutor
         bool place = true)
     {
         var parent = step.Parent is null ? (EntryRef?)null : new EntryRef(await ParentAsync(ctx, step, idOf, ct).ConfigureAwait(false));
-        var created = await new CreateEntryHandler().Handle(new CreateEntry
+        var created = await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry
         {
             Type = step.Create!,
             Id = id,
@@ -363,7 +363,7 @@ internal static class PlanExecutor
             Fields = fields,
             Locale = step.Locale,
             Changeset = changeset,
-        }, ctx, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
         return created.Entry.Id;
     }
 
@@ -676,7 +676,7 @@ internal static class PlanExecutor
             assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
             if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is null)
             {
-                await new CreateEntryHandler().Handle(new CreateEntry { Type = type, Id = id, Fields = assetFields, Locale = locale, Changeset = changeset }, ctx, ct).ConfigureAwait(false);
+                await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry { Type = type, Id = id, Fields = assetFields, Locale = locale, Changeset = changeset }, ct).ConfigureAwait(false);
             }
             else
             {
@@ -702,7 +702,7 @@ internal static class PlanExecutor
         {
             return "unchanged";
         }
-        var updated = await new UpdateEntryHandler().Handle(new UpdateEntry { Entry = new EntryRef(id), Locale = locale, Set = fields, Changeset = changeset }, ctx, ct)
+        var updated = await ctx.StepAsync(new UpdateEntryHandler(), new UpdateEntry { Entry = new EntryRef(id), Locale = locale, Set = fields, Changeset = changeset }, ct)
             .ConfigureAwait(false);
         warn(updated.Warnings);
         return updated.Unchanged || updated.Changes.Count == 0 ? "unchanged" : "updated";

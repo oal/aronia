@@ -135,22 +135,41 @@ internal static class EntryLimits
 
     /// <summary>
     /// Publishing (docs/spec/09-security.md#grant-limits-m21): every entry at its place after the publish, a move's place
-    /// before it too, all named in one refusal. Outcomes whose publish changes no part, lifecycle or place (a schema
-    /// action's new routes) aren't asked about.
+    /// before it too (where it is published, not where the changeset moves it), all named in one refusal; and a delete the
+    /// publish carries out needs <c>content.delete</c> where the entry is, as <c>entries.delete</c> asks. Outcomes whose
+    /// publish changes no part, lifecycle or place (a schema action's new routes) aren't asked about.
     /// </summary>
     public static async ValueTask RequirePublishAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
-        if (Unlimited(ctx))
+        if (Unlimited(ctx, outcomes.Any(Deletes) ? [.. ctx.LimitPermissions, Permissions.ContentDelete] : null))
         {
             return;
         }
-        Decide(ctx, await PublishPlacesAsync(ctx, outcomes, ct).ConfigureAwait(false));
+        if (DecidePublish(ctx, ctx.Actor, ctx.LimitPermissions, await PublishPlacesAsync(ctx, outcomes, ct).ConfigureAwait(false)) is { } refusal)
+        {
+            throw new ProblemException(refusal);
+        }
     }
 
-    /// <summary>The places a publish is judged at: every entry where it leaves it, and a moved page where it was.</summary>
-    public static async ValueTask<IReadOnlyList<EntryPlace>> PublishPlacesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    /// <summary>
+    /// The policy's answer for a publish judged at <paramref name="places"/>: <paramref name="permissions"/> at every place,
+    /// and <c>content.delete</c> where the publish deletes an entry. Approval counting asks it for the approver.
+    /// </summary>
+    public static Problem? DecidePublish(OperationContext ctx, Actor actor, IReadOnlyList<string> permissions, PublishPlaces places)
+    {
+        var all = places.All.Count > 0 ? ctx.Policy.AuthorizeEntries(actor, ctx.Operation, permissions, places.All) : null;
+        return all ?? (places.Deleted.Count > 0 && !permissions.Contains(Permissions.ContentDelete, StringComparer.Ordinal)
+            ? ctx.Policy.AuthorizeEntries(actor, ctx.Operation, [Permissions.ContentDelete], places.Deleted)
+            : null);
+    }
+
+    private static bool Deletes(EntryOutcome outcome) => outcome.Plan.Lifecycle == "deleted";
+
+    /// <summary>The places a publish is judged at: every entry where it leaves it, a moved page where it was, and the entries it deletes.</summary>
+    public static async ValueTask<PublishPlaces> PublishPlacesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
         var places = new List<EntryPlace>();
+        var deleted = new List<EntryPlace>();
         foreach (var outcome in outcomes)
         {
             var plan = outcome.Plan;
@@ -182,15 +201,48 @@ internal static class EntryLimits
             {
                 // A move is judged where the page was, and under its new parent (that parent's chain: the root of a
                 // granted subtree doesn't take its grant along).
-                places.Add(await PlaceAsync(ctx, outcome.Before, locales, ct).ConfigureAwait(false));
+                places.Add(await OriginAsync(ctx, outcome.Before, locales, ct).ConfigureAwait(false));
                 after = after with
                 {
                     Chain = outcome.After.CurrentParent is { } parent ? await ChainAsync(ctx, parent, outcome.After.Layer, ct).ConfigureAwait(false) : [],
                 };
             }
             places.Add(after);
+            if (Deletes(outcome))
+            {
+                deleted.Add(after);
+            }
         }
-        return places;
+        return new PublishPlaces(places, deleted);
+    }
+
+    /// <summary>
+    /// Where a page a publish moves was: a changeset that records a move has the page at its destination in its own layer
+    /// (the loader puts the move in its placement), so the origin is the page as the shared draft has it (its published
+    /// placement, else its drafted place), as a publish leaves it until then (M21-B's review).
+    /// </summary>
+    private static async ValueTask<EntryPlace> OriginAsync(OperationContext ctx, LoadedEntry before, IReadOnlyList<string?> locales, CancellationToken ct)
+    {
+        if (!before.Moved || before.Layer is null)
+        {
+            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
+        }
+        if (before.Entry.CreatedIn is not null)
+        {
+            // Created in this changeset: it has no place outside it, so where the changeset puts it is all there is.
+            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
+        }
+        LoadedEntry shared;
+        try
+        {
+            shared = await EntryLoader.LoadAsync(ctx, new EntryRef(before.Entry.Id), lockEntry: false, ct, includeDeleted: true, layer: null).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound)
+        {
+            // An entry of a site the actor doesn't read: its site alone refuses it, wherever it is.
+            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
+        }
+        return await PlaceAsync(ctx, shared, locales, ct).ConfigureAwait(false);
     }
 
     /// <summary>The content permissions <see cref="RightsAsync"/> reports.</summary>
@@ -346,3 +398,6 @@ internal static class EntryLimits
 /// (<see cref="Invariant"/>: fields shared by every locale, its place, deleting and moving it).
 /// </summary>
 public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant);
+
+/// <summary>The places a publish is judged at (<see cref="EntryLimits.PublishPlacesAsync"/>): every one, and those of the entries it deletes.</summary>
+internal sealed record PublishPlaces(IReadOnlyList<EntryPlace> All, IReadOnlyList<EntryPlace> Deleted);

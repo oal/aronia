@@ -343,13 +343,14 @@ public static class ChangesetReviews
         var reviews = await ctx.Content.GetReviewsAsync(changeset.Id, ct).ConfigureAwait(false);
         var (valid, stale) = Approvals(reviews, hash);
         var authors = ctx.Approvals.Options.FourEyes ? await ctx.Content.GetAuthorsAsync(changeset.Id, ct).ConfigureAwait(false) : [];
-        // A limited approver's approval counts only while their grants cover every entry where the publish leaves it (ADR 0033).
-        IReadOnlyList<Access.EntryPlace>? places = null;
+        // A limited approver's approval counts only while their grants cover every entry where the publish leaves it, for
+        // what approving it asks (changesets.approve's permissions, and content.delete where it deletes; ADR 0033).
+        PublishPlaces? places = null;
         async ValueTask<bool> Covers(Actor approver)
         {
             places ??= await EntryLimits.PublishPlacesAsync(ctx,
                 Publisher.Prepare(ctx, await ChangesetPublishing.LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false), changeset.Id), ct).ConfigureAwait(false);
-            return places.All(p => approver.MayAt(Access.Permissions.ChangesetsApprove, p));
+            return EntryLimits.DecidePublish(ctx, approver, OperationContext.LimitPermissionsOf(typeof(ApproveChangeset)), places) is null;
         }
         var counting = await CountingAsync(ctx, valid, authors, lockAccess: true, ct, firstOnly: true, covers: Covers).ConfigureAwait(false);
         if (counting.Count > 0)
