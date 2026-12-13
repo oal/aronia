@@ -712,6 +712,10 @@ services.AddAuthentication().AddCookie("Visitors", cookie => cookie.LoginPath = 
 Pages read with groups are `private`, and every page says `Vary: Cookie`. The groups are trusted as the hook gives them, so take them
 from the sign-in and never from the request.
 
+*M20, planned* ([09](09-security.md#visibility-m20-planned)): a page the visitor isn't admitted to is `restricted`, and the
+site answers it with ASP.NET Core's `Challenge` (sign in) when the visitor has no groups and `Forbid` otherwise, through the
+visitors' scheme; `site.OnRestricted` overrides both. The groups the hook returns must be declared in the model.
+
 ### Forms
 
 A form is an ordinary endpoint. Its page is one too, in the site's document and layout:
@@ -778,6 +782,21 @@ names another host for files).
 
 A page cache in memory, Blazor's interactive modes, form and membership features, static export, and a .NET client over
 HTTP.
+
+## Members-only content (M20, planned)
+
+The front ends' part of visibility ([09](09-security.md#visibility-m20-planned)):
+
+- **The visitor's groups go with the read.** The front end signs visitors in itself and reads with its server-side read
+  token, naming the visitor's groups per request: `createClient({ token, visitor: { groups } })` (or per call), which
+  sends `Aronia-Visitor-Groups`. One token, carrying every group the site uses, serves every visitor; it never reaches
+  the browser. Razor's `VisitorGroups` hook is the same thing in process.
+- **`restricted` is a typed error.** `@aronia-cms/client` throws `RestrictedError` (with the `visibility` it needs) for a
+  `restricted` problem, from REST and GraphQL alike. The TanStack Start and Astro adapters' catch-all routes render a
+  "sign in to read this" page for it (the starters' own, to copy), with `401` or `403`; Razor challenges (above).
+- **Astro static builds** skip restricted pages and list them in the build output, since a static page has no visitor.
+- **Restricted images and files** come with signed URLs that expire within two hours; pages that show them are `private`
+  already, so nothing caches the URL longer than the page.
 
 ## Navigation
 
