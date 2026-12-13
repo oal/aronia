@@ -172,6 +172,70 @@
       }
     },
     {
+      "name": "a restricted image's signed URL (M20-C: the helpers append to it, so every transform keeps the signature)",
+      "file": {
+        "url": "/api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA",
+        "mediaType": "image/jpeg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "A jar of \"jam\""
+      },
+      "options": {
+        "widths": [
+          64,
+          128,
+          256,
+          384,
+          640,
+          750,
+          828,
+          1080,
+          1200,
+          1600,
+          1920,
+          2048,
+          2560,
+          3840
+        ],
+        "preset": {
+          "name": "card",
+          "width": 640,
+          "height": 360,
+          "fit": "cover",
+          "formats": [
+            "avif",
+            "webp",
+            "jpeg"
+          ]
+        }
+      },
+      "picture": {
+        "transformable": true,
+        "sources": [
+          {
+            "type": "image/avif",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=64&fmt=avif 64w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=128&fmt=avif 128w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=256&fmt=avif 256w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=384&fmt=avif 384w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=640&fmt=avif 640w",
+            "sizes": "100vw"
+          },
+          {
+            "type": "image/webp",
+            "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=64&fmt=webp 64w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=128&fmt=webp 128w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=256&fmt=webp 256w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=384&fmt=webp 384w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=640&fmt=webp 640w",
+            "sizes": "100vw"
+          }
+        ],
+        "img": {
+          "alt": "A jar of \"jam\"",
+          "width": 640,
+          "height": 360,
+          "loading": "lazy",
+          "decoding": "async",
+          "src": "/api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=640&fmt=jpeg",
+          "srcset": "/api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=64&fmt=jpeg 64w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=128&fmt=jpeg 128w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=256&fmt=jpeg 256w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=384&fmt=jpeg 384w, /api/query/v1/assets/hero.jpg?v=ab12&access=1767229200~q3k9Z_vN2xLwR8tYb1mPfA&preset=card&w=640&fmt=jpeg 640w",
+          "sizes": "100vw"
+        }
+      }
+    },
+    {
       "name": "a preset without a height",
       "file": {
         "url": "/api/query/v1/assets/hero.jpg?v=ab12",

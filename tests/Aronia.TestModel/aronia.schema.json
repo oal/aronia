@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:a29907683b8c329ab7fe327daab87587225cc03bd9187a86cf0dccb4abb261d7",
+  "hash": "sha256:7162de55b3a42283693b21574434ed2b4569dca26a56433d29c87a2729642979",
   "sites": [
     {
       "id": "canonical",
@@ -282,6 +282,18 @@
           "interface": "IImage"
         },
         {
+          "key": "attachment",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["file"]
+        },
+        {
           "key": "email",
           "kind": "text",
           "format": null,
@@ -461,6 +473,50 @@
           "required": true,
           "nullable": false,
           "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
+    },
+    {
+      "key": "file",
+      "name": "File",
+      "kind": "asset",
+      "localized": true,
+      "titleField": "title",
+      "route": null,
+      "assetKind": "file",
+      "fields": [
+        {
+          "key": "blob",
+          "kind": "blob",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "description",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
           "default": null,
           "constraints": {},
           "builtIn": false

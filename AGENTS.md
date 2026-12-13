@@ -45,7 +45,8 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - **Members-only content (M20, [09](docs/spec/09-security.md#visibility-m20), ADR 0032):** M20-A entry visibility (done): groups declared
   in the model (`[assembly: VisibilityGroup]`, `ARN0036`), `[Visibility]` type minimums, `entries.setVisibility` drafted like a move,
   effective visibility down the tree, `restricted` on direct reads, `Aronia-Visitor-Groups`, the client's `visitor` and the adapters'
-  and Razor's handling. M20-B (field visibility), M20-C (restricted files) and M20-D (the admin) are planned.
+  and Razor's handling. M20-C restricted files (done): signed, hour-stable `access=` URLs for restricted assets' files.
+  M20-B (field visibility) and M20-D (the admin) are planned.
 
 ## Build and test
 
@@ -334,6 +335,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   otherwise). A direct read of something live the reader isn't admitted to answers `QueryResult.RestrictedRead`; every
   other read leaves it out. The visitor header's `public` is a visitor who isn't signed in: front ends that read with
   one token for every visitor send it (`withVisitor(null)`), or the token's groups reach them.
+- Restricted files (M20-C, `Media/RestrictedAssets.cs`): a restricted asset's file is served only with `access`, which
+  the engine appends where it makes an asset URL for a reader who sees the asset (`ReadScope.RestrictedAssets`, set by
+  `ReadScopes` for any reader who sees more than public content; `ExpandOptions.RestrictedAssets` for stubs, with the
+  stub's `ReferencedEntry.Visibility`; `EntryLoader` for authoring reads). A new place that makes an asset URL binds it
+  there too. `AssetServer.ServeAsync` checks it before reading anything else (`GetPublishedFileAsync`'s `Restricted`);
+  `RestrictedFileTests`, the visibility sweep and `SiteOnlyDatabaseTests` are the checks.
 - Typed reads in process (M19-A, `src/Aronia.Core/Reading`, [07](docs/spec/07-frontend.md#reading)): `SiteReaders` →
   `SiteReader`/`SiteQuery` call `QueryEngine` and nothing else; `ReadModel` turns includes into the engine's `Selection` and
   its answers into model instances. `ReadScopes` is the one place that says what a token or a visitor's groups read; the
