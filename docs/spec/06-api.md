@@ -1289,18 +1289,23 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   headings, also has `section`: `{ "field", "index", "heading", "level" }`, the field's key, the heading's position among
   the field's top-level headings (0 first, so a heading whose text comes twice is still told apart), its text and level.
   A front end links the hit to that heading's anchor. It is found from the snippet, not stored: the engine builds the
-  searchable text the excerpt came from out of the hit's document, finds the fragment holding the first match in it, and
-  walks back from the text block it is in (a block inside a list or an embedded component counts as the top-level node
-  holding it). A match above the first heading, in a field that isn't rich text, or in the title has none. GraphQL's
+  searchable text the excerpt came from out of the hit's document (with what Postgres's parser reads as a tag as one
+  space, as `ts_headline` gives it back), finds the fragment holding the first match in it, and walks back from the
+  text block it is in (a block inside a list or an embedded component counts as the top-level node holding it). When
+  the fragment isn't found, the match with the text just before it, or the match alone, is used only where it is in the
+  text once; otherwise there is no section rather than a wrong one. A match above the first heading, in a field that
+  isn't rich text, or in the title has none. GraphQL's
   `SearchSnippet` has `section { field index heading level }`.
   **Search as you type (since 0.1.0-preview.5):** `prefix=true` (a batch's `"prefix": true`, GraphQL's `prefix: true`)
   makes the last word of `q` also find the words it begins, when `q` doesn't end in a space or a quote and the word is at
-  least two letters or digits, outside a phrase, not `-word` and not `or`. The words before it keep web-search syntax;
-  the last becomes a `to_tsquery` of its own, joined with AND: the word as a prefix (`'redir':*`), or one of its last
-  three shortenings of at least four letters as a whole word (`searchin` → `searchi`, `search`, `searc`), because the
-  index holds stems and an unfinished word can run past its stem (`searching` is indexed as `search`). Snippets mark what
-  the prefix matched. A prefix search's cursor is its own (another search refuses it with `badCursor`), and vector
-  modes rank their vector side as before.
+  least two letters or digits, outside a phrase, not `-word`, not `or` and not right after `or` (joined with AND, it
+  would undo the OR). The words before it keep web-search syntax; the last becomes a tsquery of its own, joined with
+  AND: the word as a prefix in the `simple` configuration, which keeps stop words, so `do` finds `document` and `in`
+  `install`; or in the locale's configuration its stem as a prefix (`'redir':*`) or one of its last five shortenings of
+  at least four letters as a whole word (`searchin` → `searchi`, `search`, `searc`, `sear`), because the index holds
+  stems and an unfinished word can run past its stem (`searching` is indexed as `search`, `configuration` as
+  `configur`). Snippets mark what the prefix matched. A prefix search's cursor is its own (another search refuses it with
+  `badCursor`), and vector modes rank their vector side as before.
 
 Authoring API tokens are separate from Query API tokens. As built (M3), the Authoring API accepts personal access
 tokens (`aru_`) and service tokens (`ars_`); read (`arr_`) and preview (`arp_`) tokens are refused there

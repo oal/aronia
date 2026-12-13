@@ -147,8 +147,9 @@ internal static class SearchSql
 
     /// <summary>
     /// The query as a tsquery in the locale's configuration: web-search syntax, and with <see cref="SearchQuery.Prefix"/>
-    /// the last word as its own <c>to_tsquery</c> (a prefix, or a shortening as a whole word) joined with AND. The locale
-    /// names the configuration once (a constant for the planner, so the GIN index applies).
+    /// the last word as its own tsquery joined with AND: the word as a prefix in the <c>simple</c> configuration (no stop
+    /// words), or in the locale's its stem as a prefix or a shortening as a whole word. The locale names the configuration
+    /// once (a constant for the planner, so the GIN index applies).
     /// </summary>
     private static string TsQuery(SearchQuery query, string locale, Func<NpgsqlParameter, string> param)
     {
@@ -157,7 +158,7 @@ internal static class SearchSql
         {
             return $"websearch_to_tsquery({config}, {param(Sql.Text(query.Text))})";
         }
-        var last = $"to_tsquery({config}, {param(Sql.Text(prefix.Last))})";
+        var last = $"(to_tsquery('simple'::regconfig, {param(Sql.Text(prefix.Prefix))}) || to_tsquery({config}, {param(Sql.Text(prefix.Last))}))";
         return prefix.Head.Length == 0 ? last : $"(websearch_to_tsquery({config}, {param(Sql.Text(prefix.Head))}) && {last})";
     }
 

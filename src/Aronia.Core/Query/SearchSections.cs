@@ -48,15 +48,20 @@ public static class SearchSections
         }
         var fragmentStart = start < FragmentDelimiter.Length ? 0 : text.LastIndexOf(FragmentDelimiter, start - 1, StringComparison.Ordinal) is var d and >= 0 ? d + FragmentDelimiter.Length : 0;
         var fragmentEnd = text.IndexOf(FragmentDelimiter, end, StringComparison.Ordinal) is var e and >= 0 ? e : text.Length;
+        // The text as ts_headline gives it back (what its parser reads as a tag is a space), and where each of its
+        // characters is in the source.
+        var (seen, at) = AsHeadlined(source);
         int? offset = null;
-        foreach (var from in new[] { fragmentStart, Math.Max(fragmentStart, start - Context), start }.Distinct())
+        // The match with its whole fragment, with some text before it, or alone; the shorter ones only where they are once
+        // in the text, since a match found elsewhere would name the wrong section.
+        var tries = new[] { (From: fragmentStart, To: fragmentEnd), (From: Math.Max(fragmentStart, start - Context), To: end), (From: start, To: end) }.Distinct().ToList();
+        for (var i = 0; i < tries.Count && offset is null; i++)
         {
-            var to = from == fragmentStart ? fragmentEnd : end;
-            var at = source.IndexOf(text[from..to], StringComparison.Ordinal);
-            if (at >= 0)
+            var needle = text[tries[i].From..tries[i].To];
+            var found = seen.IndexOf(needle, StringComparison.Ordinal);
+            if (found >= 0 && (i == 0 || seen.IndexOf(needle, found + 1, StringComparison.Ordinal) < 0))
             {
-                offset = at + (start - from);
-                break;
+                offset = at[found + (start - tries[i].From)];
             }
         }
         if (offset is not { } position || blocks.FirstOrDefault(b => b.Start <= position && position < b.End) is not { } block)
@@ -131,6 +136,37 @@ public static class SearchSections
             }
         }
         return (text.ToString(), blocks);
+    }
+
+    /// <summary>
+    /// What Postgres's default text-search parser reads as a tag (<c>&lt;br&gt;</c>, <c>&lt;App /&gt;</c>, <c>List&lt;string&gt;</c>'s
+    /// <c>&lt;string&gt;</c>): <c>ts_headline</c> gives each back as one space.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex Tag = new(@"<[/!?]?[A-Za-z][^<>]*>", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The text with each tag as a space, and for each of its characters the position it came from.</summary>
+    private static (string Text, int[] Positions) AsHeadlined(string source)
+    {
+        var text = new StringBuilder(source.Length);
+        var positions = new List<int>(source.Length);
+        var at = 0;
+        foreach (System.Text.RegularExpressions.Match tag in Tag.Matches(source))
+        {
+            for (; at < tag.Index; at++)
+            {
+                text.Append(source[at]);
+                positions.Add(at);
+            }
+            text.Append(' ');
+            positions.Add(tag.Index);
+            at = tag.Index + tag.Length;
+        }
+        for (; at < source.Length; at++)
+        {
+            text.Append(source[at]);
+            positions.Add(at);
+        }
+        return (text.ToString(), [.. positions]);
     }
 
     private static void Append(StringBuilder text, string value)

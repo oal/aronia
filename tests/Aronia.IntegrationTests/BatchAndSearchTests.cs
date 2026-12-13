@@ -275,7 +275,11 @@ public sealed class BatchAndSearchTests
                       {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Anchored routes"}]},
                       {"type":"paragraph","content":[{"type":"text","text":"A route follows its page when it moves."}]},
                       {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Redirects"}]},
-                      {"type":"paragraph","content":[{"type":"text","text":"Searching for an old path finds the redirect to the new one."}]}]}
+                      {"type":"paragraph","content":[{"type":"text","text":"Searching for an old path finds the redirect to the new one."}]},
+                      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Install"}]},
+                      {"type":"paragraph","content":[{"type":"text","text":"Run the installer, then read the documentation."}]},
+                      {"type":"heading","attrs":{"level":3},"content":[{"type":"text","text":"Usage"}]},
+                      {"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Wrap <App> in the router to use the configuration."}]}]}]}]}
                     """),
             }));
         await host.Services.GetRequiredService<SearchIndexer>().RunAsync(ct);
@@ -287,6 +291,13 @@ public sealed class BatchAndSearchTests
         Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=searchin&prefix=true")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=old%20pa&prefix=true")).Expect(HttpStatusCode.OK).Json));
         Assert.Equal([root], Ids((await host.Query.GetJson("search?site=docs&q=-old%20pa&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // A prefix that is a stop word ("in", "do") still finds the words it begins, and an unfinished word may run five
+        // letters past its stem ("configuratio" past "configur").
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=in&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=do&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        Assert.Equal([guide], Ids((await host.Query.GetJson("search?site=docs&q=configuratio&prefix=true")).Expect(HttpStatusCode.OK).Json));
+        // After "or" the last word is whole: AND would undo the OR.
+        Assert.Equal([root], Ids((await host.Query.GetJson("search?site=docs&q=home%20or%20redir&prefix=true")).Expect(HttpStatusCode.OK).Json));
         // A query that ends in a space is whole words, as without prefix.
         Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&q=redir%20&prefix=true")).Expect(HttpStatusCode.OK).Json));
         (await host.Query.GetJson("search?site=docs&q=redir&prefix=yes")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
@@ -297,6 +308,9 @@ public sealed class BatchAndSearchTests
         var snippet = found["items"]![0]!["meta"]!["snippet"]!.AsObject();
         Assert.Contains("redirect", ((string)snippet["text"]!)[(int)snippet["matches"]![0]!["start"]!..(int)snippet["matches"]![0]!["end"]!], StringComparison.OrdinalIgnoreCase);
         Assert.Equal("""{"field":"body","index":1,"heading":"Redirects","level":2}""", snippet["section"]!.ToJsonString());
+        // In a list, past text Postgres reads as a tag (which ts_headline gives back as a space).
+        var listed = (await host.Query.GetJson("search?site=docs&q=wrap&snippet=true")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("""{"field":"body","index":3,"heading":"Usage","level":3}""", listed["items"]![0]!["meta"]!["snippet"]!["section"]!.ToJsonString());
         var above = (await host.Query.GetJson("search?site=docs&q=path&snippet=true")).Expect(HttpStatusCode.OK).Json;
         Assert.Null(above["items"]![0]!["meta"]!["snippet"]!["section"]);
 

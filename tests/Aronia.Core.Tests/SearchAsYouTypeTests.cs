@@ -7,18 +7,22 @@ namespace Aronia.Core.Tests;
 public sealed class SearchAsYouTypeTests
 {
     [Theory]
-    [InlineData("searchin", "", "'searchin':* | 'searchi' | 'search' | 'searc'")]
+    [InlineData("searchin", "", "'searchin':* | 'searchi' | 'search' | 'searc' | 'sear'")]
+    [InlineData("configuratio", "", "'configuratio':* | 'configurati' | 'configurat' | 'configura' | 'configur' | 'configu'")]
     [InlineData("route", "", "'route':* | 'rout'")]
     [InlineData("ro", "", "'ro':*")]
     [InlineData("shared drafts and chan", "shared drafts and", "'chan':*")]
     [InlineData("\"draft history\" -restore conf", "\"draft history\" -restore", "'conf':*")]
     [InlineData("blåbær", "", "'blåbær':* | 'blåbæ' | 'blåb'")]
+    [InlineData("vue orm", "vue", "'orm':*")] // "or" begins the word but isn't it
     public void The_last_word_of_a_query_is_a_prefix_or_a_shortening(string text, string head, string last)
     {
         var split = SearchPrefix.Of(text);
         Assert.NotNull(split);
         Assert.Equal(head, split.Head);
         Assert.Equal(last, split.Last);
+        // The prefix for the configuration without stop words: the word as typed.
+        Assert.Equal($"'{text[(text.LastIndexOf(' ') + 1)..]}':*", split.Prefix);
     }
 
     [Theory]
@@ -27,6 +31,8 @@ public sealed class SearchAsYouTypeTests
     [InlineData("\"draft history\"")] // a finished phrase
     [InlineData("routes -dra")] // an excluded word
     [InlineData("routes or")] // the operator
+    [InlineData("react or vu")] // after the operator: AND would undo its OR
+    [InlineData("react OR  vu")]
     [InlineData("a")] // too short
     [InlineData("foo-ba")] // not after a space
     [InlineData("c#")] // not a word
@@ -122,6 +128,20 @@ public sealed class SearchAsYouTypeTests
         Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Every page has a path.")));
         Assert.Null(SearchSections.Find(Body(), Fields, Snippet("Nothing [like] this")));
         Assert.Null(SearchSections.Find(Document(null), Fields, Snippet("[Routes]")));
+    }
+
+    [Fact]
+    public void A_fragment_with_tags_is_placed_as_ts_headline_gives_it_back()
+    {
+        // ts_headline gives what its parser reads as a tag back as a space: "Wrap <App> to use" is "Wrap   to use".
+        var document = Document(null,
+            Heading(2, "Install"), Paragraph("Add the package because it is installed."),
+            Heading(2, "Usage"), Paragraph("Wrap <App> to use the router; IPage<T> pages use it too."));
+        var section = SearchSections.Find(document, Fields, Snippet("Install Add the package because it is installed. Usage Wrap   to [use] the router; IPage  pages [use] it too."));
+        Assert.Equal("Usage", (string?)section!["heading"]);
+
+        // A match that can't be placed with its fragment, and is in the text more than once, names no section rather than a wrong one.
+        Assert.Null(SearchSections.Find(document, Fields, Snippet("something else entirely to [use]")));
     }
 
     [Fact]
