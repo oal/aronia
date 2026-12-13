@@ -1285,7 +1285,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   after the limit; a search without it costs nothing more. A semantic hit's snippet is the excerpt's opening words when
   no word matches; a hit with no searchable text has `null`. GraphQL selects it: `search { hits { node { … } snippet {
   text matches { start end } } } }` (`hits` reads the same page as `nodes`; selecting `snippet` turns it on).
-  **Sections (since 0.1.0-preview.5):** a snippet whose first match is in a rich text field, below one of its top-level
+  **Sections (since 0.1.0-preview.6):** a snippet whose first match is in a rich text field, below one of its top-level
   headings, also has `section`: `{ "field", "index", "heading", "level", "id" }`, the field's key, the heading's position
   among the field's top-level headings (0 first, so a heading whose text comes twice is still told apart), its text and
   level, and its `attrs.id` when it names one (omitted otherwise). A front end links the hit to that heading's anchor.
@@ -1297,7 +1297,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   text once; otherwise there is no section rather than a wrong one. A match above the first heading, in a field that
   isn't rich text, or in the title has none. GraphQL's
   `SearchSnippet` has `section { field index heading level id }`.
-  **Search as you type (since 0.1.0-preview.5):** `prefix=true` (a batch's `"prefix": true`, GraphQL's `prefix: true`)
+  **Search as you type (since 0.1.0-preview.6):** `prefix=true` (a batch's `"prefix": true`, GraphQL's `prefix: true`)
   makes the last word of `q` also find the words it begins, when `q` doesn't end in a space or a quote and the word is at
   least two letters or digits, outside a phrase, not `-word`, not `or` and not right after `or` (joined with AND, it
   would undo the OR). The words before it keep web-search syntax and match the stems as before (unless they are only
