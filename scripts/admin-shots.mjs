@@ -4330,7 +4330,7 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   await row(home.title).waitFor({ timeout: 15_000 });
   if ((await row(home.title).getAttribute("aria-expanded")) !== "true") await row(home.title).getByRole("button", { name: /^Show the pages under/ }).click();
   await row("Members' corner").waitFor({ timeout: 15_000 });
-  await row("Members' corner").getByText("Visibility changed in this changeset").waitFor({ timeout: 15_000 }).catch(() => fail("the tree doesn't mark the section's drafted visibility change"));
+  await row("Members' corner").getByText("Visibility changed", { exact: true }).waitFor({ timeout: 15_000 }).catch(() => fail("the tree doesn't mark the section's drafted visibility change"));
   await row("Members' corner").getByTestId("tree-restricted").waitFor({ timeout: 15_000 }).catch(() => fail("the tree has no lock on the section"));
   await row("Members' corner").getByRole("button", { name: /^Show the pages under/ }).click();
   for (const title of ["Reading circle", "Seed swap", "Pruning class"]) {

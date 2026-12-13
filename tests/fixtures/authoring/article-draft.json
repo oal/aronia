@@ -8,6 +8,7 @@
       "public"
     ],
     "effectiveVisibility": [],
+    "visibilityChanged": false,
     "version": null,
     "revision": 1,
     "status": "unpublished",
@@ -81,6 +82,7 @@
     "feature": null,
     "callToAction": null,
     "memberNote": null,
-    "editorNote": null
+    "editorNote": null,
+    "memberFile": null
   }
 }
