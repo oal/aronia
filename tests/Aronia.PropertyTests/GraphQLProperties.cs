@@ -80,11 +80,13 @@ public sealed class GraphQLProperties
 
     private static Gen<Sel[]> ArticleFields(int depth) => Pick(
         Const(new Scalar("heading")), Const(new Scalar("summary")), Const(new Scalar("slug")), Const(new Scalar("publishedOn")), Const(new Rich("body")),
+        // Fields with a visibility (M20-B): left out for an anonymous reader, the members' note shown in a preview.
+        Const(new Scalar("memberNote")), Const(new Scalar("editorNote")),
         depth >= 2 ? Const(new Stub("author", false)) : Gen.OneOf(Const(new Stub("author", false)), AuthorFields().Select(f => (Sel)new Expand("author", false, [("author", f)]))),
         depth >= 2 ? Const(new Stub("tags", true)) : Gen.OneOf(Const(new Stub("tags", true)), TagFields(depth + 1).Select(f => (Sel)new Expand("tags", true, [("tag", f)]))),
         // Ref<IPage>: GraphQL's interface Page, REST's per-type selection on the reference.
         depth >= 2 ? Const(new Stub("related", false)) : Gen.OneOf(Const(new Stub("related", false)),
-            Gen.Select(Pick(Const(new Scalar("heading")), Const(new Scalar("summary"))), Pick(Const(new Scalar("heading")), Const(new Scalar("slug"))),
+            Gen.Select(Pick(Const(new Scalar("heading")), Const(new Scalar("summary"))), Pick(Const(new Scalar("heading")), Const(new Scalar("slug")), Const(new Scalar("memberNote"))),
                 (landing, article) => (Sel)new Expand("related", false, [("landingPage", landing), ("article", article)]))),
         Gen.Select(Pick(Const(new Scalar("question")), Const(new Rich("answer"))), Pick(Const(new Scalar("headline"))),
             (items, hero) => (Sel)new Comps("sections", [("faq", [new Comps("items", [("faqItem", items)])]), ("hero", hero)])),
@@ -267,6 +269,9 @@ public sealed class GraphQLProperties
     // The content both read, published and in a preview stack
     // ---------------------------------------------------------------------------------------------------------------
 
+    private const string MemberMarker = "Members-note";
+    private const string EditorMarker = "Editors-note";
+
     private sealed record Content(List<string> Authors, List<string> Tags, List<(string Id, string Site)> ById, string Token);
 
     private static async Task<Content> SeedAsync(Api api)
@@ -335,6 +340,7 @@ public sealed class GraphQLProperties
                             ["type"] = "faqItem", ["fields"] = new JsonObject { ["question"] = $"Question {i}.{q}", ["answer"] = Paragraphs($"Answer {q}") },
                         })]) } }),
                     ["seo"] = new JsonObject { ["title"] = $"Seo {i}", ["noIndex"] = i % 2 == 1 },
+                    ["memberNote"] = i % 2 == 1 ? $"{MemberMarker} {i}" : null, ["editorNote"] = $"{EditorMarker} {i}",
                 },
             }));
         }
@@ -394,6 +400,13 @@ public sealed class GraphQLProperties
             {
                 Assert.True(spec.Stega, $"{spec}\nMarks without asking: {rest.Data?.ToJsonString()}");
                 Interlocked.Increment(ref marked);
+            }
+            // No hidden value reaches a reader its field's visibility doesn't admit (a preview reads the members' note).
+            foreach (var answer in new[] { rest.Data, graphql.Data })
+            {
+                var text = answer?.ToJsonString() ?? "";
+                Assert.False(text.Contains(EditorMarker, StringComparison.Ordinal), $"{spec}\nAn authoring-only value: {text}");
+                Assert.False(!spec.Preview && text.Contains(MemberMarker, StringComparison.Ordinal), $"{spec}\nA members-only value read anonymously: {text}");
             }
             Assert.True(JsonNode.DeepEquals(rest.Data, graphql.Data), $"{spec}\nREST    {rest.Data?.ToJsonString()}\nGraphQL {graphql.Data?.ToJsonString()}");
             Assert.True(rest.Next == graphql.Next, $"{spec}\nnext: REST {rest.Next} GraphQL {graphql.Next}");

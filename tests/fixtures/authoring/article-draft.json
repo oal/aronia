@@ -79,6 +79,8 @@
     },
     "social": null,
     "feature": null,
-    "callToAction": null
+    "callToAction": null,
+    "memberNote": null,
+    "editorNote": null
   }
 }

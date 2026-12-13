@@ -285,11 +285,14 @@ As built (M18-B):
   own read); `entry.restored` of an entry never published reads the published source (there is none, so
   `documentGone`); `entry.moved` of an unplaced page names no route, so it fans out to every locale of its site.
 
-**Visibility (M20, planned)** ([09](09-security.md#visibility-m20)): every entry event carries the entry's
+**Visibility (M20)** ([09](09-security.md#visibility-m20)): every entry event carries the entry's
 effective `visibility` (`public`, `signedIn` or groups), so a receiver building a public index can drop the rest. A
 webhook with `include: document` and `visibility: public` withholds documents of entries that aren't public (their
 events go out with ids only, as `documentWithheld`) and leaves fields with a visibility out of the rest. Without it,
-bodies carry everything the webhook's reader reads, as today.
+bodies carry everything the webhook's reader reads, as today. *As built (M20-B)*: `data.visibility` is a list of
+requirements (`[]` public, `[["members"]]`), read when the event is dispatched (`null` once the entry's row is gone);
+`visibility: "public"` needs `include` and refuses a `where` on a field with a visibility; `""` on update removes it.
+Without it a webhook reads every field, `Visibility.Nobody` ones included.
 
 ## Jobs
 

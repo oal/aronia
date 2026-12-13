@@ -848,6 +848,13 @@ public interface IContentStore
     ValueTask ReplaceVisibilityValueAsync(string from, string to, CancellationToken cancellationToken);
 
     /// <summary>Renames a group in read tokens' groups.</summary>
+    /// <summary>
+    /// Removes the search documents (published, draft and vector chunks) of entries of these types (M20-B: a field's
+    /// visibility changed, so what the index holds of them must not outlive the change); indexed again after
+    /// <c>schema.applied</c>.
+    /// </summary>
+    ValueTask DropSearchDocumentsAsync(IReadOnlyCollection<string> types, CancellationToken cancellationToken);
+
     ValueTask RenameTokenGroupAsync(string from, string to, CancellationToken cancellationToken);
 
     /// <summary>Entries of a type with their placement and visibility, for recomputing effective visibility.</summary>

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:26c5c70c445eec3a70e87b7d8c51c7f1f7a18d413d2b7519a7bd470e0db59c47"
+    "x-aronia-catalog-hash": "sha256:f0722c62cf3ac05f9d1dd0452a13cc0cf571096e51e3a1ebb3760fd3a1e153ff"
   },
   "servers": [
     {
@@ -10595,6 +10595,20 @@
                     },
                     "select": "title,summary"
                   }
+                },
+                "example4": {
+                  "summary": "A public search index's feed",
+                  "value": {
+                    "name": "public-index",
+                    "url": "https://search.example.com/hooks/public",
+                    "events": [
+                      "entry.published",
+                      "entry.unpublished",
+                      "entry.visibilityChanged"
+                    ],
+                    "include": "document",
+                    "visibility": "public"
+                  }
                 }
               }
             }
@@ -10639,7 +10653,8 @@
           "usage/notFilterable",
           "usage/tooComplex",
           "usage/notSupported",
-          "usage/badSelect"
+          "usage/badSelect",
+          "usage/fieldHidden"
         ]
       },
       "get": {
@@ -10962,7 +10977,8 @@
           "usage/notFilterable",
           "usage/tooComplex",
           "usage/notSupported",
-          "usage/badSelect"
+          "usage/badSelect",
+          "usage/fieldHidden"
         ]
       }
     },
@@ -36395,6 +36411,15 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   }
                 }
@@ -37190,6 +37215,7 @@
                               "createVariants",
                               "renameGroup",
                               "recomputeVisibility",
+                              "dropSearchDocuments",
                               "rewriteDrafts"
                             ]
                           },
@@ -37414,6 +37440,7 @@
                               "createVariants",
                               "renameGroup",
                               "recomputeVisibility",
+                              "dropSearchDocuments",
                               "rewriteDrafts"
                             ]
                           },
@@ -37670,6 +37697,7 @@
                               "createVariants",
                               "renameGroup",
                               "recomputeVisibility",
+                              "dropSearchDocuments",
                               "rewriteDrafts"
                             ]
                           },
@@ -38295,6 +38323,18 @@
                       "name"
                     ]
                   }
+                },
+                "visibility": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
                 }
               },
               "required": [
@@ -38620,6 +38660,18 @@
                           "duration",
                           "name"
                         ]
+                      }
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     }
                   },
@@ -41385,6 +41437,12 @@
               "string",
               "null"
             ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -41478,6 +41536,12 @@
                 ]
               },
               "select": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "visibility": {
                 "type": [
                   "string",
                   "null"
@@ -41822,6 +41886,12 @@
               "null"
             ]
           },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reader": {
             "type": [
               "object",
@@ -41987,6 +42057,12 @@
                   ]
                 },
                 "select": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "visibility": {
                   "type": [
                     "string",
                     "null"
@@ -42369,6 +42445,12 @@
               "string",
               "null"
             ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -42458,6 +42540,12 @@
             ]
           },
           "select": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
             "type": [
               "string",
               "null"
@@ -42620,6 +42708,12 @@
               "string",
               "null"
             ]
+          },
+          "visibility": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -42708,6 +42802,7 @@
               "entryExists",
               "environmentPolicy",
               "fieldConflict",
+              "fieldHidden",
               "fieldInvalid",
               "gone",
               "handler",
@@ -42905,6 +43000,12 @@
             "reason": "notFilterable",
             "description": "A where names a field that isn't a system field or [Filterable], or an operator the field doesn't take.",
             "hint": "Filter on the fields the problem lists, or mark the field [Filterable] in the model."
+          },
+          {
+            "code": "usage",
+            "reason": "fieldHidden",
+            "description": "A where or sort names a field whose visibility doesn't admit the reader (it is left out of their documents).",
+            "hint": "Filter and sort on fields every reader of the query gets, or read with a token (and visitor groups) the field admits."
           },
           {
             "code": "usage",

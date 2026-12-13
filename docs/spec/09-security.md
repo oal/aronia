@@ -703,8 +703,8 @@ so production can't be mistaken for anything else.
 ### Visibility (M20)
 
 Designed after looking at fifteen other CMSs ([read-access.md](../research/read-access.md),
-[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility) is built, as below;
-field visibility (M20-B), restricted files (M20-C) and the admin (M20-D) are planned. The read side above
+[ADR 0032](../adr/0032-visibility-is-content-inherited-down-the-tree.md)). M20-A (entry visibility) and M20-B (field
+visibility) are built, as below; restricted files (M20-C) and the admin (M20-D) are planned. The read side above
 (the engine's visibility check, read tokens with groups, `VisitorGroups`, private sites) stays as it is and gains these:
 
 - **Visibility is content.** An entry's visibility is a system property drafted and published like its placement: it
@@ -803,15 +803,71 @@ field visibility (M20-B), restricted files (M20-C) and the admin (M20-D) are pla
   purges the site. Removing a group is refused while entries name it (`prune` with the `groupInUse` check); read
   tokens that name it aren't counted (they unlock nothing). A type's minimum is `alterType` with
   `recomputeVisibility`, `destructive` when it widens.
-- **Not yet:** environment sync doesn't carry visibility changes; a group rename leaves vector search chunks under the
-  old name until they are indexed again; the EF Core bridge's `Published<T>` matches single-name visibilities only, so
-  it leaves out entries with combined ones (it fails closed).
+- **Not yet** (as M20-A shipped; fixed in M20-B, below): environment sync didn't carry visibility changes; a group
+  rename left vector search chunks under the old name until they were indexed again; the EF Core bridge's
+  `Published<T>` matched single-name visibilities only.
 - **Checks.** The route programs of the property suite set visibility (now and in changesets) and check after every
   step that every live document carries its entry's effective visibility, that it is its own with its parent's, and
   that resolving every page as nobody gives it only when it is public and `restricted` otherwise; the note programs check
   the documents' column. `NoteModel` doesn't model visibility (the note entries aren't tree pages, and the route programs
   hold the cascade). `VisibilitySweepTests` reads a members-only article on every surface anonymously, as a visitor
   who isn't signed in, with the read token and as a signed-in visitor; `EntryVisibilityTests` holds the rest.
+
+*As built (M20-B)*, field visibility, with these differences from the design above:
+
+- **Where it goes.** `[Visibility]` on an entry type's own field (`signedIn`, declared groups, or `Visibility.Nobody`
+  alone), recorded as `fields[].visibility` in the manifest (names sorted). The generator refuses it (ARN0036) on a
+  component's or plain object's field, a computed value, the `[Title]` field, a field the type's route pattern names
+  (its own segments; a `ref:` segment's target field on another type isn't checked), `public`, an undeclared group,
+  and `nobody` or `signedIn` combined with other names. Its property must be nullable (`string?`, `required string?`
+  for a value publishing requires) or a list: a reader it doesn't admit gets the entry without it, and a typed read has
+  it `null` (a list empty).
+- **Who reads it.** Its rule is admitted as an entry's is (`VisibilityRule`). A preview reads every group's fields but
+  never a `nobody` field (it shows what a member would see); the Authoring API, and a webhook's documents unless it
+  has `visibility: public`, read every field. A response that carries a field with a visibility is `private`, as a
+  restricted entry's is.
+- **Left out everywhere a document is shaped**: entries, listings, trees, `resolve`, search hits, batch, GraphQL (the
+  field is nullable in the SDL and the introspection, so `null` there), typed reads, expanded references and their
+  stubs, field fallback, and a renamed field's deprecated alias. `where` and `sort` naming it (REST, batch, GraphQL,
+  typed queries) are `usage`/`fieldHidden` for a reader it doesn't admit (pointer `/where` or `/sort`); a field that
+  isn't `[Filterable]`/`[Sortable]` stays `notFilterable`/`notSortable` first.
+- **Search.** A field with a visibility is never in the full-text index, the drafts' index (so `entries.search` doesn't
+  find by it either) or the vector index, whatever `[Searchable]` says. Adding, removing or changing a field's
+  visibility is an `alterField` step: not consumer-safe when it narrows (front ends must handle the field missing),
+  `destructive` when it widens (more readers get its values: `allowDestructive`), with a `dropSearchDocuments` action
+  when the field is `[Searchable]` (the type's search documents, drafts' and vector chunks are dropped; the indexers
+  build them again after `schema.applied`). The step's description names who reads it before and after.
+- **Codegen.** The field is optional in the generated TypeScript (`signedInNote?: string | null`, with "Only for
+  signed-in readers: left out for others." in its comment); the GraphQL outputs make it nullable.
+- **Typed writes back.** A model's generated `ToFields` leaves a field with a visibility out when it is empty, so
+  writing back what an anonymous read gave (the field `null`) never clears it; clearing it is an explicit `unset`.
+- **Webhooks.** Every entry event's `data.visibility` is the entry's effective visibility when the event is
+  dispatched (a list of requirements, `[]` for public; `null` when the entry's row is gone). `visibility: "public"`
+  (webhooks.create/update, and configured webhooks) needs `include: document` and is the only value; `""` on update
+  takes it off. With it, an entry the public can't read goes out with ids only (`documentWithheld`, whatever the
+  `where`), fields with a visibility are left out of the rest, and a `where` on such a field is refused when saved
+  (`fieldHidden`). The admin's webhook form has it as "Only what the public may read".
+- **The EF Core bridge** reads whole documents: its reader filters entries, not fields, so `Entry` and `Field` see
+  fields with a visibility; code that shows one to a visitor checks the visitor itself (said on `Published<T>`).
+- **Checks.** `FieldVisibilityTests` (every read path anonymously, as a member, as a signed-in visitor in no group and
+  in a preview; `where`/`sort`; search; the schema step; webhooks), `TypedReadTests`' signed-in field, the generator's
+  `VisibilityTests`; `GraphQLProperties` selects the test model's `memberNote` and `editorNote` (also through an
+  expanded reference) and checks no authoring-only value, and no members-only value outside a preview, reaches either
+  answer; `QueryProperties`' authoring/published agreement checks both fields for an anonymous reader and a member.
+  The sample's article has a `signedInNote`.
+
+*Verification fixes (M20-B)*: M20-A was checked again on its read and write paths; these failed a test before their
+fix (`M20AFixTests`):
+
+- **Environment sync carries visibility.** A sync item carries the entry's own visibility (`visibility`, requirements;
+  absent for public, and in the three-way hash only when not public, so earlier bases stay valid), the feed includes
+  `entry.visibilityChanged`, and the target sets it in the sync changeset as `entries.setVisibility` does (widening
+  needs the pull's or push's confirm token). Plans gained the means: a `create` or `set` step takes `visibility`
+  (refused on other steps).
+- **A group rename rewrites the vector chunks' visibility** (`vector_chunks`, when the table exists), so a member's
+  semantic search finds the group's entries without waiting for them to be indexed again.
+- **The EF Core bridge admits combined visibilities** with `visibility_admits`, after the fallback chain, as the Query
+  API does (before, a document visible to `members|staff` was left out for a member).
 
 ## Content and upload safety
 

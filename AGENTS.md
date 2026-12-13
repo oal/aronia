@@ -45,7 +45,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - **Members-only content (M20, [09](docs/spec/09-security.md#visibility-m20), ADR 0032):** M20-A entry visibility (done): groups declared
   in the model (`[assembly: VisibilityGroup]`, `ARN0036`), `[Visibility]` type minimums, `entries.setVisibility` drafted like a move,
   effective visibility down the tree, `restricted` on direct reads, `Aronia-Visitor-Groups`, the client's `visitor` and the adapters'
-  and Razor's handling. M20-B (field visibility), M20-C (restricted files) and M20-D (the admin) are planned.
+  and Razor's handling. M20-B field visibility (done): `[Visibility]` on an entry type's own fields, left out for readers it
+  doesn't admit wherever `DocumentShaper` shapes (`FieldSchema.Admits`), `fieldHidden` on `where`/`sort`
+  (`QueryEngine.CheckHidden`), never in a search index (`QueryEngine.SearchFields`), `visibility: public` webhooks; sync and
+  plan steps carry an entry's own visibility. M20-C (restricted files) and M20-D (the admin) are planned.
 
 ## Build and test
 
@@ -326,6 +329,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- Field visibility (M20-B): a new path that builds documents for a reader goes through `DocumentShaper` (which drops
+  fields `FieldSchema.Admits` refuses, references' stubs and aliases included), and a new way to filter or sort runs
+  `QueryEngine.CheckHidden`; `FieldVisibilityTests` and `GraphQLProperties` (which fails on a hidden value in either
+  answer) are the checks. A new field kind or index that holds values must leave fields with a visibility out of search.
 - Visibility (M20-A): a stored visibility is `VisibilityRule`'s text form (`public`, or requirements joined by `&`, each
   names joined by `|`); `visibility_admits` in SQL and `Reader.Sees` are the same rule, and a read path filters with
   `visibility_admits` (`SearchSql.VisibilityFilter` writes the clause) or `Reader.Sees`, never a plain `= ANY` alone. `entries.effective_visibility` is written by

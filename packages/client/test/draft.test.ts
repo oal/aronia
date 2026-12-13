@@ -41,6 +41,9 @@ type Article = Entry<
     social: SeoMeta | null;
     feature: Hero | null;
     callToAction: Link | null;
+    // Fields with a visibility (M20-B): optional in codegen, since a Query API reader may get the entry without them.
+    memberNote?: string | null;
+    editorNote?: string | null;
   }
 >;
 
@@ -88,6 +91,8 @@ const draft: Draft<Article> = {
     social: null,
     feature: null,
     callToAction: null,
+    memberNote: null,
+    editorNote: null,
   },
 };
 

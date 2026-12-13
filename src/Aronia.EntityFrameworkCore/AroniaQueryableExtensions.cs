@@ -14,7 +14,8 @@ public static class AroniaQueryableExtensions
     /// documents (or the shared ones, for a shared type), each entry in the first locale of
     /// <paramref name="locale"/>'s fallback chain it is live in, and only what <paramref name="reader"/> may see
     /// (public documents by default). Published content only: previews, routes, reference expansion and cache tags are
-    /// the Query API's (<c>QueryEngine</c>). Name the site by its class's generated definition
+    /// the Query API's (<c>QueryEngine</c>). The reader filters entries, not fields: a document carries every field, those
+    /// with a <c>[Visibility]</c> included, so code that shows one to a visitor checks the visitor itself. Name the site by its class's generated definition
     /// (<c>db.Published&lt;Article&gt;(MainSite.Definition, "en")</c>); it must be a site this host serves.
     /// </summary>
     public static IQueryable<PublishedDocument<T>> Published<T>(this DbContext db, SiteDefinition site, string locale, Reader? reader = null)
@@ -55,24 +56,35 @@ public static class AroniaQueryableExtensions
         // the fields' partial indexes; the site and the locales are parameters ({0}, {1}). A shared type's documents
         // have no site.
         var where = $"pd.type = {DocumentSql.Literal(type.Key)} AND " + (type.SiteScoped ? "pd.site_id = {1}" : "pd.site_id IS NULL");
-        object[] parameters = chain.Count == 1 ? [chain[0], site] : [chain.ToArray(), site];
-        var set = db.Set<PublishedDocument<T>>();
-#pragma warning disable EF1002
-        var documents = chain.Count == 1
-            ? set.FromSqlRaw($"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}", type.SiteScoped ? parameters : parameters[..1])
-            : set.FromSqlRaw($$"""
+        var parameters = new List<object> { chain.Count == 1 ? chain[0] : chain.ToArray() };
+        if (type.SiteScoped)
+        {
+            parameters.Add(site);
+        }
+        var sql = chain.Count == 1
+            ? $"SELECT {columns} FROM {table} pd WHERE {where} AND pd.locale = {{0}}"
+            : $$"""
                 SELECT DISTINCT ON (pd.entry_id) {{columns}}
                 FROM {{table}} pd JOIN unnest({0}::text[]) WITH ORDINALITY AS chain(locale, n) ON chain.locale = pd.locale
                 WHERE {{where}}
                 ORDER BY pd.entry_id, chain.n
-                """, type.SiteScoped ? parameters : parameters[..1]);
-#pragma warning restore EF1002
+                """;
+        // The reader's visibility after the fallback chain (as QuerySql.From reads it), with the read model's own rule
+        // (visibility_admits): a combined visibility ("members|staff", "members&staff") is admitted as the Query API
+        // admits it, not compared as one name.
         reader ??= Reader.Anonymous;
         if (reader.Filter is { } visible)
         {
-            var allowed = visible.ToArray();
-            documents = documents.Where(d => allowed.Contains(d.Visibility));
+            var seen = $"{{{parameters.Count}}}::text[]";
+            parameters.Add(visible.ToArray());
+            var admits = $"\"{bridge.Schema.Replace("\"", "\"\"", StringComparison.Ordinal)}\".visibility_admits";
+            sql = chain.Count == 1
+                ? $"{sql} AND (pd.visibility = ANY({seen}) OR {admits}(pd.visibility, {seen}))"
+                : $"SELECT {columns} FROM ({sql}) pd WHERE pd.visibility = ANY({seen}) OR {admits}(pd.visibility, {seen})";
         }
+#pragma warning disable EF1002
+        var documents = db.Set<PublishedDocument<T>>().FromSqlRaw(sql, [.. parameters]);
+#pragma warning restore EF1002
         return documents.AsNoTracking();
     }
 }

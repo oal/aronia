@@ -91,6 +91,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             node.Fields = fields;
         }
         await ApplyFieldFallbackAsync(nodes).ConfigureAwait(false);
+        foreach (var node in nodes)
+        {
+            // After fallback, so a hidden field never takes another locale's value either.
+            HideFields(node.Type, node.Fields);
+        }
 
         // Project the top level first, so only selected fields' references are loaded.
         foreach (var node in nodes)
@@ -125,6 +130,11 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                     loaded[(group.Key.Locale, row.Id)] = row;
                     if (row.DocumentJson is { } referenced && scope.Reader.Sees(row.Visibility) && JsonNode.Parse(referenced) is JsonObject target)
                     {
+                        if (target["fields"] is JsonObject targetFields)
+                        {
+                            // A stub's values (an asset's alt) follow the target's field visibility too.
+                            HideFields(Schema.FindType(row.Type), targetFields);
+                        }
                         known[row.Id] = new ReferencedEntry(row.Id, row.Type, (string?)target["sys"]?["title"], row.Url ?? (string?)target["sys"]?["url"], true, target["fields"] as JsonObject,
                             row.UrlLocale ?? row.Locale);
                         if (row.Visibility != Reader.PublicVisibility)
@@ -181,6 +191,8 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 StegaMarker.Mark(Schema, node.Type!, node.Fields, node.Hit.EntryId, node.Locale);
             }
             PublishedReads.AddAliases(node.Type!, node.Fields);
+            // A hidden field's earlier keys stay out too.
+            HideFields(node.Type, node.Fields);
         }
 
         if (pending.Count > 0)
@@ -219,6 +231,42 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             if (node.Document["sys"] is JsonObject sys)
             {
                 sys["requestedLocale"] = node.RequestedLocale;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Leaves out the fields whose visibility doesn't admit the reader (M20-B, docs/spec/09-security.md#visibility):
+    /// omitted, never null, under their earlier keys too. A field with a visibility that the response includes makes it
+    /// personal (<see cref="Restricted"/>).
+    /// </summary>
+    private void HideFields(ContentTypeSchema? type, JsonObject fields)
+    {
+        if (type is null)
+        {
+            return;
+        }
+        foreach (var field in type.Fields)
+        {
+            if (field.Visibility is null)
+            {
+                continue;
+            }
+            if (field.Admits(scope.Reader))
+            {
+                if (fields.ContainsKey(field.Key))
+                {
+                    Restricted = true;
+                }
+                continue;
+            }
+            fields.Remove(field.Key);
+            foreach (var earlier in field.RenamedFrom)
+            {
+                if (type.FindField(earlier) is null)
+                {
+                    fields.Remove(earlier);
+                }
             }
         }
     }

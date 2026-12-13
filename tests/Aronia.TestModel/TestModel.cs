@@ -2,7 +2,7 @@ using System.Text.Json;
 using Aronia;
 
 // Visibility groups (M20): members-only content and a staff group.
-[assembly: VisibilityGroup("members", Label = "Members", Description = "Signed-in members")]
+[assembly: VisibilityGroup("members", Label = "Members", Description = "Signed-in members", RenamedFrom = ["subscribers"])]
 [assembly: VisibilityGroup("staff", Label = "Staff")]
 
 namespace Aronia.TestModel;
@@ -309,6 +309,14 @@ public sealed partial record Article : IPage<Article>
     public Component<Hero>? Feature { get; init; }
 
     public Link? CallToAction { get; init; }
+
+    /// <summary>Members only (M20-B): left out for other readers, never indexed for search.</summary>
+    [Visibility("members"), Searchable(SearchWeight.C), Filterable, Sortable]
+    public string? MemberNote { get; init; }
+
+    /// <summary>For authoring only (M20-B): no Query API reader gets it.</summary>
+    [Visibility(Visibility.Nobody)]
+    public string? EditorNote { get; init; }
 }
 
 /// <summary>A taxonomy term whose label is per locale, with a built-in parent term.</summary>

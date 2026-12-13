@@ -248,6 +248,12 @@ public sealed record ManifestField
 
     /// <summary><c>false</c> when the field's values never carry stega marks (<c>[Stega(false)]</c>, docs/spec/07-frontend.md#stega).</summary>
     public bool? Stega { get; init; }
+
+    /// <summary>
+    /// Who reads the field on the Query API (<c>[Visibility]</c> on an entry type's own field, M20-B): <c>signedIn</c>,
+    /// group keys (any of which admits a reader) or <c>nobody</c>. Absent for every reader.
+    /// </summary>
+    public IReadOnlyList<string>? Visibility { get; init; }
 }
 
 public sealed record ManifestConstraints

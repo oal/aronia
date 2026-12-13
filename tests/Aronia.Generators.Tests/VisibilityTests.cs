@@ -84,4 +84,52 @@ public sealed class VisibilityTests
         Assert.True(run.GeneratorDiagnostics.Concat(run.CompileErrors).Any(d => d.Id == "ARN0036" && d.Severity == DiagnosticSeverity.Error),
             string.Join("\n", run.GeneratorDiagnostics.Concat(run.CompileErrors)));
     }
+
+    [Fact]
+    public void Writes_a_fields_visibility_into_the_manifest()
+    {
+        var run = Run("""
+            [assembly: VisibilityGroup("staff")]
+            [assembly: VisibilityGroup("members")]
+            [Entry("note")]
+            public sealed partial record Note : IEntry
+            {
+                [Title] public string? Title { get; init; }
+                [Visibility("staff", "members")] public string? Inside { get; init; }
+                [Visibility(Visibility.SignedIn)] public required string? Signed { get; init; }
+                [Visibility(Visibility.Nobody)] public IReadOnlyList<string> Private { get; init; } = [];
+                public string? Open { get; init; }
+            }
+            """);
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var schema = Aronia.Schema.ContentSchema.Parse(ManifestOf(run.Source("aronia.schema.g.cs")));
+        var note = schema.FindType("note")!;
+        Assert.Equal(["members", "staff"], note.Fields.Single(f => f.Key == "inside").Manifest.Visibility);
+        Assert.Equal(["signedIn"], note.Fields.Single(f => f.Key == "signed").Manifest.Visibility);
+        Assert.Equal(["nobody"], note.Fields.Single(f => f.Key == "private").Manifest.Visibility);
+        Assert.Null(note.Fields.Single(f => f.Key == "open").Manifest.Visibility);
+    }
+
+    [Theory]
+    // Inside a component or a plain object, on a computed value, the title, a route pattern's field.
+    [InlineData("[Component(\"c\")] public sealed partial record C : IComponent { [Visibility(\"signedIn\")] public string? Text { get; init; } }")]
+    [InlineData("public sealed record Box { [Visibility(\"signedIn\")] public string? Text { get; init; } }\n[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } public Box? Box { get; init; } }")]
+    [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title, Visibility(\"signedIn\")] public string? Title { get; init; } }")]
+    [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Computed, Visibility(\"signedIn\")] public string Upper => \"\"; }")]
+    [InlineData("[Page(\"p\")] public sealed partial record P : IPage<P> { public static RoutePattern<P> Route { get; } = RoutePattern.For<P>().Segment(p => p.Year).Slug(); [Title] public string? Title { get; init; } [Visibility(\"signedIn\")] public string? Year { get; init; } }")]
+    // What it names: nothing, public, an undeclared group, nobody or signedIn combined; a property that can't be left out.
+    [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Visibility] public string? Text { get; init; } }")]
+    [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Visibility(\"public\")] public string? Text { get; init; } }")]
+    [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Visibility(\"members\")] public string? Text { get; init; } }")]
+    [InlineData("[assembly: VisibilityGroup(\"members\")]\n[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Visibility(\"nobody\", \"members\")] public string? Text { get; init; } }")]
+    [InlineData("[assembly: VisibilityGroup(\"members\")]\n[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Visibility(\"signedIn\", \"members\")] public string? Text { get; init; } }")]
+    [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Visibility(\"signedIn\")] public required string Text { get; init; } }")]
+    [InlineData("[Entry(\"e\")] public sealed partial record E : IEntry { [Title] public string? Title { get; init; } [Visibility(\"signedIn\")] public int Count { get; init; } }")]
+    public void What_cant_have_a_field_visibility_is_an_error(string declaration)
+    {
+        var run = Run(declaration);
+        Assert.True(run.GeneratorDiagnostics.Concat(run.CompileErrors).Any(d => d.Id == "ARN0036" && d.Severity == DiagnosticSeverity.Error),
+            string.Join("\n", run.GeneratorDiagnostics.Concat(run.CompileErrors)));
+    }
 }

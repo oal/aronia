@@ -134,20 +134,35 @@ internal sealed partial class PostgresContentStore
         return ([.. ids.Take(limit)], ids.Count);
     }
 
-    public async ValueTask<IReadOnlyList<string>> GetVisibilityValuesNamingAsync(string group, CancellationToken ct) =>
-        await ListAsync(
+    public async ValueTask<IReadOnlyList<string>> GetVisibilityValuesNamingAsync(string group, CancellationToken ct)
+    {
+        var vector = await HasVectorChunksAsync(ct).ConfigureAwait(false);
+        return await ListAsync(
             $"""
             SELECT v FROM (
                 SELECT visibility AS v FROM entries UNION SELECT effective_visibility FROM entries
                 UNION SELECT visibility FROM versions WHERE visibility IS NOT NULL
                 UNION SELECT visibility FROM published_documents UNION SELECT visibility FROM draft_documents UNION SELECT visibility FROM search_documents
                 UNION SELECT payload ->> 'visibility' FROM changes WHERE kind = 'visibility'
+                {(vector ? "UNION SELECT visibility FROM vector_chunks" : "")}
             ) x WHERE v IS NOT NULL AND {NamesGroup("v")} ORDER BY v
             """,
             r => r.GetString(0), ct, Sql.Text(group)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whether the vector search package's chunks are in this database (<c>Aronia.Search.Vector</c> makes its tables at
+    /// startup): a group rename rewrites their visibility with the rest, so a semantic search finds them at once.
+    /// </summary>
+    private async ValueTask<bool> HasVectorChunksAsync(CancellationToken ct) =>
+        (await ListAsync("SELECT to_regclass('vector_chunks') IS NOT NULL", r => r.GetBoolean(0), ct).ConfigureAwait(false))[0];
 
     public async ValueTask ReplaceVisibilityValueAsync(string from, string to, CancellationToken ct)
     {
+        if (await HasVectorChunksAsync(ct).ConfigureAwait(false))
+        {
+            await WriteAsync("UPDATE vector_chunks SET visibility = $2 WHERE visibility = $1", ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        }
         foreach (var sql in new[]
         {
             "UPDATE entries SET visibility = $2 WHERE visibility = $1",
@@ -160,6 +175,17 @@ internal sealed partial class PostgresContentStore
         })
         {
             await WriteAsync(sql, ct, Sql.Text(from), Sql.Text(to)).ConfigureAwait(false);
+        }
+    }
+
+    public async ValueTask DropSearchDocumentsAsync(IReadOnlyCollection<string> types, CancellationToken ct)
+    {
+        // Indexed again from the documents by the search indexer (and the vector indexer) after schema.applied.
+        await WriteAsync("DELETE FROM search_documents WHERE type = ANY($1)", ct, Sql.TextArray(types)).ConfigureAwait(false);
+        await WriteAsync("DELETE FROM draft_search_documents WHERE type = ANY($1)", ct, Sql.TextArray(types)).ConfigureAwait(false);
+        if (await HasVectorChunksAsync(ct).ConfigureAwait(false))
+        {
+            await WriteAsync("DELETE FROM vector_chunks WHERE type = ANY($1)", ct, Sql.TextArray(types)).ConfigureAwait(false);
         }
     }
 

@@ -20,8 +20,13 @@ public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermission
 {
     public required PlanDocument Plan { get; init; }
 
-    /// <summary>A plan that publishes its changeset needs publish rights too.</summary>
-    IEnumerable<string> IRequiresPermissions.RequiredPermissions => Plan.Publish ? [Operations.Access.Permissions.ContentPublish] : [];
+    /// <summary>
+    /// A plan that publishes its changeset needs publish rights too, and one whose steps set a visibility needs
+    /// <c>content.visibility</c>, as <c>entries.setVisibility</c> does.
+    /// </summary>
+    IEnumerable<string> IRequiresPermissions.RequiredPermissions =>
+        [.. Plan.Publish ? [Operations.Access.Permissions.ContentPublish] : Array.Empty<string>(),
+            .. Plan.Steps.Any(s => s.Visibility is not null) ? [Operations.Access.Permissions.ContentVisibility] : Array.Empty<string>()];
 }
 
 [Operation("migrations.run", Effect = Effect.Write, Scope = Scopes.ContentWrite, LongRunning = true,
@@ -233,6 +238,24 @@ internal static class PlanExecutor
     }
 
     private static async ValueTask<PlanStepResult> ApplyStepAsync(OperationContext ctx, PlanStep step, int index, Guid changeset, Func<string, Guid> idOf,
+        List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, CancellationToken ct)
+    {
+        var result = await ApplyActionAsync(ctx, step, index, changeset, idOf, warnings, names, created, ct).ConfigureAwait(false);
+        if (step.Visibility is not { } visibility)
+        {
+            return result;
+        }
+        if (step.Action is not ("create" or "set"))
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"{names.Describe(step, index)}: visibility goes on a create or set step.", errors: [new ProblemError($"/steps/{index}/visibility", "badInput", step.Action)]);
+        }
+        // The entry's own visibility, in the plan's changeset (applied when it publishes), as entries.setVisibility sets it.
+        var set = await new SetVisibilityHandler().Handle(new SetEntryVisibility { Entry = new EntryRef(result.Entry), Visibility = visibility, Changeset = changeset }, ctx, ct)
+            .ConfigureAwait(false);
+        return set.Unchanged || result.Outcome != "unchanged" ? result : result with { Outcome = "updated" };
+    }
+
+    private static async ValueTask<PlanStepResult> ApplyActionAsync(OperationContext ctx, PlanStep step, int index, Guid changeset, Func<string, Guid> idOf,
         List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, CancellationToken ct)
     {
         void Warn(IReadOnlyList<WriteWarning> from)

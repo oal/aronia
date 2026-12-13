@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:d8b94f1aa6901b0f166ffa46625184a79bece54df92656ee98342dcf0b22ec62",
+  "hash": "sha256:78b46eaddc57bbabc2d7e488842c9f86de40395f410b6bd0a58c4ddfdc9f0050",
   "sites": [
     {
       "id": "main",
@@ -203,6 +203,23 @@
           "object": "SeoMeta",
           "label": "Search engines",
           "group": "SEO"
+        },
+        {
+          "key": "signedInNote",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 500
+          },
+          "builtIn": false,
+          "visibility": ["signedIn"],
+          "label": "Note for signed-in readers",
+          "group": "Details",
+          "multiLine": true
         }
       ]
     },
@@ -1000,6 +1017,7 @@
       "article.sections": "Seksjoner",
       "article.sections:description": "Bannere og sitater etter teksten.",
       "article.seo": "S\u00f8kemotorer",
+      "article.signedInNote": "Merknad for innloggede lesere",
       "article.slug": "Adresse",
       "article.summary": "Sammendrag",
       "article.summary:description": "En setning eller to til lister og lenkeforh\u00e5ndsvisninger.",

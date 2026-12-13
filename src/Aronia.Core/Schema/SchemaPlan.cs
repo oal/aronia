@@ -96,6 +96,12 @@ public enum SchemaActionKind
     RecomputeVisibility,
 
     /// <summary>
+    /// Removes the search documents (full text, drafts' and vector chunks) of a type's entries: a field's visibility
+    /// changed, so the index must not keep its values (M20-B). The indexers build them again after <c>schema.applied</c>.
+    /// </summary>
+    DropSearchDocuments,
+
+    /// <summary>
     /// Rewrites the drafts of every entry of a type in the current shape: values under earlier keys (of fields and of
     /// embedded component types) move to the current keys, and pruned values go. Versions are never rewritten; they are
     /// read through the key history.
@@ -604,6 +610,7 @@ public static class SchemaPlanner
             }
             matched.Add(old.Key);
             PlanField(type, old, field, code, renames, steps);
+            PlanFieldVisibility(type, old, field, steps, GroupRenames(steps));
         }
 
         foreach (var field in previous.Fields)
@@ -790,6 +797,37 @@ public static class SchemaPlanner
             : $"Drop the index of '{type}.{field.Key}' (queries that filter or sort on it stop being supported)",
         Actions = created ? [CreateIndex(type, field)] : [DropIndex(type, field.Key)],
     };
+
+    /// <summary>
+    /// A field's visibility changed (<c>[Visibility]</c> on an entry type's field, M20-B): no storage changes, but what the
+    /// search indexes hold does (a field with a visibility is never indexed), so a <c>[Searchable]</c> field's type has its
+    /// search documents dropped and built again. A field that gains (or narrows) a visibility is left out for some readers,
+    /// which a front end must handle (not consumer-safe); widening lets more readers read its values, so it is destructive
+    /// like a type's minimum (it needs <c>allowDestructive</c>).
+    /// </summary>
+    private static void PlanFieldVisibility(ContentTypeSchema owner, FieldSchema old, FieldSchema field, List<SchemaStep> steps, IReadOnlyDictionary<string, string> groupRenames)
+    {
+        var was = old.Visibility?.Rename(groupRenames);
+        var now = field.Visibility;
+        if (was == now)
+        {
+            return;
+        }
+        var path = $"{owner.Key}.{field.Key}";
+        static string Describe(Content.VisibilityRule? rule) => rule is null ? "every reader" : rule.Names.Contains(FieldSchema.NobodyName) ? "no reader (authoring only)" : rule.Describe();
+        // Widening: a reader the old rule left out gets it now (nobody admits no one; no rule admits everyone).
+        var widens = was is not null && (now is null || (!now.Names.Contains(FieldSchema.NobodyName) && (was.Names.Contains(FieldSchema.NobodyName) || now.Widens(was))));
+        var narrows = now is not null && (was is null || now.Names.Contains(FieldSchema.NobodyName) || was.Widens(now));
+        var searchable = (old.Manifest.Searchable ?? field.Manifest.Searchable) is not null && owner.CanBeEntry;
+        steps.Add(new SchemaStep
+        {
+            Kind = SchemaStepKind.AlterField, Type = owner.Key, Field = field.Key, ConsumerSafe = !narrows, Destructive = widens,
+            Description = $"Change who reads '{path}' on the Query API from {Describe(was)} to {Describe(now)}" +
+                (widens ? " (more readers may read its values: confirm it with allowDestructive)" : narrows ? " (other readers get its entries without it)" : "") +
+                (searchable ? "; the type's search documents are built again (a field with a visibility is never indexed)" : ""),
+            Actions = searchable ? [new SchemaAction { Kind = SchemaActionKind.DropSearchDocuments, Type = owner.Key }] : [],
+        });
+    }
 
     private static void PlanField(ContentTypeSchema owner, FieldSchema old, FieldSchema field, ContentSchema code, Dictionary<string, string> renames, List<SchemaStep> steps)
     {

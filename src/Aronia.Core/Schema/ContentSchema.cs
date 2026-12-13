@@ -53,11 +53,31 @@ public enum ContentTypeKind
 /// <summary>A field as the domain core uses it, parsed from the manifest.</summary>
 public sealed class FieldSchema
 {
+    /// <summary>The name a field's visibility gives for no reader on the Query API (<c>Visibility.Nobody</c>).</summary>
+    public const string NobodyName = "nobody";
+
+    /// <summary>
+    /// Who reads the field on the Query API (M20-B, docs/spec/09-security.md#visibility), or null for every reader. A
+    /// reader it doesn't admit gets the entry without the field (<see cref="Admits"/>).
+    /// </summary>
+    public Content.VisibilityRule? Visibility { get; }
+
+    /// <summary>
+    /// Whether a Query API reader gets the field: every reader when it has no visibility; never with <c>nobody</c> (a
+    /// preview's reader included); a preview's reader (who sees every visibility) for groups; else the rule's.
+    /// </summary>
+    public bool Admits(Query.Reader reader)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        return Visibility is not { } rule || reader.SeesAuthoringFields || (!rule.Names.Contains(NobodyName) && (reader.SeesEverything || rule.Admits(reader.Visibility)));
+    }
+
     internal FieldSchema(ManifestField field, string owner)
     {
         Manifest = field;
         Key = field.Key;
         Owner = owner;
+        Visibility = field.Visibility is { Count: > 0 } names ? Content.VisibilityRule.Of(names) : null;
         Kind = field.Kind switch
         {
             "text" => FieldKind.Text,

@@ -168,6 +168,12 @@ public sealed class RoundTripTests
             Assert.True(JsonNode.DeepEquals(seo["title"], seo["metaTitle"]));
             seo.Remove("metaTitle");
         }
+        // Fields with a visibility (M20-B) are the authoring view's only: an anonymous read leaves them out.
+        foreach (var hidden in new[] { "memberNote", "editorNote" })
+        {
+            Assert.False(query.AsObject().ContainsKey(hidden));
+            authoring.AsObject().Remove(hidden);
+        }
         Assert.True(JsonNode.DeepEquals(authoring, query), $"{authoring.ToJsonString()}\n{query.ToJsonString()}");
         Assert.Equal("/en#top", (string?)query["sections"]![0]!["fields"]!["callToAction"]!["url"]);
         Assert.Equal("A lighthouse", (string?)query["sections"]![1]!["fields"]!["background"]!["alt"]);

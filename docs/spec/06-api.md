@@ -890,7 +890,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | Read token | `arr_` | Read-only and site-scoped. It can unlock visibility groups (members-only content) and private sites. It is meant for servers, never browsers. *As built (M20-A)*: a request can narrow its groups to the visitor's with `Aronia-Visitor-Groups` (below). |
 | Preview token | `arp_` | Short-lived and signed. It names a stack (changesets, optionally the shared drafts), a site and an expiry, and turns on the preview overlay and `Cache-Control: private, no-store`. |
 
-*M20* ([09](09-security.md#visibility-m20)); the first two are built (M20-A), fields and assets are planned (M20-B, M20-C):
+*M20* ([09](09-security.md#visibility-m20)); the first two are built (M20-A), fields too (M20-B), assets are planned (M20-C):
 
 - **`Aronia-Visitor-Groups: members, staff`** narrows a read token's groups to a visitor's for one request: a subset of
   the token's groups (`usage`/`badInput` otherwise), an empty value for a signed-in visitor in no group. Without it the
@@ -907,7 +907,9 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
   `restricted`.
 - **Fields with a visibility** are left out of documents for readers they don't admit, at every path (expanded
   references, batch, GraphQL, typed reads); `where` and `sort` on one are `usage`/`fieldHidden` for such a reader, and
-  `select` leaves it out. In the GraphQL schema such a field is nullable.
+  `select` leaves it out. In the GraphQL schema such a field is nullable. *As built (M20-B)*: omitted from every
+  shaped document (search hits, trees, `resolve` and stubs included); a preview reads group fields but never a
+  `Visibility.Nobody` field; an answer carrying such a field is `private`; never in a search index.
 - **Restricted assets' URLs** in answers are signed and expire ([09](09-security.md#visibility-m20)).
 
 ### Endpoints

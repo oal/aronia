@@ -104,6 +104,12 @@ public sealed record WebhookRow(
     public string? Select { get; init; }
 
     /// <summary>
+    /// <c>public</c>: deliveries carry what the public may read (M20-B): a restricted entry's events go with ids only
+    /// (<c>documentWithheld</c>), and fields with a visibility are left out of the bodies. Null: what the reader may read.
+    /// </summary>
+    public string? Visibility { get; init; }
+
+    /// <summary>
     /// Whose rights read documents: the actor who last saved the webhook's settings through the API, checked again at
     /// dispatch (<c>StoredActors.RecheckAsync</c>). Null for a webhook from configuration (code: it reads as the system).
     /// </summary>

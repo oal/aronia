@@ -50,6 +50,12 @@ public sealed record SyncItem(Guid Entry, string Type, string? Site, bool Live, 
     public IReadOnlyDictionary<string, JsonObject>? Variants { get; init; }
 
     public IReadOnlyList<SyncBlob>? Blobs { get; init; }
+
+    /// <summary>
+    /// The entry's own visibility (M20, <c>["members"]</c>, <c>["signedIn"]</c>, …; not what it inherits), or null for
+    /// public: a target sets it as <c>entries.setVisibility</c> does, in the sync changeset.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<string>>? Visibility { get; init; }
 }
 
 /// <summary>A blob an item's file names: what the target records to fetch it on first use.</summary>
@@ -118,9 +124,16 @@ public sealed record SyncPull : IOperation<SyncResult>
 [OperationReasons(ConflictReason.SchemaMismatch, ConflictReason.SyncSourceChanged, ConflictReason.RevisionMismatch, ValidationReason.FieldInvalid, RefusedReason.MissingPermission,
     RefusedReason.EnvironmentPolicy)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record SyncPush : IOperation<SyncResult>
+public sealed record SyncPush : IOperation<SyncResult>, IRequiresPermissions
 {
     public required SyncChanges Changes { get; init; }
+
+    /// <summary>
+    /// A page that carries an entry's visibility needs <c>content.visibility</c>, as <c>entries.setVisibility</c> does (a
+    /// page that makes an entry public again is held for review outside development, as every push is).
+    /// </summary>
+    IEnumerable<string> IRequiresPermissions.RequiredPermissions =>
+        Changes.Items.Any(i => i.Visibility is not null) ? [Operations.Access.Permissions.ContentVisibility] : [];
 
     /// <summary>Take the incoming state for entries this environment changed since the last push.</summary>
     public bool? Theirs { get; init; }
@@ -358,7 +371,7 @@ internal static class SyncCursor
     private static readonly HashSet<string> Published = new(StringComparer.Ordinal)
     {
         EventTypes.EntryPublished.Name, EventTypes.EntryUnpublished.Name, EventTypes.EntryDeleted.Name, EventTypes.EntryRestored.Name, EventTypes.EntryMoved.Name,
-        EventTypes.ChangesetPublished.Name,
+        EventTypes.EntryVisibilityChanged.Name, EventTypes.ChangesetPublished.Name,
     };
 
     public static EventCursor Parse(string? cursor)
@@ -486,6 +499,7 @@ internal static class SyncItems
         return new SyncItem(loaded.Entry.Id, loaded.Type.Key, loaded.Entry.SiteId, Live: true, Deleted: false)
         {
             Parent = loaded.Placement?.ParentId,
+            Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } own ? own.Requirements : null,
             Invariant = loaded.Invariant.Published is { } invariant ? loaded.Invariant.Schema.Upgrade(invariant.Data) : null,
             Variants = loaded.Variants.Where(v => v.Value.Published is not null)
                 .ToDictionary(v => v.Key, v => v.Value.Schema.Upgrade(v.Value.Published!.Data), StringComparer.Ordinal),
@@ -503,8 +517,17 @@ internal static class SyncItems
             ["invariant"] = item.Invariant?.DeepClone(),
             ["variants"] = item.Variants is null ? null : new JsonObject(item.Variants.Select(v => KeyValuePair.Create(v.Key, (JsonNode?)v.Value.DeepClone()))),
         };
+        // Only when not public, so the hashes of entries recorded before visibility existed stay the same.
+        if (Rule(item) is { IsPublic: false } rule)
+        {
+            shape["visibility"] = rule.Encoded;
+        }
         return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Query.QueryCursor.CanonicalWhere(shape)!)));
     }
+
+    /// <summary>An item's own visibility as a rule (public when it has none).</summary>
+    public static VisibilityRule Rule(SyncItem item) =>
+        item.Visibility is { Count: > 0 } requirements ? VisibilityRule.Parse(string.Join('&', requirements.Select(r => string.Join('|', r)))) : VisibilityRule.Public;
 
     /// <summary>
     /// Replaces the values of the type's [PersonalData] fields (docs/spec/04-schema.md): the declared placeholder, with
@@ -1253,6 +1276,8 @@ internal static class SyncApplier
                 Locale = locale,
                 Parent = type.IsTreePage && item.Parent is { } parent ? JsonValue.Create(parent.ToString()) : null,
                 Fields = fields,
+                // Its own visibility, when it differs from what it has here (a new entry here is public).
+                Visibility = SyncItems.Rule(item) is var rule && rule != (existing is null ? VisibilityRule.Public : SyncItems.Rule(existing)) ? rule.ToNames() : null,
             });
             foreach (var other in variants.Keys.Where(k => k != locale).Order(StringComparer.Ordinal))
             {

@@ -91,6 +91,13 @@ public sealed record PlanStep
     /// <summary><c>upsert</c> (the default for create), <c>create</c> (refused when the entry exists) or <c>update</c> (refused when it doesn't).</summary>
     public string? Mode { get; init; }
 
+    /// <summary>
+    /// For a <c>create</c> or <c>set</c> step: the entry's own visibility (<c>["public"]</c>, <c>["signedIn"]</c> or groups),
+    /// set in the plan's changeset after the step's fields, as <c>entries.setVisibility</c> sets it (widening needs the
+    /// dry run's confirm token). Left out, the step doesn't change it.
+    /// </summary>
+    public IReadOnlyList<string>? Visibility { get; init; }
+
     [JsonIgnore]
     internal string Action => Create is not null ? "create" : Set is not null ? "set" : Move is not null ? "move" : Delete is not null ? "delete" : Unpublish is not null ? "unpublish" : "none";
 }

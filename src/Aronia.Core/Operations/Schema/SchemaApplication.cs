@@ -404,7 +404,7 @@ internal static class SchemaApplication
                         ids.UnionWith(await ctx.Content.GetDraftedEntriesAsync(null, anchored, ct).ConfigureAwait(false));
                     }
                     break;
-                case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex:
+                case SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex or SchemaActionKind.DropSearchDocuments:
                     break;
                 case SchemaActionKind.RenameGroup:
                     ids.UnionWith((await ctx.Content.GetEntriesNamingGroupAsync(action.From!, int.MaxValue, ct).ConfigureAwait(false)).Entries);
@@ -520,6 +520,13 @@ internal static class SchemaApplication
             case SchemaActionKind.RecomputeVisibility:
                 await RecomputeVisibilityAsync(ctx, action.Type!, ct).ConfigureAwait(false);
                 break;
+            case SchemaActionKind.DropSearchDocuments:
+            {
+                // Under its earlier keys too, should the plan also rename the type (search documents name the key they were indexed under).
+                var type = ctx.Schema.FindType(action.Type!);
+                await ctx.Content.DropSearchDocumentsAsync([action.Type!, .. type?.RenamedFrom ?? []], ct).ConfigureAwait(false);
+                break;
+            }
         }
     }
 

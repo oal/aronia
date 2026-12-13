@@ -59,6 +59,9 @@ public enum UsageReason
 
     /// <summary>A read by path on a site with a host per locale names no locale: the path alone doesn't say which locale's it is.</summary>
     MissingLocale,
+
+    /// <summary>A Query API <c>where</c> or <c>sort</c> names a field whose visibility doesn't admit the reader (M20-B).</summary>
+    FieldHidden,
 }
 
 public enum UnauthenticatedReason

@@ -550,6 +550,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             node.Add("stega", false);
         }
+        if (field.Visibility.Count > 0)
+        {
+            node.Add("visibility", new JArray(field.Visibility.Select(v => (JNode)new JString(v))));
+        }
         if (field.Editor is { } editor)
         {
             if (editor.Label is not null)
@@ -812,13 +816,42 @@ public sealed class ModelGenerator : IIncrementalGenerator
 
         public void EmitSerializers(StringBuilder sb, string name, string fullName, IReadOnlyList<FieldModel> fields)
         {
-            sb.Append("    private static global::System.Text.Json.Nodes.JsonObject ").Append(name).Append("ToFields(").Append(fullName).Append(" value) => new()\n");
-            sb.Append("    {\n");
-            foreach (var field in fields)
+            if (fields.Any(f => f.Visibility.Count > 0))
             {
-                sb.Append("        [").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + field.PropertyName)).Append(",\n");
+                // A field with a visibility (M20-B) is left out when it is empty: a reader it doesn't admit read it as
+                // empty, and what that reader writes back must not clear it (clearing it is an explicit unset).
+                sb.Append("    private static global::System.Text.Json.Nodes.JsonObject ").Append(name).Append("ToFields(").Append(fullName).Append(" value)\n");
+                sb.Append("    {\n");
+                sb.Append("        var fields = new global::System.Text.Json.Nodes.JsonObject();\n");
+                foreach (var field in fields)
+                {
+                    if (field.Visibility.Count > 0)
+                    {
+                        sb.Append("        if (").Append(WriteExpression(field, "value." + field.PropertyName))
+                            .Append(" is { } ").Append(field.PropertyName).Append("Node && ").Append(field.PropertyName)
+                            .Append("Node is not global::System.Text.Json.Nodes.JsonArray { Count: 0 })\n");
+                        sb.Append("        {\n");
+                        sb.Append("            fields[").Append(Literal(field.Key)).Append("] = ").Append(field.PropertyName).Append("Node;\n");
+                        sb.Append("        }\n");
+                    }
+                    else
+                    {
+                        sb.Append("        fields[").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + field.PropertyName)).Append(";\n");
+                    }
+                }
+                sb.Append("        return fields;\n");
+                sb.Append("    }\n\n");
             }
-            sb.Append("    };\n\n");
+            else
+            {
+                sb.Append("    private static global::System.Text.Json.Nodes.JsonObject ").Append(name).Append("ToFields(").Append(fullName).Append(" value) => new()\n");
+                sb.Append("    {\n");
+                foreach (var field in fields)
+                {
+                    sb.Append("        [").Append(Literal(field.Key)).Append("] = ").Append(WriteExpression(field, "value." + field.PropertyName)).Append(",\n");
+                }
+                sb.Append("    };\n\n");
+            }
 
             sb.Append("    private static ").Append(fullName).Append(' ').Append(name).Append("FromFields(global::System.Text.Json.Nodes.JsonObject fields) => new()\n");
             sb.Append("    {\n");

@@ -4872,6 +4872,7 @@ export interface PlansApplyInput {
       locale?: string | null;
       fields?: { [key: string]: JsonValue } | null;
       mode?: string | null;
+      visibility?: string[] | null;
     })[];
     publish?: boolean;
   };
@@ -5046,7 +5047,7 @@ export interface SchemaApplyResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "rewriteDrafts";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5088,7 +5089,7 @@ export interface SchemaApproveResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "rewriteDrafts";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5140,7 +5141,7 @@ export interface SchemaPlanResult {
       supported?: boolean;
       expandCompatible?: boolean;
       actions?: ({
-        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "rewriteDrafts";
+        kind: "createIndex" | "dropIndex" | "renameTypeKey" | "rerouteType" | "rerouteSite" | "rebuildDocuments" | "pruneField" | "pruneType" | "setSingletonKeys" | "clearSingletonKeys" | "createVariants" | "renameGroup" | "recomputeVisibility" | "dropSearchDocuments" | "rewriteDrafts";
         site?: string | null;
         type?: string | null;
         field?: string | null;
@@ -5260,6 +5261,7 @@ export interface SyncChangesResult {
       duration: number | null;
       name: string | null;
     })[] | null;
+    visibility?: (string[])[] | null;
   })[];
   next: string;
   more: boolean;
@@ -5327,6 +5329,7 @@ export interface SyncPushInput {
         duration: number | null;
         name: string | null;
       })[] | null;
+      visibility?: (string[])[] | null;
     })[];
     next: string;
     more: boolean;
@@ -5888,6 +5891,7 @@ export interface WebhooksCreateInput {
   include?: string | null;
   where?: { [key: string]: JsonValue } | null;
   select?: string | null;
+  visibility?: string | null;
 }
 
 export interface WebhooksCreateResult {
@@ -5910,6 +5914,7 @@ export interface WebhooksCreateResult {
     include?: string | null;
     where?: { [key: string]: JsonValue } | null;
     select?: string | null;
+    visibility?: string | null;
     reader?: {
       kind: "user" | "service" | "system";
       id: string;
@@ -5980,6 +5985,7 @@ export interface WebhooksGetResult {
   include?: string | null;
   where?: { [key: string]: JsonValue } | null;
   select?: string | null;
+  visibility?: string | null;
   reader?: {
     kind: "user" | "service" | "system";
     id: string;
@@ -6013,6 +6019,7 @@ export interface WebhooksListResult {
     include?: string | null;
     where?: { [key: string]: JsonValue } | null;
     select?: string | null;
+    visibility?: string | null;
     reader?: {
       kind: "user" | "service" | "system";
       id: string;
@@ -6080,6 +6087,7 @@ export interface WebhooksUpdateInput {
   include?: string | null;
   where?: { [key: string]: JsonValue } | null;
   select?: string | null;
+  visibility?: string | null;
 }
 
 export interface WebhooksUpdateResult {
@@ -6101,6 +6109,7 @@ export interface WebhooksUpdateResult {
   include?: string | null;
   where?: { [key: string]: JsonValue } | null;
   select?: string | null;
+  visibility?: string | null;
   reader?: {
     kind: "user" | "service" | "system";
     id: string;
