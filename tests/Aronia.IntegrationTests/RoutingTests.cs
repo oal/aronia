@@ -288,6 +288,27 @@ public sealed class TreeTests
     }
 
     [Fact]
+    public async Task A_move_under_a_descendant_that_isnt_placed_is_refused_as_a_cycle()
+    {
+        // Found by RouteProperties' limited moves (seed 6jBgUhHRbrbe): the cycle check followed stored placements only, so
+        // a parent the shared draft has under the page only by its drafted place (never published, or taken down) passed.
+        await using var host = await Routes.StartAsync();
+        var root = await Routes.PageAsync(host, "home");
+        var section = await Routes.PageAsync(host, "section", root);
+        var drafted = await Entries.CreateAsync(host, Entries.LandingPage("drafted", site: "main", parent: section));
+        var deeper = await Entries.CreateAsync(host, Entries.LandingPage("deeper", site: "main", parent: drafted));
+        var cs = await Cs.CreateAsync(host);
+
+        // A published page recorded under its own unplaced descendant (moved there now, publishing refuses the parent first).
+        (await Routes.MoveAsync(host, section, new JsonObject { ["parent"] = deeper, ["changeset"] = cs })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+        (await Routes.MoveAsync(host, section, new JsonObject { ["parent"] = drafted })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "parentNotLive");
+        // A page that isn't placed, under its own unplaced descendant: its drafted place would close a loop in the shared draft.
+        (await Routes.MoveAsync(host, drafted, new JsonObject { ["parent"] = deeper })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+        (await Routes.MoveAsync(host, drafted, new JsonObject { ["parent"] = deeper, ["changeset"] = cs })).Problem(HttpStatusCode.UnprocessableEntity, "validation", "treeCycle");
+        Assert.Equal(section, await Database.ScalarTextAsync(host, "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1::uuid", drafted));
+    }
+
+    [Fact]
     public async Task A_cycle_made_by_two_moves_in_one_changeset_is_refused_when_it_publishes()
     {
         await using var host = await Routes.StartAsync();

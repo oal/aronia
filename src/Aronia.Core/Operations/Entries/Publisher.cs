@@ -278,9 +278,12 @@ internal static class Publisher
 
     /// <summary>
     /// A tree move's rules, against the future state: the parent is an active tree page of the same site that takes the
-    /// page as a child (or the page may be a root), and the page doesn't end up among its own ancestors.
+    /// page as a child (or the page may be a root), and the page doesn't end up among its own ancestors. With
+    /// <paramref name="drafted"/> (a move written as a drafted place or recorded in a changeset, before any publish), the
+    /// ancestors of a page that isn't placed are followed through its drafted place, as the shared draft's tree shows them:
+    /// a parent under the page only by its drafted place is in its subtree too.
     /// </summary>
-    public static async ValueTask CheckMoveAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct)
+    public static async ValueTask CheckMoveAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct, bool drafted = false)
     {
         var entry = after.Entry;
         if (!after.Type.IsTreePage)
@@ -312,7 +315,7 @@ internal static class Publisher
                 "Choose a parent of an allowed type.", [new ProblemError("/parent", "notAllowedChild", "The parent doesn't take this page type")]);
         }
         var seen = new HashSet<Guid>();
-        for (Guid? current = parentId; current is { } id; current = (await state.ParentAsync(id, ct).ConfigureAwait(false)).Parent)
+        for (Guid? current = parentId; current is { } id; current = await UpAsync(id).ConfigureAwait(false))
         {
             if (id == entry.Id)
             {
@@ -324,6 +327,12 @@ internal static class Publisher
             {
                 break;
             }
+        }
+
+        async ValueTask<Guid?> UpAsync(Guid id)
+        {
+            var (placed, parent) = await state.ParentAsync(id, ct).ConfigureAwait(false);
+            return placed || !drafted ? parent : (await ctx.Content.GetDraftPlaceAsync(id, ct).ConfigureAwait(false))?.ParentId;
         }
     }
 

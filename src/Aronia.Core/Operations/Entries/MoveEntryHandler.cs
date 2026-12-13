@@ -443,6 +443,6 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     {
         var plan = new EntryPlan(moved) { Move = moved.Placement };
         var outcomes = Publisher.Prepare(ctx, [plan], null);
-        await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct).ConfigureAwait(false);
+        await Publisher.CheckMoveAsync(ctx, new FutureState(ctx), outcomes[0].After, ct, drafted: true).ConfigureAwait(false);
     }
 }
