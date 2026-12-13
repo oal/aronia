@@ -166,6 +166,39 @@ public sealed class SiteTests
     }
 
     [Fact]
+    public async Task A_page_with_a_list_is_purged_by_publishing_what_the_list_doesnt_show_yet()
+    {
+        // The front page lists the two stories of lowest rank: jam and chutney, not relish.
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        var before = await host.GetAsync("/en");
+        Assert.DoesNotContain("Relish", before.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(before.Tags, t => t.Replace("-", "", StringComparison.Ordinal) == $"e:{Id("relish"):N}");
+
+        // An edit that puts relish first: its publish shares the list's tag with the page.
+        await host.EditAsync("relish", new JsonObject { ["rank"] = 0 });
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync($"entries/{Id("relish")}/publish", new JsonObject())).Status);
+        Assert.Contains("l:main:story:en", (await PublishedTagsAsync(host, Id("relish"))).Intersect(before.Tags));
+        var edited = await host.GetAsync("/en");
+        Assert.Contains("<a href=\"/en/relish\">Relish</a>", edited.Text, StringComparison.Ordinal);
+
+        // A new story, which nothing cached names yet: the same.
+        await host.SeedAsync(Page("story", "pickle", "home", "Pickle", "\"rank\": -1"));
+        Assert.Contains("l:main:story:en", (await PublishedTagsAsync(host, Id("pickle"))).Intersect(edited.Tags));
+        Assert.Contains("<a href=\"/en/pickle\">Pickle</a>", (await host.GetAsync("/en")).Text, StringComparison.Ordinal);
+
+        static async Task<string[]> PublishedTagsAsync(AroniaTestHost host, Guid entry)
+        {
+            // A plan's publish is a changeset's: the changeset's event carries every tag of it.
+            await using var connection = new Npgsql.NpgsqlConnection(host.ConnectionString);
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var command = new Npgsql.NpgsqlCommand(
+                "SELECT cache_tags FROM aronia.events WHERE type IN ('entry.published', 'changeset.published') AND $1 = ANY(cache_tags) ORDER BY position DESC LIMIT 1", connection);
+            command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = $"e:{entry}" });
+            return (string[])(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+        }
+    }
+
+    [Fact]
     public async Task An_address_of_the_apps_that_takes_other_methods_says_which()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync();

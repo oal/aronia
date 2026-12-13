@@ -111,8 +111,10 @@ internal static class PlanExecutor
         var names = new PlanNames(plan);
         Guid IdOf(string key) => names.IdOf(key);
 
-        // Every entry the plan touches is locked before its first write (ADR 0022), with what publishing it may move.
-        await LockAsync(ctx, plan, IdOf, ct).ConfigureAwait(false);
+        // Every entry the plan touches is locked before its first write (ADR 0022), with what publishing it may move;
+        // the entries keyless create steps make get their ids now, so they are among them.
+        var keyless = KeylessIds(ctx, plan, 0, plan.Steps.Count);
+        await LockAsync(ctx, plan, IdOf, ct, keyless.Values).ConfigureAwait(false);
 
         // The changeset: the open one the plan names, or a new one.
         Guid changesetId;
@@ -140,7 +142,7 @@ internal static class PlanExecutor
             ctx.ObserveAs(changesetId, "plan-changeset");
         }
 
-        var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, ct).ConfigureAwait(false);
+        var createdFirst = await CreateFirstAsync(ctx, plan, 0, plan.Steps.Count, changesetId, names, keyless, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
         // Markdown's key links (aronia:$routes) name the plan's entries as $key does.
@@ -206,8 +208,9 @@ internal static class PlanExecutor
         var chunk = plan with { Steps = [.. plan.Steps.Skip(offset).Take(count)] };
         var names = new PlanNames(plan);
         Guid IdOf(string key) => names.IdOf(key);
-        await LockAsync(ctx, chunk, IdOf, ct).ConfigureAwait(false);
-        var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, ct).ConfigureAwait(false);
+        var keyless = KeylessIds(ctx, plan, offset, chunk.Steps.Count);
+        await LockAsync(ctx, chunk, IdOf, ct, keyless.Values).ConfigureAwait(false);
+        var created = await CreateFirstAsync(ctx, plan, offset, chunk.Steps.Count, changesetId, names, keyless, ct).ConfigureAwait(false);
         var results = new List<PlanStepResult>();
         ctx.MarkdownKeys = key => IdOf(key);
         try
@@ -368,6 +371,28 @@ internal static class PlanExecutor
     }
 
     /// <summary>
+    /// A fresh id for each create step from <paramref name="offset"/> (of <paramref name="count"/>) that names its entry
+    /// by neither key nor id, by step index. Made before <see cref="LockAsync"/>, which locks them with the plan's other
+    /// entries: <see cref="CreateFirstAsync"/> creates them, and their create steps write them through the handlers. Each is
+    /// observed under its step's index, so a dry run's confirm token holds for the real call, which makes other ids.
+    /// </summary>
+    private static Dictionary<int, Guid> KeylessIds(OperationContext ctx, PlanDocument plan, int offset, int count)
+    {
+        var keyless = new Dictionary<int, Guid>();
+        for (var i = offset; i < offset + count; i++)
+        {
+            var step = plan.Steps[i];
+            if (step.Action == "create" && Mode(step) != "update" && step.Id is null && step.Key is null)
+            {
+                keyless[i] = ctx.NewId();
+                // A confirm token binds to what the plan changes, not to the fresh id: the entry loader observes it.
+                ctx.ObserveAs(keyless[i], $"plan-step-{i}");
+            }
+        }
+        return keyless;
+    }
+
+    /// <summary>
     /// Creates, before the first of the steps from <paramref name="offset"/> runs, the entries their create steps make
     /// (in step order, a parent before its children), without their fields, so any step may refer to an entry the plan
     /// creates, before or after its create step (08: <c>$key</c> refers forward or backward), and pages are placed in the
@@ -375,12 +400,11 @@ internal static class PlanExecutor
     /// create steps then write their fields. Returns the entry each such step created, by step index.
     /// </summary>
     private static async ValueTask<Dictionary<int, Guid>> CreateFirstAsync(OperationContext ctx, PlanDocument plan, int offset, int count, Guid changeset,
-        PlanNames names, CancellationToken ct)
+        PlanNames names, IReadOnlyDictionary<int, Guid> keyless, CancellationToken ct)
     {
         Guid IdOf(string key) => names.IdOf(key);
         // The first create step of each entry with a known id (a key or an id), and the ids the slice's steps name.
         var creates = new Dictionary<Guid, int>();
-        var keyless = new Dictionary<int, Guid>();
         for (var i = 0; i < plan.Steps.Count; i++)
         {
             var step = plan.Steps[i];
@@ -391,10 +415,6 @@ internal static class PlanExecutor
             if ((step.Id ?? (step.Key is { } key ? IdOf(key) : null)) is { } id)
             {
                 creates.TryAdd(id, i);
-            }
-            else if (i >= offset && i < offset + count)
-            {
-                keyless[i] = ctx.NewId();
             }
         }
         var wanted = new SortedSet<int>(keyless.Keys);
@@ -546,11 +566,13 @@ internal static class PlanExecutor
     /// Locks, in one statement and in id order, the entries the plan's steps name (and parents), and, when it publishes,
     /// the stored subtrees of the tree pages among them and the drafted pages below anchors they may move.
     /// </summary>
-    internal static async ValueTask LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct)
+    internal static async ValueTask LockAsync(OperationContext ctx, PlanDocument plan, Func<string, Guid> idOf, CancellationToken ct,
+        IEnumerable<Guid>? keyless = null)
     {
         // The steps' placement locks come as each step places a page, after the steps before it wrote.
         ctx.PlacesInSteps = true;
-        var ids = new SortedSet<Guid>();
+        // The entries keyless create steps make (their ids are made before this, KeylessIds) are written too.
+        var ids = new SortedSet<Guid>(keyless ?? []);
         foreach (var step in plan.Steps)
         {
             if (step.Action == "create")
