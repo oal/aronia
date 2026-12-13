@@ -23,7 +23,8 @@ internal sealed class GetEntryHandler : IOperationHandler<GetEntry, EntryView>
         var leases = await EditLeases.LoadAsync(ctx, [loaded.Entry.Id], ct).ConfigureAwait(false);
         var drafts = loaded.PartsFor(locale).Where(p => p.Draft is not null).ToList();
         var conflicts = drafts.Count == 0 ? new System.Text.Json.Nodes.JsonArray() : UpdateEntryHandler.DraftInfo(drafts, view.Sys.Revision).Conflicts;
-        return view with { Sys = view.Sys with { Leases = [.. leases[loaded.Entry.Id]], Conflicts = conflicts } };
+        var rights = await EntryLimits.RightsAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        return view with { Sys = view.Sys with { Leases = [.. leases[loaded.Entry.Id]], Conflicts = conflicts, Rights = rights } };
     }
 
     /// <summary>

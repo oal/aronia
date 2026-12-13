@@ -8,7 +8,8 @@ namespace Aronia.Operations.Entries;
 /// Where-used from the reference index: the references to an entry, or from it, a page at a time
 /// (docs/spec/06-api.md#the-operation-catalog). Published references, and unless <c>published</c> the layer's drafts'
 /// (the shared drafts' and the named changeset's; other changesets' drafts are their own work); references whose other
-/// entry is deleted are left out. Each item carries the other entry's summary as the layer has it, read in bulk for the
+/// entry is deleted are left out, and so are those whose other entry is in a site a site limit leaves out (a page can
+/// then hold fewer items than the limit; the cursor still follows). Each item carries the other entry's summary as the layer has it, read in bulk for the
 /// page.
 /// </summary>
 internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<WhereUsed, ReferenceList>
@@ -51,6 +52,14 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
                 views[id] = FindEntriesHandler.LoadForSummary(ctx, input, op.Changeset);
             }
         }
+        // A site limit narrows reading (docs/spec/09-security.md#grant-limits-m21): references whose other end is an entry
+        // of a site the actor doesn't read are left out, as entries.find leaves the entry out (M21-B's review).
+        bool Readable(ReferenceRow row)
+        {
+            var id = incoming ? row.FromEntryId : row.ToEntryId;
+            return ctx.Actor.ReadableSites is null || (inputs.TryGetValue(id, out var input) && ctx.Actor.ReadsSite(input.Entry.SiteId));
+        }
+
         EntrySummary? Summary(ReferenceRow row)
         {
             var id = incoming ? row.FromEntryId : row.ToEntryId;
@@ -71,7 +80,7 @@ internal sealed class WhereUsedHandler(IStorage storage) : IOperationHandler<Whe
             : new EntryStub(id, "", new StubSys(null, null));
 
         return new ReferenceList(
-            [.. page.Select(r => new ReferenceItem(
+            [.. page.Where(Readable).Select(r => new ReferenceItem(
                 Stub(r.FromEntryId), Stub(r.ToEntryId), r.FromLocale.Length == 0 ? null : r.FromLocale,
                 r.FieldPath, r.Kind, r.Required, r.Published, r.Draft) { Changeset = r.FromChangesetId, Summary = Summary(r) })],
             rows.Count > limit ? WhereUsedCursor.Encode(Key(found[limit - 1], incoming), fingerprint, await WhereUsedCursor.KeyAsync(storage, ct).ConfigureAwait(false)) : null);

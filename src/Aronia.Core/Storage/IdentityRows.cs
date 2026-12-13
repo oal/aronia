@@ -30,6 +30,9 @@ public sealed record UserGrantRow(string UserId, string Role, string Source, Dat
     /// (docs/spec/09-security.md#identity), until someone else grants the role again.
     /// </summary>
     public bool LocalDeveloper { get; init; }
+
+    /// <summary>What the grant is limited to (docs/spec/09-security.md#grant-limits-m21); none by default.</summary>
+    public Operations.Access.GrantLimits Limits { get; init; } = Operations.Access.GrantLimits.None;
 }
 
 /// <summary>How a user signs in, as listed: passkeys, whether a password is set, and the identity providers linked.</summary>
@@ -339,6 +342,14 @@ public interface IIdentityStore
     /// one the local developer granted becomes this granter's when it isn't the local developer's.
     /// </summary>
     ValueTask SetGrantsAsync(string userId, string source, IReadOnlyCollection<string> roles, DateTimeOffset now, CancellationToken ct,
+        Operations.ActorRef? grantedBy = null, bool localDeveloper = false) =>
+        SetGrantsAsync(userId, source, [.. roles.Select(r => new Operations.Access.GrantedRole(r, Operations.Access.GrantLimits.None))], now, ct, grantedBy, localDeveloper);
+
+    /// <summary>
+    /// Replaces a user's grants from one source with these roles and limits (docs/spec/09-security.md#grant-limits-m21): a
+    /// grant is its role with its limits, so the same role can be granted twice with different limits.
+    /// </summary>
+    ValueTask SetGrantsAsync(string userId, string source, IReadOnlyCollection<Operations.Access.GrantedRole> grants, DateTimeOffset now, CancellationToken ct,
         Operations.ActorRef? grantedBy = null, bool localDeveloper = false);
 
     /// <summary>What the local developer left that a host outside development ignores: its role grants, and its invitations not used yet.</summary>

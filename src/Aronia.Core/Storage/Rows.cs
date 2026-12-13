@@ -354,6 +354,9 @@ public sealed record EntryFindQuery(Guid? Changeset, int Limit)
 
     public string? SiteId { get; init; }
 
+    /// <summary>The sites the reader may read (a grant's site limit); entries of no site are read too. Null for every site.</summary>
+    public IReadOnlyCollection<string>? ReadableSites { get; init; }
+
     public bool Deleted { get; init; }
 
     /// <summary>An <c>ILIKE</c> pattern over the title of a published document, or a draft document of the shared or the changeset's layer.</summary>
@@ -478,6 +481,9 @@ public sealed record EntrySearchQuery(string Text, Guid Layer, IReadOnlyList<str
     public IReadOnlyList<string>? Types { get; init; }
 
     public string? SiteId { get; init; }
+
+    /// <summary>The sites the reader may read (a grant's site limit); entries of no site are read too. Null for every site.</summary>
+    public IReadOnlyList<string>? ReadableSites { get; init; }
 
     /// <summary>The last row of the previous page: its rank (as text, exactly) and entry id.</summary>
     public (string Rank, Guid Id)? After { get; init; }

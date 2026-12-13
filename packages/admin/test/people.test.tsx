@@ -201,13 +201,62 @@ describe("People", () => {
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Administrator/ }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Editor/ }));
     fireEvent.click(within(dialog).getByTestId("roles-save"));
-    await waitFor(() => expect(fake.calls.find((c) => c.method === "PUT")?.body).toEqual({ roles: ["editor"] }));
+    await waitFor(() => expect(fake.calls.find((c) => c.method === "PUT")?.body).toEqual({ roles: ["editor"], grants: [] }));
     // The admin's own words for the refusal, not the core's (which name the permission).
     expect(await within(dialog).findByText(/It would take away your own access, or your own way to give people roles/)).toBeTruthy();
     expect(within(dialog).queryByText(/roles\.manage/)).toBeNull();
     refuse = false;
     fireEvent.click(within(dialog).getByTestId("roles-save"));
     expect((await screen.findByTestId("people-done")).textContent).toBe("Roles saved for Per Hansen.");
+  });
+
+  it("shows each grant's limits and gives a grant limited to a page's subtree, showing the core's refusal (M21-B)", async () => {
+    const BLOG = "0195f3b0-0000-7000-8000-0000000000b1";
+    const SIRI = user("siri@example.com", { name: "Siri Dahl", roles: [{ role: "viewer", source: "assigned" }, { role: "editor", source: "assigned", limits: { site: "main", types: ["author"] } }] });
+    let refuse = true;
+    const fake = peopleHost((call) => {
+      const url = new URL(call.path, "https://cms.example.com");
+      if (url.pathname === `${BASE}/users` && call.method === "GET") return { status: 200, body: { items: [SIRI], next: null } };
+      if (url.pathname === `${BASE}/sites/main/tree`)
+        return { status: 200, body: { site: "main", changeset: null, items: [{ id: BLOG, type: "landingPage", locale: "en", title: "Blog", status: "published", statuses: [], locales: ["en"], parent: null, url: "/blog", updatedAt: "2026-11-01T10:00:00Z", depth: 0, hasChildren: false, moved: false }], next: null } };
+      if (url.pathname === `${BASE}/entries/${BLOG}`) return { status: 200, body: { id: BLOG, type: "landingPage", locale: "en", sys: { title: "Blog" }, fields: {} } };
+      if (call.method !== "PUT") return undefined;
+      if (refuse) return problem(403, "refused", "missingPermission", "'users.setRoles' needs a grant of yours that covers 'content.write' under the page.", "Give only what your own grants cover.");
+      return { status: 200, body: SIRI };
+    });
+    renderAt("/admin/people", fake);
+    const row = (await screen.findByText("Siri Dahl")).closest("tr")!;
+    await waitFor(() => expect(row.textContent).toContain("Editorin main, for author"));
+    const menu = await openActions("Siri Dahl");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Set roles…" }));
+    const dialog = await screen.findByTestId("roles-dialog");
+    // The limited grant is listed apart; the Editor checkbox (the role everywhere) isn't checked.
+    expect((within(dialog).getByRole("checkbox", { name: /^Editor/ }) as HTMLInputElement).checked).toBe(false);
+    expect(within(dialog).getAllByTestId("grant-item").map((e) => e.textContent)).toEqual([expect.stringContaining("in main, for author")]);
+    // An author under the blog page.
+    fireEvent.click(within(dialog).getByRole("button", { name: /\bRole\b/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Author" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Under the page/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Blog" }));
+    fireEvent.click(within(dialog).getByTestId("grant-add"));
+    await waitFor(() => expect(within(dialog).getAllByTestId("grant-item")).toHaveLength(2));
+    expect(within(dialog).getAllByTestId("grant-item")[1]!.textContent).toContain("in main, under Blog");
+    expect(await axeViolations()).toEqual([]);
+    fireEvent.click(within(dialog).getByTestId("roles-save"));
+    await waitFor(() =>
+      expect(fake.calls.find((c) => c.method === "PUT")?.body).toEqual({
+        roles: ["viewer"],
+        grants: [{ role: "editor", site: "main", types: ["author"] }, { role: "author", site: "main", subtree: BLOG }],
+      }),
+    );
+    // The core decides what may be given: its refusal shows in the dialog.
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    // Removing the first grant and saving again sends the rest.
+    refuse = false;
+    fireEvent.click(within(dialog).getAllByTestId("grant-remove")[0]!);
+    fireEvent.click(within(dialog).getByTestId("roles-save"));
+    await waitFor(() => expect(fake.calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({ roles: ["viewer"], grants: [{ role: "author", site: "main", subtree: BLOG }] }));
+    expect((await screen.findByTestId("people-done")).textContent).toBe("Roles saved for Siri Dahl.");
   });
 
   it("disables after a dry run that says what it revokes, with the dry run's token", async () => {

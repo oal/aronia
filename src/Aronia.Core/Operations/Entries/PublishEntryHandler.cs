@@ -23,6 +23,10 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
         var parts = ChooseParts(op, ctx, loaded);
         if (parts.Count == 0)
         {
+            // Nothing to publish still answers only within the actor's grant limits (the pipeline checks the rest).
+            await EntryLimits.RequireAsync(ctx, loaded, op.Locales is { Count: > 0 } asked
+                ? [.. asked.Select(EntryLimits.LocaleOf), .. op.Invariant == true ? [(string?)null] : Array.Empty<string?>()]
+                : EntryLimits.All(loaded), ct).ConfigureAwait(false);
             return new EntryWriteResult
             {
                 Entry = await EntryLoader.BuildViewAsync(ctx, loaded, ViewLocale(ctx, loaded, op), ct).ConfigureAwait(false),

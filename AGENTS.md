@@ -67,6 +67,18 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `IRequiresPermissions` on the input); field permissions are checked in `EntryWrites.CheckFieldPermissions`. Don't
   check rights in handlers or endpoints. Confirmation (`ctx.RequireConfirmation`) is for rules that need what a dry run
   showed to be confirmed; it is not a boundary.
+- Grant limits (M21-A, [09](docs/spec/09-security.md#grant-limits-m21)): the executor checks a permission against what
+  any grant gives somewhere; where each entry is decides the rest, through `EntryLimits` (core) asking the policy's
+  `AuthorizeEntries` (`GrantLimitRules.Decide`) with the entry's `EntryPlace` in the layer written. The checks sit at
+  the shared choke points (`EntryWrites.SaveDraftAsync`, creates, `entries.move`, `Publisher`, `ChangesetPublishing`,
+  approvals, recorded deletes and restores, discards, forks, removing and abandoning); a new way to write, move, publish
+  or decide on entries goes through one of them or calls `EntryLimits` itself, and does nothing for actors without a
+  limited grant (`EntryLimits.Unlimited`). A limited grant never gives a platform permission (`Permissions.Platform`).
+  The checks: `GrantLimitTests`, the matrix's limited actors, and the property suite's own-entries writer
+  (`NoteModel.Foreign`) and subtree mover (`LimitedMove`). M21-B: the admin reads what the core says the actor may change per
+  entry (`entries.get`'s `sys.rights`, `sites.tree` items' `rights`, from `EntryLimits.RightsAsync`; only for limited
+  actors) through `packages/admin/src/model/rights.ts`, never a limit rule of its own; People's limited grants are
+  `pages/Grants.tsx`. `M21AFixTests` holds the verification fixes; `E2E_ONLY=m21b` runs its admin flow.
 - State a confirm token binds to comes from `ctx.Observe` (entries as loaded, changesets as read, a schema plan): an
   operation reading other state that its effect depends on should observe it too.
 - The npm side is one pnpm workspace (`packages/*` and `samples/web`): `pnpm install`, then `pnpm build` (the

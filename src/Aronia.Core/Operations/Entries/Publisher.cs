@@ -375,6 +375,8 @@ internal static class Publisher
         // through a changeset (schema actions recomputing routes are Aronia's own and need none).
         Changesets.ChangesetReviews.EnsureDirectAllowed(ctx, plans.Where(p => !p.Reroute).Select(p => p.Before.Entry));
         var outcomes = Prepare(ctx, plans, null);
+        // Grant limits: every entry where the publish leaves it, and a moved page where it was (ADR 0033).
+        await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var baseline = new FutureState(ctx);
         var state = baseline.Clone();
         await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);

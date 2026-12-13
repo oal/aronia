@@ -26,6 +26,12 @@ export interface AccessMineResult {
       publishDirectly: boolean;
       publishApproval: string | null;
       readOnlyFields: string[];
+      limited?: ({
+        permissions: string[];
+        subtree: string | null;
+        locales: string[] | null;
+        ownOnly: boolean;
+      })[];
     })[];
   })[];
   operations: string[];
@@ -38,6 +44,12 @@ export interface AccessMineResult {
     publishDirectly: boolean;
     publishApproval: string | null;
     readOnlyFields: string[];
+    limited?: ({
+      permissions: string[];
+      subtree: string | null;
+      locales: string[] | null;
+      ownOnly: boolean;
+    })[];
   })[];
 }
 
@@ -1703,6 +1715,10 @@ export interface ComponentsExtractResult {
           expiresAt: string;
         })[] | null;
         conflicts?: JsonValue[] | null;
+        rights?: {
+          variant: string[];
+          invariant: string[];
+        } | null;
       };
       fields: { [key: string]: JsonValue };
     };
@@ -1828,6 +1844,10 @@ export interface ComponentsInlineResult {
           expiresAt: string;
         })[] | null;
         conflicts?: JsonValue[] | null;
+        rights?: {
+          variant: string[];
+          invariant: string[];
+        } | null;
       };
       fields: { [key: string]: JsonValue };
     };
@@ -2179,6 +2199,10 @@ export interface DraftsResolveConflictsResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2301,6 +2325,10 @@ export interface EntriesAddLocaleResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2430,6 +2458,10 @@ export interface EntriesCreateResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2549,6 +2581,10 @@ export interface EntriesDeleteResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2696,6 +2732,10 @@ export interface EntriesDuplicateResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -2911,6 +2951,10 @@ export interface EntriesGetResult {
       expiresAt: string;
     })[] | null;
     conflicts?: JsonValue[] | null;
+    rights?: {
+      variant: string[];
+      invariant: string[];
+    } | null;
   };
   fields: { [key: string]: JsonValue };
 }
@@ -2993,6 +3037,10 @@ export interface EntriesMoveResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3112,6 +3160,10 @@ export interface EntriesPublishResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3234,6 +3286,10 @@ export interface EntriesReplacePartResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3353,6 +3409,10 @@ export interface EntriesRestoreResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3475,6 +3535,10 @@ export interface EntriesRestoreVersionResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3674,6 +3738,10 @@ export interface EntriesSingletonResult {
       expiresAt: string;
     })[] | null;
     conflicts?: JsonValue[] | null;
+    rights?: {
+      variant: string[];
+      invariant: string[];
+    } | null;
   };
   fields: { [key: string]: JsonValue };
 }
@@ -3719,6 +3787,10 @@ export interface EntriesUnpublishResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -3858,6 +3930,10 @@ export interface EntriesUpdateResult {
         expiresAt: string;
       })[] | null;
       conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+      } | null;
     };
     fields: { [key: string]: JsonValue };
   };
@@ -4880,6 +4956,10 @@ export interface SitesTreeResult {
       expiresAt: string;
     })[];
     layer?: "shared" | null;
+    rights?: {
+      variant: string[];
+      invariant: string[];
+    } | null;
   })[];
   next: string | null;
 }
@@ -5270,6 +5350,13 @@ export interface UsersDisableResult {
       role: string;
       source: string;
       sourceName?: string | null;
+      limits?: {
+        site?: string | null;
+        subtree?: string | null;
+        types?: string[] | null;
+        locales?: string[] | null;
+        ownOnly?: boolean;
+      } | null;
     })[];
     signIn: {
       passkeys: number;
@@ -5304,6 +5391,13 @@ export interface UsersEnableResult {
     role: string;
     source: string;
     sourceName?: string | null;
+    limits?: {
+      site?: string | null;
+      subtree?: string | null;
+      types?: string[] | null;
+      locales?: string[] | null;
+      ownOnly?: boolean;
+    } | null;
   })[];
   signIn: {
     passkeys: number;
@@ -5334,6 +5428,13 @@ export interface UsersGetResult {
     role: string;
     source: string;
     sourceName?: string | null;
+    limits?: {
+      site?: string | null;
+      subtree?: string | null;
+      types?: string[] | null;
+      locales?: string[] | null;
+      ownOnly?: boolean;
+    } | null;
   })[];
   signIn: {
     passkeys: number;
@@ -5355,6 +5456,14 @@ export interface UsersInviteInput {
   email: string;
   name?: string | null;
   roles?: string[] | null;
+  grants?: ({
+    role: string;
+    site?: string | null;
+    subtree?: string | null;
+    types?: string[] | null;
+    locales?: string[] | null;
+    ownOnly?: boolean | null;
+  })[] | null;
   language?: string | null;
   delivery?: "email" | "link" | null;
   requiredPermissions?: string[] | null;
@@ -5370,6 +5479,13 @@ export interface UsersInviteResult {
       role: string;
       source: string;
       sourceName?: string | null;
+      limits?: {
+        site?: string | null;
+        subtree?: string | null;
+        types?: string[] | null;
+        locales?: string[] | null;
+        ownOnly?: boolean;
+      } | null;
     })[];
     signIn: {
       passkeys: number;
@@ -5408,6 +5524,13 @@ export interface UsersListResult {
       role: string;
       source: string;
       sourceName?: string | null;
+      limits?: {
+        site?: string | null;
+        subtree?: string | null;
+        types?: string[] | null;
+        locales?: string[] | null;
+        ownOnly?: boolean;
+      } | null;
     })[];
     signIn: {
       passkeys: number;
@@ -5442,6 +5565,13 @@ export interface UsersRecoverResult {
       role: string;
       source: string;
       sourceName?: string | null;
+      limits?: {
+        site?: string | null;
+        subtree?: string | null;
+        types?: string[] | null;
+        locales?: string[] | null;
+        ownOnly?: boolean;
+      } | null;
     })[];
     signIn: {
       passkeys: number;
@@ -5476,6 +5606,13 @@ export interface UsersRevokeInvitationResult {
     role: string;
     source: string;
     sourceName?: string | null;
+    limits?: {
+      site?: string | null;
+      subtree?: string | null;
+      types?: string[] | null;
+      locales?: string[] | null;
+      ownOnly?: boolean;
+    } | null;
   })[];
   signIn: {
     passkeys: number;
@@ -5504,6 +5641,14 @@ export interface UsersSetPreferencesResult {
 export interface UsersSetRolesInput {
   user: string;
   roles: string[];
+  grants?: ({
+    role: string;
+    site?: string | null;
+    subtree?: string | null;
+    types?: string[] | null;
+    locales?: string[] | null;
+    ownOnly?: boolean | null;
+  })[] | null;
 }
 
 export interface UsersSetRolesResult {
@@ -5515,6 +5660,13 @@ export interface UsersSetRolesResult {
     role: string;
     source: string;
     sourceName?: string | null;
+    limits?: {
+      site?: string | null;
+      subtree?: string | null;
+      types?: string[] | null;
+      locales?: string[] | null;
+      ownOnly?: boolean;
+    } | null;
   })[];
   signIn: {
     passkeys: number;
@@ -5787,7 +5939,7 @@ export type Run = {
 
 /** Every Authoring API operation by name: its input and its result. */
 export interface AuthoringOperations {
-  /** What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (the same everywhere today; grant limits fit in here when they come), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked. */
+  /** What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked. */
   "access.mine": { input: AccessMineInput; result: AccessMineResult };
   /** Abandon a changeset: its drafts are discarded and entries created in it removed. Nothing published changes. A scheduled changeset must be unscheduled first. */
   "changesets.abandon": { input: ChangesetsAbandonInput; result: ChangesetsAbandonResult };
@@ -5989,7 +6141,7 @@ export interface AuthoringOperations {
   "users.revokeInvitation": { input: UsersRevokeInvitationInput; result: UsersRevokeInvitationResult };
   /** Set your own preferences: the language of the host's pages, the admin and the emails you get (en or nb; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't. */
   "users.setPreferences": { input: UsersSetPreferencesInput; result: UsersSetPreferencesResult };
-  /** Set the roles assigned to a user (replacing the assigned ones; roles from configuration and from an identity provider stay). Each role added or removed must grant only permissions you have, and you can't take roles.manage away from yourself (nobody might be left to give it back), nor from the last user who has signed in and holds it through stored roles when no configuration grant gives it to someone who isn't disabled. */
+  /** Set the roles assigned to a user (replacing the assigned ones; roles from configuration and from an identity provider stay): roles everywhere, and grants of roles limited to a site, a subtree (a page id), content types, locales or the user's own entries. Each grant added or removed must give only permissions you have, from grants of yours with limits no narrower than its own, and you can't take roles.manage away from yourself (nobody might be left to give it back), nor from the last user who has signed in and holds it through stored roles when no configuration grant gives it to someone who isn't disabled. */
   "users.setRoles": { input: UsersSetRolesInput; result: UsersSetRolesResult };
   /** Register a webhook: a URL, the event types it gets (events kind; entry.* and * match by prefix) or kind revalidate (the cache tags of each publish), optional site, type and locale filters and headers. Deliveries are signed with its secret (Standard Webhooks); a secret is generated when none is given and returned once. */
   "webhooks.create": { input: WebhooksCreateInput; result: WebhooksCreateResult };

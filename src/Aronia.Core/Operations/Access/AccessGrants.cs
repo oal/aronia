@@ -9,9 +9,15 @@ namespace Aronia.Operations.Access;
 /// </summary>
 public sealed record UserAccess(IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions, bool Disabled)
 {
-    public static UserAccess Everything { get; } = new(["admin"], Actor.LocalDeveloperPermissions, false);
+    public static UserAccess Everything { get; } = new(["admin"], Actor.LocalDeveloperPermissions, false) { Grants = [new GrantedRole("admin", GrantLimits.None)] };
 
     public bool Any => Permissions.Count > 0;
+
+    /// <summary>
+    /// Each role granted with its grant's limits (docs/spec/09-security.md#grant-limits-m21): configuration's and the stored
+    /// ones. <see cref="Permissions"/> is what they give somewhere.
+    /// </summary>
+    public IReadOnlyList<GrantedRole> Grants { get; init; } = [];
 
     /// <summary>
     /// When the user's row was created (null: the user has none, such as an address granted in configuration that never
@@ -41,7 +47,8 @@ public static class AccessGrants
         var stored = (user is null ? [] : await store.GetGrantsAsync(userId, cancellationToken).ConfigureAwait(false))
             .Where(g => access.LocalDeveloperAllowed || !g.LocalDeveloper)
             .ToList();
-        var roles = access.RolesOf(userId).Concat(stored.Select(g => g.Role)).Distinct(StringComparer.Ordinal).ToList();
-        return new UserAccess(roles, AccessRules.Granted(roles, access.AllRoles), false) { Since = user?.CreatedAt };
+        var grants = access.GrantsOf(userId).Concat(stored.Select(g => new GrantedRole(g.Role, g.Limits))).Distinct().ToList();
+        var roles = grants.Select(g => g.Role).Distinct(StringComparer.Ordinal).ToList();
+        return new UserAccess(roles, AccessRules.GrantedSomewhere(grants, access.AllRoles), false) { Since = user?.CreatedAt, Grants = grants };
     }
 }

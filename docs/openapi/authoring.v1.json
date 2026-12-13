@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:d5595bda4386faef982d8bc0dd20d3e51fa1351d48e48c51314480c6e9c90e5d"
+    "x-aronia-catalog-hash": "sha256:9153bd15bca90dfd93cf884c22a76b78022475afa3430807170179cd43779866"
   },
   "servers": [
     {
@@ -20,7 +20,7 @@
     "/access": {
       "get": {
         "operationId": "access.mine",
-        "summary": "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (the same everywhere today; grant limits fit in here when they come), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.",
+        "summary": "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.",
         "tags": [
           "access"
         ],
@@ -10285,7 +10285,7 @@
     "/users/{user}/roles": {
       "put": {
         "operationId": "users.setRoles",
-        "summary": "Set the roles assigned to a user (replacing the assigned ones; roles from configuration and from an identity provider stay). Each role added or removed must grant only permissions you have, and you can't take roles.manage away from yourself (nobody might be left to give it back), nor from the last user who has signed in and holds it through stored roles when no configuration grant gives it to someone who isn't disabled.",
+        "summary": "Set the roles assigned to a user (replacing the assigned ones; roles from configuration and from an identity provider stay): roles everywhere, and grants of roles limited to a site, a subtree (a page id), content types, locales or the user's own entries. Each grant added or removed must give only permissions you have, from grants of yours with limits no narrower than its own, and you can't take roles.manage away from yourself (nobody might be left to give it back), nor from the last user who has signed in and holds it through stored roles when no configuration grant gives it to someone who isn't disabled.",
         "tags": [
           "users"
         ],
@@ -10339,6 +10339,26 @@
                   "value": {
                     "roles": [
                       "editor"
+                    ]
+                  }
+                },
+                "example2": {
+                  "summary": "An author of the blog, who also keeps the authors and tags",
+                  "value": {
+                    "roles": [],
+                    "grants": [
+                      {
+                        "role": "author",
+                        "site": "main",
+                        "subtree": "0190a8c4-7c1e-7a4d-9b2f-3e5d6c7b8a91"
+                      },
+                      {
+                        "role": "author",
+                        "types": [
+                          "author",
+                          "tag"
+                        ]
+                      }
                     ]
                   }
                 }
@@ -11235,6 +11255,45 @@
                         "type": "array",
                         "items": {
                           "type": "string"
+                        }
+                      },
+                      "limited": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "permissions": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "subtree": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "format": "uuid"
+                            },
+                            "locales": {
+                              "type": [
+                                "array",
+                                "null"
+                              ],
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "ownOnly": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "permissions",
+                            "subtree",
+                            "locales",
+                            "ownOnly"
+                          ]
                         }
                       }
                     },
@@ -19739,6 +19798,30 @@
                           "array",
                           "null"
                         ]
+                      },
+                      "rights": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "variant": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "invariant": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "variant",
+                          "invariant"
+                        ]
                       }
                     },
                     "required": [
@@ -20383,6 +20466,30 @@
                         "type": [
                           "array",
                           "null"
+                        ]
+                      },
+                      "rights": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "variant": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "invariant": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "variant",
+                          "invariant"
                         ]
                       }
                     },
@@ -22272,6 +22379,30 @@
                       "array",
                       "null"
                     ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
                   }
                 },
                 "required": [
@@ -22929,6 +23060,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -23620,6 +23775,30 @@
                       "array",
                       "null"
                     ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
                   }
                 },
                 "required": [
@@ -24212,6 +24391,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -24951,6 +25154,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -26099,6 +26326,30 @@
                   "array",
                   "null"
                 ]
+              },
+              "rights": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "variant": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "invariant": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "variant",
+                  "invariant"
+                ]
               }
             },
             "required": [
@@ -26542,6 +26793,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -27205,6 +27480,30 @@
                       "array",
                       "null"
                     ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
                   }
                 },
                 "required": [
@@ -27831,6 +28130,30 @@
                       "array",
                       "null"
                     ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
                   }
                 },
                 "required": [
@@ -28452,6 +28775,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -29084,6 +29431,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -30149,6 +30520,30 @@
                   "array",
                   "null"
                 ]
+              },
+              "rights": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "variant": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "invariant": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "variant",
+                  "invariant"
+                ]
               }
             },
             "required": [
@@ -30399,6 +30794,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -31105,6 +31524,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -36043,6 +36486,30 @@
                     "shared",
                     null
                   ]
+                },
+                "rights": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "variant": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invariant": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "variant",
+                    "invariant"
+                  ]
                 }
               },
               "required": [
@@ -37889,6 +38356,48 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "limits": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "site": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "subtree": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "types": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "locales": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "ownOnly": {
+                          "type": "boolean"
+                        }
+                      }
                     }
                   },
                   "required": [
@@ -38056,6 +38565,48 @@
                     "string",
                     "null"
                   ]
+                },
+                "limits": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "site": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "subtree": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "types": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "locales": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "ownOnly": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               },
               "required": [
@@ -38206,6 +38757,48 @@
                     "string",
                     "null"
                   ]
+                },
+                "limits": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "site": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "subtree": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "types": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "locales": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "ownOnly": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               },
               "required": [
@@ -38323,6 +38916,60 @@
               "type": "string"
             }
           },
+          "grants": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "site": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subtree": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "types": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "locales": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "ownOnly": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "role"
+              ]
+            }
+          },
           "language": {
             "type": [
               "string",
@@ -38395,6 +39042,48 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "limits": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "site": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "subtree": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "types": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "locales": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "ownOnly": {
+                          "type": "boolean"
+                        }
+                      }
                     }
                   },
                   "required": [
@@ -38597,6 +39286,48 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "limits": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "site": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "subtree": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid"
+                          },
+                          "types": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "locales": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "ownOnly": {
+                            "type": "boolean"
+                          }
+                        }
                       }
                     },
                     "required": [
@@ -38769,6 +39500,48 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "limits": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "site": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "subtree": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "types": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "locales": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "ownOnly": {
+                          "type": "boolean"
+                        }
+                      }
                     }
                   },
                   "required": [
@@ -38954,6 +39727,48 @@
                     "string",
                     "null"
                   ]
+                },
+                "limits": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "site": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "subtree": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "types": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "locales": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "ownOnly": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               },
               "required": [
@@ -39092,6 +39907,60 @@
             "items": {
               "type": "string"
             }
+          },
+          "grants": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "site": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subtree": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "types": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "locales": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "ownOnly": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "role"
+              ]
+            }
           }
         },
         "required": [
@@ -39137,6 +40006,48 @@
                     "string",
                     "null"
                   ]
+                },
+                "limits": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "site": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "subtree": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "types": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "locales": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "ownOnly": {
+                      "type": "boolean"
+                    }
+                  }
                 }
               },
               "required": [
@@ -39240,6 +40151,60 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "grants": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string"
+                },
+                "site": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subtree": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "types": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "locales": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "ownOnly": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "role"
+              ]
             }
           }
         },

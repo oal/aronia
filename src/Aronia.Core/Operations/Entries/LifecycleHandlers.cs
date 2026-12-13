@@ -74,6 +74,8 @@ internal static class ChangeRecording
         var resolved = await WriteTargets.ResolveAsync(ctx, changesetId, target, ct, entry: reference.Id).ConfigureAwait(false);
         var changeset = resolved.Changeset ?? throw new InvalidOperationException("A structural change needs a changeset.");
         var loaded = await EntryLoader.LoadAsync(ctx, reference, lockEntry: false, ct, includeDeleted: kind == ChangeKinds.Restore, layer: changeset.Id).ConfigureAwait(false);
+        // Grant limits: the entry where the changeset has it (ADR 0033).
+        await EntryLimits.RequireAsync(ctx, loaded, locales is null ? EntryLimits.All(loaded) : [.. locales], ct).ConfigureAwait(false);
         var entryId = loaded.Entry.Id;
         if (loaded.Entry.CreatedIn == changeset.Id && kind != ChangeKinds.Restore)
         {
@@ -209,6 +211,8 @@ internal sealed class RestoreEntryHandler : IOperationHandler<RestoreEntry, Entr
                 [new WriteWarning("notDeleted", null, "The entry isn't deleted.")]);
         }
         Changesets.ChangesetReviews.EnsureDirectAllowed(ctx, [loaded.Entry]);
+        // Grant limits: the entry where the shared draft has it (ADR 0033).
+        await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
         await Publisher.CheckRestoredKeyAsync(ctx, loaded, ct).ConfigureAwait(false);
         string? movedKey = null;
         if (loaded.Type.IsTreePage && loaded.Placement is null && loaded.Entry.SiteId is { } siteId && loaded.Created is { SortKey: { Length: > 0 } draftKey })

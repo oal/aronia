@@ -250,6 +250,56 @@ describe("the page tree", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows pages outside the actor's grant limits read-only, with the reason, from the core's per-page rights (M21-B)", async () => {
+    // An author limited to News: the core says, per page, what the actor may change there (sites.tree's rights).
+    const all = ["content.write", "content.publish", "content.delete"];
+    const rights = (id: string) => ({ rights: id === ids.news || id === ids.story ? { variant: all, invariant: all } : { variant: [], invariant: [] } });
+    const limited = accessOf({
+      operations,
+      permissions: ["content.read", "content.write", "content.publish", "content.delete"],
+      sites: [
+        {
+          site: "main",
+          types: ["section", "news", "story"].map((type) => ({
+            type,
+            permissions: ["content.read"],
+            publishDirectly: true,
+            publishApproval: null,
+            readOnlyFields: [],
+            limited: [{ permissions: all, subtree: ids.news, locales: null, ownOnly: false }],
+          })),
+        },
+      ],
+    });
+    const h = host((call) => {
+      if (pathOf(call) === `${BASE}/access`) return { status: 200, body: limited };
+      if (pathOf(call) !== `${BASE}/sites/main/tree`) return undefined;
+      const answer = treeAnswer(call) as { status: number; body: { items: Node[] } };
+      return { status: 200, body: { ...answer.body, items: answer.body.items.map((n) => ({ ...n, ...rights(String(n["id"])) })) } };
+    });
+    await openTree(h);
+    // Why some pages are read-only, once; and the top level isn't offered (no grant covers it).
+    expect((await screen.findByTestId("tree-limited")).textContent).toContain("Your grants let you change only part of this site.");
+    expect(screen.queryByRole("button", { name: "New page" })).toBeNull();
+    expect(within(row("Home")).getByTestId("tree-readonly").textContent).toBe("Read-only");
+    expect(within(row("Home")).queryByRole("button", { name: /Drag/ })).toBeNull();
+    expect(within(row("News")).queryByTestId("tree-readonly")).toBeNull();
+    // A read-only page's menu opens it, and offers no move, new child, unpublish or delete.
+    const home = await menuOf("Home");
+    expect(within(home).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Open", "Duplicate"]);
+    fireEvent.keyDown(home, { key: "Escape" });
+    const news = await menuOf("News");
+    expect(within(news).getByRole("menuitem", { name: "Move to…" })).toBeTruthy();
+    expect(within(news).getByRole("menuitem", { name: "Delete" })).toBeTruthy();
+    fireEvent.keyDown(news, { key: "Escape" });
+    // Moving a read-only page from the keyboard does nothing.
+    const homeRow = row("Home");
+    act(() => homeRow.focus());
+    fireEvent.keyDown(homeRow, { key: "ArrowDown", altKey: true });
+    expect(h.calls.some((c) => pathOf(c).endsWith("/move"))).toBe(false);
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("reads a page's children when it opens, a page at a time with Show more", async () => {
     const h = host();
     await openTree(h);

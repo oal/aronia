@@ -4271,3 +4271,128 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
   }
   return written;
 }
+
+/**
+ * M21-B: grant limits in the admin. Ola invites Liv from People with a limited grant (an author under one section of
+ * the site, chosen in the dialog from the site's tree); People shows the limit beside her role. Liv signs in from the
+ * invitation: the page tree says why part of it is read-only, marks every page outside her section Read-only (no drag
+ * handle, no move or delete in its menu) and leaves her section's pages hers; the editor opens a page outside it
+ * read-only with the reason and takes no lease, and her own section's page editable. Dark too.
+ * Screenshots in artifacts/admin-shots/m21-b/.
+ */
+export async function m21bFlow({ browser, host, storageState, out, dev, mailDir }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until, mailTo, invitationLink } = flowKit({ browser, host, out, asDev, written });
+  const site = (await asDev("GET", "sites")).items[0]?.id ?? fail("no site");
+  const top = (await asDev("GET", `sites/${site}/tree?depth=2&limit=200`)).items;
+  const home = top.find((p) => p.depth === 0) ?? fail("the site has no front page");
+  // Her section: a page under the front page, with pages of its own when there is one.
+  const children = top.filter((p) => p.depth === 1 && p.parent === home.id);
+  const section = children.find((p) => p.hasChildren) ?? children[0] ?? fail("the front page has no pages under it");
+  const email = `liv.${Date.now()}@example.com`;
+
+  // 1. Ola invites Liv: no role everywhere, an author grant under the section.
+  const a = await open({ storageState });
+  await a.page.goto(`${host}/admin/people`);
+  await a.page.getByRole("heading", { level: 1, name: "People" }).waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("people-invite").click();
+  const invite = a.page.getByTestId("invite-dialog");
+  await invite.getByRole("textbox", { name: "Email" }).fill(email);
+  await invite.getByRole("textbox", { name: "Name (optional)" }).fill("Liv Dahl");
+  const grants = invite.getByTestId("limited-grants");
+  await grants.getByRole("button", { name: /\bRole\b/ }).click();
+  await a.page.getByRole("option", { name: "Author", exact: true }).click();
+  await grants.getByRole("button", { name: /\bSite\b/ }).click();
+  await a.page.getByRole("option", { name: site, exact: true }).click();
+  await grants.getByRole("button", { name: /Under the page/ }).click();
+  await a.page.getByRole("option", { name: new RegExp(`^\\s*${section.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }).click();
+  await grants.getByTestId("grant-add").click();
+  const item = grants.getByTestId("grant-item");
+  await item.waitFor({ timeout: 10_000 });
+  await until(`the grant to add doesn't say where it applies: ${await item.innerText()}`, async () => {
+    const said = await item.innerText();
+    return said.includes(`under ${section.title}`) && said.includes(`in ${site}`);
+  });
+  await check(a.page, a.errors, "Invite with a limited grant", { strict: true });
+  await shoot(a.page, "invite-limited-grant-en-light-desktop");
+  await invite.getByTestId("invite-confirm").click();
+  await a.page.getByTestId("people-done").filter({ hasText: email }).waitFor({ timeout: 15_000 });
+  const liv = await asDev("GET", `users/${encodeURIComponent(email)}`);
+  const held = liv.roles.find((r) => r.role === "author");
+  if (!held || held.limits?.subtree !== section.id || held.limits?.site !== site || liv.roles.length !== 1) fail(`Liv's roles: ${JSON.stringify(liv.roles)}`);
+  const livRow = a.page.getByTestId("people-list").locator(`tr[data-user="${email}"]`);
+  await livRow.getByTestId("role-limits").filter({ hasText: `under ${section.title}` }).waitFor({ timeout: 15_000 });
+  await shoot(a.page, "people-limited-en-light-desktop", { fullPage: true });
+  ok(`People: Liv invited as an author under ${section.title} only, and the list says so`);
+  await a.context.close();
+
+  // 2. Liv signs in from her invitation and opens the page tree.
+  const livPasskeys = [];
+  const l = await open({ passkeys: livPasskeys });
+  await l.page.goto(invitationLink(await mailTo(mailDir, email)));
+  await l.page.getByRole("button", { name: "Register a passkey" }).click();
+  await l.page.waitForURL(/\/auth\/done/, { timeout: 15_000 });
+  await l.page.goto(`${host}/admin/content`);
+  await l.page.getByTestId("tree-limited").waitFor({ timeout: 15_000 });
+  const rowOf = (id) => l.page.locator(`[role="row"][data-key="${id}"]`);
+  await rowOf(home.id).waitFor({ timeout: 15_000 });
+  if ((await rowOf(home.id).getByTestId("tree-readonly").count()) !== 1) fail("the front page, outside Liv's section, isn't marked read-only");
+  if ((await rowOf(home.id).getByRole("button", { name: /Drag/ }).count()) !== 0) fail("the front page, outside Liv's section, can be dragged");
+  if ((await rowOf(section.id).count()) === 0) await rowOf(home.id).getByRole("button", { name: "Show the pages under" }).click();
+  await rowOf(section.id).waitFor({ timeout: 15_000 });
+  if ((await rowOf(section.id).getByTestId("tree-readonly").count()) !== 0) fail(`${section.title}, Liv's section, is marked read-only`);
+  const others = children.filter((p) => p.id !== section.id);
+  for (const other of others.slice(0, 3)) {
+    await rowOf(other.id).waitFor({ timeout: 15_000 });
+    if ((await rowOf(other.id).getByTestId("tree-readonly").count()) !== 1) fail(`${other.title}, outside Liv's section, isn't marked read-only`);
+  }
+  // A read-only page's menu offers no move, new child page, unpublish or delete.
+  await rowOf(home.id).getByRole("button", { name: /^Actions for / }).click();
+  const homeMenu = (await l.page.getByRole("menuitem").allInnerTexts()).map((s) => s.trim());
+  if (homeMenu.some((m) => /^(Move|New child page|Unpublish|Delete|Cut)/.test(m))) fail(`the front page's menu offers changes outside Liv's section: ${homeMenu.join(", ")}`);
+  await l.page.keyboard.press("Escape");
+  await rowOf(section.id).getByRole("button", { name: /^Actions for / }).click();
+  const sectionMenu = (await l.page.getByRole("menuitem").allInnerTexts()).map((s) => s.trim());
+  if (!sectionMenu.some((m) => m.startsWith("New child page"))) fail(`${section.title}'s menu doesn't offer a new child page: ${sectionMenu.join(", ")}`);
+  await l.page.keyboard.press("Escape");
+  await check(l.page, l.errors, "The tree for a limited author", { strict: true });
+  await shoot(l.page, "tree-limited-en-light-desktop", { fullPage: true });
+  ok("the tree: the reason once, the pages outside Liv's section read-only (no handle, no changes in their menus), her section hers");
+
+  // 3. The editor: a page outside her section read-only with the reason and no lease; her section's page editable.
+  const leases = [];
+  l.page.on("request", (r) => r.url().includes("/leases") && r.method() === "POST" && leases.push(r.url()));
+  await l.page.goto(`${host}/admin/entries/${home.id}`);
+  await l.page.getByTestId("editor-outside-limits").waitFor({ timeout: 15_000 });
+  const homeTitle = l.page.locator('[data-path="heading"] :is(input, textarea)').first();
+  await homeTitle.waitFor({ timeout: 15_000 });
+  if (!(await homeTitle.evaluate((el) => el.readOnly))) fail("the front page's title is editable for Liv");
+  await l.page.waitForTimeout(1500);
+  if (leases.some((u) => u.includes(home.id))) fail("the editor took a lease on a page Liv can't change");
+  await check(l.page, l.errors, "The editor outside the actor's limits", { strict: true });
+  await shoot(l.page, "editor-outside-limits-en-light-desktop");
+  await l.page.goto(`${host}/admin/entries/${section.id}`);
+  const sectionTitle = l.page.locator('[data-path="heading"] :is(input, textarea)').first();
+  await sectionTitle.waitFor({ timeout: 15_000 });
+  await until(`${section.title}'s title isn't editable for Liv`, async () => !(await sectionTitle.evaluate((el) => el.readOnly)));
+  if ((await l.page.getByTestId("editor-outside-limits").count()) !== 0) fail(`${section.title} says it's outside Liv's limits`);
+  ok("the editor: the front page read-only with the reason and no lease taken; Liv's section editable");
+  const livState = await l.context.storageState();
+  await l.context.close();
+
+  // 4. The same in dark (her session; the admin speaks her invitation's language, English, whatever the browser says).
+  const nb = await open({ theme: "dark", storageState: livState });
+  await nb.page.goto(`${host}/admin/content`);
+  await nb.page.getByTestId("tree-limited").waitFor({ timeout: 15_000 });
+  await check(nb.page, nb.errors, "The tree for a limited author (dark)", { strict: true });
+  await shoot(nb.page, "tree-limited-en-dark-desktop", { fullPage: true });
+  await nb.page.goto(`${host}/admin/entries/${home.id}`);
+  await nb.page.getByTestId("editor-outside-limits").waitFor({ timeout: 15_000 });
+  await check(nb.page, nb.errors, "The editor outside the actor's limits (dark)", { strict: true });
+  await shoot(nb.page, "editor-outside-limits-en-dark-desktop");
+  await nb.context.close();
+  ok("the same in dark, axe and CSP clean");
+  return written;
+}

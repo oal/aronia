@@ -87,7 +87,10 @@ public sealed partial class ScheduledPublisher(
                 failure = await policy.AuthorizeAsync(actor, descriptor, input, ct).ConfigureAwait(false);
                 if (failure is null)
                 {
-                    var context = new OperationContext(descriptor, actor, dryRun: false, clock, session, registry, changesetPolicy) { Approvals = approvals, Access = access };
+                    var context = new OperationContext(descriptor, actor, dryRun: false, clock, session, registry, changesetPolicy)
+                    {
+                        Approvals = approvals, Access = access, Policy = policy, LimitPermissions = OperationContext.LimitPermissionsOf(descriptor, input),
+                    };
                     await ChangesetPublishing.PublishAsync(context, changeset, null, ct).ConfigureAwait(false);
                     // Other changesets the publish rebased lose an approval of their old content.
                     await ChangesetReviews.FlushWritesAsync(context, ct).ConfigureAwait(false);

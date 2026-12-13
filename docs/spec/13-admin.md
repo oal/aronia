@@ -1108,6 +1108,17 @@ The core added for it:
 row of that panel, separated by hairlines. Stories: the list, empty, a phone, and each dialog (invite, roles, disable,
 enable, delete) with the core's refusal of changing one's own roles (`People.stories.tsx`, on `peopleHost`).
 
+*As built (M21-B)*: grant limits ([09](09-security.md#grant-limits-m21)). A role held with limits shows them beside it
+in the list ("Author in main, under Blog"; `users.list`'s `limits`, pages by title and types by label). **Set roles…**
+keeps roles everywhere as checkboxes and lists the limited grants apart (`pages/Grants.tsx`, `LimitedGrants`): each
+assigned one with Remove, those held through configuration or a provider without it, and a form to add one (a role,
+then a site or every site, a page whose subtree it covers, content types, languages and own entries; every limit
+optional, at least one set). **Invite…** has the same form. Saving sends `roles` and `grants`; the core decides what may
+be given, and a grant wider than the caller's own comes back as its refusal in the dialog. Deviation: the page to limit
+to is chosen from the first three levels of the site's tree (200 pages), not a search over the whole tree; a deeper
+page is limited through the API or the CLI. Stories: `Grants.stories.tsx` (empty, with grants, adding, disabled, the
+limits in words).
+
 ## Settings
 
 The person's own **language** ([Languages](#languages)), **passkeys** and **connections** (as built in M8-C), and
@@ -1212,9 +1223,26 @@ environment's policy lets the actor publish directly. The admin uses it to hide 
 permissions come from the manifest's `requiresPermission`. It is a convenience: the core checks every call, and publish
 and approval decisions still come from dry runs. The CLI and agents can use it to explain what they can't do.
 
-*M21, planned* ([09](09-security.md#grant-limits-m21-planned)): with grant limits, `access.mine` fills the per-site and
+*M21* ([09](09-security.md#grant-limits-m21)): with grant limits, `access.mine` fills the per-site and
 per-type lists from them and adds the subtrees and locales each permission is limited to; the tree shows pages outside an
 actor's subtrees read-only, and People shows and edits each grant's limits (only within the editor's own).
+*As built (M21-A)*: the core half. Sites a site limit leaves out aren't listed; per type, `permissions` are what the
+actor's grants give for every entry of the type in the site, and `limited` lists each narrower grant
+(`{ permissions, subtree, locales, ownOnly }`; empty without limits). The top-level `permissions` and `operations`
+leave out what a limited grant can't give (platform permissions). The tree and People are M21-B.
+*As built (M21-B)*: the admin's half. The admin holds no limit rule: for an actor with a limited grant the core reports,
+per entry, what it may change where the entry is in the layer read (`entries.get`'s `sys.rights`, each `sites.tree`
+item's `rights`: `{ variant, invariant }`, [09](09-security.md#grant-limits-m21)), and `model/rights.ts` reads that,
+falling back to `access.mine`'s row for the type (everything when the row has no `limited` grants). The **tree** says
+once why part of it is read-only (`tree-limited`, when some type there has limited grants), marks a page whose rights
+lack `content.write` for its locale *Read-only* (a chip; no drag handle; its menu offers Open and Duplicate only, no
+New child page, Move, Cut, Unpublish or Delete; keyboard moves and paste skip it as a source or a target), and offers
+New page at the top level only for types the actor changes everywhere. The **editor** opens such an entry read-only
+with the reason (`editor-outside-limits`), takes no lease, and offers no publish, unpublish, request review or delete;
+with the variant writable and the invariant not (a locale limit), the shared fields are read-only. Publish and approve
+in the Changesets section still come from the dry runs, which carry the core's refusal naming the entries outside the
+limits. Deviation: type lists (`entries.find`) don't carry per-entry rights; an entry opened from one is judged in the
+editor.
 
 *As built (M11-A)*: `access.mine` (`GET /access`) asks the executor's own policy (`IOperationPolicy`, without an input)
 for each operation in the catalog and lists those it allows (`operations`); an input can need more (a field's
@@ -1225,7 +1253,7 @@ model's field permissions the actor holds, never `*`). Per served site, each ent
 for that type and site), `publishApproval` (the approval policy's reason when it does) and `readOnlyFields` (fields whose
 permission the actor lacks). **Permissions are the same in every site and type today**: grants have no site or type
 limits yet ([09](09-security.md#permissions)), so the per-type lists repeat the actor's; the shape is there so limits
-fit in when they come. The top level has the same `publishDirectly` and `publishApproval` without type or site rules,
+fit in when they come (they did in M21-A, above). The top level has the same `publishDirectly` and `publishApproval` without type or site rules,
 `approve` (a person, a user and not an agent, whom the policy lets run `changesets.approve`; approving one also needs a
 stepped-up session and, with four-eyes, not being its author), the actor (`kind`, `id`, `name`, `client`, `agent`), its
 `scopes`, and its `preferences` (null for an actor without a stored user). *M15-B*: `unsited` lists the same rows for the types whose
