@@ -373,7 +373,8 @@ internal static class PlanExecutor
     /// <summary>
     /// A fresh id for each create step from <paramref name="offset"/> (of <paramref name="count"/>) that names its entry
     /// by neither key nor id, by step index. Made before <see cref="LockAsync"/>, which locks them with the plan's other
-    /// entries: <see cref="CreateFirstAsync"/> creates them, and their create steps write them through the handlers.
+    /// entries: <see cref="CreateFirstAsync"/> creates them, and their create steps write them through the handlers. Each is
+    /// observed under its step's index, so a dry run's confirm token holds for the real call, which makes other ids.
     /// </summary>
     private static Dictionary<int, Guid> KeylessIds(OperationContext ctx, PlanDocument plan, int offset, int count)
     {
@@ -384,6 +385,8 @@ internal static class PlanExecutor
             if (step.Action == "create" && Mode(step) != "update" && step.Id is null && step.Key is null)
             {
                 keyless[i] = ctx.NewId();
+                // A confirm token binds to what the plan changes, not to the fresh id: the entry loader observes it.
+                ctx.ObserveAs(keyless[i], $"plan-step-{i}");
             }
         }
         return keyless;

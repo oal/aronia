@@ -82,4 +82,82 @@ public sealed class PlanKeylessCreateTests
         Assert.True((string?)done["state"] == "succeeded", done.ToJsonString());
         Assert.Equal(3, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE type = 'author'"));
     }
+
+    /// <summary>A publishing plan whose keyless pages are placed with after and before, under a parent the plan makes.</summary>
+    private static JsonNode PlacedPlan() => JsonNode.Parse($$"""
+        {
+          "version": 1,
+          "namespace": "{{Namespace}}",
+          "changeset": { "title": "Placed" },
+          "publish": true,
+          "steps": [
+            { "create": "landingPage", "key": "docs", "site": "main", "parent": { "path": "/" },
+              "fields": { "slug": "docs", "heading": "Docs", "publishedOn": "2027-03-01" } },
+            { "create": "landingPage", "key": "first", "site": "main", "parent": { "$key": "docs" },
+              "fields": { "slug": "first", "heading": "First", "publishedOn": "2027-03-01" } },
+            { "create": "landingPage", "key": "last", "site": "main", "parent": { "$key": "docs" }, "after": { "$key": "first" },
+              "fields": { "slug": "last", "heading": "Last", "publishedOn": "2027-03-01" } },
+            { "create": "landingPage", "site": "main", "parent": { "$key": "docs" }, "before": { "$key": "last" },
+              "fields": { "slug": "middle", "heading": "Middle", "publishedOn": "2027-03-01" } },
+            { "create": "landingPage", "site": "main", "parent": { "$key": "docs" }, "before": { "$key": "first" },
+              "fields": { "slug": "top", "heading": "Top", "publishedOn": "2027-03-01" } },
+            { "create": "author", "fields": { "name": "Nobody's key" } }
+          ]
+        }
+        """)!;
+
+    private static HttpClient Agent(AroniaTestHost host)
+    {
+        var client = host.CreateAuthoringClient();
+        client.DefaultRequestHeaders.Add("Aronia-Agent", "true");
+        client.DefaultRequestHeaders.Add("Aronia-Client", "claude");
+        return client;
+    }
+
+    /// <summary>A step's outcome without the ids a keyless create makes afresh on every call.</summary>
+    private static List<string> Outcomes(JsonNode result) =>
+        [.. result["steps"]!.AsArray().Select(s => $"{s!["index"]}:{s["action"]}:{s["outcome"]}")];
+
+    [Fact]
+    public async Task An_agent_confirms_a_publishing_plan_with_keyless_creates_with_its_dry_runs_token()
+    {
+        await using var host = await StartAsync();
+        await Routes.PageAsync(host, "home");
+        using var agent = Agent(host);
+        var body = new JsonObject { ["plan"] = PlacedPlan() };
+        (await agent.PostJson("plans/apply", body.DeepClone())).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+
+        var dry = (await agent.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK);
+        var token = dry.Header("Aronia-Confirm-Token");
+        Assert.NotNull(token);
+        var real = (await agent.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token))).Expect(HttpStatusCode.OK).Json;
+
+        // The dry run's steps are the real call's: the same outcomes, and the same entries where a key names them.
+        Assert.Equal(Outcomes(dry.Json), Outcomes(real));
+        Assert.All(Enumerable.Range(0, 6), i => Assert.Equal("created", (string?)real["steps"]![i]!["outcome"]));
+        foreach (var i in new[] { 0, 1, 2 })
+        {
+            Assert.Equal((string?)dry.Json["steps"]![i]!["entry"], (string?)real["steps"]![i]!["entry"]);
+        }
+        Assert.True((bool)real["published"]!);
+        Assert.Equal(["top", "first", "middle", "last"], await ChildSlugsAsync(host, "/docs"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.published_documents WHERE type = 'author'"));
+    }
+
+    [Fact]
+    public async Task Keyless_pages_are_placed_with_after_and_before()
+    {
+        await using var host = await StartAsync();
+        await Routes.PageAsync(host, "home");
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = PlacedPlan() })).Expect(HttpStatusCode.OK).Json;
+        Assert.All(applied["steps"]!.AsArray(), s => Assert.Equal("created", (string?)s!["outcome"]));
+        Assert.Equal(["top", "first", "middle", "last"], await ChildSlugsAsync(host, "/docs"));
+    }
+
+    private static async Task<List<string>> ChildSlugsAsync(AroniaTestHost host, string path)
+    {
+        var parent = await Routes.EntryAtAsync(host, path);
+        var tree = (await host.Query.GetJson($"sites/main/tree?root={parent}&depth=1&select=slug")).Expect(HttpStatusCode.OK).Json;
+        return [.. tree["items"]!.AsArray().Skip(1).Select(c => (string)c!["fields"]!["slug"]!)];
+    }
 }
