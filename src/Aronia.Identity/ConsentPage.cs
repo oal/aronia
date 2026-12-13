@@ -8,7 +8,7 @@ namespace Aronia.Identity;
 
 /// <summary>
 /// The bare consent page (v0; the full consent and connections pages are v1): server-rendered with no script, a strict
-/// Content-Security-Policy (the host's stylesheet, no inline style, images over https for the client's logo, forms only
+/// Content-Security-Policy (the host's stylesheet, no inline style, images from the host (the product mark) and over https for the client's logo, forms only
 /// to itself and the redirect URI's origin, no framing), the client's name and host (punycode, invisible characters
 /// stripped), the redirect URI's host with a warning when it is a loopback address, a checkbox per scope the user's
 /// grants allow (<c>content:read</c> required), and approve or deny.
@@ -126,11 +126,15 @@ internal static class AuthPage
         return copy.ToArray();
     }
 
-    /// <summary>The font files the stylesheet names beside it (Figtree, as the admin bundles it), by file name.</summary>
-    public static readonly IReadOnlyDictionary<string, byte[]> Fonts = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+    /// <summary>The path of the product mark below the path base (the Aronia berry, as the admin shows it).</summary>
+    public const string MarkPath = "/auth/assets/aronia-berry.webp";
+
+    /// <summary>The files served beside the stylesheet, by file name: the fonts it names (Figtree, as the admin bundles it) and the product mark.</summary>
+    public static readonly IReadOnlyDictionary<string, (byte[] Bytes, string ContentType)> Files = new Dictionary<string, (byte[], string)>(StringComparer.Ordinal)
     {
-        ["figtree-latin.woff2"] = ReadResource("Aronia.Identity.figtree-latin.woff2"),
-        ["figtree-latin-ext.woff2"] = ReadResource("Aronia.Identity.figtree-latin-ext.woff2"),
+        ["figtree-latin.woff2"] = (ReadResource("Aronia.Identity.figtree-latin.woff2"), "font/woff2"),
+        ["figtree-latin-ext.woff2"] = (ReadResource("Aronia.Identity.figtree-latin-ext.woff2"), "font/woff2"),
+        ["aronia-berry.webp"] = (ReadResource("Aronia.Identity.aronia-berry.webp"), "image/webp"),
     };
 
     private static byte[] ReadResource(string name)
@@ -142,20 +146,21 @@ internal static class AuthPage
         return copy.ToArray();
     }
 
-    /// <summary>Serves a font the stylesheet names: like the stylesheet, outside the rate limits; cached for a week (its name carries no version).</summary>
-    public static async Task FontAsync(HttpContext context)
+    /// <summary>Serves a file beside the stylesheet (a font, the mark): like the stylesheet, outside the rate limits; cached for a week (its name carries no version).</summary>
+    public static async Task FileAsync(HttpContext context)
     {
         var response = context.Response;
-        if (!Fonts.TryGetValue(context.Request.RouteValues["font"] as string ?? "", out var font))
+        if (!Files.TryGetValue(context.Request.RouteValues["file"] as string ?? "", out var file))
         {
             response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
-        response.ContentType = "font/woff2";
+        var (bytes, contentType) = file;
+        response.ContentType = contentType;
         response.Headers["X-Content-Type-Options"] = "nosniff";
         response.Headers.CacheControl = "public, max-age=604800";
-        response.ContentLength = font.Length;
-        await response.Body.WriteAsync(font, context.RequestAborted).ConfigureAwait(false);
+        response.ContentLength = bytes.Length;
+        await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
     }
 
     /// <summary>Serves the stylesheet: outside the identity rate limits and the issuer guard (an error page needs it too), cached for good per version.</summary>
@@ -169,11 +174,9 @@ internal static class AuthPage
         await response.Body.WriteAsync(Stylesheet, context.RequestAborted).ConfigureAwait(false);
     }
 
-    /// <summary>The product mark, as the admin's header shows it (coloured by the stylesheet).</summary>
-    private const string Brand =
-        "<header class=\"brand\"><svg class=\"mark\" viewBox=\"0 0 28 28\" width=\"28\" height=\"28\" aria-hidden=\"true\" focusable=\"false\">" +
-        "<circle class=\"mark-disc\" cx=\"13\" cy=\"13\" r=\"12\"/><circle class=\"mark-dot\" cx=\"21.5\" cy=\"21.5\" r=\"5.25\" stroke-width=\"3\"/>" +
-        "</svg><span>Aronia</span></header>";
+    /// <summary>The product mark and the name, as the admin's sidebar shows them (the stylesheet sets the name in lowercase).</summary>
+    private static string Brand(HttpContext context) =>
+        $"<header class=\"brand\"><img class=\"mark\" src=\"{E($"{context.Request.PathBase}{MarkPath}")}\" alt=\"\" width=\"28\" height=\"28\"><span>Aronia</span></header>";
 
     /// <summary>
     /// The passkey script: the form <c>#passkey</c> names its options and answer endpoints and mode (<c>get</c> to sign in,
@@ -209,11 +212,11 @@ internal static class AuthPage
         response.Headers["Referrer-Policy"] = "no-referrer";
         // A form post that redirects must be allowed to go to the redirect URI's origin too (browsers check form-action on the redirect).
         response.Headers.ContentSecurityPolicy =
-            $"default-src 'none'; style-src 'self'; font-src 'self'; img-src https:; form-action 'self'{(formTarget is null ? "" : " " + formTarget)}; frame-ancestors 'none'; base-uri 'none'" +
+            $"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' https:; form-action 'self'{(formTarget is null ? "" : " " + formTarget)}; frame-ancestors 'none'; base-uri 'none'" +
             (passkeys ? $"; script-src 'sha256-{ScriptHash}'; connect-src 'self'" : "");
         await response.WriteAsync($"<!doctype html><html lang=\"{t.Language}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
             $"<meta name=\"robots\" content=\"noindex\"><title>{E(title)}</title><link rel=\"stylesheet\" href=\"{E($"{context.Request.PathBase}{StylePath}?v={StyleVersion}")}\"></head>" +
-            $"<body>{Brand}<main>{body}</main>" +
+            $"<body>{Brand(context)}<main>{body}</main>" +
             (passkeys ? $"<script>{PasskeyScript}</script>" : "") + "</body></html>", context.RequestAborted).ConfigureAwait(false);
     }
 

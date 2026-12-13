@@ -7,156 +7,149 @@
       "ground": {
         "role": "neutral",
         "displayName": "Mist Ground",
-        "canonical": "#f4f3f7",
-        "dark": "#120f18",
+        "canonical": "#f3f3f9",
+        "dark": "#0f0d1f",
         "cssVar": "--bg"
       },
       "surface": {
         "role": "neutral",
         "displayName": "Panel White",
         "canonical": "#ffffff",
-        "dark": "#1a1622",
+        "dark": "#17152b",
         "cssVar": "--surface"
       },
       "surface-2": {
         "role": "neutral",
         "displayName": "Quiet Fill",
-        "canonical": "#f8f7fa",
-        "dark": "#1f1a28",
+        "canonical": "#f7f7fc",
+        "dark": "#1b1931",
         "cssVar": "--surface-2"
       },
       "surface-3": {
         "role": "neutral",
         "displayName": "Token Fill",
-        "canonical": "#ecebf1",
-        "dark": "#272130",
+        "canonical": "#eaeaf4",
+        "dark": "#231f3b",
         "cssVar": "--surface-3"
       },
       "hover": {
         "role": "neutral",
         "displayName": "Hover",
-        "canonical": "#f0eef4",
-        "dark": "#241e2e",
+        "canonical": "#efeff7",
+        "dark": "#201d37",
         "cssVar": "--hover"
       },
       "border": {
         "role": "neutral",
         "displayName": "Hairline",
-        "canonical": "#e3e1ea",
-        "dark": "#2e2838",
+        "canonical": "#e1e1ee",
+        "dark": "#2b2747",
         "cssVar": "--border"
       },
       "border-strong": {
         "role": "neutral",
         "displayName": "Strong Hairline",
-        "canonical": "#d2cfdc",
-        "dark": "#3c344a",
+        "canonical": "#cfcfe1",
+        "dark": "#3a3558",
         "cssVar": "--border-strong"
       },
       "control-border": {
         "role": "neutral",
         "displayName": "Control Edge",
-        "canonical": "#807b8f",
-        "dark": "#847d94",
+        "canonical": "#7a7a98",
+        "dark": "#8486a8",
         "cssVar": "--control-border"
       },
       "ink": {
         "role": "neutral",
         "displayName": "Ink",
-        "canonical": "#1b1824",
-        "dark": "#eeecf2",
+        "canonical": "#1b1838",
+        "dark": "#eeeff8",
         "cssVar": "--text"
       },
       "ink-2": {
         "role": "neutral",
         "displayName": "Ink 2",
-        "canonical": "#514c62",
-        "dark": "#c3bdd0",
+        "canonical": "#4b4969",
+        "dark": "#c0c2de",
         "cssVar": "--text-2"
       },
       "ink-3": {
         "role": "neutral",
         "displayName": "Ink 3",
-        "canonical": "#615c72",
-        "dark": "#aaa3b9",
+        "canonical": "#5c5a7b",
+        "dark": "#a4a6c6",
         "cssVar": "--text-3"
       },
       "canvas": {
         "role": "neutral",
         "displayName": "Preview Canvas",
-        "canonical": "#e8e6ee",
-        "dark": "#0d0b12",
+        "canonical": "#e5e5f0",
+        "dark": "#0a0918",
         "cssVar": "--canvas"
       },
       "accent": {
         "role": "primary",
         "displayName": "Aronia Violet",
-        "canonical": "#5a3fb0",
-        "dark": "#b19cff",
+        "canonical": "#4a40b4",
+        "dark": "#aeb3f7",
         "cssVar": "--accent"
       },
       "accent-hover": {
         "role": "primary",
         "displayName": "Aronia Violet, hovered",
-        "canonical": "#4a3393",
-        "dark": "#c5b5ff",
+        "canonical": "#3b3395",
+        "dark": "#c3c9f2",
         "cssVar": "--accent-hover"
       },
       "on-accent": {
         "role": "primary",
         "displayName": "On Violet",
         "canonical": "#ffffff",
-        "dark": "#1a1033",
+        "dark": "#0b0920",
         "cssVar": "--on-accent"
       },
       "accent-soft": {
         "role": "primary",
         "displayName": "Violet Soft",
-        "canonical": "#eeeafa",
-        "dark": "#2a2148",
+        "canonical": "#ebebfa",
+        "dark": "#24244f",
         "cssVar": "--accent-soft"
       },
       "accent-soft-ink": {
         "role": "primary",
         "displayName": "Violet Soft Ink",
-        "canonical": "#3f2a86",
-        "dark": "#d0c4ff",
+        "canonical": "#33298b",
+        "dark": "#ccd0f7",
         "cssVar": "--accent-soft-text"
       },
       "rail": {
         "role": "primary",
-        "displayName": "Blackberry Rail",
-        "canonical": "#17121f",
-        "dark": "#0e0b14",
+        "displayName": "Midnight Rail",
+        "canonical": "#0b0920",
+        "dark": "#080716",
         "cssVar": "--rail"
       },
       "rail-2": {
         "role": "primary",
         "displayName": "Rail, current",
-        "canonical": "#2a2138",
-        "dark": "#211a2c",
+        "canonical": "#252050",
+        "dark": "#1f1b40",
         "cssVar": "--rail-2"
       },
       "rail-ink": {
         "role": "primary",
         "displayName": "Rail Ink",
-        "canonical": "#ffffff",
-        "dark": "#f1eef6",
+        "canonical": "#f1f2fb",
+        "dark": "#f1f2fb",
         "cssVar": "--rail-ink"
       },
       "rail-dim": {
         "role": "primary",
         "displayName": "Rail Dim",
-        "canonical": "#c3bad3",
-        "dark": "#b1a8c3",
+        "canonical": "#b6badc",
+        "dark": "#b6badc",
         "cssVar": "--rail-dim"
-      },
-      "brand-dot": {
-        "role": "primary",
-        "displayName": "Mark Berry",
-        "canonical": "#d0608f",
-        "dark": "#ec84b2",
-        "cssVar": "--brand"
       },
       "changeset": {
         "role": "secondary",
@@ -189,22 +182,22 @@
       "agent-spark": {
         "role": "tertiary",
         "displayName": "Agent Magenta (the spark only)",
-        "canonical": "#a43e72",
-        "dark": "#f29ac4",
+        "canonical": "#9a2a60",
+        "dark": "#ee8fbd",
         "cssVar": "--agent"
       },
       "agent-soft": {
         "role": "tertiary",
         "displayName": "Agent Soft",
-        "canonical": "#f9e9f1",
-        "dark": "#3a1d2c",
+        "canonical": "#f8e7ef",
+        "dark": "#371a30",
         "cssVar": "--agent-soft"
       },
       "agent-ink": {
         "role": "tertiary",
         "displayName": "Agent Ink",
-        "canonical": "#84305b",
-        "dark": "#f7b9d6",
+        "canonical": "#7c1c4a",
+        "dark": "#f5b6d4",
         "cssVar": "--agent-ink"
       },
       "person-caret": {
@@ -495,7 +488,7 @@
   ],
   "narrative": {
     "northStar": "Enamel",
-    "overview": "Warm and calm, the content leading. A warm off-white ground, white panels with hairline borders, ink greys, and a few colours that each have one job. The frame is a blackberry sidebar beside a light top line; pages are quiet lists and forms. The entry editor is the Canvas: on a wide screen the site's preview is the main area and the form an inspector column beside it, so the person edits the page they will publish rather than a form about it.\n\nDensity is that of a working tool: 15 px body text, 16 px in fields, 38–44 px targets, 4 px grid. Nothing decorates; state is said in words, with colour as a second channel.",
+    "overview": "Calm, the content leading. A cool off-white ground, white panels with hairline borders, ink greys, and a few colours that each have one job, all in the marketing site's midnight berry: blue-violet neutrals, the site's night for the frame, the berry for the mark. The frame is a midnight sidebar beside a light top line; pages are quiet lists and forms. The entry editor is the Canvas: on a wide screen the site's preview is the main area and the form an inspector column beside it, so the person edits the page they will publish rather than a form about it.\n\nDensity is that of a working tool: 15 px body text, 16 px in fields, 38–44 px targets, 4 px grid. Nothing decorates; state is said in words, with colour as a second channel.",
     "keyCharacteristics": [
       "Few colours, one job each: violet acts, teal means \"in a changeset\", amber asks for attention.",
       "Where edits go is always visible in the frame, never only in a banner.",

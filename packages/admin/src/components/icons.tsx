@@ -1,5 +1,7 @@
 // The admin's icons: small stroke drawings in inline SVG (attributes, never style), sized by the surrounding text.
 
+import berry from "../brand/aronia-berry.webp";
+
 const PATHS = {
   home: (
     <>
@@ -276,14 +278,10 @@ export function Icon({ name, className }: { name: IconName; className?: string |
 }
 
 /**
- * The product mark (M16): a disc with a dot at its edge, the dot in the brand colour and cut free of the disc by a ring
- * in the colour behind it (`--mark-ground`: the sidebar by default).
+ * The product mark: the Aronia berry, rendered as the marketing site's header shows it (berry.js, "midnight" with its
+ * dark-ground rim light, so it keeps its outline on the sidebar). It sits on the host's light pages too, so it is a
+ * picture rather than shapes coloured by the theme.
  */
 export function Mark() {
-  return (
-    <svg className="mark" viewBox="0 0 28 28" width="28" height="28" aria-hidden="true" focusable="false">
-      <circle className="mark-disc" cx="13" cy="13" r="12" />
-      <circle className="mark-dot" cx="21.5" cy="21.5" r="5.25" strokeWidth="3" />
-    </svg>
-  );
+  return <img className="mark" src={berry} alt="" width="28" height="28" draggable={false} />;
 }

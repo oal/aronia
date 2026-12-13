@@ -81,7 +81,9 @@ body {
   background: var(--rail);
   color: var(--rail-ink);
   font-size: var(--text-xl);
-  font-weight: 800;
+  font-weight: 680;
+  letter-spacing: -0.035em;
+  text-transform: lowercase;
 }
 /* A piece of the sidebar on its own (the site switcher, the person's menu): on the sidebar's teal, at its width. */
 .story-rail {

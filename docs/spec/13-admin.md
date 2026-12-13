@@ -1416,6 +1416,14 @@ frontmatter, with the dark values, shadows, motion and breakpoints in `packages/
 direction, colour roles and their rules, type, spacing, shapes, elevation, focus, motion, the frame and layouts, the
 components' conventions and how to add one.
 
+*As built (the site's berry)*: the admin takes the marketing site's colours and mark while keeping its light working
+look. The neutrals carry the site's blue-violet cast, the sidebar is the site's night (`--rail` #0b0920), the violet
+moves toward the site's periwinkle (#4a40b4; dark #aeb3f7), and the agent magenta toward its wine. The mark is the
+Aronia berry (`packages/admin/src/brand/aronia-berry.webp`, the render the site's header shows) beside the name set
+lowercase, replacing the disc with the berry-pink dot and its `--brand` token; the host's pages show the same picture,
+served beside their stylesheet (`/auth/assets/aronia-berry.webp`, so their CSP's `img-src` allows `'self'`), and the
+admin's page has it as its icon.
+
 ## Accessibility
 
 WCAG 2.2 AA. Every action works from the keyboard, including the tree's moves, reordering in lists and components, and
