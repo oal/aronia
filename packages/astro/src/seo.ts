@@ -1,13 +1,15 @@
-import { alternateLinks, canonicalUrl, type AnyEntry, type BaseOptions, type ResolvedEntry, type SiteOrigin } from "@aronia-cms/client";
+import { alternateLinks, canonicalUrl, jsonLd, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type SiteOrigin } from "@aronia-cms/client";
 import { stegaClean } from "@aronia-cms/preview";
 
-/** What `seoHead` returns, and `SeoHead.astro` renders: the head's title, description and links. */
+/** What `seoHead` returns, and `SeoHead.astro` renders: the head's title, description, links and structured data. */
 export interface AroniaHead {
   title: string | null;
   description: string | null;
   noIndex: boolean;
   canonical: string | null;
   alternates: { hreflang: string; href: string }[];
+  /** The page's structured data (docs/spec/07-frontend.md#structured-data). */
+  jsonLd?: JsonLdGraph | null;
 }
 
 /**
@@ -15,6 +17,7 @@ export interface AroniaHead {
  * canonical URL, and `hreflang` alternates for every locale the page has a path in, absolute on the site's origin
  * (`site`, from `cms.site()`) or an explicit `baseUrl`. Pages in preview, and every page of a site that isn't
  * indexable (by default every environment but production) or couldn't be read (`site: null`), are `noindex`.
+ * With an absolute URL the page gets its structured data too, one JSON-LD graph.
  * The head carries no stega marks (docs/spec/07-frontend.md#stega).
  */
 export function seoHead(
@@ -30,6 +33,12 @@ export function seoHead(
     site?: (SiteOrigin & { readonly indexable?: boolean }) | null;
     xDefault?: string;
     noIndex?: boolean;
+    /** The site's name, for the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
+    siteName?: string | null;
+    /** Who publishes the site: the structured data's `Organization` (or `Person`). */
+    organization?: JsonLdInput | null;
+    /** What the page is about, for the structured data (`pageHead` gives the template's); `false` writes none at all. */
+    jsonLd?: JsonLdPieces | false;
   } = {},
 ): AroniaHead {
   const baseOptions: BaseOptions = {
@@ -37,11 +46,21 @@ export function seoHead(
     ...(options.site ? { site: options.site } : {}),
   };
   const noIndex = (options.noIndex ?? false) || options.site === null || options.site?.indexable === false;
+  const title = stegaClean(options.title ?? page.entry.sys.title);
+  const description = stegaClean(options.description ?? null);
   return {
-    title: stegaClean(options.title ?? page.entry.sys.title),
-    description: stegaClean(options.description ?? null),
+    title,
+    description,
     noIndex,
     canonical: canonicalUrl(page, baseOptions),
     alternates: alternateLinks(page.entry, { ...baseOptions, ...(options.xDefault !== undefined ? { xDefault: options.xDefault } : {}) }),
+    jsonLd: options.jsonLd === false ? null : jsonLd(page, {
+      ...baseOptions,
+      title,
+      description,
+      ...(options.siteName !== undefined ? { siteName: options.siteName } : {}),
+      ...(options.organization !== undefined ? { organization: options.organization } : {}),
+      ...(options.jsonLd ? { pieces: options.jsonLd } : {}),
+    }),
   };
 }

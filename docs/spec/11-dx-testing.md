@@ -4,7 +4,7 @@
 
 ```sh
 dotnet new install Aronia.Templates
-dotnet new aronia -n Example --frontend tanstack   # or astro, or none; nuxt, sveltekit, next after v1
+dotnet new aronia -n Example --frontend tanstack   # or astro, razor or none; nuxt, sveltekit, next later
 cd Example && aspire run                           # or: aronia dev
 ```
 
@@ -24,7 +24,7 @@ Example/
   `aronia upgrade` moves every Aronia package (NuGet and npm) to one version together and shows the release notes.
   It never touches project code.
 - Starters are blank by default. `--starter blog|docs|marketing` adds an example model, templates and seed content.
-- As built (M6-B): `dotnet new install Aronia.Templates` then `dotnet new aronia -n Example [--frontend tanstack|none]
+- As built (M6-B): `dotnet new install Aronia.Templates` then `dotnet new aronia -n Example [--frontend tanstack|astro|razor|none]
   [--skill]` writes the layout above: `Example.slnx`; `Directory.Build.props` and `Directory.Packages.props` with the
   repository's baseline (net10.0, Nullable, TreatWarningsAsErrors, central package management, lock files, locked
   restore in CI) and every Aronia package pinned to the template's own version; `.config/dotnet-tools.json` with the
@@ -72,6 +72,14 @@ Example/
   profile says, and the front end `aronia.WebPort`), so moving a port later means `aronia.json`, plus the launch
   profile for a plain `dotnet run`, `.mcp.json` and the `cms.ts` fallback. The Aspire dashboard's ports stay in the
   AppHost's launch profile.
+
+- As built (M19-C): `--frontend razor` writes no `web/`. The host's project has the site
+  ([07](07-frontend.md#the-razor-front-end-m19)), so there is one project to run and deploy and no Node: `App.razor` (the document),
+  `Layouts/MainLayout.razor`, `Templates/` (the page type's template, the 404 page and the error page), `wwwroot/site.css`, and
+  `AddRazorSite<App>()` and `MapStaticAssets()` in `Program.cs`. `aronia.json` names the preview URL on the host's port and no codegen; `aronia
+  dev` and the AppHost start Postgres and the host; `Example.Tests` also asks for a published page. The project sets
+  `RequiresAspNetWebAssets` to false, as the SDK would otherwise add Blazor's script package. A content type without a template
+  is `ARN0034`, an error under the template's warnings as errors. `tanstack` stays the default.
 
 ### `aronia.json`
 
@@ -257,6 +265,10 @@ host (front ends can't build absolute URLs for sitemaps and canonical links) and
 with a host per locale with a locale missing from its `origins` (the finding names
 `Aronia:Sites:{site}:Locales:{locale}:Origin`); otherwise it lists each site's origin and whether it may be indexed. Since v1 the `connections` finding reads `system.status`'s `connections`: a `warning` when the host's pools and listener could exceed the database's `max_connections` less its reserved slots ([02](02-architecture.md#hosting)). Aronia sets no CORS policy, so that finding is informational. Findings are `{ check, severity: ok|info|warning|error, message, fix }`; the
 exit code is 5 when one is an error.
+
+As built (M19-C), from `system.status`'s `addresses`: `reservedAddress`, a `warning` for each published page at a
+[reserved address](03-content-model.md#reserved-addresses-m19), and `sharedHostName`, a note (`info`) when a site and the CMS share a host
+name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
 
 ## Testing
 
@@ -485,6 +497,34 @@ exit code is 5 when one is an error.
   route invariants. `ARONIA_PROPERTY_ITERATIONS` lengthens a run; a failure prints its CsCheck seed, which
   `ARONIA_PROPERTY_SEED` replays.
 
+### The Razor front end
+
+`tests/Aronia.Razor.Tests` (M19-B) has a small site of its own, a model with its templates, and asks it for pages over HTTP on
+`AroniaTestHost`. Rules written in both C# and TypeScript run the same fixtures in both test suites, as Markdown and stega do:
+`tests/fixtures/preview` (the handshake, slots and cookies), `images` (URLs and `srcset`), `seo` (the head's links, the sitemap,
+robots) and `richtext` (the HTML). The TypeScript tests are beside the packages the rules come from.
+
+The sample site is rendered twice, by `samples/web` (TanStack Start) and by `samples/Example.Razor`, from the same model and
+content. `scripts/e2e-razor.sh` (M19-B) starts both on one host and compares them: every page of the sitemap in both locales and
+the edges (a page hidden from search engines, 404s, redirects, odd spellings) have the same status, caching, cache tags, head,
+structured data, text, headings, landmarks, links and images. The differences that are meant are named in the script: the
+TanStack site reads the site's settings on every page, ten articles for the front page's three and each article's tags whole,
+so it has their cache tags too. Then, in headless Chromium, the Razor site's pages pass axe on a desktop and a phone, light and
+dark, and the admin's preview pane shows one: typing, the host's rendering of the draft, a click that opens the field, also of a
+component in a list and inside rich text, editing in place, publishing, a preview link and its Exit, with the admin on the
+site's origin and on another. Last the published site runs in Production, loses its database and gets it back.
+
+Since M19-C the script also starts a site-only host over the same database, as a user that may only read, on another origin: the pages are the same as the first
+host's, images come from `/__aronia`, none of the CMS's addresses are served, the admin's pane previews and edits on it, and a publish
+shows up. A page at `/admin` is refused while the site and the CMS share a host name and allowed when they don't.
+`HostNameTests` hold the rest: what answers on which host name, no background work, and a host deployed before or after the
+other. `SiteOnlyDatabaseTests` ask a site-only host for everything it serves as a database user that may only read. `AroniaTestHost.StartReplicaAsync(changes)` starts such a second host over a test's database.
+
+[07](07-frontend.md#visitors-who-sign-in)'s examples of visitors who sign in and of a form are in `tests/Aronia.Razor.Tests/Examples`, and run; a
+test keeps the page's blocks (marked `example=…`) equal to them. `scripts/e2e-template.sh` proves the starter from the packages, without Node on the
+`PATH`: built without a warning, `ARN0034` when a template is removed, tested, under `aronia dev` (the page, a 404, preview, a publish, an edited
+template), the output of `dotnet publish` in Production, and under its AppHost. `ARONIA_E2E_TPL_ONLY=razor` runs that pass alone.
+
 ### Front end: `@aronia-cms/testing`
 
 These fixtures come in v1 (built in M10-C1; as built below).
@@ -705,15 +745,15 @@ that:
 - every operation has a summary, examples and a reference entry;
 - every error reason in the enum is documented, with a hint;
 - every CLI command and option is named in the reference next to its command;
-- every command and option that the skill or `llms.txt` mentions exists;
+- every command and option that the skill mentions exists;
 - code blocks marked `aronia-test` in the docs run in CI against a test host;
 - the generated OpenAPI documents, TS types and skill are current (CI regenerates them and fails on a diff).
 
 As built (M5-B, `tests/Aronia.Cli.IntegrationTests/DocsTests.cs` with the catalog tests in `ConsistencyTests`): every
 operation has a summary, examples valid against its schema and documented reasons, and a reference entry in the
-skill's `reference.md` and in `/llms.txt`; every reason has a description and a hint; `docs/reference/cli.md` is
+skill's `reference.md`; every reason has a description and a hint; `docs/reference/cli.md` is
 generated from the command tree and current, and names every command and every option in its command's section; every
-`aronia …` command line and `--option` the skill and `/llms.txt` mention exists; the sample's committed skill is
+`aronia …` command line and `--option` the skill mentions exists; the sample's committed skill is
 current; and the rules in the skill and the MCP instructions are 08's, word for word. `ARONIA_UPDATE_SNAPSHOTS=1`
 regenerates the CLI reference and the sample's skill. `aronia-test` code blocks are v1.
 

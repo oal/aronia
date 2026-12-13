@@ -1,0 +1,35 @@
+@* Key facts beside an article's text: a list, a note, and where they come from. *@
+@inherits ComponentView<FactBox>
+
+<aside class="fact-box" aria-labelledby="facts-@Key">
+    <h2 id="facts-@Key" @attributes="Edit(f => f.Title)">@Value.Title</h2>
+    @if (Value.Facts.Count > 0)
+    {
+        <ul>
+            @foreach (var fact in Value.Facts)
+            {
+                <li>@fact.Text</li>
+            }
+        </ul>
+    }
+    @if (!Value.Note.IsEmpty)
+    {
+        <div class="fact-note" @attributes="Edit(f => f.Note)">
+            <RichTextView Value="Value.Note" Field="@nameof(FactBox.Note)" />
+        </div>
+    }
+    @if (Value.Source.Name is not null)
+    {
+        <p class="fact-source">
+            @Request.Words().Source:
+            @if (UrlOf(Value.Source.Link) is { } url)
+            {
+                <a href="@url">@Value.Source.Name</a>
+            }
+            else
+            {
+                @Value.Source.Name
+            }
+        </p>
+    }
+</aside>

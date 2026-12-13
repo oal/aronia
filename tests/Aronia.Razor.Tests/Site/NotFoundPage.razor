@@ -1,0 +1,4 @@
+@inherits NotFoundTemplate
+<PageTitle>Nothing here</PageTitle>
+@(Request.HttpContext.Request.Query.ContainsKey("broken") ? throw new InvalidOperationException("The 404 page failed.") : "")
+<h1>@(Gone ? "This page is gone" : "No such page")</h1>

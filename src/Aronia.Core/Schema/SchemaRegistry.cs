@@ -1,3 +1,5 @@
+using Aronia.Problems;
+
 namespace Aronia.Schema;
 
 /// <summary>
@@ -49,6 +51,34 @@ public sealed class SchemaRegistry
 
     /// <summary>Whether the code's schema waits to be applied (writes are <c>unavailable</c>/<c>schemaPending</c>).</summary>
     public bool IsPending => !_applied;
+
+    /// <summary>
+    /// Whether content can be read: false only in a site-only host that waits for the host that manages the database to make
+    /// or migrate it (docs/spec/02-architecture.md#site-only-hosts-m19).
+    /// </summary>
+    public bool CanRead { get; internal set; } = true;
+
+    /// <summary>Refuses a read as <c>unavailable</c> while <see cref="CanRead"/> is false.</summary>
+    internal void EnsureReadable()
+    {
+        if (!CanRead)
+        {
+            throw Fail.Unavailable(UnavailableReason.SchemaPending, "This host serves the site alone, and waits for the host that manages the database to start with this version.",
+                "Start the host with the CMS (Aronia:Roles web,worker) on the same database first.");
+        }
+    }
+
+    /// <summary>
+    /// Whether the database applied a newer model than this host's: types it added are unknown here, so what isn't known may
+    /// be there all the same.
+    /// </summary>
+    public bool IsOlder => _applied && AppliedHash != Schema.Hash;
+
+    /// <summary>
+    /// Whether the newer model changed what this host's still reads (a field removed or retyped), so what it shows may be
+    /// wrong. Only a running site-only host gets here: any other is refused at startup.
+    /// </summary>
+    public bool IsOutdated { get; internal set; }
 
     internal void SetPendingView(ContentSchema applied)
     {

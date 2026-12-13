@@ -196,6 +196,7 @@ public sealed class AroniaBuilder
         Services.TryAddSingleton<Jobs.IJobQueue>(sp => sp.GetRequiredService<Jobs.JobQueue>());
         Services.TryAddSingleton(new Events.EventHandlerOptions());
         Services.TryAddSingleton<Events.EventHandlers>();
+        Services.TryAddSingleton<SiteOnlyStartup>();
         Services.TryAddEnumerable(ServiceDescriptor.Singleton<Webhooks.IAroniaStartupTask, Events.EventHandlerStartup>());
         Services.TryAddSingleton<IWakeSignals, NoWakeSignals>();
         Services.TryAddSingleton(new Webhooks.WebhookOptions());
@@ -208,7 +209,7 @@ public sealed class AroniaBuilder
         Services.TryAddSingleton(sp => new Media.AssetServer(sp.GetRequiredService<IStorage>(), sp.GetRequiredService<SchemaRegistry>(), sp.GetRequiredService<Media.MediaOptions>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetService<Media.IBlobStore>(), sp.GetService<Media.IImageProcessor>(), sp.GetRequiredService<Media.ImageGate>(),
             sp.GetRequiredService<Media.AvifBudget>(), sp.GetService<Jobs.JobScheduler>(), sp.GetService<Media.IBlobFallthrough>(),
-            sp.GetService<Microsoft.Extensions.Logging.ILogger<Media.AssetServer>>()));
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<Media.AssetServer>>(), sp.GetService<HostInfo>()));
         // Environment sync (M10-B): the sources this environment pulls from, and blob fall-through when it has a blob store.
         Services.TryAddSingleton(new Sync.SyncOptions());
         Services.TryAddSingleton<Sync.ISyncSourceClient, Sync.HttpSyncSourceClient>();

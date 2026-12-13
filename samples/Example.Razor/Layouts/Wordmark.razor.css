@@ -1,0 +1,5 @@
+.wordmark { display: inline-flex; align-items: baseline; gap: 0.4rem; color: var(--ink); text-decoration: none; margin-right: auto; }
+.wordmark:hover { color: var(--ink); }
+.wordmark-mark { width: 1.6rem; height: 1.6rem; align-self: center; fill: var(--accent); }
+.wordmark-name { font-family: var(--serif); font-size: 1.45rem; font-weight: 700; letter-spacing: 0.02em; }
+.wordmark-sub { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }

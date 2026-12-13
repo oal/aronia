@@ -1,0 +1,10 @@
+@* A page that failed, outside development (there the exception is shown). It reads nothing, as reading may be what failed. *@
+@inherits ErrorTemplate
+
+<PageHead Title="Something went wrong" />
+<article>
+    <h1>Something went wrong</h1>
+    <p>The page couldn't be loaded. Please try again later.</p>
+    @* The host's log has the same identifier. *@
+    <p><code>@TraceId</code></p>
+</article>

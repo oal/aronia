@@ -56,6 +56,9 @@ public sealed partial class EnvironmentState(IStorage storage, TimeProvider cloc
         }
     }
 
+    /// <summary>A site-only host doesn't stamp the database: it reads whose it is.</summary>
+    public Task RunSiteOnlyAsync(CancellationToken cancellationToken) => RefreshAsync(cancellationToken).AsTask();
+
     /// <summary>
     /// Whether outbound work may run now. While the database is restored the identity is read again (at most every few
     /// seconds), so an adoption on another replica is seen.

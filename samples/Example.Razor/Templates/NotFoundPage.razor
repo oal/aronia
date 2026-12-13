@@ -1,0 +1,25 @@
+@* A path nothing is published at (404), inside the site's header and footer, with somewhere to go instead. *@
+@inherits NotFoundTemplate
+
+<PageHead Title="@Request.Words().NotFoundTitle" />
+<article class="status-page">
+    <p class="eyebrow">404</p>
+    <h1>@Request.Words().NotFoundTitle</h1>
+    <p class="summary">@Request.Words().NotFoundText</p>
+    <nav class="useful-links" aria-labelledby="useful-links-title">
+        <h2 id="useful-links-title">@Request.Words().UsefulLinks</h2>
+        <ul>
+            <li><a href="@Request.HomeOf(Request.Locale)">@Request.Words().GoHome</a></li>
+            @foreach (var link in _menu.Where(item => item.Href is not null))
+            {
+                <li><a href="@link.Href">@link.Label</a></li>
+            }
+        </ul>
+    </nav>
+</article>
+
+@code {
+    private IReadOnlyList<NavLink> _menu = [];
+
+    protected override async Task OnInitializedAsync() => _menu = await NavLink.MenuAsync(Request, "main");
+}

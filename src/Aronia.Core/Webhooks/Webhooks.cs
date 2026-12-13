@@ -97,6 +97,12 @@ public static class WebhookKinds
 public interface IAroniaStartupTask
 {
     Task RunAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What to do instead in a site-only host (docs/spec/02-architecture.md#site-only-hosts-m19), once its database is ready:
+    /// nothing unless the task reads something the site needs. It never writes; the host that manages the database does.
+    /// </summary>
+    Task RunSiteOnlyAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>

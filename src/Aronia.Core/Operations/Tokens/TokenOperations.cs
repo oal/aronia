@@ -609,6 +609,10 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         }
     }
 
+    /// <summary>Whether a token's use is recorded (<c>lastUsedAt</c>, once a minute): never by a site-only host, which writes nothing.</summary>
+    private bool Touches(TokenRow? row, DateTimeOffset now) =>
+        host?.SiteOnly != true && row is { RevokedAt: null } && (row.LastUsedAt is null || row.LastUsedAt < now.AddMinutes(-1));
+
     private async ValueTask<TokenRow?> FindAsync(string token, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
@@ -619,9 +623,9 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         }
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
         var row = await session.Operations.FindTokenAsync(OperationExecutor.HashToken(token), cancellationToken).ConfigureAwait(false);
-        if (row is not null && row.RevokedAt is null && (row.LastUsedAt is null || row.LastUsedAt < now.AddMinutes(-1)))
+        if (Touches(row, now))
         {
-            await session.Operations.TouchTokenAsync(row.Id, now, cancellationToken).ConfigureAwait(false);
+            await session.Operations.TouchTokenAsync(row!.Id, now, cancellationToken).ConfigureAwait(false);
         }
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         if (row is not null)
@@ -653,9 +657,9 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
         {
             await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
             row = await session.Operations.FindTokenAsync(OperationExecutor.HashToken(token), cancellationToken).ConfigureAwait(false);
-            if (row is not null && row.RevokedAt is null && (row.LastUsedAt is null || row.LastUsedAt < now.AddMinutes(-1)))
+            if (Touches(row, now))
             {
-                await session.Operations.TouchTokenAsync(row.Id, now, cancellationToken).ConfigureAwait(false);
+                await session.Operations.TouchTokenAsync(row!.Id, now, cancellationToken).ConfigureAwait(false);
             }
             userAccess = row is { UserId: { } userId } && row.Kind != TokenKinds.Service
                 ? await AccessGrants.LoadAsync(session.Identity, access, userId, cancellationToken).ConfigureAwait(false)

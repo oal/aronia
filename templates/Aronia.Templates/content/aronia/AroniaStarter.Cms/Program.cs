@@ -3,10 +3,19 @@ using Aronia.AspNetCore;
 using Aronia.Mcp;
 using Aronia.Media.NetVips;
 using Aronia.Postgres;
+//#if (razor)
+using Aronia.Razor;
+using AroniaStarter.Cms;
+//#endif
 using AroniaStarter.Cms.Reactions;
 using AroniaStarter.Model;
 
+//#if (razor)
+// The Aronia host, which renders the site too: App.razor is its document, Templates/ has a component per content type.
+// `aspire run` (or `aronia dev`) starts it with Postgres and the seed, and a change to a component shows at once. At startup the
+//#else
 // The Aronia host. `aspire run` (or `aronia dev`) starts it with Postgres, the seed and the front end. At startup the
+//#endif
 // system schema migrates and the content model's schema plan applies. AddMcp() serves the remote MCP server at /mcp
 // with its OAuth flow and sign-in page: in development on this machine the local developer signs in there; people sign
 // in with passkeys (invite them with aronia users invite; email goes out through Aronia:Email:Smtp) or through
@@ -38,8 +47,22 @@ builder.AddAronia(cms => cms
     .AddEventHandler<OnPagePublished>()
     .AddJob<AnnouncePage, AnnouncePageInput>()
     .AddMcp()
+//#if (razor)
+    .AddAdmin()
+    // The site, on every address that isn't the CMS's own (/admin, /api, /mcp and the rest, where no page can be published).
+    .AddRazorSite<App>(site => site.SiteName = "AroniaStarter"));
+//#else
     .AddAdmin());
+//#endif
 
+//#if (razor)
+// Outside development name the site's address, for absolute URLs, the sitemap and search engines, and better still give the
+// CMS a host name of its own: scripts on the site's pages then can't reach the admin, and its addresses are free for pages.
+//
+//   "Aronia": { "Sites": { "main": { "Origin": "https://www.example.com", "Indexable": true } },
+//               "Admin": { "Origin": "https://cms.example.com" }, "Identity": { "Issuer": "https://cms.example.com" } }
+//
+//#endif
 // Behind a reverse proxy or load balancer, the per-IP throttles (recovery requests, password attempts) and the rate
 // limits need the client's address, not the proxy's. Name your proxies, and only they may set it (X-Forwarded-For and
 // -Proto), in appsettings.Production.json or the environment:
@@ -47,12 +70,17 @@ builder.AddAronia(cms => cms
 //   "Aronia": { "ForwardedHeaders": { "KnownProxies": [ "10.0.0.10" ], "KnownNetworks": [ "10.0.2.0/24" ] } }
 //   Aronia__ForwardedHeaders__KnownProxies__0=10.0.0.10
 //
+//#if (razor)
+// Outside development the rate limits are on and count anonymous requests per address, loopback included (a proxy on
+// the same machine would otherwise switch them off for everyone); a page counts once, for its visitor. Kestrel on a
+//#else
 // Outside development the rate limits are on and count anonymous requests per address, loopback included (a proxy on
 // the same machine would otherwise switch them off for everyone), so the front end's server-side rendering, which reads anonymously from a few addresses, needs one of:
 //
 //   "Aronia": { "RateLimits": { "ExemptNetworks": [ "10.0.1.0/24" ] } }   // the front end's servers (appsettings.Production.json)
 //
 // or a read token for the front end (aronia op tokens.create kind=read name=web site=main), so it counts as itself. Kestrel on a
+//#endif
 // Unix socket has no client address: every request there counts as one network unless a known proxy names the client.
 
 var app = builder.Build();
@@ -63,5 +91,8 @@ if (recoveryLink)
     Console.WriteLine(link);
     return;
 }
+//#if (razor)
+app.MapStaticAssets();
+//#endif
 app.MapAronia();
 app.Run();

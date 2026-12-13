@@ -65,6 +65,8 @@ This page describes v1. The roadmap lists what v0 leaves out.
   Astro, plus HTML, plain text and Markdown.
 - TS client (with `batch`), codegen, and framework adapters for TanStack Start and Astro. Nuxt, SvelteKit and
   Next.js follow after v1 ([12 Roadmap](12-roadmap.md#after-v1)).
+- A front end in .NET for teams without Node, equal to the others: static Razor components in an Aronia host (M19,
+  [07 Frontend](07-frontend.md#the-razor-front-end-m19)). Headless use is unchanged by it.
 - CLI (a .NET tool and a native single-file binary), plans, export/import, environment sync.
 - MCP server (remote, with OAuth) and a stdio MCP from the CLI.
 - Identity: built-in users with passkeys, OIDC sign-in, an OAuth 2.1 authorization server, roles and grants.

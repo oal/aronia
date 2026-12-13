@@ -1,0 +1,17 @@
+@if (_picture is { } picture)
+{
+    if (picture.SrcSet is null)
+    {
+        <img class="@Class" @attributes="Attributes" alt="@picture.Alt" width="@picture.Width" height="@picture.Height" loading="@picture.Loading" decoding="async" fetchpriority="@picture.FetchPriority" style="@Style" src="@picture.Src" />
+    }
+    else
+    {
+        <picture>
+            @foreach (var source in picture.Sources)
+            {
+                <source type="@source.Type" srcset="@source.SrcSet" sizes="@picture.Sizes" />
+            }
+            <img class="@Class" @attributes="Attributes" alt="@picture.Alt" width="@picture.Width" height="@picture.Height" loading="@picture.Loading" decoding="async" fetchpriority="@picture.FetchPriority" style="@Style" src="@picture.Src" srcset="@picture.SrcSet" sizes="@picture.Sizes" />
+        </picture>
+    }
+}

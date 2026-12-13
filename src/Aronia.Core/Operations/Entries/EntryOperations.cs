@@ -174,7 +174,7 @@ public sealed record GetEntry : IOperation<EntryView>
 [HttpEndpoint("POST", "entries/{entry}/publish")]
 [OperationExample("Publish the shared drafts", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationExample("Publish one locale", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locales": ["nb"] }""")]
-[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, NotFoundReason.Entry)]
+[OperationReasons(ValidationReason.RequiredMissing, ValidationReason.InvariantNotPublished, ValidationReason.RequiredRefNotLive, ValidationReason.ParentNotLive, ValidationReason.NotUnique, ValidationReason.BreaksScheduled, ValidationReason.EntryDeleted, ValidationReason.MountNotLive, ValidationReason.FieldInvalid, ConflictReason.FieldConflict, ConflictReason.RouteTaken, ValidationReason.AddressReserved, NotFoundReason.Entry)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishEntry : IOperation<EntryWriteResult>
 {
@@ -281,7 +281,7 @@ public sealed record DeleteEntry : IOperation<EntryWriteResult>, IValidatableOpe
     Summary = "Restore a deleted entry, with its drafts. It stays unpublished until it is published again.")]
 [HttpEndpoint("POST", "entries/{entry}/restore")]
 [OperationExample("Restore a deleted entry", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
-[OperationReasons(NotFoundReason.Entry, ConflictReason.RouteTaken, ConflictReason.ChangesetNotOpen)]
+[OperationReasons(NotFoundReason.Entry, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ConflictReason.ChangesetNotOpen)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RestoreEntry : IOperation<EntryWriteResult>, IValidatableOperation
 {
@@ -476,7 +476,7 @@ public sealed record ComponentResult(EntryWriteResult Entry, Guid Component, str
 [HttpEndpoint("POST", "entries/{entry}/move")]
 [OperationExample("Move a page under another", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Move it to the top of its siblings", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "before": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
-[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ConflictReason.NoRoomBetween, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired)]
+[OperationReasons(ValidationReason.NotAllowedChild, ValidationReason.TreeCycle, ValidationReason.ParentNotLive, ConflictReason.RouteTaken, ValidationReason.AddressReserved, ConflictReason.NoRoomBetween, NotFoundReason.Entry, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MoveEntry : IOperation<EntryWriteResult>, IValidatableOperation
 {

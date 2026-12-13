@@ -1,0 +1,1273 @@
+{
+  "$comment": "A page's structured data (docs/spec/07-frontend.md#structured-data): the resolved page and the options in, the graph's nodes out (null: no structured data). Property order doesn't matter, node order does. `absolute` is what the template's helper gives for a path. `text` values must survive the script text and leave no <, >, & , U+2028 or U+2029 in it.",
+  "cases": [
+    {
+      "name": "the site and the page, without breadcrumbs on a root page",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "absolute": [
+        [
+          "/media/a.jpg",
+          "https://www.example.com/media/a.jpg"
+        ],
+        [
+          "https://cdn.example.com/a.jpg",
+          "https://cdn.example.com/a.jpg"
+        ],
+        [
+          "/media/\u2064\u200b\u2060\u200b\u200b\u2064a.jpg",
+          "https://www.example.com/media/a.jpg"
+        ],
+        [
+          null,
+          null
+        ]
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        }
+      ]
+    },
+    {
+      "name": "breadcrumbs end with the page",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": [
+          {
+            "id": "0",
+            "type": "landingPage",
+            "sys": {
+              "title": "Home",
+              "url": "/en"
+            }
+          },
+          {
+            "id": "1",
+            "type": "landingPage",
+            "sys": {
+              "title": "Journal",
+              "url": "/en/journal"
+            }
+          }
+        ]
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          },
+          "breadcrumb": {
+            "@id": "https://www.example.com/en/journal/layering#breadcrumbs"
+          }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "@id": "https://www.example.com/en/journal/layering#breadcrumbs",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.example.com/en"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Journal",
+              "item": "https://www.example.com/en/journal"
+            },
+            {
+              "@type": "ListItem",
+              "position": 3,
+              "name": "Layering",
+              "item": "https://www.example.com/en/journal/layering"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a crumb without a URL or a title is left out, and positions stay in order",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": [
+          {
+            "id": "0",
+            "type": "landingPage",
+            "sys": {
+              "title": "Home",
+              "url": "/en"
+            }
+          },
+          {
+            "id": "1",
+            "type": "landingPage",
+            "sys": {
+              "title": "Section",
+              "url": null
+            }
+          },
+          {
+            "id": "2",
+            "type": "landingPage",
+            "sys": {
+              "title": null,
+              "url": "/en/x"
+            }
+          }
+        ]
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          },
+          "breadcrumb": {
+            "@id": "https://www.example.com/en/journal/layering#breadcrumbs"
+          }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "@id": "https://www.example.com/en/journal/layering#breadcrumbs",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.example.com/en"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Layering",
+              "item": "https://www.example.com/en/journal/layering"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "no absolute URL, no graph",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": null,
+          "origins": {}
+        }
+      },
+      "graph": null
+    },
+    {
+      "name": "a page without a URL of its own uses the route's path",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": null,
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/x"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/x",
+          "url": "https://www.example.com/en/x",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        }
+      ]
+    },
+    {
+      "name": "baseUrl wins over the site's origin, its trailing slash dropped",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        },
+        "baseUrl": "http://localhost:3000/"
+      },
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "http://localhost:3000/#website",
+          "url": "http://localhost:3000/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "http://localhost:3000/en/journal/layering",
+          "url": "http://localhost:3000/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "http://localhost:3000/#website"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a host per locale: crumbs go on their own locale's origin",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "nb",
+          "sys": {
+            "title": "Lag",
+            "url": "/journal/lag",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z",
+            "locale": "nb"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "nb",
+          "path": "/journal/lag"
+        },
+        "breadcrumbs": [
+          {
+            "id": "0",
+            "type": "landingPage",
+            "sys": {
+              "title": "Home",
+              "url": "/",
+              "locale": "en"
+            }
+          },
+          {
+            "id": "1",
+            "type": "landingPage",
+            "sys": {
+              "title": "Journal",
+              "url": "/journal",
+              "locale": "nb"
+            }
+          }
+        ]
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.no"
+          }
+        }
+      },
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.no/#website",
+          "url": "https://www.example.no/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.no/journal/lag",
+          "url": "https://www.example.no/journal/lag",
+          "name": "Lag",
+          "inLanguage": "nb",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.no/#website"
+          },
+          "breadcrumb": {
+            "@id": "https://www.example.no/journal/lag#breadcrumbs"
+          }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "@id": "https://www.example.no/journal/lag#breadcrumbs",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.example.com/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Journal",
+              "item": "https://www.example.no/journal"
+            },
+            {
+              "@type": "ListItem",
+              "position": 3,
+              "name": "Lag",
+              "item": "https://www.example.no/journal/lag"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a page served from its fallback's content is identified by its canonical URL",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "nb",
+          "path": "/nb/journal/layering",
+          "canonical": "/en/journal/layering",
+          "canonicalLocale": "en"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the title, description, site name and organization",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        },
+        "title": "Dress in layers",
+        "description": "What to wear.",
+        "siteName": "Example",
+        "organization": {
+          "@type": "Organization",
+          "name": "Example AS",
+          "logo": "https://www.example.com/logo.png"
+        }
+      },
+      "graph": [
+        {
+          "@type": "Organization",
+          "@id": "https://www.example.com/#organization",
+          "url": "https://www.example.com/",
+          "name": "Example AS",
+          "logo": "https://www.example.com/logo.png"
+        },
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/",
+          "name": "Example",
+          "publisher": {
+            "@id": "https://www.example.com/#organization"
+          }
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Dress in layers",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          },
+          "description": "What to wear."
+        }
+      ]
+    },
+    {
+      "name": "an organization with its own id",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        },
+        "organization": {
+          "@type": "Organization",
+          "@id": "https://example.org/#us",
+          "url": "https://example.org/",
+          "name": "Example"
+        }
+      },
+      "graph": [
+        {
+          "@type": "Organization",
+          "@id": "https://example.org/#us",
+          "url": "https://example.org/",
+          "name": "Example"
+        },
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/",
+          "publisher": {
+            "@id": "https://example.org/#us"
+          }
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the first of the template's nodes is what the page is about; ids are made and stay unique",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "pieces": [
+        {
+          "@type": "Article",
+          "headline": "Layering"
+        },
+        {
+          "@type": "Product",
+          "name": "Wool"
+        },
+        {
+          "@type": "Product",
+          "name": "Shell"
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": "Article",
+          "@id": "https://www.example.com/en/journal/layering#article",
+          "headline": "Layering",
+          "mainEntityOfPage": {
+            "@id": "https://www.example.com/en/journal/layering"
+          }
+        },
+        {
+          "@type": "Product",
+          "@id": "https://www.example.com/en/journal/layering#product",
+          "name": "Wool"
+        },
+        {
+          "@type": "Product",
+          "@id": "https://www.example.com/en/journal/layering#product-2",
+          "name": "Shell"
+        }
+      ]
+    },
+    {
+      "name": "a node with several types is named by its first",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "pieces": [
+        {
+          "@type": [
+            "Article",
+            "HowTo"
+          ],
+          "name": "x"
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": [
+            "Article",
+            "HowTo"
+          ],
+          "@id": "https://www.example.com/en/journal/layering#article",
+          "name": "x",
+          "mainEntityOfPage": {
+            "@id": "https://www.example.com/en/journal/layering"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node's own mainEntityOfPage stays",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "pieces": [
+        {
+          "@type": "Article",
+          "headline": "x",
+          "mainEntityOfPage": "https://example.org/a"
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": "Article",
+          "@id": "https://www.example.com/en/journal/layering#article",
+          "headline": "x",
+          "mainEntityOfPage": "https://example.org/a"
+        }
+      ]
+    },
+    {
+      "name": "a node with the page's id changes the page, and isn't what it is about",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "pieces": [
+        {
+          "@type": "ContactPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "name": "Contact us"
+        },
+        {
+          "@type": "LocalBusiness",
+          "name": "Shop"
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "ContactPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Contact us",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": "LocalBusiness",
+          "@id": "https://www.example.com/en/journal/layering#localbusiness",
+          "name": "Shop",
+          "mainEntityOfPage": {
+            "@id": "https://www.example.com/en/journal/layering"
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty values and objects left with only a type are dropped, at any depth; false and 0 stay",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "pieces": [
+        null,
+        {
+          "@type": "Product",
+          "name": null
+        },
+        {
+          "@type": "Article",
+          "headline": "x",
+          "description": "",
+          "image": null,
+          "keywords": [],
+          "author": {
+            "@type": "Person",
+            "name": null
+          },
+          "isAccessibleForFree": false,
+          "wordCount": 0,
+          "about": [
+            null,
+            "  ",
+            {
+              "@type": "Thing",
+              "name": "Wool"
+            },
+            {
+              "@type": "Thing",
+              "name": ""
+            }
+          ]
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": "Article",
+          "@id": "https://www.example.com/en/journal/layering#article",
+          "headline": "x",
+          "isAccessibleForFree": false,
+          "wordCount": 0,
+          "about": [
+            {
+              "@type": "Thing",
+              "name": "Wool"
+            }
+          ],
+          "mainEntityOfPage": {
+            "@id": "https://www.example.com/en/journal/layering"
+          }
+        }
+      ]
+    },
+    {
+      "name": "no stega marks anywhere",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering\u2064\u200b\u2060\u200b\u200b\u2064",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": [
+          {
+            "id": "0",
+            "type": "landingPage",
+            "sys": {
+              "title": "Home\u2064\u200b\u2060\u200b\u200b\u2064",
+              "url": "/en"
+            }
+          }
+        ]
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        },
+        "description": "Text\u2064\u200b\u2060\u200b\u200b\u2064"
+      },
+      "pieces": [
+        {
+          "@type": "Article",
+          "headline": "Layering\u2064\u200b\u2060\u200b\u200b\u2064",
+          "about": [
+            {
+              "@type": "Thing",
+              "name": "Wool\u2064\u200b\u2060\u200b\u200b\u2064"
+            }
+          ]
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          },
+          "description": "Text",
+          "breadcrumb": {
+            "@id": "https://www.example.com/en/journal/layering#breadcrumbs"
+          }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "@id": "https://www.example.com/en/journal/layering#breadcrumbs",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "Home",
+              "item": "https://www.example.com/en"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "Layering",
+              "item": "https://www.example.com/en/journal/layering"
+            }
+          ]
+        },
+        {
+          "@type": "Article",
+          "@id": "https://www.example.com/en/journal/layering#article",
+          "headline": "Layering",
+          "about": [
+            {
+              "@type": "Thing",
+              "name": "Wool"
+            }
+          ],
+          "mainEntityOfPage": {
+            "@id": "https://www.example.com/en/journal/layering"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a draft never published has no dates",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": null,
+            "firstPublishedAt": null
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        }
+      ]
+    }
+  ],
+  "text": [
+    "</script><script>alert(1)</script>",
+    "<!-- <script>",
+    "a & b",
+    "line\u2028sep\u2029",
+    "Bl\u00e5b\u00e6r & \"quotes\" \\ back"
+  ]
+}

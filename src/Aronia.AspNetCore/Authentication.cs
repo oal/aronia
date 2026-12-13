@@ -103,14 +103,7 @@ internal sealed class DevelopmentTokenAuthenticator(IOptions<AroniaHostOptions> 
 /// </summary>
 public interface IQueryAccess
 {
-    ValueTask<QueryAccess> AuthorizeAsync(HttpContext context, string siteId);
-}
-
-/// <summary>What a Query API request may read: who reads, from which source, and whether the response is personal (never in shared caches).</summary>
-public sealed record QueryAccess(Aronia.Query.Reader Reader, Aronia.Query.ReadSource Source, bool Personal)
-{
-    /// <summary>The preview token the request reads through (its stack's asset URLs are bound to it), else null.</summary>
-    public Aronia.Media.PreviewTokenGrant? PreviewToken { get; init; }
+    ValueTask<Aronia.Query.QueryAccess> AuthorizeAsync(HttpContext context, string siteId);
 }
 
 /// <summary>
@@ -125,7 +118,7 @@ internal sealed class TokenQueryAccess(TokenAuthenticator tokens, Aronia.Query.Q
 {
     private static readonly object AuthenticatedKey = new();
 
-    public async ValueTask<QueryAccess> AuthorizeAsync(HttpContext context, string siteId)
+    public async ValueTask<Aronia.Query.QueryAccess> AuthorizeAsync(HttpContext context, string siteId)
     {
         var header = context.Request.Headers.Authorization.ToString();
         if (string.IsNullOrEmpty(header))
@@ -135,7 +128,7 @@ internal sealed class TokenQueryAccess(TokenAuthenticator tokens, Aronia.Query.Q
                 throw Fail.Unauthenticated(UnauthenticatedReason.MissingToken, $"The site '{siteId}' isn't public: reading it needs a read token.",
                     "Send 'Authorization: Bearer arr_…' from the front end's server (never from a browser).");
             }
-            return new QueryAccess(Aronia.Query.Reader.Anonymous, Aronia.Query.ReadSource.Published, Personal: false);
+            return new Aronia.Query.QueryAccess(Aronia.Query.Reader.Anonymous, Aronia.Query.ReadSource.Published, Personal: false);
         }
         const string scheme = "Bearer ";
         var token = header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : "";
@@ -149,25 +142,6 @@ internal sealed class TokenQueryAccess(TokenAuthenticator tokens, Aronia.Query.Q
             keptRow = await tokens.AuthenticateQueryTokenAsync(token, context.RequestAborted).ConfigureAwait(false);
             context.Items[AuthenticatedKey] = (token, keptRow);
         }
-        var row = keptRow;
-        if (row.SiteId != siteId)
-        {
-            throw Fail.Refused(RefusedReason.MissingPermission, $"The {row.Kind} token is for the site '{row.SiteId}', not '{siteId}'.", $"Use a {row.Kind} token for this site.");
-        }
-        if (row.Kind == TokenKinds.Preview)
-        {
-            var layers = new List<Guid>();
-            if ((bool?)row.Details["shared"] == true)
-            {
-                layers.Add(Aronia.Query.StackSource.SharedLayer);
-            }
-            layers.AddRange(row.Details["changesets"]?.AsArray().Select(c => Guid.TryParse((string?)c, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty) ?? []);
-            return new QueryAccess(Aronia.Query.Reader.Preview, new Aronia.Query.StackSource(layers), Personal: true)
-            {
-                PreviewToken = row.ExpiresAt is { } expires ? new Aronia.Media.PreviewTokenGrant(row.Id, expires) : null,
-            };
-        }
-        var groups = row.Details["groups"]?.AsArray().Select(g => (string?)g).OfType<string>() ?? [];
-        return new QueryAccess(Aronia.Query.Reader.WithGroups(groups), Aronia.Query.ReadSource.Published, Personal: true);
+        return Aronia.Reading.ReadScopes.AccessOf(keptRow, siteId);
     }
 }

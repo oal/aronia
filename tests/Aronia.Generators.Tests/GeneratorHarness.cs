@@ -8,7 +8,7 @@ namespace Aronia.Generators.Tests;
 /// <summary>Runs a generator over source text against the real Aronia assemblies.</summary>
 internal static class GeneratorHarness
 {
-    private static readonly ImmutableArray<MetadataReference> References = LoadReferences();
+    internal static readonly ImmutableArray<MetadataReference> References = LoadReferences();
 
     private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
 

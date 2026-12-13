@@ -254,6 +254,11 @@ _Avoid_: Draft position, pending placement
 A published URL path in a site and locale that resolves to a page, either canonically or as a redirect.
 _Avoid_: URL segment, slug (for the full path), path (for the stored record)
 
+**Reserved address**:
+A path that belongs to the CMS on a host name it shares with a site, such as `/admin`, so no page or redirect of that site
+can have it.
+_Avoid_: Blocked URL, system route, reserved slug
+
 **Redirect**:
 A route that sends a path elsewhere: kept from route history when a page's path changes, or declared by an entry of
 the built-in `Redirect` type. A **prefix redirect** sends everything under a path to the same rest under another one
@@ -270,6 +275,24 @@ _Avoid_: URL segment, name in URL, SimpleAddress
 The published, query-ready form of one entry in one locale (and one site, for site-scoped entries), as served to
 websites. A **draft document** is the same form of an entry within one layer, used by preview.
 _Avoid_: Delivery document, projection (for the individual document), cache entry
+
+**Front end**:
+What renders a site's entries as web pages. It reads published content, or a preview's stack, and holds no content rules.
+Whether it runs beside the CMS or apart from it makes no difference to the content.
+_Avoid_: Headed (for a front end running in the CMS's host), head, delivery app, theme
+
+**Site-only host**:
+A host that serves a site and nothing of the CMS, over the same database as the host that does. It changes no content and
+does no background work.
+_Avoid_: Delivery host, read replica (for the host), front-end server
+
+**Template**:
+What renders a page in a front end, one per routable content type. The project that `dotnet new` writes is the starter.
+_Avoid_: View, page component, page controller, starter (for what renders a page)
+
+**Component view**:
+What renders a component in a front end, one per component type.
+_Avoid_: View component, block template, partial
 
 **Preview**:
 Reading content as it would look with a stack published, using a preview token.

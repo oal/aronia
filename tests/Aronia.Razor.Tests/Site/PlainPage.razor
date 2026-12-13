@@ -1,0 +1,7 @@
+@inherits PageTemplate<IPlain>
+<PageTitle>Plain: @Entry.Heading</PageTitle>
+<h1>@Entry.Heading</h1>
+@if (Entry.Heading == "Form")
+{
+    <form method="post" action="/contact"><AntiforgeryToken /></form>
+}

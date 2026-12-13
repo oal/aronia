@@ -1,0 +1,19 @@
+{
+  "name": "@aronia-cms/razor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The preview script of the Razor front end: the preview badge, the overlay and the bridge of @aronia-cms/preview as one file, which the Aronia.Razor package embeds and serves.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@aronia-cms/preview": "workspace:*"
+  },
+  "devDependencies": {
+    "happy-dom": "21.0.4",
+    "vite": "8.4.0"
+  }
+}

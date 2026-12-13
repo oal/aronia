@@ -179,6 +179,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   ownUser: "reason.ownUser",
   lastRoleManager: "reason.lastRoleManager",
   emailUnavailable: "reason.emailUnavailable",
+  addressReserved: "reason.addressReserved",
 };
 
 /**
@@ -209,14 +210,33 @@ export function describeProblem(error: unknown, i18n: Pick<I18n, "t">): ProblemV
   return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null };
 }
 
+/** An address of the CMS's, or the site's own (the core's `addressReserved`), in the page's words: what is there, and what to do. */
+export function explainReserved(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t">): { title: string; message: string; hint: string } | null {
+  const path = facts?.["path"];
+  if (reason !== "addressReserved" || typeof path !== "string") return null;
+  const host = facts?.["sharedHostName"];
+  return {
+    title: i18n.t("reason.addressReserved"),
+    message:
+      facts?.["reserved"] === "/__aronia" ? i18n.t("reason.addressReserved.site", { path }) : typeof host === "string" ? i18n.t("reason.addressReserved.host", { path, host }) : i18n.t("reason.addressReserved.cms", { path }),
+    hint: i18n.t("reason.addressReserved.hint"),
+  };
+}
+
+/** One error of a problem: the host's message, or the page's words where it has some. */
+export function errorText(error: { readonly code: string; readonly message: string }, i18n: Pick<I18n, "t">): string {
+  return error.code === "addressReserved" ? i18n.t("reason.addressReserved.error") : error.message;
+}
+
 function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
   const stepUp = typeof error.extensions["stepUp"] === "string" ? error.extensions["stepUp"] : null;
   const key = error.reason !== null ? REASON_TITLES[error.reason] : undefined;
   const text = error.reason !== null ? REASON_TEXTS[error.reason] : undefined;
+  const reserved = explainReserved(error.reason, error.extensions, i18n);
   return {
     title: key ? i18n.t(key) : error.title,
-    message: text ? i18n.t(text.message) : (error.detail ?? error.title),
-    hint: text ? i18n.t(text.hint) : error.hint,
+    message: reserved ? reserved.message : text ? i18n.t(text.message) : (error.detail ?? error.title),
+    hint: reserved ? reserved.hint : text ? i18n.t(text.hint) : error.hint,
     reason: error.reason,
     code: error.code,
     stepUp,

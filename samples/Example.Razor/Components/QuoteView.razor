@@ -1,0 +1,10 @@
+@* A quotation, among an article's sections or inside its text: one view for both places. *@
+@inherits ComponentView<Quote>
+
+<blockquote class="quote">
+    <p @attributes="Edit(q => q.Text)">@Value.Text</p>
+    @if (Value.Attribution is not null)
+    {
+        <footer @attributes="Edit(q => q.Attribution)">@Value.Attribution</footer>
+    }
+</blockquote>

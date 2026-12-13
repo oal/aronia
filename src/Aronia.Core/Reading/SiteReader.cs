@@ -1,0 +1,251 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Aronia.Problems;
+using Aronia.Query;
+using Aronia.Schema;
+
+namespace Aronia.Reading;
+
+/// <summary>
+/// Opens a site for reading in process, as the model's C# types: the query engine the Query API uses, without HTTP. Resolve
+/// it from the services and open a <see cref="SiteReader"/> per request.
+/// </summary>
+public sealed class SiteReaders(QueryEngine engine, SchemaRegistry registry, ReadScopes scopes, TimeProvider clock, ILogger<SiteReaders>? logger = null)
+{
+    private readonly ReadModel _model = new(registry, logger ?? NullLogger<SiteReaders>.Instance);
+
+    /// <summary>A reader for a request: its site, locale and visitor, or its preview.</summary>
+    /// <param name="request">What to read and for whom; null for the host's only site as anyone sees it.</param>
+    /// <param name="includes">What the front end's templates and component views declare.</param>
+    public async ValueTask<SiteReader> OpenAsync(ReadRequest? request = null, ReadIncludes? includes = null, CancellationToken cancellationToken = default)
+    {
+        request ??= new ReadRequest();
+        return Open(await scopes.CreateAsync(request, cancellationToken).ConfigureAwait(false), request.Locale, includes);
+    }
+
+    /// <summary>A reader in a scope made already.</summary>
+    public SiteReader Open(ReadScope scope, string? locale = null, ReadIncludes? includes = null) =>
+        new(engine, _model, registry, clock, scope, locale, includes ?? ReadIncludes.None);
+
+    /// <summary>Checks declared includes against the model: throws for one that names no reference. For startup; reads check what they use too.</summary>
+    public void Check(ReadIncludes includes)
+    {
+        ArgumentNullException.ThrowIfNull(includes);
+        _model.Check(includes);
+    }
+}
+
+/// <summary>
+/// One request's reads of a site, as instances of the model's C# types. Every read goes through the query engine in the
+/// request's <see cref="Scope"/>, so it sees what the Query API would return to the same visitor or preview, and the cache
+/// tags of everything read collect in <see cref="CacheTags"/>.
+/// </summary>
+public sealed class SiteReader
+{
+    private readonly QueryEngine _engine;
+    private readonly TimeProvider _clock;
+    private readonly ReadIncludes _includes;
+    private readonly string? _requested;
+    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+    private readonly List<string> _tags = [];
+    private readonly Lock _lock = new();
+    private bool _restricted;
+
+    internal SiteReader(QueryEngine engine, ReadModel model, SchemaRegistry registry, TimeProvider clock, ReadScope scope, string? locale, ReadIncludes includes)
+    {
+        _engine = engine;
+        _clock = clock;
+        _includes = includes;
+        Model = model;
+        Registry = registry;
+        Scope = scope;
+        _requested = locale;
+        Locale = locale;
+    }
+
+    internal ReadModel Model { get; }
+
+    internal SchemaRegistry Registry { get; }
+
+    /// <summary>What the request reads: its site, source and reader.</summary>
+    public ReadScope Scope { get; }
+
+    /// <summary>The locale reads are in: the one asked for, or the resolved path's once there is one; null reads the site's default.</summary>
+    public string? Locale { get; private set; }
+
+    /// <summary>
+    /// The cache tags of everything read so far, also of what wasn't found (it may be published later). A response made
+    /// from the reads carries them, within <see cref="QueryOptions.Budget(IEnumerable{string}, string)"/>.
+    /// </summary>
+    public IReadOnlyList<string> CacheTags
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _tags];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether a response made from the reads is for this visitor only, never for shared caches: a preview, a visitor with
+    /// groups, a private site, or content that isn't public.
+    /// </summary>
+    public bool Personal
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _restricted || Scope.Personal || Scope.Preview;
+            }
+        }
+    }
+
+    /// <summary>
+    /// What is at a path: a page with the includes its template declares, a redirect, or nothing. Later reads are in the
+    /// path's locale (also when nothing is there, so a not-found page reads its menus in the right one), unless the request
+    /// named one. A type the code no longer has (a schema plan removing it is pending)
+    /// is nothing.
+    /// </summary>
+    public async Task<ResolvedPath> ResolveAsync(string path, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        // The language the path starts with, until what is there says better: a not-found page is in one too, and so is the page
+        // that says the read failed.
+        Locale = _requested ?? (Scope.Site.PathsNameLocale ? Scope.Site.LocaleOfPath(path) : null);
+        var types = Model.EntryTypes(typeof(IPage), Scope.Site);
+        var selection = Model.Select(Scope.Site, typeof(IPage), types, _includes, template: true, own: []);
+        var result = Track(await _engine.ResolveAsync(Scope, path, _requested, selection, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false));
+        if (result.Problem is { } problem)
+        {
+            return new ResolvedNothing(problem);
+        }
+        var body = result.Body!;
+        if ((string?)body["kind"] == "redirect")
+        {
+            return new ResolvedRedirect((string)body["location"]!, (int)body["status"]!, (string?)body["locale"]);
+        }
+        var route = body["route"]!;
+        var locale = (string)route["locale"]!;
+        if (Model.ReadEntry((JsonObject)body["entry"]!, selection, query: false) is not IPage page)
+        {
+            return new ResolvedNothing(Fail.NotFound(NotFoundReason.Route, $"What is at '{path}' is of a type this host's model doesn't have.").Problem);
+        }
+        Locale = _requested ?? locale;
+        var crumbs = body["breadcrumbs"]!.AsArray().OfType<JsonObject>()
+            .Select(c => new Breadcrumb(Guid.Parse((string)c["id"]!), (string)c["type"]!, (string?)c["sys"]?["title"], (string?)c["sys"]?["url"], (string?)c["sys"]?["locale"]));
+        return new ResolvedPage(new EntryRead<IPage>((JsonObject)body["entry"]!, page), (string)route["path"]!, locale, [.. crumbs])
+        {
+            Canonical = (string?)route["canonical"],
+            CanonicalLocale = (string?)route["canonicalLocale"],
+        };
+    }
+
+    /// <summary>
+    /// An entry by id, or null when the reader can't see one of type <typeparamref name="T"/> (a content type, or an
+    /// interface several have) in the locale or its fallbacks.
+    /// </summary>
+    /// <param name="id">The entry's id.</param>
+    /// <param name="include">References to read whole, each a path of property names joined with dots: <c>["Author.Company", "Tags"]</c>.</param>
+    public async Task<EntryRead<T>?> EntryAsync<T>(Guid id, IReadOnlyCollection<string>? include = null, CancellationToken cancellationToken = default) where T : class
+    {
+        var types = Model.EntryTypes(typeof(T), Scope.Site);
+        var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));
+        var result = Track(await _engine.EntryAsync(Scope, id, Locale, selection, cancellationToken).ConfigureAwait(false));
+        // Another type's entry isn't a T: not found, as the id of nothing.
+        return result.Body is { } body && types.Any(t => Model.ReadKey(t) == (string?)body["type"]) ? Read<T>(body, selection, query: false) : null;
+    }
+
+    /// <summary>The site's singleton of a type, or null when none is live in the locale or its fallbacks.</summary>
+    /// <param name="key">A keyed singleton's key (a menu's <c>main</c>).</param>
+    /// <param name="include">References to read whole, as for <see cref="EntryAsync{T}"/>.</param>
+    public async Task<EntryRead<T>?> SingletonAsync<T>(string? key = null, IReadOnlyCollection<string>? include = null, CancellationToken cancellationToken = default) where T : class
+    {
+        var types = Model.EntryTypes(typeof(T), Scope.Site);
+        if (types is not [{ IsSingleton: true } type])
+        {
+            throw new InvalidOperationException($"{typeof(T).Name} isn't a singleton type of the model.");
+        }
+        if (Model.ReadKey(type) is not { } typeKey)
+        {
+            // A pending schema plan hasn't made the type yet: what shows none is purged with the site, as when one is published.
+            Track([$"s:{Scope.Site.Id}"]);
+            return null;
+        }
+        var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, Paths(include));
+        var result = Track(await _engine.SingletonAsync(Scope, typeKey, key, Locale, selection, cancellationToken).ConfigureAwait(false));
+        return result.Body is { } body ? Read<T>(body, selection, query: false) : null;
+    }
+
+    /// <summary>A list of the site's entries of a type (or of every type with an interface), with the Query API's filters, sorts and limits.</summary>
+    public SiteQuery<T> Query<T>() where T : class => new(this, Model.EntryTypes(typeof(T), Scope.Site));
+
+    /// <summary>
+    /// Pages in the order the editors gave them: a page and those below it, depth first (docs/spec/06-api.md#trees). For
+    /// navigation that follows the tree; a menu that editors choose is a <c>Menu</c> singleton, and a listing by date a
+    /// <see cref="Query{T}"/>. Pages that aren't live in the locale are left out with what is below them.
+    /// </summary>
+    /// <param name="root">The page to start from, which comes first; null for the site's root page.</param>
+    /// <param name="depth">How many levels below it to read: 1 for its children. Null reads every level.</param>
+    /// <param name="limit">How many pages to read at most: 1 to the Query API's largest page (500); null for its default page (50).</param>
+    /// <param name="after">An earlier page's <see cref="TreePage.Next"/>, to read on from where it ended.</param>
+    /// <param name="cancellationToken">Stops the read.</param>
+    /// <returns>The pages; none when there is no such page in the locale.</returns>
+    public async Task<TreePage> TreeAsync(Guid? root = null, int? depth = null, int? limit = null, string? after = null, CancellationToken cancellationToken = default)
+    {
+        var request = new TreeRequest { Root = root, Depth = depth, Limit = limit, Locale = Locale, Cursor = string.IsNullOrEmpty(after) ? null : after, Selection = s_sysOnly };
+        var result = Track(await _engine.TreeAsync(Scope, request, cancellationToken).ConfigureAwait(false));
+        return result.Body is not { } body ? new TreePage([], null)
+            : new TreePage([.. body["items"]!.AsArray().OfType<JsonObject>().Select(item => new TreeItem(item))], (string?)body["next"]);
+    }
+
+    internal async Task<EntryPage<T>> ListAsync<T>(EntriesRequest request, IReadOnlyList<ContentTypeSchema> types, IReadOnlyList<IReadOnlyList<string>> include,
+        CancellationToken cancellationToken) where T : class
+    {
+        var selection = Model.Select(Scope.Site, typeof(T), types, _includes, template: false, include);
+        var result = Track(await _engine.EntriesAsync(Scope, request with { Locale = Locale, Selection = selection }, cancellationToken).ConfigureAwait(false));
+        return new EntryPage<T>([.. result.Body!["items"]!.AsArray().OfType<JsonObject>().Select(item => Read<T>(item, selection, query: true))], (string?)result.Body["next"]);
+    }
+
+    /// <summary>What every entry carries (its title, its URL), and no fields.</summary>
+    private static readonly Selection s_sysOnly = SelectParser.Parse("sys");
+
+    private EntryRead<T> Read<T>(JsonObject document, Selection selection, bool query) where T : class =>
+        new(document, (T)Model.ReadEntry(document, selection, query)!);
+
+    private static IReadOnlyList<IReadOnlyList<string>> Paths(IReadOnlyCollection<string>? include) =>
+        include is null ? [] : [.. include.Select(p => p.Split('.'))];
+
+    /// <summary>
+    /// The tags of a list of these types, by the names the code gives them: also when the list can't be read, and while a
+    /// pending schema plan hasn't made a type yet, or has it under another name. Publishing one of them purges what showed the list.
+    /// </summary>
+    internal void TrackList(IEnumerable<ContentTypeSchema> types) => Track(types.Select(t => $"l:{Scope.Site.Id}:{t.Key}:{Locale ?? Scope.Site.DefaultLocale}"));
+
+    private void Track(IEnumerable<string> tags)
+    {
+        lock (_lock)
+        {
+            foreach (var tag in tags)
+            {
+                if (_seen.Add(tag))
+                {
+                    _tags.Add(tag);
+                }
+            }
+        }
+    }
+
+    private QueryResult Track(QueryResult result)
+    {
+        Track(result.CacheTags);
+        lock (_lock)
+        {
+            _restricted |= result.Restricted;
+        }
+        return result;
+    }
+}

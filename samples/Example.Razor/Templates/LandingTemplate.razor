@@ -1,0 +1,41 @@
+@* A page in the site's tree: the front page, which nothing is above, or a text page with its section's pages beside the text. *@
+@inherits PageTemplate<LandingPage>
+
+<PageHead Description="@Entry.Summary" />
+@if (Page!.Breadcrumbs.Count == 0)
+{
+    <div class="front">
+        <section class="front-intro">
+            <div class="front-intro-inner">
+                <h1 class="front-name" @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
+                @if (Entry.Summary is not null)
+                {
+                    <p class="front-line" @attributes="Edit(p => p.Summary)">@Entry.Summary</p>
+                }
+                <div class="body prose" @attributes="Edit(p => p.Body)">
+                    <RichTextView Value="Entry.Body" Field="@nameof(LandingPage.Body)" />
+                </div>
+            </div>
+        </section>
+        <LatestArticles />
+    </div>
+}
+else
+{
+    <article class="text-page">
+        <header class="page-header">
+            <Breadcrumbs />
+            <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading</h1>
+            @if (Entry.Summary is not null)
+            {
+                <p class="summary" @attributes="Edit(p => p.Summary)">@Entry.Summary</p>
+            }
+        </header>
+        <div class="page-layout">
+            <div class="body prose" @attributes="Edit(p => p.Body)">
+                <RichTextView Value="Entry.Body" Field="@nameof(LandingPage.Body)" />
+            </div>
+            <SectionNavigation />
+        </div>
+    </article>
+}

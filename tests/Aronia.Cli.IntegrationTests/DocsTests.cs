@@ -6,9 +6,9 @@ using Aronia.Cli.Skill;
 namespace Aronia.Cli.IntegrationTests;
 
 /// <summary>
-/// Docs as tested artifacts (docs/spec/11-dx-testing.md#docs-as-tested-artifacts), for the CLI, the skill and llms.txt:
+/// Docs as tested artifacts (docs/spec/11-dx-testing.md#docs-as-tested-artifacts), for the CLI and the skill:
 /// generated documents are current, every command and option is named in the reference next to its command, every
-/// command the skill or llms.txt mentions exists, and every operation has a reference entry.
+/// command the skill mentions exists, and every operation has a reference entry.
 /// </summary>
 public sealed partial class DocsTests
 {
@@ -54,7 +54,7 @@ public sealed partial class DocsTests
     }
 
     [Fact]
-    public async Task The_samples_skill_is_current_and_every_command_it_or_llms_txt_mentions_exists()
+    public async Task The_samples_skill_is_current_and_every_command_it_mentions_exists()
     {
         await using var host = await SampleHost.StartAsync(module: false);
         using var cli = new CliSession(host, Repo.PathOf("samples"));
@@ -65,10 +65,8 @@ public sealed partial class DocsTests
         // Installed, the committed copy reads as current; doctor agrees.
         Assert.Equal("current", SkillCommands.State(Repo.PathOf("samples", ".claude", "skills", "aronia"), new GeneratedSkill((string)printed["skill"]!, (string)printed["reference"]!, (string)printed["hash"]!)));
 
-        var llms = await host.Query.GetStringAsync("/llms.txt", TestContext.Current.CancellationToken);
-        var llmsFull = await host.Query.GetStringAsync("/llms-full.txt", TestContext.Current.CancellationToken);
         var root = Root();
-        foreach (var (source, text) in new[] { ("SKILL.md", (string)printed["skill"]!), ("reference.md", (string)printed["reference"]!), ("llms.txt", llms), ("llms-full.txt", llmsFull) })
+        foreach (var (source, text) in new[] { ("SKILL.md", (string)printed["skill"]!), ("reference.md", (string)printed["reference"]!) })
         {
             foreach (Match mention in Mention().Matches(text))
             {
@@ -83,13 +81,12 @@ public sealed partial class DocsTests
             Assert.Contains(option.Groups[1].Value, options);
         }
 
-        // Every operation in the catalog has a reference entry, in the skill's reference and in llms.txt.
+        // Every operation in the catalog has a reference entry, in the skill's reference.
         var operations = (await cli.RunAsync("ops")).Ok().Data!["items"]!.AsArray().Select(o => (string)o!["name"]!).ToList();
         Assert.NotEmpty(operations);
         foreach (var operation in operations)
         {
             Assert.Contains($"`{operation}`", (string)printed["reference"]!, StringComparison.Ordinal);
-            Assert.Contains($"`{operation}`", llms, StringComparison.Ordinal);
         }
     }
 
@@ -181,5 +178,33 @@ public sealed partial class DocsTests
         // The pools against the test server's max_connections (02).
         Assert.Contains("connections for reads", (string?)findings.First(f => (string?)f["check"] == "connections")["message"], StringComparison.Ordinal);
         Assert.Equal(0, (int)run.Data["errors"]!);
+        // Nothing here shares a host name with the CMS.
+        Assert.DoesNotContain(findings, f => (string?)f["check"] is "sharedHostName" or "reservedAddress");
+    }
+
+    [Fact]
+    public async Task Doctor_lists_published_pages_at_an_address_the_cms_has_and_notes_the_shared_host_name()
+    {
+        var apart = await SampleHost.StartAsync(module: false, configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Origin"] = "https://www.example.com", ["Aronia:Admin:Origin"] = "https://cms.example.com",
+        });
+        var created = await apart.Authoring.PostAsync(new Uri("plans/apply", UriKind.Relative), new StringContent("""
+            { "plan": { "version": 1, "namespace": "0b54c9f2-2c5e-4d0b-9f0b-6f3f6f1d9b6a", "publish": true, "steps": [
+              { "create": "landingPage", "key": "home", "site": "main", "locale": "en", "fields": { "slug": "home", "heading": "Home" } },
+              { "create": "landingPage", "key": "admin", "site": "main", "locale": "en", "parent": { "$key": "home" }, "fields": { "slug": "admin", "heading": "Admin" } } ] } }
+            """, System.Text.Encoding.UTF8, "application/json"), TestContext.Current.CancellationToken);
+        Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+
+        await using var host = await apart.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.com" });
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        var findings = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();
+        var shared = findings.Single(f => (string?)f!["check"] == "sharedHostName")!;
+        Assert.Equal("info", (string?)shared["severity"]);
+        Assert.Contains("www.example.com", (string?)shared["message"], StringComparison.Ordinal);
+        var page = findings.Single(f => (string?)f!["check"] == "reservedAddress")!;
+        Assert.Equal("warning", (string?)page["severity"]);
+        Assert.Contains("is published at /admin in 'main' (en)", (string?)page["message"], StringComparison.Ordinal);
+        Assert.NotNull(page["fix"]);
     }
 }

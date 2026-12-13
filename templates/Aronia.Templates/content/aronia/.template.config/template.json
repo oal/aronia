@@ -5,7 +5,7 @@
   "identity": "Aronia.Templates.Project",
   "groupIdentity": "Aronia.Templates.Project",
   "name": "Aronia project",
-  "description": "An Aronia project: the ASP.NET Core host, the content model, integration tests, an Aspire AppHost, the seed plan, and a TanStack Start or Astro front end with preview and revalidation.",
+  "description": "An Aronia project: the ASP.NET Core host, the content model, integration tests, an Aspire AppHost, the seed plan, and a TanStack Start, Astro or Razor front end with preview.",
   "shortName": "aronia",
   "sourceName": "AroniaStarter",
   "preferNameDirectory": true,
@@ -20,11 +20,13 @@
       "choices": [
         { "choice": "tanstack", "description": "TanStack Start: the catch-all route, templates, preview and revalidation." },
         { "choice": "astro", "description": "Astro: the catch-all page, templates, preview and revalidation, rendered on demand on Node." },
+        { "choice": "razor", "description": "Razor: the site rendered by the host itself, with a component per content type and preview. No Node." },
         { "choice": "none", "description": "No front end: the host, the model and the tests." }
       ]
     },
     "tanstack": { "type": "computed", "value": "(frontend == \"tanstack\")" },
     "astro": { "type": "computed", "value": "(frontend == \"astro\")" },
+    "razor": { "type": "computed", "value": "(frontend == \"razor\")" },
     "web": { "type": "computed", "value": "(frontend == \"tanstack\" || frontend == \"astro\")" },
     "projectIdentifier": {
       "type": "derived",
@@ -49,7 +51,7 @@
       "type": "parameter",
       "datatype": "integer",
       "defaultValue": "5181",
-      "description": "The front end's local port: aronia.json's dev.webPort and preview URL (aronia dev and the AppHost use it)."
+      "description": "The front end's local port: aronia.json's dev.webPort and preview URL (aronia dev and the AppHost use it). With Razor or no front end there is none."
     },
     "cmsAddress": {
       "type": "generated",
@@ -68,6 +70,18 @@
       "generator": "join",
       "parameters": { "symbols": [{ "type": "const", "value": "\"webPort\": " }, { "type": "ref", "value": "webPort" }], "separator": "" },
       "replaces": "\"webPort\": 5181"
+    },
+    "seedSentence": {
+      "type": "generated",
+      "generator": "switch",
+      "datatype": "string",
+      "parameters": {
+        "cases": [
+          { "condition": "(frontend == \"razor\")", "value": "the site shows the new content at once." },
+          { "condition": "", "value": "the front end serves the new content as soon as the revalidate webhook arrives." }
+        ]
+      },
+      "replaces": "the front end serves the new content as soon as the revalidate webhook arrives."
     }
   },
   "forms": {
@@ -79,6 +93,7 @@
         { "condition": "(!tanstack)", "exclude": ["web/**"] },
         { "condition": "(!astro)", "exclude": ["web-astro/**"] },
         { "condition": "(astro)", "rename": { "web-astro/": "web/" } },
+        { "condition": "(!razor)", "exclude": ["AroniaStarter.Cms/**/*.razor", "AroniaStarter.Cms/wwwroot/**"] },
         { "condition": "(!skill)", "exclude": [".claude/**"] }
       ]
     }

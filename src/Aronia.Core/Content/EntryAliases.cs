@@ -50,6 +50,22 @@ public sealed record SiteAddress(string? Origin, IReadOnlyList<string> Aliases, 
     /// <summary>Each of the site's locales that has an origin, with it (<c>origins</c> on <c>GET /sites</c>).</summary>
     public IReadOnlyDictionary<string, string> Origins(IEnumerable<string> locales) =>
         locales.Select(l => (Locale: l, Origin: OriginOf(l))).Where(p => p.Origin is not null).ToDictionary(p => p.Locale, p => p.Origin!, StringComparer.Ordinal);
+
+    /// <summary>A path on an origin; a URL, or a path without an origin, as it is.</summary>
+    public static string Absolute(string path, string? origin)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return origin is null || HasScheme(path) ? path : origin.TrimEnd('/') + (path.StartsWith('/') ? path : "/" + path);
+    }
+
+    private static bool HasScheme(string url)
+    {
+        var colon = url.IndexOf(':', StringComparison.Ordinal);
+        return colon > 0 && char.IsAsciiLetter(url[0]) && url.AsSpan(0, colon).IndexOfAnyExcept(s_schemeCharacters) < 0;
+    }
+
+    private static readonly System.Buffers.SearchValues<char> s_schemeCharacters =
+        System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-");
 }
 
 /// <summary>A locale's origin (null when none is configured) and aliases, for a site with a host per locale.</summary>

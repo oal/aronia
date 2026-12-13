@@ -43,6 +43,7 @@ public static class IdentityBuilderExtensions
         {
             options.Configure(configure);
         }
+        services.TryAddSingleton<ICmsOrigin, IdentityCmsOrigin>();
         services.TryAddSingleton<ClientMetadataResolver>();
         services.TryAddSingleton<AuthorizationServer>();
         services.TryAddSingleton<IdentityProviders>();
@@ -102,6 +103,8 @@ public static class IdentityBuilderExtensions
                 cookie.Cookie.SameSite = SameSiteMode.Lax;
             })
             .AddOpenIdConnect(IdentityEndpoints.OidcScheme, _ => { });
+        services.Configure<AuthenticationOptions>(authentication => authentication.SchemeMap[IdentityEndpoints.OidcScheme].HandlerType = typeof(CmsOpenIdConnectHandler));
+        services.TryAddTransient<CmsOpenIdConnectHandler>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<AuthenticationOptions>, ProviderSchemes>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<OpenIdConnectOptions>, ProviderOidcOptions>());
         return builder;

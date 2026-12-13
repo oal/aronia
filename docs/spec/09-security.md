@@ -642,6 +642,7 @@ so production can't be mistaken for anything else.
   was issued with (`tokens.create` with `kind: read`, `groups`); `Aronia:Query:PrivateSites` makes a site need a token.
   Hidden entries are `not_found`, hidden references `null` (and hidden ancestors, alternates and field-fallback
   values left out), and responses with restricted content are `Cache-Control: private` with `Vary: Authorization`.
+  Since M19-A, what a token may read is decided in `ReadScopes` (`Aronia.Reading`), for reads over HTTP and in process alike.
 - As built (M4-B): a preview token (`arp_`) reads its stack on the Query API of its site only, sees every visibility,
   and its responses are `private, no-store`. Creating one needs `content.read` (the right to read drafts; site and
   changeset grant limits come with v1's grants, checked in the same place) and open changesets; it lasts an hour by
@@ -657,6 +658,11 @@ so production can't be mistaken for anything else.
   the token and only in preview responses, which are themselves `private, no-store`. In the browser, each admin tab's
   preview frame has its own token cookie (a slot), `HttpOnly`; only the selector naming the slot is readable by script
   ([07](07-frontend.md#the-admin-preview-pane)).
+
+- In a Razor front end (M19-B) the app signs visitors in with ASP.NET Core, and one hook (`options.VisitorGroups`) maps the request's user to the
+  visibility groups they may read ([07](07-frontend.md#requests)). The query engine enforces them as it does a read token's, and
+  a page read with them is `private`. `ReadRequest.VisitorGroups` is trusted as given, so
+  only code that has authenticated the visitor may set it, while `ReadRequest.PreviewToken` is always checked.
 
 ## Content and upload safety
 
@@ -764,6 +770,25 @@ so production can't be mistaken for anything else.
   they rank by full text.
 - Problem responses never contain stack traces. `WWW-Authenticate` survives custom error pages.
 
+### A site and the admin on one host name
+
+A site and `/admin` may share a host name, in production too: with the Razor front end in the host (M19,
+[07](07-frontend.md#the-razor-front-end-m19)), or with another front end behind a proxy that splits by path. It is simpler to
+run and fine for many smaller sites, and it is each developer's choice. Separate host names are the recommendation.
+
+The risk to know: the browser then treats the site and the admin as one origin. Script that gets into a public page
+(a third-party tag, an injection bug in a template) runs with the session of an editor who visits it and can call the
+Authoring API as that person, within their rights. `HttpOnly` cookies and the admin's own CSP don't stop it. Approving and
+other actions that need a step-up still need the person, unless they stepped up a moment ago. What lowers the risk:
+
+- give the CMS its own host name, from the same process (`Aronia:Admin:Origin` and `Aronia:Identity:Issuer`, beside the site's origin): each
+  then answers on its own only ([02](02-architecture.md#one-process-two-host-names-m19));
+- run the site in a [site-only host](02-architecture.md#site-only-hosts-m19), with a database user that may only read;
+- send a strict `Content-Security-Policy` on the site's pages and load no third-party script there.
+
+Two host names under one domain (`www.example.com` and `cms.example.com`) are enough: they are two origins, and the admin's cookies are
+the CMS's host name's alone. `aronia doctor` mentions a shared host name as a note (`info`), never as a warning or an error.
+
 ## Audit
 
 - **The event log is the audit trail** ([10 Platform](10-platform.md#event-log)). Every operation that changes
@@ -811,6 +836,7 @@ so production can't be mistaken for anything else.
 | An agent works around a refusal (other ref spelling, env, token) | Refusals are checked on the server against the actor and the resource, not the spelling. Attempts are audited. |
 | Draft content leaks to the public | Separate Query API, preview tokens only, `private, no-store` for previews |
 | Stored XSS through content or uploads | AST rich text, upload sniffing and sanitizing, sandbox CSP, a separate asset host |
+| Script on a public page acts as an editor, when the site and the admin share a host name (M19) | Documented, not prevented: another host name or a site-only host separates them ([above](#a-site-and-the-admin-on-one-host-name)); step-up for approvals |
 | SSRF through webhooks, imports or CIMD | Connect-time address checks, pinning, no private redirects |
 | Token theft | Short-lived reference tokens, rotation with reuse detection, prefixes for secret scanning, connection revocation |
 | A malicious OAuth client or a client id that points inward (as built, M7) | CIMD fetched through the SSRF guard, exact redirect matching, the client's host and loopback warnings on the consent page, tokens bound to one resource, a code or refresh token reused revokes the connection |

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Problems;
+using Aronia.Reading;
 
 namespace Aronia.Core.Tests;
 
@@ -70,6 +71,15 @@ public sealed class RichTextFixtureTests
         fixture["keys"] is JsonObject keys ? key => Guid.TryParse((string?)keys[key], out var id) ? id : null : null;
 
     /// <summary>A valid fixture's document is written as the Markdown it carries (internal links by their URL), as <c>toMarkdown</c> writes it.</summary>
+    /// <summary><c>ToPlainText</c> is <c>toPlainText</c>: the fixture's <c>text</c>.</summary>
+    [Theory]
+    [MemberData(nameof(Valid))]
+    public void Reads_the_text_of_the_fixture_like_the_front_end(string name)
+    {
+        var fixture = Load("valid", name);
+        Assert.Equal((string?)fixture["text"], RichText.FromJson(fixture["doc"]!.AsObject()).ToPlainText());
+    }
+
     [Theory]
     [MemberData(nameof(Valid))]
     public void Writes_the_valid_fixture_as_its_markdown(string name)

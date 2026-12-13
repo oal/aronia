@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:d30e16945e656346a5aa8e5ceda0ef640f62f314badaa4b2acce6ae3952aafe6"
+    "x-aronia-catalog-hash": "sha256:d5595bda4386faef982d8bc0dd20d3e51fa1351d48e48c51314480c6e9c90e5d"
   },
   "servers": [
     {
@@ -1176,6 +1176,7 @@
           "conflict/changesetNotOpen",
           "conflict/fieldConflict",
           "conflict/routeTaken",
+          "validation/addressReserved",
           "validation/requiredMissing",
           "validation/invariantNotPublished",
           "validation/requiredRefNotLive",
@@ -4663,6 +4664,7 @@
           "validation/treeCycle",
           "validation/parentNotLive",
           "conflict/routeTaken",
+          "validation/addressReserved",
           "conflict/noRoomBetween",
           "not_found/entry",
           "conflict/changesetNotOpen",
@@ -4922,6 +4924,7 @@
           "validation/fieldInvalid",
           "conflict/fieldConflict",
           "conflict/routeTaken",
+          "validation/addressReserved",
           "not_found/entry"
         ]
       }
@@ -5185,6 +5188,7 @@
         "x-aronia-reasons": [
           "not_found/entry",
           "conflict/routeTaken",
+          "validation/addressReserved",
           "conflict/changesetNotOpen"
         ]
       }
@@ -37060,6 +37064,77 @@
               "outboundOn"
             ]
           },
+          "addresses": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "shared": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "site": {
+                      "type": "string"
+                    },
+                    "hostName": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "locales": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "site",
+                    "hostName",
+                    "locales"
+                  ]
+                }
+              },
+              "reserved": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "site": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "address": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "site",
+                    "locale",
+                    "path",
+                    "address"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "shared",
+              "reserved"
+            ]
+          },
           "connections": {
             "type": [
               "object",
@@ -40537,6 +40612,7 @@
             ],
             "enum": [
               "adHocDocumentsOff",
+              "addressReserved",
               "approvalRequired",
               "approvalStale",
               "asset",
@@ -41367,6 +41443,12 @@
             "reason": "redirectLoop",
             "description": "The redirect would lead back to itself.",
             "hint": "Point it at a page, not a redirect chain back to it."
+          },
+          {
+            "code": "validation",
+            "reason": "addressReserved",
+            "description": "The address belongs to the CMS, which shares its host name with the site (/admin, /api and the rest), or to the site's front end (/__aronia).",
+            "hint": "Choose another address, or give the CMS a host name of its own."
           },
           {
             "code": "validation",

@@ -54,6 +54,9 @@ public sealed class OperationContext
     /// <summary>Builds asset URLs for the stubs authoring reads return (null when the host has none).</summary>
     public Media.IAssetUrls? AssetUrls { get; init; }
 
+    /// <summary>Where sites share an address with the CMS, so its addresses are refused to pages (null when the host shares none).</summary>
+    public Entries.ISharedAddresses? SharedAddresses { get; init; }
+
     /// <summary>How draft history is kept: the autosave bucket (<c>Aronia:History</c>).</summary>
     public Entries.HistoryOptions History { get; init; } = new();
 

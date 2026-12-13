@@ -10,7 +10,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   the key history, the property suite); M3 the operation catalog and Authoring API (authorization in the executor, dry
   runs and confirm tokens, idempotency, tokens, runs and chunked plans, OpenAPI); M4 the query engine and Query API
   (REST, `select`/`where`/`sort`, cache tags, preview stacks, `batch`, full-text search, `LatencyBenchmark`); M5 the
-  tools (the typed client, Markdown, the CLI's verbs, plan files, the stdio MCP, `aronia skill`/`doctor`, `/llms.txt`);
+  tools (the typed client, Markdown, the CLI's verbs, plan files, the stdio MCP, `aronia skill`/`doctor`);
   M6 the front end and platform (jobs, webhooks, blobs, NetVips, `@aronia-cms/preview`/`react`/`tanstack-start`,
   `dotnet new aronia`, Aspire, `aronia dev`); M7 the remote MCP server on our own OAuth server (ADR 0023); G draft
   history and restore, `/resolve?url=`, the key ring in Postgres, S3 and Azure blobs, the CLI's browser sign-in.
@@ -39,6 +39,9 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `handlers` verbs and the starter's example handler (`AroniaStarter.Cms/Reactions`); M18-B documents in webhook
   deliveries (`include: document`, `where`, `select`, `events.types`); M18-C the admin's System section (webhooks,
   jobs with the JSON input editor and step-up for destructive runs, event handlers; [13](docs/spec/13-admin.md#system)).
+- **The Razor front end (M19, [12](docs/spec/12-roadmap.md#the-razor-front-end-m19), ADR 0031, done):** M19-A typed reading in process
+  (`Aronia.Reading`); M19-B rendering (`Aronia.Razor`, with the sample site in Razor); M19-C reserved addresses, a host name each for the site
+  and the CMS, site-only hosts (`Aronia:Roles=site`) and `dotnet new aronia --frontend razor`.
 
 ## Build and test
 
@@ -70,9 +73,11 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   packages build to `dist/` with `tsc`, the front end with Vite) and `pnpm test` (typecheck + Vitest in each
   project; it needs `pnpm build` first, because the front end typechecks against the packages' `dist/`). Commit
   `pnpm-lock.yaml`.
-- The review UI (`packages/admin`, private) is built and embedded by `src/Aronia.Admin`'s own build, so
-  `dotnet build` needs Node and pnpm. The `BuildAdminUi` target runs pnpm only when `packages/admin/dist` is missing or older
-  than the sources under `packages/`; `-p:BuildAdminUi=false` embeds a `dist` built elsewhere. Never commit built files. Its tests are Vitest with Testing Library
+- `dotnet build` needs Node (22.13 or later) and pnpm: `src/Aronia.Admin` embeds the build of `packages/admin`, and `src/Aronia.Razor` the
+  build of `packages/razor`. `src/EmbeddedUi.targets` makes both, only when the package's `dist` is missing or older than the sources
+  under `packages/`, and through `scripts/build-embedded-ui.mjs`, whose lock makes builds that run at once take turns over pnpm.
+  `-p:BuildEmbeddedUi=false` embeds a `dist` built elsewhere. Never commit built files.
+- The review UI is `packages/admin` (private). Its tests are Vitest with Testing Library
   on happy-dom against a fake host (`packages/admin/test/harness.tsx`); keep it free of `any`, and of rules (it calls
   the Authoring API only). The page's CSP allows no inline script or style: host settings go in the
   `aronia-config` meta tag `Aronia.Admin` fills in. Storybook (M16-A, local only): `pnpm --filter @aronia-cms/admin
@@ -122,7 +127,7 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
 - CI (`.github/workflows/ci.yml`) runs exactly this with `ContinuousIntegrationBuild=true`: locked restore, build,
   test, `aronia codegen --check` in `samples/`, `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm test`, the admin's
   `build-storybook`, and the
-  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`). Run the same locally before a large change.
+  E2E scripts (`e2e-m1.sh`, `e2e-mcp.sh`, `e2e-admin.sh`, `e2e-sync.sh`, `e2e-testing.sh`, `e2e-razor.sh`, `e2e-cli-dist.sh`, `e2e-template.sh`, `e2e-efcore.sh`). Run the same locally before a large change.
   It runs only when started by hand (`workflow_dispatch`; Actions minutes are limited), so the local run is the gate.
 - Restore uses nuget.org only (`DisableImplicitLibraryPacksFolder`): a source-built SDK (Fedora's, for one) carries `library-packs` copies of
   `Microsoft.NET.ILLink.Tasks`/`Microsoft.DotNet.ILCompiler` that hash differently, which
@@ -187,6 +192,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   (`ARONIA_PROPERTY_ITERATIONS=300`). The overlay loads its entries in bulk (`IContentStore.GetEntryInputsAsync` and
   `EntryLoader.Load(ctx, inputs, layer)`, the same view `LoadAsync` builds) on the Query pool; don't add per-entry
   queries to it. `OverlayBenchmark` (`ARONIA_PERF=1`) measures it by overlap.
+- Structured data (`packages/client/src/jsonld.ts` and `JsonLdGraph` in `src/Aronia.Core/Reading`,
+  [07](docs/spec/07-frontend.md#structured-data)): the graph is defined by `tests/fixtures/jsonld/cases.json`, which both run
+  (`jsonld.test.ts`; `FixtureTests` in the Razor tests). A change to a node, an id or what is left out is a change to the cases
+  first. Nothing about schema.org goes in the content model, the API or the admin.
 - The stega codec is written three times, on purpose: `Aronia.Content.Stega` (the engine's marking, and `Unmark` on
   writes), `@aronia-cms/preview`'s `stega.ts` (the overlay; re-exported by the adapters) and the clean rule
   `withoutMarks` in `packages/client/src/marks.ts` (the client can't import the preview package, which depends on it).
@@ -313,6 +322,14 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   reader (`Reader.Filter` for SQL, `Reader.Sees` for rows) and must work for a stack (join a stack's relation through
 `LATERAL` with the correlation in its `WHERE`: a plain join isn't pushed into the union, see docs/perf/m4.md); `PreviewTests` and
   `QueryProperties` (stack versus publishing in order) are the checks.
+- Typed reads in process (M19-A, `src/Aronia.Core/Reading`, [07](docs/spec/07-frontend.md#reading)): `SiteReaders` →
+  `SiteReader`/`SiteQuery` call `QueryEngine` and nothing else; `ReadModel` turns includes into the engine's `Selection` and
+  its answers into model instances. `ReadScopes` is the one place that says what a token or a visitor's groups read; the
+  Query API's endpoints use it too. The generated readers learn what a read included from an ambient `ReadLevel`
+  (`FieldJson.Read`, thread-static, synchronous reads only): a new field kind that resolves something needs its case in
+  `FieldJson`, in `ReadModel.Follow` and in `ResolvedValueTests`. What a read fills in stays out of equality and of what
+  `ToFields` writes. While a schema plan is pending keys are translated both ways (`ReadModel.ReadKey`, `Upgrade`).
+  `TypedReadTests` compares with REST for the same selection: extend it with any new read.
 - Search documents trail publishing: the `SearchIndexer` (worker role) reads the event log. Tests call
   `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. Since M11-C it keeps `draft_search_documents` (each
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a
@@ -498,6 +515,44 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   starts `astro dev` in the background when it detects a coding agent (`CLAUDECODE` and friends), which looks like a
   crash to Aspire and `aronia dev`: the starter's `dev` script is `astro dev --ignore-lock`, which stays in the
   foreground. Under load a source-built SDK sometimes crashes a build ("Internal CLR error"); the script retries those.
+- The Razor front end (`src/Aronia.Razor`, M19-B, [07](docs/spec/07-frontend.md#the-razor-front-end-m19)): a site in static
+  Razor components in the host. It only renders: reading is `Aronia.Reading` in the core, and what a template needs and the
+  engine can't do is added to the engine for every API. `TemplateMap` finds templates and views by what they inherit,
+  `SitePages` answers requests, `SiteEndpoints` maps them after every other endpoint. Its tests are `tests/Aronia.Razor.Tests`,
+  with a site of their own (`Site/`); a project in this repository with Razor templates sets `AroniaRazorProject=true`, which
+  references the package and its analyzer (`src/Aronia.Razor.Analyzers`, `ARN0034` and `ARN0035`, packed into `Aronia.Razor`; its
+  tests are `SiteAnalyzerTests` in the generator tests).
+- `samples/Example.Razor` is the sample site in Razor: the CMS, the admin and the site in one host, over `samples/Example.Cms`'
+  model, database and blobs (`dotnet run --project samples/Example.Razor`, http://localhost:5190). A change to what
+  `samples/web` shows is a change to both: `scripts/e2e-razor.sh` (checks in `scripts/razor-e2e.mjs`) fails on any difference in
+  status, headers, head, structured data, text, links or images that it doesn't name. It also drives the admin's preview pane on
+  the Razor site, on the site's origin and another, and runs the published site in Production and without its database. Ports
+  55447, 5197 and 3197 (`ARONIA_E2E_RAZOR_{PG_PORT,PORT,WEB_PORT}`); `ARONIA_E2E_RAZOR_ONLY=compare` (`look`, `preview`,
+  `refused`, `siteonly`, `production`) runs one part; pictures of both sites in `artifacts/e2e-razor/shots`. The site-only host runs on
+  5198 (`ARONIA_E2E_RAZOR_SITE_PORT`).
+- Host names (M19-C, [02](docs/spec/02-architecture.md#one-process-two-host-names-m19)): `HostNames` (`Aronia.AspNetCore`) decides from configuration
+  whether a site, in one locale, and the CMS (`Aronia:Admin:Origin` and the issuer) share an address, and `On(HttpContext)` what answers
+  at a request's host; the core asks it through `ISharedAddresses`. Compare host names in ASCII only (`SiteOrigins.Parse`, `IdnHost`):
+  `Request.Host` has them decoded. An endpoint of the CMS carries
+  `CmsSurface`, one of the rendered site `SiteSurface` (`HostNamesPolicy` takes the others out of routing); what a module maps
+  through `IAroniaEndpoints` is the CMS's. `ReservedAddresses` refuses a page at the CMS's addresses, from route planning in
+  `Routing`: a new top-level path the host serves joins `ReservedAddresses.Cms`.
+- A site-only host (`Aronia:Roles=site`) writes nothing: `SiteOnlyStartup` replaces migration and schema plans, and
+  `SiteOnlyService` is its only loop. A new background loop must not run there, and a startup task that readers need overrides
+  `RunSiteOnlyAsync` without writing. Its database user may have `SELECT` alone: a read path that records something skips that there
+  (`HostInfo.SiteOnly`, as `AssetServer` and `TokenAuthenticator` do), and a system key readers need joins `SystemKeys.Shared`, which the
+  CMS's host makes at startup. `SiteOnlyDatabaseTests` run one as such a user; add a new read path there. Tests start one with
+  `host.StartReplicaAsync(...)`; the local developer signs in at `localhost` only, so tests with two host names give the CMS that one.
+- 07's examples of visitors who sign in and forms are the code in `tests/Aronia.Razor.Tests/Examples` (`DocsExampleTests` compares them, by the
+  fences' `example=…`): change both.
+- The Razor starter is in the template's `AroniaStarter.Cms` (`App.razor`, `Layouts`, `Templates`, `wwwroot`; left out of the other front ends).
+  `ARONIA_E2E_TPL_ONLY=razor scripts/e2e-template.sh` proves it alone, in about a minute.
+- Four rules of the Razor front end exist twice, on purpose: `PreviewRules` (with `HostRules`) and `@aronia-cms/preview`'s routes,
+  `ImageRules` and `SeoRules` and `@aronia-cms/client`'s image and head helpers, `RichTextView` and `toHtml`. A change to one is a
+  change to both and to `tests/fixtures/{preview,images,seo}/cases.json` and `tests/fixtures/richtext`, which both suites run
+  (`FixtureTests` and `RichTextFixtureTests`; `server-fixtures.test.ts`, `page-fixtures.test.ts` and `fixtures.test.ts`).
+- The overlay's script that `Aronia.Razor` serves is the build of `packages/razor` (private) over `@aronia-cms/preview`, made and
+  embedded by the .NET build as the admin's is. `packages/razor/test` runs the built file, so it needs `pnpm build` first.
 - `@aronia-cms/astro` (`packages/astro`): TS in `src/` (built to `dist/`), the `.astro` components in `components/`
   (shipped as source; they import `../dist/…`, so build before testing). Its tests run a static Astro build of
   `test/fixture` over `test/fake-cms.ts` in a child process (`test/build-fixture.mjs`; spawn it asynchronously, the

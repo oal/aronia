@@ -201,7 +201,8 @@ export function readPatch(data: unknown): PatchMessage | null {
 // (`--aronia-region-color`, `-width`, `-style`, `-offset`, `-fade-in`, `-fade-out`, `-delay`, `-group-strength`,
 // `--aronia-highlight-fill`). Hover outlines the innermost region under the pointer only, not every region around it,
 // after a short delay (passing over doesn't flash) and fading in and out; a region holding others (a list, an item) is
-// outlined fainter. Transitions start a moment after mounting, so the outlines don't fade out on load.
+// outlined fainter. Transitions start a moment after mounting, so the outlines don't fade out on load. The badge's link
+// is the exception (`!important`): most sites colour every `a`, for their own background, not the badge's.
 const OVERLAY_STYLE = `@layer aronia{
 html[data-aronia-overlay] [data-aronia]{cursor:pointer;outline:var(--aronia-region-width,2px) var(--aronia-region-style,solid) transparent;outline-offset:var(--aronia-region-offset,4px)}
 html[data-aronia-overlay][data-aronia-settled] [data-aronia]{transition:outline-color var(--aronia-region-fade-out,.25s) ease-out}
@@ -225,7 +226,7 @@ html[data-aronia-overlay] [data-aronia-editing],html[data-aronia-overlay] [data-
 @media (prefers-reduced-motion:reduce){#aronia-regions>div{transition:none!important}}
 #aronia-preview-badge{position:fixed;z-index:2147483647;right:12px;bottom:12px;display:flex;gap:.6em;align-items:center;
 padding:.45em .8em;border-radius:999px;background:#111;color:#fff;font:13px/1.3 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3)}
-#aronia-preview-badge a{color:#8ab4f8}
+#aronia-preview-badge a{color:#8ab4f8!important}
 }`;
 
 /** Describes the stack for the badge: "shared drafts + 2 changesets". */

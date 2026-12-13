@@ -70,6 +70,12 @@ export const nb: Catalog = {
   "reason.changesetNotOpen": "Endringssettet er ikke åpent for dette",
   "reason.missingPermission": "Du har ikke tillatelse til dette",
   "reason.lastSignInMethod": "Det er din siste måte å logge inn på",
+  "reason.addressReserved": "Denne adressen kan ikke brukes",
+  "reason.addressReserved.host": "{path} er en av CMS-ets egne adresser på {host}, så besøkende ville aldri sett det du publiserer der.",
+  "reason.addressReserved.cms": "{path} er en av CMS-ets egne adresser her, så besøkende ville aldri sett det du publiserer der.",
+  "reason.addressReserved.site": "{path} er en adresse nettstedet selv trenger.",
+  "reason.addressReserved.hint": "Velg en annen adresse: endre adressenavnet, eller flytt siden under en annen side.",
+  "reason.addressReserved.error": "Denne adressen tilhører CMS-et eller nettstedet selv. Velg en annen.",
 
   "home.greeting": "Hei, {name}",
   "home.lede": "Det som venter på deg i dag, og det du jobbet med sist.",

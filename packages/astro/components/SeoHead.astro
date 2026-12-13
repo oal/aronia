@@ -1,6 +1,7 @@
 ---
 // The page head from seoHead(): the title, the description, robots noindex (preview), the canonical link and the
-// hreflang alternates. Put it in <head>.
+// hreflang alternates, and the structured data. Put it in <head>.
+import { jsonLdText } from "@aronia-cms/client";
 import type { AroniaHead } from "../dist/seo.js";
 
 interface Props {
@@ -14,3 +15,4 @@ const { head } = Astro.props;
 {head.noIndex && <meta name="robots" content="noindex" />}
 {head.canonical !== null && <link rel="canonical" href={head.canonical} />}
 {head.alternates.map((alternate) => <link rel="alternate" hreflang={alternate.hreflang} href={alternate.href} />)}
+{head.jsonLd && <script is:inline type="application/ld+json" set:html={jsonLdText(head.jsonLd)} />}

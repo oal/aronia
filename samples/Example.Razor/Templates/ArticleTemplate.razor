@@ -1,0 +1,86 @@
+@* An article. [Include] reads the author whole, for the bio; every other reference has its title and URL without it. *@
+@inherits PageTemplate<Article>
+@attribute [Include(nameof(Article.Author))]
+
+<PageHead Title="@Entry.Seo.Title" Description="@Description" NoIndex="Entry.Seo.NoIndex" />
+<article class="article">
+    <header class="article-header">
+        <Breadcrumbs />
+        <p class="eyebrow">@Request.Words().Kind(Entry.Kind)</p>
+        <h1 @attributes="Edit(a => a.Heading)">@Entry.Heading</h1>
+        @if (Entry.Summary is not null)
+        {
+            <p class="summary" @attributes="Edit(a => a.Summary)">@Entry.Summary</p>
+        }
+        <p class="byline">
+            @if (Entry.Author is not null)
+            {
+                <span class="author">@Request.Words().By @Entry.Author.Title</span>
+            }
+            <time datetime="@Entry.PublishedOn.ToString("yyyy-MM-dd")">@Request.Words().Date(Entry.PublishedOn)</time>
+        </p>
+    </header>
+    @if (Entry.Hero is not null)
+    {
+        <figure class="lead-image">
+            <Picture Source="Entry.Hero" Preset="card" Sizes="(min-width: 72rem) 70rem, 100vw" Class="hero-image" Priority />
+        </figure>
+    }
+    <div class="article-layout @(Entry.FactBox is null ? null : "has-aside")">
+        <div class="body prose" @attributes="Edit(a => a.Body)">
+            <RichTextView Value="Entry.Body" Field="@nameof(Article.Body)" />
+        </div>
+        <ComponentItem Value="Entry.FactBox" Field="@nameof(Article.FactBox)" />
+    </div>
+    @if (Entry.Sections.Count > 0)
+    {
+        <div class="sections">
+            <ComponentList Items="Entry.Sections" Field="@nameof(Article.Sections)" />
+        </div>
+    }
+    <footer class="article-footer">
+        @if (Entry.Tags.Count > 0)
+        {
+            <ul class="tags" aria-label="@Request.Words().Tags">
+                @foreach (var tag in Entry.Tags)
+                {
+                    <li>@tag.Title</li>
+                }
+            </ul>
+        }
+        @if (Entry.Author?.Entry is { } author)
+        {
+            <aside class="author-card">
+                <h2>@Request.Words().AboutAuthor @author.Name</h2>
+                @if (author.Bio is not null)
+                {
+                    <p>@author.Bio</p>
+                }
+            </aside>
+        }
+    </footer>
+</article>
+
+@code {
+    /// <summary>For search results: what the editor wrote for them, the summary, or the start of the text.</summary>
+    private string? Description => Entry.Seo.Description ?? Entry.Summary ?? Start(Entry.Body.ToPlainText());
+
+    private static string Start(string text) => text[..Math.Min(text.Length, 160)];
+
+    /// <summary>What the page is about, for search engines: only what it shows. Empty values are left out, so nothing here asks for them.</summary>
+    protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+    [
+        new()
+        {
+            ["@type"] = "Article",
+            ["headline"] = Entry.Heading,
+            ["description"] = Entry.Summary,
+            ["datePublished"] = Entry.PublishedOn.ToString("yyyy-MM-dd"),
+            ["dateModified"] = Page!.Page.PublishedAt,
+            ["author"] = new JsonObject { ["@type"] = "Person", ["name"] = Entry.Author?.Title },
+            ["image"] = context.Absolute(Entry.Hero?.File?.Url),
+            ["keywords"] = new JsonArray([.. Entry.Tags.Select(t => (JsonNode?)t.Title)]),
+            ["inLanguage"] = Page.Page.Locale,
+        },
+    ];
+}

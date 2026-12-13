@@ -1,0 +1,23 @@
+@* The pages above this one, the front page first. *@
+@inherits SiteComponent
+
+@if (Page is { Breadcrumbs.Count: > 0 })
+{
+    <nav class="breadcrumbs" aria-label="@Request.Words().Breadcrumbs">
+        <ol>
+            @foreach (var crumb in Page.Breadcrumbs)
+            {
+                <li>
+                    @if (UrlOf(crumb) is { } url)
+                    {
+                        <a href="@url">@crumb.Title</a>
+                    }
+                    else
+                    {
+                        @crumb.Title
+                    }
+                </li>
+            }
+        </ol>
+    </nav>
+}

@@ -1,0 +1,18 @@
+.article-header { max-width: 48rem; }
+.byline { display: flex; flex-wrap: wrap; gap: 0 1rem; margin: 0; color: var(--muted); font-size: 0.95rem; }
+.byline .author { color: var(--ink); font-weight: 600; }
+.lead-image { margin: 2rem calc(-1 * var(--gutter)); max-width: none; }
+/* ::deep reaches into another component's markup: Picture writes the img. */
+.lead-image ::deep img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+@media (min-width: 48rem) { .lead-image { margin: 2.5rem 0; } .lead-image ::deep img { border-radius: var(--radius); } }
+.article-layout { display: grid; gap: 2rem; margin-top: 2rem; }
+@media (min-width: 64rem) {
+  .article-layout.has-aside { grid-template-columns: minmax(0, var(--text)) minmax(16rem, 20rem); justify-content: space-between; align-items: start; }
+}
+.sections { max-width: var(--text); }
+.article-footer { max-width: var(--text); margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+.tags { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; padding: 0; margin: 0 0 1.5rem; font-size: 0.85rem; }
+.tags li { padding: 0.15rem 0.75rem; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); }
+.author-card { padding: 1.25rem 1.5rem; border-radius: var(--radius); background: var(--band); }
+.author-card h2 { margin: 0 0 0.35rem; font-size: 1.15rem; }
+.author-card p { margin: 0; color: var(--muted); }

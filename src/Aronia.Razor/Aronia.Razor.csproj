@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Razor</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>The Razor front end for Aronia: renders a site with static Razor components in the host's own process (AddRazorSite&lt;App&gt;()). Templates and component views found by the model type they inherit for, rich text, images, the page head, sitemap.xml and robots.txt, and the admin's preview pane with editing on the page.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Components only: nothing here is served as a static web asset (the overlay script is embedded). -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Razor.Tests" />
+  </ItemGroup>
+  <!-- The analyzer is packed into this package, so a site's project gets it with the reference. -->
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Razor.Analyzers/Aronia.Razor.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="../Aronia.Razor.Analyzers/bin/$(Configuration)/netstandard2.0/Aronia.Razor.Analyzers.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+  <!-- The preview pane's script: packages/razor's build over @aronia-cms/preview, made here and embedded. -->
+  <PropertyGroup>
+    <EmbeddedUiPackage>razor</EmbeddedUiPackage>
+    <EmbeddedUiEntry>overlay.js</EmbeddedUiEntry>
+  </PropertyGroup>
+  <Import Project="../EmbeddedUi.targets" />
+</Project>

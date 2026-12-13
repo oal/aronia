@@ -33,8 +33,9 @@ public sealed class AroniaHostOptions
 
     /// <summary>
     /// The roles this process runs: <c>web</c> (the HTTP surfaces) and <c>worker</c> (the background loops: scheduled
-    /// publishing now; event dispatch and jobs later). Comma-separated; the default is both, so a small deployment is
-    /// one container.
+    /// publishing, runs, jobs, webhooks and the indexers). Comma-separated; the default is both, so a small deployment is
+    /// one container. <c>site</c>, alone, is a site-only host (docs/spec/02-architecture.md#site-only-hosts-m19): the pages
+    /// of the Razor site over a database another host manages, and nothing of the CMS.
     /// </summary>
     public string Roles { get; set; } = "web,worker";
 
@@ -54,6 +55,9 @@ public sealed class AroniaHostOptions
 
     /// <summary>Whether this process runs the worker loops.</summary>
     public bool RunsWorker => RoleList.Contains("worker");
+
+    /// <summary>Whether this process serves the site alone (the <c>site</c> role).</summary>
+    public bool SiteOnly => RoleList is [Aronia.Operations.HostInfo.SiteRole];
 
     internal IReadOnlyList<string> RoleList => [.. Roles.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(r => r.ToLowerInvariant())];
 
@@ -106,9 +110,13 @@ internal sealed class AroniaHostOptionsValidator(Microsoft.Extensions.Configurat
         {
             failures.Add($"Aronia:EnvironmentName is '{environmentName}'; use lower-case letters, digits and dashes (prod, staging-eu).");
         }
-        foreach (var role in options.RoleList.Where(r => r is not ("web" or "worker")))
+        foreach (var role in options.RoleList.Where(r => r is not ("web" or "worker" or Aronia.Operations.HostInfo.SiteRole)))
         {
-            failures.Add($"Aronia:Roles has '{role}'; the roles are web and worker.");
+            failures.Add($"Aronia:Roles has '{role}'; the roles are web and worker, or site alone.");
+        }
+        if (options.RoleList.Count > 1 && options.RoleList.Contains(Aronia.Operations.HostInfo.SiteRole))
+        {
+            failures.Add("Aronia:Roles has 'site' beside other roles; a site-only host runs nothing else. Use 'web,worker' for a host that serves the site and the CMS.");
         }
         if (options.Worker.ScheduledPublishingInterval <= TimeSpan.Zero || options.Worker.RunInterval <= TimeSpan.Zero || options.Worker.SearchIndexInterval <= TimeSpan.Zero)
         {

@@ -178,6 +178,63 @@ Custom field types can be added by modules ([10 Platform](10-platform.md#modules
 JSON shape, a TS type, a validator and, from v2, an editor in the admin's editor registry ([13](13-admin.md#field-editors)). Not built
 yet ([12](12-roadmap.md#after-v1)): today a field has one of the kinds above, and any other type is `ARN0001`.
 
+### What references carry when read (M19)
+
+Built in M19-A ([ADR 0031](../adr/0031-razor-front-end-reads-in-process.md)). The value types a C# template reads are the
+ones the model declares. When the query engine reads an entry, they carry what it resolved:
+
+| Type | Carries |
+|---|---|
+| `Ref<T>`, and each item of `Refs<T>` | `Title` and `Url` of a live target, and `Entry`, the target itself, when the read included it |
+| `Asset<T>` | The file: URL, dimensions, focal point, `alt`, placeholder |
+| `Link` | `Url`, and `Title` for a link to an entry |
+
+- On a value being authored (a typed plan, a migration, a test) they are empty. They are never written back and don't take part
+  in equality, which stays by id.
+- `Entry` is `null` when the target was included and isn't live. When it wasn't included, reading it throws an error that names
+  the missing `[Include]`. The two are never confused, so the reader knows the selection.
+- A component read as a shared reference (`Components<T>` with a standalone component) keeps its fields.
+
+**As built (M19-A).** `Asset<T>.File` is an `AssetFile` (`Url`, `MediaType`, `Width`, `Height`, `Alt`, `FocalPoint`,
+`Placeholder`); `Ref<T>` and `Link` also have `UrlLocale`, the locale the URL is in, for a host per locale. An external link's
+`Url` is its `Href`.
+
+- The error is `NotIncludedException`. It names the reference from the entry or component that declares it, where the include
+  goes and what to write: `Essay.Author.Company wasn't included in this read, so its Entry isn't here: add
+  [Include("Author", "Company")] to the template of Essay, …`.
+- An *optional* reference to an entry that isn't live, or is hidden from the reader, is `null` itself, and such an item of a
+  list is left out, as in the Query API. A *required* one can't be `null` in C#, so it is a reference to nothing: an empty
+  `Id`, no `Title` and no `Url`, and `Entry` is `null` when it was included. The same goes for a required `Asset<T>` (no `File`) and
+  `Link` (no `Url`).
+- A preview shows drafts that aren't complete. A required field without a value is empty in a typed read (`""`, empty rich
+  text, the value type's default), never an error. Reading the same fields any other way still is one.
+- Only a typed read ([07](07-frontend.md#reading)) fills these members. What a migration, an event handler or the EF Core
+  bridge reads has them empty.
+- `Component<T>.Value` of a shared component is its entry's fields as read, outside equality; written back it is still only
+  the reference.
+
+**As built (M19-B, the M19-A review's findings).**
+
+- **What the model no longer has doesn't fail a page.** Content can hold a component type, an enum member or an entry type the
+  code dropped, and the Query API goes on serving it. A typed read can't make an instance of it, so:
+  - a component of a type its field no longer allows is left out of a list, and a single one is as if it weren't set
+    (`null`, or the component without a value below when the field is required);
+  - a removed enum member is no value: `null` for a nullable field, the field's default, the enum's first member for a
+    required one; such an item of a list is left out;
+  - a reference to an entry of a removed type keeps its `Title` and `Url`, and its `Entry` is `null`; a page of one is nothing
+    (a 404), as over HTTP.
+
+  The host logs a warning once for each. Reading the same fields any other way (a write, a migration, an event handler) is
+  still an error.
+- **Required fields that lost their target** are never `null` where the type says they can't be: a required `Component<T>`
+  (shared, and not live or hidden) is one whose `Value` is `null`, which renders nothing; a required plain object has every
+  field empty; a required file (`AssetBlob`) has an empty `Sha256`. `Value` is nullable, so the compiler asks a template for
+  the check.
+- **Rich text** is equal to, and writes back as, what was written: where its links go, its shared components' fields and
+  the references resolved in its components are for rendering only.
+- **As JSON** (`JsonSerializer.Serialize` of an instance) a reference has its id, title and URL and never its `Entry`, and rich
+  text is its document. `EntryRead<T>.Document` is the whole entry as the Query API returns it.
+
 ### Built-in content types
 
 Common editorial structures are ordinary entry types that ship with Aronia, not separate subsystems with their own
@@ -259,8 +316,7 @@ These attributes don't change the data shape:
   - JSON Schema 2020-12 per type (for agents and validators);
   - TS types and the query builder (`aronia codegen`);
   - the GraphQL SDL (*M9-B1*: committed as `aronia.graphql` by the build);
-  - the MCP schema resources;
-  - the `llms.txt` model section.
+  - the MCP schema resources.
 - **Front ends in other repositories** don't need the C# code. `aronia schema pull` fetches the manifest from a
   running environment, or they take it from a package or artifact. Codegen never needs a running server when the
   manifest is at hand. Typegen that needs a live server is fragile.
@@ -655,6 +711,11 @@ The generator reports model errors at compile time. Examples:
 | `ARN0030` | *M11-A*: an editor attribute doesn't apply: `[MultiLine]` on a field that isn't text, `[Format]` on one that isn't text (or a list of text) or with a format Aronia doesn't know, `[Display]` with `Group` or `Order` on a type, with more than `Name` on an enum member, on a site, a plain object class or a computed property (any editor attribute there), or with an empty text |
 | `ARN0031` | *M11-A*: a label translation is invalid: a `Labels.{language}.resx` key the model doesn't have, a key twice, an empty text, a non-string resource, a file that isn't valid XML or whose name isn't a language code, or two files for one language |
 | `ARN0032` | *M11-A*: a labels file doesn't translate every `[Display]` text (a warning, one per file; the default text shows instead) |
+| `ARN0034` | *M19-B*: nothing renders a type of the model (a warning, in a project that has page templates, a 404 page or an error page): a page type without a `PageTemplate<T>`, or a component type without a `ComponentView<T>`, its own or an interface's. `[assembly: WithoutView(typeof(T))]` silences one |
+| `ARN0035` | *M19-B*: a path in an `[Include]` on a template or component view names no reference of the type, or goes more than three references deep |
+
+`ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and
+see the classes Razor generates ([07](07-frontend.md#templates-and-component-views)).
 
 A component type deriving from another allowed one (`[Component] BigPromo : Promo` in `Components<Promo>`) is
 allowed: the generated serializers test the most derived type first.

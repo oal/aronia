@@ -1,0 +1,176 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.AspNetCore;
+using Aronia.Content;
+using Aronia.Testing;
+using static Aronia.Razor.Tests.SiteHost;
+
+namespace Aronia.Razor.Tests;
+
+/// <summary>Preview of a site the host renders: the handshake, the drafts, their marks, and the overlay (docs/spec/07-frontend.md#preview).</summary>
+public sealed class PreviewSiteTests
+{
+    private const string Admin = "https://cms.example.org";
+    private const string Slot = "AAAAbbbb1111";
+
+    /// <summary>Says where the admin is, as Aronia.Admin does.</summary>
+    private sealed class AdminAt : IPreviewAdminOrigin
+    {
+        public string? Of(Microsoft.AspNetCore.Http.HttpContext context) => Admin;
+    }
+
+    private static Task<AroniaTestHost> StartAsync(string? site = "main") =>
+        SiteHost.StartAsync(site: site, more: cms => cms.Services.AddSingleton<IPreviewAdminOrigin, AdminAt>()).SeededAsync(
+            Page("home", "start", null, "Start", site: "hosts"), Variant("start", "nb", "start", "Begynnelsen"), Page("story", "plum", "start", "Plum", site: "hosts"), Variant("plum", "nb", "plomme", "Plomme"));
+
+    private static async Task<string> TokenAsync(AroniaTestHost host, string site = "main")
+    {
+        var reply = await host.SendAsync("preview-tokens", new JsonObject { ["site"] = site, ["shared"] = true });
+        Assert.True(reply.Status == HttpStatusCode.Created, reply.Text);
+        return (string)reply.Json["secret"]!;
+    }
+
+    private static Task<Reply> EnterAsync(AroniaTestHost host, string token, string path, string? admin = Admin, string? slot = Slot, string? locale = null, string origin = "https://www.example.com", params (string, string)[] headers) =>
+        host.GetAsync(origin + "/__aronia/preview", HttpMethod.Post, new FormUrlEncodedContent(new[] { ("token", token), ("path", path), ("admin", admin), ("slot", slot), ("locale", locale) }
+            .Where(f => f.Item2 is not null).Select(f => KeyValuePair.Create(f.Item1, f.Item2!))), [("Sec-Fetch-Site", "same-origin"), .. headers]);
+
+    /// <summary>The Cookie header a browser sends after a reply.</summary>
+    private static (string, string) Cookie(Reply reply) => ("Cookie", string.Join("; ", reply.Cookies.Select(c => c.Split(';')[0]).Where(c => !c.EndsWith('='))));
+
+    [Fact]
+    public async Task The_handshake_swaps_the_links_token_for_a_cookie_and_refuses_everything_else()
+    {
+        await using var host = await StartAsync();
+        var token = await TokenAsync(host);
+
+        var bootstrap = await host.GetAsync("/__aronia/preview?path=/en/jam");
+        Assert.Equal((HttpStatusCode.OK, "private, no-store", "no-referrer"), (bootstrap.Status, bootstrap.Header("Cache-Control"), bootstrap.Header("Referrer-Policy")));
+        var script = Regex.Match(bootstrap.Text, "<script>(.*)</script>").Groups[1].Value;
+        Assert.Equal(PreviewRules.BootstrapScript(secure: true), script);
+        Assert.Contains("'sha256-" + Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(script))) + "'", bootstrap.Header("Content-Security-Policy"), StringComparison.Ordinal);
+
+        var entered = await EnterAsync(host, token, "/en/jam?x=1");
+        Assert.Equal((HttpStatusCode.SeeOther, $"/en/jam?x=1&aronia_slot={Slot}", "private, no-store"), (entered.Status, entered.Header("Location"), entered.Header("Cache-Control")));
+        Assert.Contains(entered.Cookies, c => c.StartsWith($"aronia_preview_s_{Slot}={token}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Expires=", StringComparison.Ordinal));
+        Assert.Contains(entered.Cookies, c => c.StartsWith($"aronia_preview_admin_s_{Slot}=https%3A%2F%2Fcms.example.org", StringComparison.Ordinal));
+
+        foreach (var (reply, status) in new[]
+        {
+            (await EnterAsync(host, token, "/", headers: ("Origin", "https://evil.example.net")), HttpStatusCode.SeeOther),
+            (await host.GetAsync("/__aronia/preview", HttpMethod.Post, new FormUrlEncodedContent([new("token", token)]), ("Sec-Fetch-Site", "cross-site")), HttpStatusCode.Forbidden),
+            (await host.GetAsync("/__aronia/preview", HttpMethod.Post, new FormUrlEncodedContent([new("token", token)]), ("Origin", "https://evil.example.net")), HttpStatusCode.Forbidden),
+            (await EnterAsync(host, "arp_no-such-token-here", "/"), HttpStatusCode.Unauthorized),
+            (await EnterAsync(host, "nonsense", "/"), HttpStatusCode.BadRequest),
+            (await host.GetAsync("/__aronia/preview", HttpMethod.Put), HttpStatusCode.MethodNotAllowed),
+            (await host.GetAsync("/__aronia/preview/stream"), HttpStatusCode.Unauthorized),
+        })
+        {
+            Assert.Equal(status, reply.Status);
+            Assert.Equal("private, no-store", reply.Header("Cache-Control"));
+            Assert.True(status == HttpStatusCode.SeeOther || reply.Cookies.Length == 0);
+        }
+        // A redirect stays on the site, and JSON works as a form does.
+        Assert.StartsWith("/?", (await EnterAsync(host, token, "//evil.example.net")).Header("Location"), StringComparison.Ordinal);
+        Assert.Equal("/en", (await host.GetAsync("/__aronia/preview", HttpMethod.Post, new StringContent($$"""{"token":"{{token}}","path":"/en"}""", System.Text.Encoding.UTF8, "application/json"))).Header("Location"));
+
+        var exit = await host.GetAsync($"/__aronia/preview/exit?path=/en/jam&slot={Slot}", headers: Cookie(entered));
+        Assert.Equal((HttpStatusCode.SeeOther, "/en/jam"), (exit.Status, exit.Header("Location")));
+        Assert.All(exit.Cookies, c => Assert.Contains("Max-Age=0", c, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_admins_pane_shows_drafts_marked_for_editing_and_nothing_keeps_them()
+    {
+        await using var host = await StartAsync();
+        await host.EditAsync("jam", new JsonObject { ["heading"] = "Drafted", ["intro"] = "Stir it." });
+        var entered = await EnterAsync(host, await TokenAsync(host), "/en/jam");
+        var page = await host.GetAsync(entered.Header("Location")!, headers: [Cookie(entered), ("Sec-Fetch-Dest", "iframe")]);
+
+        Assert.Equal((HttpStatusCode.OK, "private, no-store"), (page.Status, page.Header("Cache-Control")));
+        Assert.Equal("frame-ancestors 'self' " + Admin, page.Header("Content-Security-Policy"));
+        // Text in the body carries its address; the title, the description and a class name are plain.
+        var h1 = Regex.Match(page.Text, "<h1 data-aronia=\"([^\"]+)\">(.*?)</h1>");
+        Assert.Equal($"{Id("jam")}:en:heading", h1.Groups[1].Value);
+        Assert.Equal($"{Id("jam")}:en:heading", Stega.Decode(WebUtility.HtmlDecode(h1.Groups[2].Value)));
+        Assert.Contains("<title>Drafted</title>", page.Text, StringComparison.Ordinal);
+        Assert.Contains("<article class=\"Drafted\">", page.Text, StringComparison.Ordinal);
+        Assert.Contains("name=\"description\" content=\"Stir it.\"", page.Text, StringComparison.Ordinal);
+        Assert.Contains("noindex", page.Text, StringComparison.Ordinal);
+        Assert.Contains("\"headline\":\"Drafted\"", page.Text, StringComparison.Ordinal);
+        Assert.Contains($"data-aronia=\"{Id("jam")}:en:seo.description\"", page.Text, StringComparison.Ordinal);
+        Assert.Contains($"<aside data-aronia=\"{Id("jam")}:en:fact.text\">", page.Text, StringComparison.Ordinal);
+        Assert.Contains($"<blockquote data-aronia=\"{Id("jam")}:en:body[k:q].text\">", page.Text, StringComparison.Ordinal);
+
+        var session = JsonNode.Parse(WebUtility.HtmlDecode(Regex.Match(page.Text, "<aronia-preview data-session=\"([^\"]+)\">").Groups[1].Value))!;
+        Assert.Equal(("preview", "main", Admin), ((string?)session["kind"], (string?)session["site"], (string?)session["adminOrigin"]));
+        var script = await host.GetAsync(Regex.Match(page.Text, "<script type=\"module\" src=\"([^\"]+)\">").Groups[1].Value);
+        Assert.Equal((HttpStatusCode.OK, "text/javascript; charset=utf-8", "public, max-age=31536000, immutable"), (script.Status, script.Header("Content-Type"), script.Header("Cache-Control")));
+        Assert.Contains("aronia-preview", script.Text, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotModified, (await host.GetAsync("/__aronia/preview/overlay.js", headers: ("If-None-Match", script.Header("ETag")!))).Status);
+
+        // Components by key, down through the ones that hold them; a shared one is edited in its own entry. A listing's items are their own.
+        var home = await host.GetAsync("/en?aronia_slot=" + Slot, headers: Cookie(entered));
+        Assert.Contains($"<h2 data-aronia=\"{Id("home")}:en:sections[k:own].text\">", home.Text, StringComparison.Ordinal);
+        Assert.Contains($"data-aronia=\"{Id("home")}:en:sections[k:cols].items[k:deep].text\"", home.Text, StringComparison.Ordinal);
+        Assert.Matches("<section id=\"lent\"><h2>", home.Text);
+        Assert.Contains($"data-aronia=\"{Id("jam")}:en:heading\"", home.Text, StringComparison.Ordinal);
+
+        // Everyone else has the published page, a tab beside the pane included.
+        Assert.Contains("<h1>Jam</h1>", (await host.GetAsync("/en/jam")).Text, StringComparison.Ordinal);
+        Assert.Contains("<h1>Jam</h1>", (await host.GetAsync("/en/jam", headers: [Cookie(entered), ("Sec-Fetch-Dest", "document")])).Text, StringComparison.Ordinal);
+        // A path with nothing in the stack is the site's 404, still in preview.
+        var missing = await host.GetAsync("/en/nothing?aronia_slot=" + Slot, headers: Cookie(entered));
+        Assert.Equal((HttpStatusCode.NotFound, "private, no-store"), (missing.Status, missing.Header("Cache-Control")));
+        Assert.Contains("<aronia-preview", missing.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_preview_in_a_tab_of_its_own_has_the_badge_without_marks()
+    {
+        await using var host = await StartAsync();
+        await host.EditAsync("jam", new JsonObject { ["heading"] = "Drafted" });
+        var token = await TokenAsync(host);
+        foreach (var admin in new[] { null, "https://evil.example.net" })
+        {
+            var entered = await EnterAsync(host, token, "/en/jam", admin, slot: null);
+            var page = await host.GetAsync("/en/jam", headers: [Cookie(entered), ("Sec-Fetch-Dest", "document")]);
+            Assert.Contains(">Drafted</h1>", page.Text, StringComparison.Ordinal);
+            Assert.Contains("&quot;adminOrigin&quot;:null", page.Text, StringComparison.Ordinal);
+            Assert.Null(page.Header("Content-Security-Policy"));
+        }
+        // A token that stopped working is the published site.
+        host.Clock.Advance(TimeSpan.FromDays(400));
+        Assert.Contains("<h1>Jam</h1>", (await host.GetAsync("/en/jam", headers: ("Cookie", "aronia_preview=" + token))).Text, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/__aronia/preview/stream", headers: ("Cookie", "aronia_preview=" + token))).Status);
+    }
+
+    [Fact]
+    public async Task With_a_host_per_locale_the_pane_names_the_locale_on_one_origin()
+    {
+        await using var host = await StartAsync("hosts");
+        var entered = await EnterAsync(host, await TokenAsync(host, "hosts"), "/plomme", locale: "nb", origin: "https://example.com");
+        Assert.Equal($"/plomme?aronia_locale=nb&aronia_slot={Slot}", entered.Header("Location"));
+        var page = await host.GetAsync("https://example.com" + entered.Header("Location"), headers: Cookie(entered));
+        Assert.Contains("<html lang=\"nb\">", page.Text, StringComparison.Ordinal);
+        Assert.Contains("<title>Plomme</title>", page.Text, StringComparison.Ordinal);
+        // The site that the token isn't for is the published one.
+        var other = await EnterAsync(host, await TokenAsync(host, "main"), "/plum", origin: "https://example.com");
+        Assert.DoesNotContain("<aronia-preview", (await host.GetAsync("https://example.com" + other.Header("Location"), headers: Cookie(other))).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_stream_tells_the_overlay_that_a_draft_changed()
+    {
+        await using var host = await StartAsync();
+        var token = await TokenAsync(host);
+        using var client = new HttpClient(host.CreateHandler());
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://www.example.com/__aronia/preview/stream?slot=" + Slot);
+        request.Headers.Add("Cookie", $"aronia_preview_s_{Slot}={token}");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+        Assert.Equal((HttpStatusCode.OK, "text/event-stream"), (response.StatusCode, response.Content.Headers.ContentType?.MediaType));
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
+        Assert.NotNull(await reader.ReadLineAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
+    }
+}

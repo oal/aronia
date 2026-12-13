@@ -689,7 +689,7 @@ with a path, plans) takes `site:locale:/path` or a URL; a bare `site:/path` work
 the same page there, and is refused as ambiguous otherwise.
 
 Not built yet: a separate **preview** origin per site (today the front end's preview route is
-`Aronia:Admin:PreviewUrl` and `Aronia:Mcp:PreviewUrl`), and a **media** host per site (today `Aronia:Media:BaseUrl`
+`Aronia:Admin:PreviewUrl` and `Aronia:Mcp:PreviewUrl`, which a host that renders the site itself works out), and a **media** host per site (today `Aronia:Media:BaseUrl`
 puts every asset URL on another origin, recommended so uploads never run on the site's origin,
 [09 Security](09-security.md#content-and-upload-safety)).
 
@@ -753,6 +753,8 @@ their anchor ([Routes](#routes)).
   - A published change of path keeps the old route as a **redirect** (301) for a retention period.
   - Each layer keeps its own draft routes, written with its draft documents. Preview resolves paths through the
     stack's layers first.
+- **Some addresses belong to the CMS.** A site that shares a host name with it can't publish a page there
+  ([Reserved addresses](#reserved-addresses-m19)).
 - **Both directions are first-class.** URL → entry is `resolve`. Entry → URL is `sys.url` plus `sys.alternates`,
   and every `Link` and reference stub is resolved on the server. Front ends never rebuild URLs.
 - **Manual redirects** are entries of the built-in `Redirect` type (a from-path or pattern, a `Link` target and a
@@ -760,6 +762,29 @@ their anchor ([Routes](#routes)).
 - **Singletons** (`[Singleton]`) have exactly one entry per site, such as site settings, a menu, the header or the
   footer.
   They are created on demand and can't be deleted (keyed ones, such as menus, can).
+
+### Reserved addresses (M19)
+
+When a site and the CMS share a host name, some addresses belong to the CMS: a page at `/admin` would
+publish and visitors would get the admin. It happens with a Razor front end in the host
+([07](07-frontend.md#where-it-runs)) and with any front end behind a proxy that sends `/admin`, `/api` and the rest to the
+CMS. Publishing there is refused.
+
+- **The reserved addresses** are `/admin`, `/api`, `/auth`, `/oauth`, `/mcp` and `/.well-known`, and everything
+  below them; also `/health` where the host renders the site itself (a proxy in front of another front end needn't send that one to the CMS). The path is compared as it is served, so `/nb/admin` is free. `/__aronia` is the front end's
+  ([07](07-frontend.md#preview)), and reserved on every site. The comparison ignores case.
+- **They follow from configuration**, never from the model: a site has them in the locales whose origin
+  (`Aronia:Sites:{site}`) is one of the CMS's (`Aronia:Admin:Origin` and `Aronia:Identity:Issuer`, so both must name the CMS's own host
+  name to free the site's), and in every locale when the host renders the site itself and either origin isn't set, as in development. With another host name for the CMS, nothing but
+  `/__aronia` is reserved. The same page can therefore be refused in one environment and allowed in another; the refusal
+  says which host name is shared.
+- A publish that would put a page or a manual redirect at one of them is `validation`/`addressReserved`, with the path, the
+  entry, the site and locale, and the shared host name. It is checked with route uniqueness when a publish is validated, so the admin, the CLI, MCP, plans,
+  moves, restores, environment sync, dry runs and scheduled changesets all get it. Moving a page that has published pages below it checks theirs too.
+- A page already at such an address stays published. `system.status` (`addresses`) and `aronia doctor` list it. It can be
+  unpublished or moved, and its next publish is refused until it has another address.
+- The Query API of a headless site on a host name of its own isn't affected, as its pages never share one with the CMS.
+- Not covered: the app's own endpoints and static files. They go before pages, as in any ASP.NET Core app.
 
 ### Fallback and routes
 

@@ -1,0 +1,10 @@
+@* What is around every page: the header, the page itself, the footer. *@
+@inherits LayoutComponentBase
+@inject SiteRequest Request
+
+<a class="skip-link" href="#content">@Request.Words().SkipToContent</a>
+<SiteHeader />
+<main id="content" tabindex="-1">
+    @Body
+</main>
+<SiteFooter />

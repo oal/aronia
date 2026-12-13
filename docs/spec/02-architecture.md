@@ -77,6 +77,104 @@ app.Run();
 - The sites a host serves are declared in the model assembly (`[Site("main", "en")]`, so the manifest lists them)
   and added with `AddSite<MainSite>()`.
 
+### One process, two host names (M19)
+
+A host with a [Razor front end](07-frontend.md#the-razor-front-end-m19) serves the site and the CMS. They share a host name, or have one
+each. Configuration says which: the site's origins (`Aronia:Sites:{site}:Origin`, or one per locale) and the CMS's
+(`Aronia:Admin:Origin`, else the issuer's). Set `Aronia:Identity:Issuer` to the CMS's name too: sign-in, its links and the OAuth
+metadata are at the issuer's name, so the CMS answers there as well when it is another.
+
+- **The same origin, or either one unset** (development on one localhost address): everything answers on every host name, and
+  the CMS's addresses can't be pages ([03](03-content-model.md#reserved-addresses-m19)).
+- **An origin each:** each host name answers its own only. The admin, the Authoring and Query APIs, sign-in, MCP and
+  `/.well-known` answer on the CMS's, so `/admin` on the site's is the site's to use. The site's pages answer on the site's, so
+  their scripts never run on the admin's origin.
+- **Each locale and each site by itself.** With a host per locale, or several sites in one host, the one on the CMS's origin shares
+  it, and every other host name is its site's alone.
+- **Any other name**, such as the IP address a load balancer probes, gets the site's pages and the health checks (`/health`). It gets
+  the CMS's APIs only where a site shares an address with the CMS.
+- The app's own endpoints and static files answer on every host name.
+
+The host goes by the `Host` header, so a proxy in front must pass it on. An internationalized name may be configured in either form
+(`blåbær.example.com` or `xn--…`). In development, the local developer signs in at
+`localhost` only: to try two host names, use `http://localhost:5180` for the CMS and `http://127.0.0.1:5180` for the site.
+
+### Site-only hosts (M19)
+
+A site with a Razor front end can also run in a second host on the same database. It is the same app with one setting,
+`Aronia:Roles=site`, which stands alone (`site,worker` is refused at startup). It keeps the admin off the public network, and lets the
+site scale and restart apart from the CMS ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
+
+| Serves | Doesn't serve |
+|---|---|
+| the site's pages, sitemap and `robots.txt`, the app's own endpoints and static files | `/admin`, sign-in, `/mcp`, the Authoring API |
+| previews, under `/__aronia/preview` | `/api`, `/health` and the rest at their usual addresses, which are the site's here |
+| the Query API, images and health checks, under `/__aronia` | webhooks, jobs, scheduled publishing, search indexing: any background work |
+
+**It changes nothing in the database:** it doesn't migrate it, applies no schema plan, and works with
+[a database user that may only read](#a-database-user-that-may-only-read). What it would have written, it does without: a read or
+preview token used here alone has no "last used", and an image transform that isn't in the cache is made here and kept in memory
+(64 MB, the last used ones). An AVIF there is no room to encode right now is sent as WebP, and isn't queued.
+
+Its one loop reads which content model the database has applied, every ten seconds. So the hosts can be deployed in
+either order, the CMS's first being the better one, and the only one when the Aronia version changes:
+
+| The site-only host's model is | Pages |
+|---|---|
+| the applied one | as always |
+| newer (it was deployed first) | read as they were stored, until the CMS's host has applied the plan |
+| older (it wasn't deployed yet) | served; a page of a type it doesn't know answers 503, never 404. If a field it reads was removed, pages aren't cached |
+| of a newer Aronia version, with a system migration the database doesn't have | 503 with `Retry-After` from when it starts, until the CMS's host is deployed: on such an upgrade, deploy that one first |
+| for a database no CMS host has prepared | 503 with `Retry-After`, until one has |
+
+`/__aronia/health/ready` is unhealthy in the last two cases and degraded in the two before them; `/__aronia/health/live` is healthy in all of them.
+
+#### A database user that may only read
+
+The site-only host needs `SELECT` on Aronia's tables, also on those a later version adds. Once the CMS's host has
+started, as the user it connects as (`aronia_owner` here), which owns the tables:
+
+```sql
+CREATE ROLE aronia_site LOGIN PASSWORD '…';
+GRANT USAGE ON SCHEMA aronia TO aronia_site;
+GRANT SELECT ON ALL TABLES IN SCHEMA aronia TO aronia_site;
+ALTER DEFAULT PRIVILEGES FOR ROLE aronia_owner IN SCHEMA aronia GRANT SELECT ON TABLES TO aronia_site;
+```
+
+The host with the CMS makes the keys both need when it starts: those that sign cursors and image URLs, and the ASP.NET Core Data
+Protection keys in `data_protection_keys`. A site-only host reads them and never makes one. While the first are missing, the
+database counts as not prepared (503). With no Data Protection key it logs an error, and pages with a form and visitors' sign-in
+fail; it happens only when the CMS's host keeps its keys somewhere else (`PersistKeysTo…`), and then this one must too. Hosts
+that run from different folders read each other's form tokens and cookies only with the same `SetApplicationName(…)`.
+
+#### Deploying one
+
+1. Publish one build and run it twice. Give both the same database, the site-only host as its [own user](#a-database-user-that-may-only-read)
+   if you like, and the same blob store (for files on disk, the same folder; S3 or Azure is easier across machines).
+2. Configure the host with the CMS as usual, with both origins:
+
+   ```ini
+   Aronia__Identity__Issuer=https://cms.example.com
+   Aronia__Sites__main__Origin=https://www.example.com
+   Aronia__Sites__main__Indexable=true
+   ```
+
+3. Configure the site-only host:
+
+   ```ini
+   Aronia__Roles=site
+   Aronia__Sites__main__Origin=https://www.example.com
+   Aronia__Sites__main__Indexable=true
+   Aronia__Admin__Origin=https://cms.example.com     # whose admin may show this site's previews
+   ```
+
+4. Send `www.example.com` to the site-only host and `cms.example.com` to the other. Probe `/__aronia/health/ready` and `/health/ready`.
+5. On a release, deploy the host with the CMS first, then the site-only host, and then purge the CDN, as for any change to the
+   templates. Publishing content needs no such purge: pages carry cache tags ([07](07-frontend.md#the-razor-front-end-m19)).
+
+The admin's preview pane and preview links go to the site's origin on their own (`Aronia:Admin:PreviewUrl` overrides it). Several
+site-only hosts can run side by side.
+
 ## Packages
 
 ### .NET (NuGet)
@@ -96,6 +194,7 @@ app.Run();
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores (the file system store is built in): S3 and S3-compatible stores on `AWSSDK.S3`, Azure Blob on `Azure.Storage.Blobs` with `Azure.Identity` ([10](10-platform.md#media); the v0 gap phase) | Core |
 | `Aronia.Search.Vector` | pgvector embeddings, hybrid search, embedding-provider interface. As built (M10-A): `AddVectorSearch()`; embeddings from a Microsoft.Extensions.AI `IEmbeddingGenerator` (an OpenAI-compatible endpoint and Ollama built in over HTTP), chunked per entry and locale by an event consumer, `mode=semantic` and `mode=hybrid` on the Query API's search ([10](10-platform.md#search)); packed | Core, Postgres, Microsoft.Extensions.AI.Abstractions |
 | `Aronia.EntityFrameworkCore` | EF Core beside Aronia (2026-12-08, [10](10-platform.md#ef-core-beside-aronia)): `UseAronia()` on the host's own DbContext, `Ref<T>` as a `uuid` column, `db.Published<T>(MainSite.Definition, locale)` (or a site id known at runtime) with typed `Field` reads on the read model's indexes, and `Entry` through the generated reader; reads only | Core, Postgres, Npgsql.EntityFrameworkCore.PostgreSQL |
+| `Aronia.Razor` | The Razor front end (M19-B, [07](07-frontend.md#the-razor-front-end-m19)): `AddRazorSite<App>()`, `PageTemplate<T>` and `ComponentView<T>`, the site's endpoints, the page head, image and rich text components, the preview routes and the overlay's script (the build of `packages/razor`, embedded), and the analyzer for types nothing renders. Typed reading in process, the query included, isn't tied to it and is in `Aronia.Core` (`Aronia.Reading`, M19-A). Not in the `Aronia` metapackage | Core, AspNetCore |
 | `Aronia.Testing` | Testcontainers Postgres, template-database cloning, plan seeding, fake clock, an in-memory host; since M10-A a second shared server with pgvector (`AroniaPostgres.GetVectorAsync()`, `StartAsync(…, server:)`) for vector search tests | all |
 | `Aronia.Aspire.Hosting` | Aspire resource for an Aronia host and its front end | – |
 | `Aronia.Templates` | `dotnet new aronia` (host + content model + front-end starter) | – |
@@ -112,6 +211,7 @@ app.Run();
 | `@aronia-cms/tanstack-start`, `@aronia-cms/nuxt`, `@aronia-cms/sveltekit` | Framework adapters: route resolve, template registry, preview handshake, revalidation endpoint |
 | `@aronia-cms/testing` | Playwright fixtures (per-worker changeset isolation, seed plans) |
 | `aronia` | The CLI binary for JS projects (wraps the native binary, like esbuild): `npx aronia-cms`. Its optional dependencies `@aronia-cms/cli-<os>-<cpu>` (linux-x64, linux-arm64, darwin-arm64, win32-x64) each hold one native binary. From v1. |
+| `@aronia-cms/razor` (private, not published) | The entry that bundles the preview overlay for `Aronia.Razor`, which embeds its build (M19-B) |
 | `@aronia-cms/admin` (private, not published) | The review and approval UI's source (Vite, React, TanStack Router and Query); `Aronia.Admin` embeds its build |
 
 As built (M6-B): `@aronia-cms/client`, `@aronia-cms/richtext`, `@aronia-cms/preview`, `@aronia-cms/react` and `@aronia-cms/tanstack-start`
@@ -134,8 +234,8 @@ As built (M8-C): `Aronia.Admin` (`AddAdmin()`, which adds identity) serves the r
 resources, not static web assets: one call works in any host (no `wwwroot`, no static-files middleware ordering, no
 Razor SDK in the package), the files ship inside the DLL, and the bundle is small (about 120 KB gzipped). The bundle is
 never committed: building or packing `Aronia.Admin` builds `packages/admin` with pnpm when its output is missing or older
-than its sources, and embeds `packages/admin/dist`. Building Aronia from source therefore needs Node and pnpm; a project
-that uses the package doesn't. `AddIdentity()` is idempotent, so `AddMcp()` and `AddAdmin()` both add it. The host's own
+than its sources, and embeds `packages/admin/dist`. `Aronia.Razor` does the same with `packages/razor`, the preview pane's script
+(M19). Building Aronia from source therefore needs Node and pnpm; a project that uses the packages doesn't. `AddIdentity()` is idempotent, so `AddMcp()` and `AddAdmin()` both add it. The host's own
 pages (`/admin`, `/auth/*`, `/oauth/*`) and the paths problems and tools give (`approvalPath`, `stepUp`) assume the host
 at the root of its origin: a `PathBase` (the host mounted under a sub-path behind a proxy) isn't supported for them (the
 bundle's asset URLs, its router's base and its calls are root-relative). Serve the host on its own origin, or a
@@ -163,7 +263,8 @@ language.
 - One process type. `Aronia:Roles` turns the **web** surfaces and the **worker** loops on or off. The default is
   both, so a small deployment is a single container. (As built, `Aronia:Roles` is `web,worker` by default; the worker
   role runs scheduled publishing, runs, the search indexer, the webhook dispatcher and sender, and the jobs scheduler,
-  which runs blob and transform-cache cleanup as jobs; the web surfaces are mapped by the host either way.)
+  which runs blob and transform-cache cleanup as jobs; the web surfaces are mapped by the host either way.) The third
+  role, **site**, stands alone: a [site-only host](#site-only-hosts-m19).
 - The worker loops are:
   - event dispatch (webhooks, cache purge, search indexing);
   - scheduled publishing;

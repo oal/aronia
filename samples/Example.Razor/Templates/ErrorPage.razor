@@ -1,0 +1,12 @@
+@* A page that failed (500, or 503 while the database is out of reach). It reads nothing, as reading may be what failed. *@
+@inherits ErrorTemplate
+@layout ErrorLayout
+
+<PageHead Title="@Request.Words().ErrorTitle" />
+<article class="status-page">
+    <h1>@Request.Words().ErrorTitle</h1>
+    <p class="summary">@Request.Words().ErrorText</p>
+    <p><a href="@Request.HomeOf(Request.Locale)">@Request.Words().GoHome</a></p>
+    @* The host's log has the same identifier beside what went wrong. *@
+    <p class="meta"><code>@TraceId</code></p>
+</article>

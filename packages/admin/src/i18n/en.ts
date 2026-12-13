@@ -74,6 +74,12 @@ export const en = {
   "reason.changesetNotOpen": "The changeset isn't open for this",
   "reason.missingPermission": "You don't have the permission",
   "reason.lastSignInMethod": "That is your last way to sign in",
+  "reason.addressReserved": "This address can't be used",
+  "reason.addressReserved.host": "{path} is one of the CMS's own addresses on {host}, so visitors would never see what you publish there.",
+  "reason.addressReserved.cms": "{path} is one of the CMS's own addresses here, so visitors would never see what you publish there.",
+  "reason.addressReserved.site": "{path} is an address the site needs for itself.",
+  "reason.addressReserved.hint": "Choose another address: change the slug, or move the page under another page.",
+  "reason.addressReserved.error": "This address belongs to the CMS or to the site itself. Choose another.",
 
   // Home
   "home.greeting": "Hello, {name}",

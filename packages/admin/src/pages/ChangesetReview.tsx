@@ -5,7 +5,7 @@ import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { Link } from "@tanstack/react-router";
 import { mayRun, useAccess, useApp } from "../app.js";
-import { describeProblem, type ProblemView } from "../api.js";
+import { describeProblem, errorText, explainReserved, type ProblemView } from "../api.js";
 import { FieldChanges, type Titles } from "../components/FieldDiff.js";
 import { useReferenceTitles } from "../components/useTitles.js";
 import { Icon } from "../components/icons.js";
@@ -440,7 +440,9 @@ export function ChangesetReview({ id, resume }: { id: string; resume: string | n
 }
 
 function Validation({ result, error, pending }: { result: AuthoringResult<"changesets.validate"> | undefined; error: Error | null; pending: boolean }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
+  const words = explainReserved(result?.problem?.reason, result?.problem?.extensions, i18n) ?? { title: result?.problem?.title ?? "", message: result?.problem?.detail, hint: result?.problem?.hint };
   return (
     <section className="card validation-card" aria-labelledby="validation">
       <h2 id="validation" className="section-title">
@@ -456,18 +458,18 @@ function Validation({ result, error, pending }: { result: AuthoringResult<"chang
           {t("review.valid")}
         </p>
       ) : result?.problem ? (
-        <Notice tone="warning" role="alert" title={result.problem.title}>
-          {result.problem.detail ? <p>{result.problem.detail}</p> : null}
+        <Notice tone="warning" role="alert" title={words.title}>
+          {words.message ? <p>{words.message}</p> : null}
           {result.problem.errors && result.problem.errors.length > 0 ? (
             <ul className="problem-list">
               {result.problem.errors.map((e, i) => (
                 <li key={i}>
-                  <code>{e.pointer}</code> {e.message}
+                  <code>{e.pointer}</code> {errorText(e, i18n)}
                 </li>
               ))}
             </ul>
           ) : null}
-          {result.problem.hint ? <p className="notice-hint">{result.problem.hint}</p> : null}
+          {words.hint ? <p className="notice-hint">{words.hint}</p> : null}
         </Notice>
       ) : null}
     </section>

@@ -1,0 +1,36 @@
+// Builds a package under packages/ that a .NET project embeds (src/EmbeddedUi.targets runs it):
+//   node scripts/build-embedded-ui.mjs <package> <entry file in its dist/> <file listing its inputs>
+// A solution's build reaches this from two projects at once, and two builds may run side by side. pnpm's installs and the
+// shared packages' dist/ don't take that, so they take turns on a lock, and the one that waited builds only if the other
+// didn't already. The lock is a SQLite file's: the system releases it when its holder dies, however it dies.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, statSync, utimesSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const [name, entry, inputList] = process.argv.slice(2);
+const output = join(root, "packages", name, "dist", entry);
+
+mkdirSync(join(root, "artifacts"), { recursive: true });
+const lock = new DatabaseSync(join(root, "artifacts", "embedded-ui.lock"));
+lock.exec("PRAGMA busy_timeout = 900000; BEGIN EXCLUSIVE");
+
+const changed = (file) => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+const inputs = readFileSync(inputList, "utf8").split(/\r?\n/).filter(Boolean);
+if (changed(output) > 0 && inputs.every((file) => changed(file) <= changed(output))) {
+  console.log(`packages/${name} was built by another build meanwhile.`);
+  process.exit(0);
+}
+
+const started = new Date();
+for (const command of [
+  `pnpm install --frozen-lockfile --filter "@aronia-cms/${name}..."`,
+  `pnpm --filter "@aronia-cms/${name}..." build`,
+]) {
+  const { status } = spawnSync(command, { cwd: root, shell: true, stdio: "inherit" });
+  if (status !== 0) process.exit(status ?? 1);
+}
+// Built from the sources as they were when it started: one saved while it ran is newer, and the next build sees that.
+utimesSync(output, started, started);

@@ -761,16 +761,17 @@ To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see AGENTS.m
   - The installed copy records its version and hash, and is never overwritten with local edits without `--force`.
   - `aronia doctor` warns when it is stale.
   - `aronia skill print` covers agents without skill support.
-- The host serves `/llms.txt` and `/llms-full.txt`: the APIs, the refs, the error contract and the model.
+- The host serves no `/llms.txt` (dropped in M19-C): the address belongs to the site, and the skill, MCP, OpenAPI
+  (`/api/authoring/v1/openapi.json`, `/api/query/v1/openapi.json`) and `aronia ops` describe the APIs and the model. A site
+  serves one of its own from an endpoint in the app (a slug can't contain a dot, so it isn't a page), with its text in a
+  field if editors write it.
 - Documentation is tested against the catalog ([11 DX](11-dx-testing.md#docs-as-tested-artifacts)).
 - **As built (M5-B):** `aronia skill install` writes `SKILL.md` (the rules below, how to work, the output contract and
   every command) and `reference.md` (this project's content types and fields, and every operation) to
   `~/.claude/skills/aronia/`, or with `--repo` to `.claude/skills/aronia/` beside aronia.json. SKILL.md's front matter
   records `aronia-skill-version` and `aronia-skill-hash` (of what was generated); an installed copy whose files no longer
   match its hash has local edits and is kept unless `--force`, and `aronia doctor` reports a copy as current, stale or
-  edited. The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current. `/llms.txt`
-  lists the APIs, refs, error codes, the CLI's main commands, the model's types and fields and every operation;
-  `/llms-full.txt` adds each operation's input schema and examples and every problem reason with its hint.
+  edited. The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current.
 
 ## Rules agents are given
 

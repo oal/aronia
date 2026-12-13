@@ -1,0 +1,218 @@
+{
+  "site": {
+    "origin": "https://example.com",
+    "origins": {
+      "en": "https://example.com",
+      "nb": "https://example.no/"
+    }
+  },
+  "pages": [
+    {
+      "name": "a page",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/syltetoy"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam"
+      },
+      "origins": true,
+      "xDefault": "en",
+      "canonical": "https://example.com/jam",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        },
+        {
+          "hreflang": "x-default",
+          "href": "https://example.com/jam"
+        }
+      ]
+    },
+    {
+      "name": "no origins",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/en/jam",
+          "locale": null,
+          "alternates": {
+            "nb": "/nb/syltetøy"
+          }
+        }
+      },
+      "route": {
+        "path": "/en/jam"
+      },
+      "origins": false,
+      "canonical": "/en/jam",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "/en/jam"
+        },
+        {
+          "hreflang": "nb",
+          "href": "/nb/syltetøy"
+        }
+      ]
+    },
+    {
+      "name": "a fallback locale's content at its route",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": "/jam",
+          "locale": "nb",
+          "alternates": {
+            "en": "/jam"
+          }
+        }
+      },
+      "route": {
+        "path": "/jam",
+        "canonical": "/jam",
+        "canonicalLocale": "en"
+      },
+      "origins": true,
+      "canonical": "https://example.com/jam",
+      "alternates": [
+        {
+          "hreflang": "en",
+          "href": "https://example.com/jam"
+        }
+      ]
+    },
+    {
+      "name": "x-default in a locale it lacks",
+      "entry": {
+        "locale": "nb",
+        "sys": {
+          "url": "/syltetoy",
+          "locale": "nb",
+          "alternates": {}
+        }
+      },
+      "route": {
+        "path": "/syltetoy"
+      },
+      "origins": true,
+      "xDefault": "en",
+      "canonical": "https://example.no/syltetoy",
+      "alternates": [
+        {
+          "hreflang": "nb",
+          "href": "https://example.no/syltetoy"
+        }
+      ]
+    },
+    {
+      "name": "without a URL of its own",
+      "entry": {
+        "locale": "en",
+        "sys": {
+          "url": null,
+          "locale": null,
+          "alternates": {}
+        }
+      },
+      "route": {
+        "path": "/x"
+      },
+      "origins": true,
+      "canonical": "https://example.com/x",
+      "alternates": []
+    }
+  ],
+  "links": [
+    {
+      "name": "no URL",
+      "url": null,
+      "locale": null,
+      "from": "en",
+      "to": null
+    },
+    {
+      "name": "the same locale",
+      "url": "/jam",
+      "locale": "en",
+      "from": "en",
+      "to": "/jam"
+    },
+    {
+      "name": "another locale",
+      "url": "/syltetoy",
+      "locale": "nb",
+      "from": "en",
+      "to": "https://example.no/syltetoy"
+    },
+    {
+      "name": "no locale",
+      "url": "/jam",
+      "locale": null,
+      "from": "nb",
+      "to": "/jam"
+    },
+    {
+      "name": "a locale without an origin",
+      "url": "/marmelad",
+      "locale": "sv",
+      "from": "en",
+      "to": "/marmelad"
+    },
+    {
+      "name": "a URL already",
+      "url": "https://docs.example.org/",
+      "locale": "nb",
+      "from": "en",
+      "to": "https://docs.example.org/"
+    }
+  ],
+  "routes": [
+    {
+      "path": "/jam",
+      "locale": "en",
+      "id": "1",
+      "type": "article",
+      "lastModified": "2027-01-02T03:04:05Z",
+      "alternates": {
+        "nb": "/syltetoy"
+      }
+    },
+    {
+      "path": "/a&b",
+      "locale": "en",
+      "id": "2",
+      "type": "article",
+      "lastModified": "2027-01-02T03:04:05Z",
+      "alternates": {}
+    },
+    {
+      "path": "/syltetoy",
+      "locale": "nb",
+      "id": "1",
+      "type": "article",
+      "lastModified": "2027-01-02T03:04:05Z",
+      "alternates": {
+        "en": "/jam"
+      }
+    }
+  ],
+  "sitemap": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n  <url>\n    <loc>https://example.com/jam</loc>\n    <lastmod>2027-01-02T03:04:05Z</lastmod>\n    <xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"https://example.com/jam\"/>\n    <xhtml:link rel=\"alternate\" hreflang=\"nb\" href=\"https://example.no/syltetoy\"/>\n  </url>\n  <url>\n    <loc>https://example.com/a&amp;b</loc>\n    <lastmod>2027-01-02T03:04:05Z</lastmod>\n  </url>\n  <url>\n    <loc>https://example.no/syltetoy</loc>\n    <lastmod>2027-01-02T03:04:05Z</lastmod>\n    <xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"https://example.com/jam\"/>\n    <xhtml:link rel=\"alternate\" hreflang=\"nb\" href=\"https://example.no/syltetoy\"/>\n  </url>\n</urlset>\n",
+  "sitemapNb": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n  <url>\n    <loc>https://example.no/syltetoy</loc>\n    <lastmod>2027-01-02T03:04:05Z</lastmod>\n    <xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"https://example.com/jam\"/>\n    <xhtml:link rel=\"alternate\" hreflang=\"nb\" href=\"https://example.no/syltetoy\"/>\n  </url>\n</urlset>\n",
+  "robots": {
+    "indexable": "User-agent: *\nAllow: /\nSitemap: https://example.com/sitemap.xml\n",
+    "not": "User-agent: *\nDisallow: /\n"
+  }
+}

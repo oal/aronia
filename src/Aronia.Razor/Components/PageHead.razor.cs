@@ -1,0 +1,40 @@
+using Microsoft.AspNetCore.Components;
+
+namespace Aronia.Razor;
+
+/// <summary>
+/// What a page says in the document's head (docs/spec/07-frontend.md#seo-and-i18n-helpers): its title and description, its
+/// canonical URL, its other locales (<c>hreflang</c>), and <c>noindex</c> where search engines shouldn't have it (a preview,
+/// any environment but production, a 404). Every page has one with the entry's title; a template adds its own to say more, and
+/// the last one rendered counts, whole. The document shows it where <see cref="SiteHead"/> is.
+/// </summary>
+public sealed partial class PageHead : ComponentBase
+{
+    /// <summary>The request the page is rendered for.</summary>
+    [Inject]
+    public SiteRequest Request { get; set; } = null!;
+
+    /// <summary>The document's title. Default: the entry's title, or what a <c>PageTitle</c> says.</summary>
+    [Parameter]
+    public string? Title { get; set; }
+
+    /// <summary>The page's description, for search results.</summary>
+    [Parameter]
+    public string? Description { get; set; }
+
+    /// <summary>Whether to keep search engines from the page, as an editor may say. List such pages in <see cref="RazorSiteOptions.HiddenFromSearch"/> too, so the sitemap leaves them out.</summary>
+    [Parameter]
+    public bool NoIndex { get; set; }
+
+    /// <summary>The locale that visitors of no listed language should get, as <c>hreflang="x-default"</c>.</summary>
+    [Parameter]
+    public string? XDefault { get; set; }
+
+    /// <summary>More tags for the head: Open Graph and Twitter cards, a feed, JSON-LD.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Whether this is the head every page has, before its template says anything.</summary>
+    [Parameter]
+    public bool IsDefault { get; set; }
+}

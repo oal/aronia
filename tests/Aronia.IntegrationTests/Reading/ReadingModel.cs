@@ -1,0 +1,130 @@
+using Aronia;
+using Aronia.Assets;
+
+namespace Aronia.IntegrationTests.Reading;
+
+// A model for the typed reads, with references everywhere one can be: on the entry, in a list, in a plain object, in
+// components (nested and shared) and behind another reference.
+
+[ImagePreset("card", Width = 640)]
+public sealed partial class ReadingModel : IContentModel;
+
+[Site("main", "en", "nb")]
+public sealed partial class ReadingSite : ISite;
+
+[Entry("company")]
+public sealed partial record Company : IEntry
+{
+    [Title]
+    public required string Name { get; init; }
+
+    public Ref<Person>? Founder { get; init; }
+}
+
+[Entry("person")]
+public sealed partial record Person : IEntry
+{
+    [Title]
+    public required string Name { get; init; }
+
+    [Localized]
+    public string? Bio { get; init; }
+
+    public Ref<Company>? Company { get; init; }
+
+    public Components<IPart> Parts { get; init; } = [];
+}
+
+[Entry("topic")]
+public sealed partial record Topic : IEntry
+{
+    [Title]
+    public required string Label { get; init; }
+}
+
+public enum EssayKind
+{
+    Story,
+    Guide,
+}
+
+[Page("essay"), Localized]
+public sealed partial record Essay : IPage<Essay>
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    public string? Summary { get; init; }
+
+    [Invariant, Filterable, Sortable]
+    public EssayKind Kind { get; init; } = EssayKind.Story;
+
+    [Invariant, Filterable, Sortable, RenamedFrom("date")]
+    public DateOnly? PublishedOn { get; init; }
+
+    [Invariant, Filterable, RenamedFrom("writer")]
+    public required Ref<Person> Author { get; init; }
+
+    [Invariant, Filterable]
+    public Ref<Person>? Editor { get; init; }
+
+    [Invariant, Filterable]
+    public Refs<Topic> Topics { get; init; } = [];
+
+    [Invariant]
+    public Ref<IPage>? Related { get; init; }
+
+    [Invariant]
+    public Asset<Image>? Hero { get; init; }
+
+    public Link? More { get; init; }
+
+    [Invariant]
+    public Credits Credits { get; init; } = new();
+
+    public Components<IPart> Parts { get; init; } = [];
+}
+
+/// <summary>A page type with a field the other doesn't have.</summary>
+[Page("gallery"), Localized]
+public sealed partial record Gallery : IPage<Gallery>
+{
+    [Title]
+    public required string Heading { get; init; }
+
+    [Invariant]
+    public Ref<Person>? Curator { get; init; }
+}
+
+public sealed record Credits
+{
+    public Ref<Company>? Publisher { get; init; }
+}
+
+public interface IPart : IComponent;
+
+/// <summary>A component with a reference; it can be shared.</summary>
+[Component("byline", Standalone = true)]
+public sealed partial record Byline : IPart
+{
+    [Title]
+    public string? Text { get; init; }
+
+    [RenamedFrom("who")]
+    public Ref<Person>? Person { get; init; }
+}
+
+/// <summary>A component that holds components.</summary>
+[Component("box")]
+public sealed partial record Box : IPart
+{
+    public Components<IPart> Items { get; init; } = [];
+}
+
+[Entry("readingSettings"), Singleton]
+public sealed partial record ReadingSettings : IEntry
+{
+    public Ref<IPage>? Start { get; init; }
+
+    public Ref<Person>? Contact { get; init; }
+}

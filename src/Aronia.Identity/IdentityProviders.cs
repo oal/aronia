@@ -1,3 +1,4 @@
+using Aronia.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
@@ -47,7 +48,7 @@ internal sealed class ProviderSchemes(IOptions<AroniaIdentityOptions> identity) 
             {
                 options.AddScheme(provider.Scheme, scheme =>
                 {
-                    scheme.HandlerType = typeof(OpenIdConnectHandler);
+                    scheme.HandlerType = typeof(CmsOpenIdConnectHandler);
                     scheme.DisplayName = provider.DisplayName;
                 });
             }
@@ -96,4 +97,14 @@ internal sealed class ProviderOidcOptions(IOptions<AroniaIdentityOptions> identi
         oidc.Events.OnTicketReceived = IdentityEndpoints.OnTicketReceivedAsync;
         oidc.Events.OnRemoteFailure = IdentityEndpoints.OnRemoteFailureAsync;
     }
+}
+
+/// <summary>
+/// The OpenID Connect handler, answering a provider's return on the CMS's host name only: the authentication middleware asks it
+/// about every request, and the same path on a site's own host name is the site's.
+/// </summary>
+internal sealed class CmsOpenIdConnectHandler(IOptionsMonitor<OpenIdConnectOptions> options, Microsoft.Extensions.Logging.ILoggerFactory logger, System.Text.Encodings.Web.HtmlEncoder htmlEncoder,
+    System.Text.Encodings.Web.UrlEncoder encoder, HostNames names) : OpenIdConnectHandler(options, logger, htmlEncoder, encoder)
+{
+    public override async Task<bool> ShouldHandleRequestAsync() => names.On(Context).Cms && await base.ShouldHandleRequestAsync().ConfigureAwait(false);
 }

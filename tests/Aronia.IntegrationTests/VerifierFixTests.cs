@@ -311,6 +311,8 @@ internal sealed class RecordingStorage(IStorage inner, RecordingStorage.Counts c
 
     public ValueTask MigrateAsync(CancellationToken cancellationToken) => inner.MigrateAsync(cancellationToken);
 
+    public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) => inner.IsMigratedAsync(cancellationToken);
+
     public bool IsDataError(Exception exception) => inner.IsDataError(exception);
 
     public bool IsTransient(Exception exception) => inner.IsTransient(exception);

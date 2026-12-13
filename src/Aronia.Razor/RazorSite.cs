@@ -1,0 +1,122 @@
+using System.Text.Encodings.Web;
+using System.Text.Json.Nodes;
+using System.Text.Unicode;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Aronia.AspNetCore;
+using Aronia.Hosting;
+using Aronia.Reading;
+using Aronia.Webhooks;
+using System.Reflection;
+
+namespace Aronia.Razor;
+
+/// <summary>How the host renders its site (<see cref="RazorSiteExtensions.AddRazorSite{TApp}"/>).</summary>
+public sealed class RazorSiteOptions
+{
+    internal RazorSiteOptions(Type app)
+    {
+        App = app;
+        Assemblies = [app.Assembly];
+    }
+
+    /// <summary>The site's document, its <c>App.razor</c>.</summary>
+    internal Type App { get; }
+
+    /// <summary>Where templates and component views are looked for: the assembly of <c>App.razor</c>, and any added here.</summary>
+    public IList<Assembly> Assemblies { get; }
+
+    /// <summary>
+    /// The site to render, by id, for a host that serves several. Without it the request's host name picks one (its origin
+    /// or an alias), and a preview shows the site its token is for.
+    /// </summary>
+    public string? Site { get; set; }
+
+    /// <summary>
+    /// The visibility groups the request's visitor may read: the app signs people in with ASP.NET Core, and this says what
+    /// its user means here. Null for a visitor who isn't signed in, an empty list for one in no group (they see what is for
+    /// anyone signed in). What they get is never stored by a shared cache, and pages vary by <c>Cookie</c>.
+    /// </summary>
+    public Func<HttpContext, ValueTask<IReadOnlyCollection<string>?>>? VisitorGroups { get; set; }
+
+    /// <summary>
+    /// The pages an editor hid from search engines, by entry id, left out of <c>sitemap.xml</c>. It is asked once per locale
+    /// with a reader in that locale, whose cache tags the sitemap then carries. The page's own <c>noindex</c> is
+    /// <see cref="PageHead"/>'s.
+    /// </summary>
+    public Func<SiteReader, CancellationToken, Task<IReadOnlyCollection<Guid>>>? HiddenFromSearch { get; set; }
+
+    /// <summary>The site's name in the pages' structured data, as search results may show it.</summary>
+    public string? SiteName { get; set; }
+
+    /// <summary>
+    /// Who publishes the site, in the pages' structured data, as schema.org describes an <c>Organization</c>:
+    /// <c>new JsonObject { ["@type"] = "Organization", ["name"] = "Example AS" }</c>.
+    /// </summary>
+    public JsonObject? Organization { get; set; }
+
+    /// <summary>
+    /// Whether pages have structured data (docs/spec/07-frontend.md#structured-data): a graph of the site and the page, with what
+    /// a template's <see cref="PageTemplate{T}.JsonLd"/> adds. False for a site that writes its own.
+    /// </summary>
+    public bool StructuredData { get; set; } = true;
+
+    /// <summary>
+    /// <c>Cache-Control</c> of pages anyone may see, and of their redirects and 404s: a CDN keeps them until a publish
+    /// purges them by tag. Shorten <c>s-maxage</c> where nothing purges the CDN.
+    /// </summary>
+    public string CacheControl { get; set; } = "public, max-age=0, s-maxage=31536000, stale-while-revalidate=60";
+
+    /// <summary>
+    /// Whether preview's cookies are <c>Secure</c>, which a preview in the admin's pane on another origin needs (browsers
+    /// take <c>http://localhost</c> as secure). False only for a development host on plain HTTP under another name.
+    /// </summary>
+    public bool SecurePreviewCookies { get; set; } = true;
+}
+
+/// <summary>Adds the Razor front end to a host.</summary>
+public static class RazorSiteExtensions
+{
+    /// <summary>
+    /// Renders the host's site with Razor components (docs/spec/07-frontend.md#the-razor-front-end-m19): the templates and
+    /// component views in <typeparamref name="TApp"/>'s project, inside <typeparamref name="TApp"/>, the site's document.
+    /// <c>MapAronia()</c> maps it behind every other endpoint of the app, so a page never hides one.
+    /// </summary>
+    public static AroniaBuilder AddRazorSite<TApp>(this AroniaBuilder builder, Action<RazorSiteOptions>? configure = null) where TApp : Microsoft.AspNetCore.Components.IComponent
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var services = builder.Services;
+        if (services.Any(s => s.ServiceType == typeof(RazorSiteOptions)))
+        {
+            throw new InvalidOperationException("Aronia: a host renders its site with one App; AddRazorSite was called twice.");
+        }
+        var options = new RazorSiteOptions(typeof(TApp));
+        configure?.Invoke(options);
+        services.AddSingleton(options);
+        services.AddSingleton(new RenderedSite(options.Site));
+        services.AddRazorComponents();
+        // The default encoder writes every letter outside ASCII as a character reference (å as &#xE5;). The pages are UTF-8.
+        services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
+        services.AddSingleton<TemplateMap>();
+        services.AddSingleton<SiteAssets>();
+        services.AddSingleton<OtherMethods>();
+        services.AddSingleton<SitePages>();
+        services.AddScoped<SiteRequest>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, TemplateCheck>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, SiteEndpoints>());
+        return builder;
+    }
+}
+
+/// <summary>
+/// Component types the site renders without a component view of their own (inside another component's view, say), or page
+/// types it has no pages for: <c>[assembly: WithoutView(typeof(Fact))]</c>. Nothing warns about them.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+public sealed class WithoutViewAttribute(params Type[] types) : Attribute
+{
+    /// <summary>The model types.</summary>
+    public IReadOnlyList<Type> Types { get; } = types;
+}

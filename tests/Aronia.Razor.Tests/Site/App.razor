@@ -1,0 +1,12 @@
+@inject SiteRequest Request
+<!DOCTYPE html>
+<html lang="@Request.Locale">
+<head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="@Assets["site.css"]" />
+    <SiteHead />
+</head>
+<body>
+    <PageView DefaultLayout="typeof(MainLayout)" />
+</body>
+</html>

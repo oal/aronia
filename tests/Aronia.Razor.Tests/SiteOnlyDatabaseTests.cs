@@ -1,0 +1,199 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Aronia.AspNetCore;
+using Aronia.Media.NetVips;
+using Aronia.Postgres;
+using Aronia.Razor.Tests.Examples;
+using Aronia.Razor.Tests.Site;
+using Aronia.Testing;
+using static Aronia.Razor.Tests.SiteHost;
+
+namespace Aronia.Razor.Tests;
+
+/// <summary>
+/// A site-only host whose database user may only read serves all of the site
+/// (docs/spec/02-architecture.md#a-database-user-that-may-only-read).
+/// </summary>
+public sealed class SiteOnlyDatabaseTests
+{
+    private const string Www = "https://www.example.com";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly Dictionary<string, string?> Cms = new(Public) { ["Aronia:Admin:Origin"] = "http://localhost:5180" };
+
+    /// <summary>A connection string whose user may read Aronia's schema and nothing else, as the docs make it.</summary>
+    private static async Task<string> ReadOnlyUserAsync(AroniaTestHost host)
+    {
+        var connection = new NpgsqlConnectionStringBuilder(host.ConnectionString);
+        var (owner, user) = (connection.Username!, "site_" + Guid.NewGuid().ToString("N"));
+        foreach (var statement in new[]
+        {
+            $"CREATE ROLE {user} LOGIN PASSWORD 'reads'",
+            $"GRANT USAGE ON SCHEMA aronia TO {user}",
+            $"GRANT SELECT ON ALL TABLES IN SCHEMA aronia TO {user}",
+            $"ALTER DEFAULT PRIVILEGES FOR ROLE {owner} IN SCHEMA aronia GRANT SELECT ON TABLES TO {user}",
+        })
+        {
+            await host.SqlAsync(statement);
+        }
+        connection.Username = user;
+        connection.Password = "reads";
+        return connection.ConnectionString;
+    }
+
+    /// <summary>The docs' example app as a site-only host, over a host's content.</summary>
+    private static async Task<WebApplication> StartAsync(AroniaTestHost host, string connectionString, string environment = "development")
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>(Cms)
+        {
+            ["Aronia:Environment"] = environment, ["Aronia:Roles"] = "site",
+        });
+        builder.Services.AddSingleton<TimeProvider>(host.Clock);
+        ExampleApp.Services(builder.Services);
+        builder.AddAronia(cms => ExampleApp.Cms(cms.UsePostgres(connectionString).AddContentModel<SiteModel>().AddSite<MainSite>().AddSite<HostsSite>()
+            .UseNetVips().UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-razor-tests"))));
+        var app = builder.Build();
+        app.MapAronia();
+        ExampleApp.Endpoints(app);
+        app.MapGet("/en/search", (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
+        await app.StartAsync(Ct);
+        return app;
+    }
+
+    private static async Task<Reply> SendAsync(WebApplication app, string path, HttpMethod? method = null, HttpContent? content = null, params (string Name, string Value)[] headers)
+    {
+        using var client = new HttpClient(app.GetTestServer().CreateHandler());
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, path.StartsWith('/') ? Www + path : path) { Content = content };
+        foreach (var (name, value) in headers)
+        {
+            request.Headers.TryAddWithoutValidation(name, value);
+        }
+        var response = await client.SendAsync(request, Ct);
+        return new Reply(response.StatusCode, await response.Content.ReadAsStringAsync(Ct), response);
+    }
+
+    private static async Task<Reply> OkAsync(WebApplication app, string path, params (string Name, string Value)[] headers)
+    {
+        var reply = await SendAsync(app, path, headers: headers);
+        Assert.True(reply.Status == HttpStatusCode.OK, $"{path}: {reply.Status}\n{reply.Text}");
+        return reply;
+    }
+
+    [Fact]
+    public async Task Everything_of_the_site_is_served_by_a_user_that_may_only_read()
+    {
+        await using var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync(Page("plain", "form", "home", "Form"));
+        await host.PictureAsync("jam");
+        await host.Services.GetRequiredService<Search.SearchIndexer>().RunAsync(Ct);
+        var before = await CountsAsync(host);
+        await using var app = await StartAsync(host, await ReadOnlyUserAsync(host));
+        Assert.Equal("Healthy", (await OkAsync(app, "/__aronia/health/ready")).Text);
+
+        // Pages, a page with a list, and the next page of one.
+        Assert.Contains("Jam", (await OkAsync(app, "/en/jam")).Text, StringComparison.Ordinal);
+        await OkAsync(app, "/en");
+        Assert.Contains("Results for", (await OkAsync(app, "/en/search?q=jam")).Text, StringComparison.Ordinal);
+        const string entries = "/__aronia/api/query/v1/entries?site=main&locale=en&type=story&limit=1";
+        var first = (await OkAsync(app, entries)).Json;
+        Assert.NotEqual((string?)first["items"]![0]!["id"], (string?)(await OkAsync(app, entries + "&cursor=" + first["next"])).Json["items"]![0]!["id"]);
+        Assert.Contains("/en/jam", (await OkAsync(app, "/sitemap.xml")).Text, StringComparison.Ordinal);
+        Assert.Contains(Id("jam").ToString(), (await OkAsync(app, "/__aronia/api/query/v1/search?site=main&locale=en&q=jam")).Text, StringComparison.Ordinal);
+
+        // An image, its transforms, and an AVIF.
+        var image = WebUtility.HtmlDecode(Regex.Match((await OkAsync(app, "/en/jam")).Text, "<img [^>]*src=\"([^\"]+)\"").Groups[1].Value);
+        Assert.Equal("image/jpeg", (await OkAsync(app, image)).Header("Content-Type"));
+        var transform = image.Split('?')[0] + "?w=640&fmt=";
+        Assert.Equal("image/webp", (await OkAsync(app, transform + "webp")).Header("Content-Type"));
+        Assert.Equal("image/webp", (await OkAsync(app, transform + "webp")).Header("Content-Type"));
+        // With no room to encode an AVIF, the request gets WebP; nothing is queued, and a later request gets the AVIF.
+        var budget = app.Services.GetRequiredService<Media.AvifBudget>();
+        var taken = Enumerable.Range(0, budget.Available).Count(_ => budget.TryEnter());
+        var fallback = await OkAsync(app, transform + "avif");
+        Assert.Equal(("image/webp", "no-store"), (fallback.Header("Content-Type"), fallback.Header("Cache-Control")));
+        for (; taken > 0; taken--)
+        {
+            budget.Exit();
+        }
+        Assert.Equal("image/avif", (await OkAsync(app, transform + "avif")).Header("Content-Type"));
+
+        // A read token and a preview link, made on the host with the CMS.
+        await host.SqlAsync($"UPDATE aronia.published_documents SET visibility = 'members' WHERE entry_id = '{Id("relish")}'");
+        var read = (string)(await host.SendAsync("tokens", new JsonObject { ["kind"] = "read", ["site"] = "main", ["name"] = "The app", ["groups"] = new JsonArray("members") })).Json["secret"]!;
+        Assert.Equal(HttpStatusCode.NotFound, (await SendAsync(app, $"/__aronia/api/query/v1/entries/{Id("relish")}?site=main&locale=en")).Status);
+        await OkAsync(app, $"/__aronia/api/query/v1/entries/{Id("relish")}?site=main&locale=en", ("Authorization", "Bearer " + read));
+        await host.EditAsync("jam", new JsonObject { ["heading"] = "Drafted" });
+        var changeset = (string)(await host.SendAsync("changesets", new JsonObject { ["title"] = "Labels" })).Json["id"]!;
+        var edited = await host.SendAsync($"entries/{Id("jam")}", new JsonObject { ["set"] = new JsonObject { ["intro"] = "Labelled" }, ["locale"] = "en", ["changeset"] = changeset }, HttpMethod.Patch);
+        Assert.True(edited.Status == HttpStatusCode.OK, edited.Text);
+        var token = (string)(await host.SendAsync("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true, ["changesets"] = new JsonArray(changeset) })).Json["secret"]!;
+        Assert.Contains("<html", (await OkAsync(app, "/__aronia/preview?path=/en/jam")).Text, StringComparison.Ordinal);
+        var entered = await SendAsync(app, "/__aronia/preview", HttpMethod.Post, new FormUrlEncodedContent([new("token", token), new("path", "/en/jam")]), ("Sec-Fetch-Site", "same-origin"));
+        var cookies = string.Join("; ", entered.Cookies.Select(c => c.Split(';')[0]).Where(c => !c.EndsWith('=')));
+        var draft = await OkAsync(app, entered.Header("Location")!, ("Cookie", cookies));
+        Assert.Contains("Drafted", draft.Text, StringComparison.Ordinal);
+        Assert.Contains("Labelled", draft.Text, StringComparison.Ordinal);
+        await OkAsync(app, WebUtility.HtmlDecode(Regex.Match(draft.Text, "<img [^>]*src=\"([^\"]+)\"").Groups[1].Value), ("Cookie", cookies));
+
+        // A form: its token is protected with the key the host with the CMS made, so any host of the site takes it.
+        var form = await OkAsync(app, "/contact");
+        var antiforgery = WebUtility.HtmlDecode(Regex.Match(form.Text, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value);
+        await using (var other = await StartAsync(host, await ReadOnlyUserAsync(host)))
+        {
+            var sent = await SendAsync(other, "/contact", HttpMethod.Post, new FormUrlEncodedContent([new("email", "kari@example.com"), new("message", "Hello"), new("__RequestVerificationToken", antiforgery)]),
+                ("Cookie", string.Join("; ", form.Cookies.Select(c => c.Split(';')[0]))));
+            Assert.True(sent.Status == HttpStatusCode.Redirect, sent.Status + "\n" + sent.Text);
+        }
+        Assert.Contains("__RequestVerificationToken", (await OkAsync(app, "/en/form")).Text, StringComparison.Ordinal);
+        Assert.Equal(before, await CountsAsync(host));
+    }
+
+    [Fact]
+    public async Task Until_the_host_with_the_cms_has_made_the_keys_the_site_says_so_and_then_goes_on()
+    {
+        var host = await SiteHost.StartAsync(configuration: Cms).SeededAsync();
+        try
+        {
+            await host.PictureAsync("jam");
+            var image = WebUtility.HtmlDecode(Regex.Match((await host.GetAsync(Www + "/en/jam")).Text, "<img [^>]*src=\"([^\"]+)\"").Groups[1].Value);
+            // A database whose content came without Aronia's own keys, and whose host with the CMS hasn't started on it.
+            await host.SqlAsync("DELETE FROM aronia.system_keys");
+            await host.SqlAsync("DELETE FROM aronia.data_protection_keys");
+            await using var app = await StartAsync(host, await ReadOnlyUserAsync(host), "test");
+            foreach (var path in new[] { "/en", "/en/jam", "/sitemap.xml", image, "/__aronia/api/query/v1/entries?site=main&locale=en" })
+            {
+                var waiting = await SendAsync(app, path);
+                Assert.True(waiting.Status == HttpStatusCode.ServiceUnavailable, path + " " + waiting.Status);
+            }
+            Assert.NotNull((await SendAsync(app, "/en/jam")).Header("Retry-After"));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await SendAsync(app, "/__aronia/health/ready")).Status);
+
+            host = await host.RestartAsync();
+            Reply page;
+            for (var i = 0; (page = await SendAsync(app, "/en")).Status != HttpStatusCode.OK; i++)
+            {
+                Assert.True(i < 200, page.Status + page.Text);
+                host.Clock.Advance(TimeSpan.FromSeconds(3));
+                await Task.Delay(50, Ct);
+            }
+            await OkAsync(app, image);
+            Assert.Contains("__RequestVerificationToken", (await OkAsync(app, "/contact")).Text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    private static async Task<(long, long, long, long)> CountsAsync(AroniaTestHost host) =>
+        (await host.CountAsync("SELECT count(*) FROM aronia.system_keys"), await host.CountAsync("SELECT count(*) FROM aronia.data_protection_keys"),
+            await host.CountAsync("SELECT count(*) FROM aronia.transform_cache"), await host.CountAsync("SELECT count(*) FROM aronia.transform_queue"));
+}

@@ -207,6 +207,8 @@ describe("where regions show on hover", () => {
     for (const name of ["--aronia-region-color", "--aronia-region-width", "--aronia-region-style", "--aronia-region-offset", "--aronia-region-fade-in", "--aronia-region-fade-out", "--aronia-region-delay", "--aronia-region-group-strength", "--aronia-highlight-fill"]) expect(css).toContain(name);
     expect(css).toContain(":hover:not(:has([data-aronia]:hover))");
     expect(css).toContain("prefers-reduced-motion:reduce");
+    // A site's `a { color }` is for its own background: the badge's link keeps its colour.
+    expect(css).toContain("#aronia-preview-badge a{color:#8ab4f8!important}");
     // Transitions wait for the page to settle, so nothing fades out on load.
     expect(css).toContain("[data-aronia-settled] [data-aronia]{transition:");
   });

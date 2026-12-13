@@ -16,6 +16,7 @@ public sealed class LoopLogTests
     private sealed class FakeStorage : IStorage
     {
         public ValueTask MigrateAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public ValueTask<IStorageSession> BeginAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public ValueTask<IStorageSession> BeginReadAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public IQueryStore Query => throw new NotSupportedException();

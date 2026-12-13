@@ -15,7 +15,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
 WORKDIR /src
 # NuGet audit findings (NU1901-NU1904) stay warnings here, so a new advisory doesn't block a deploy.
 # The admin is built in the stage above, so this one needs no Node.
-ARG BUILD_PROPS="-p:BuildAdminUi=false -p:ContinuousIntegrationBuild=true -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904"
+ARG BUILD_PROPS="-p:BuildEmbeddedUi=false -p:ContinuousIntegrationBuild=true -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904"
 COPY Directory.Build.props Directory.Build.targets Directory.Packages.props ./
 COPY packaging/nuget/ packaging/nuget/
 COPY src/ src/

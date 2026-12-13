@@ -1,0 +1,125 @@
+using System.Globalization;
+using Example.Model;
+using Aronia.Razor;
+
+namespace Example.Razor.Text;
+
+/// <summary>
+/// The words the site itself writes, in each of its locales (the content's words come from the CMS). Every word is required,
+/// so a locale that misses one doesn't build.
+/// </summary>
+public sealed record Words
+{
+    public required string LanguageName { get; init; }
+    public required string SkipToContent { get; init; }
+    public required string MainMenu { get; init; }
+    public required string Language { get; init; }
+    public required string Breadcrumbs { get; init; }
+    public required string By { get; init; }
+    public required string FromTheJournal { get; init; }
+    public required string AllArticles { get; init; }
+    public required string NoArticles { get; init; }
+    public required string AboutAuthor { get; init; }
+    public required string Tags { get; init; }
+    public required string Source { get; init; }
+    public required string Story { get; init; }
+    public required string Guide { get; init; }
+    public required string Opinion { get; init; }
+    public required string FooterAbout { get; init; }
+    public required string FooterDemo { get; init; }
+    public required string FooterNav { get; init; }
+    public required string NotFoundTitle { get; init; }
+    public required string NotFoundText { get; init; }
+    public required string GoHome { get; init; }
+    public required string UsefulLinks { get; init; }
+    public required string InThisSection { get; init; }
+    public required string ErrorTitle { get; init; }
+    public required string ErrorText { get; init; }
+
+    /// <summary>How dates are written.</summary>
+    public required CultureInfo Culture { get; init; }
+    public required string DateFormat { get; init; }
+
+    public string Kind(ArticleKind kind) => kind switch
+    {
+        ArticleKind.Guide => Guide,
+        ArticleKind.Opinion => Opinion,
+        _ => Story,
+    };
+
+    public string Date(DateOnly date) => date.ToString(DateFormat, Culture);
+
+    /// <summary>The words of a locale; the default locale's for one the site has none for.</summary>
+    public static Words Of(string locale) => locale == "nb" ? s_norwegian : s_english;
+
+    private static readonly Words s_english = new()
+    {
+        LanguageName = "English",
+        SkipToContent = "Skip to content",
+        MainMenu = "Main menu",
+        Language = "Language",
+        Breadcrumbs = "Breadcrumbs",
+        By = "by",
+        FromTheJournal = "From the journal",
+        AllArticles = "All articles",
+        NoArticles = "Nothing has been published here yet.",
+        AboutAuthor = "About",
+        Tags = "Tags",
+        Source = "Source",
+        Story = "Story",
+        Guide = "Guide",
+        Opinion = "Opinion",
+        FooterAbout = "Clothing and equipment for hiking, trail running and camping, designed by the fjord.",
+        FooterDemo = "Halvard Outdoor is a made-up company. This site shows what Aronia, an open-source CMS, can do.",
+        FooterNav = "Footer",
+        NotFoundTitle = "Page not found",
+        NotFoundText = "Nothing is published at this address. The trail may have moved.",
+        GoHome = "The front page",
+        UsefulLinks = "Try one of these instead",
+        InThisSection = "In this section",
+        ErrorTitle = "Something went wrong",
+        ErrorText = "The page couldn't be loaded. Please try again in a moment.",
+        Culture = CultureInfo.GetCultureInfo("en-GB"),
+        DateFormat = "d MMMM yyyy",
+    };
+
+    private static readonly Words s_norwegian = new()
+    {
+        LanguageName = "Norsk",
+        SkipToContent = "Gå til innholdet",
+        MainMenu = "Hovedmeny",
+        Language = "Språk",
+        Breadcrumbs = "Brødsmuler",
+        By = "av",
+        FromTheJournal = "Fra journalen",
+        AllArticles = "Alle artikler",
+        NoArticles = "Ingenting er publisert her ennå.",
+        AboutAuthor = "Om",
+        Tags = "Emneord",
+        Source = "Kilde",
+        Story = "Fortelling",
+        Guide = "Veiledning",
+        Opinion = "Mening",
+        FooterAbout = "Klær og utstyr for fotturer, terrengløp og telting, tegnet ved fjorden.",
+        FooterDemo = "Halvard Outdoor er et oppdiktet firma. Nettstedet viser hva Aronia, et CMS med åpen kildekode, kan gjøre.",
+        FooterNav = "Bunntekst",
+        NotFoundTitle = "Fant ikke siden",
+        NotFoundText = "Ingenting er publisert på denne adressen. Kanskje stien er flyttet.",
+        GoHome = "Forsiden",
+        UsefulLinks = "Prøv en av disse i stedet",
+        InThisSection = "I denne delen",
+        ErrorTitle = "Noe gikk galt",
+        ErrorText = "Siden kunne ikke lastes. Prøv igjen om litt.",
+        Culture = CultureInfo.GetCultureInfo("nb-NO"),
+        DateFormat = "d. MMMM yyyy",
+    };
+}
+
+public static class WordsOfRequest
+{
+    /// <summary>The site's words in the request's locale.</summary>
+    public static Words Words(this SiteRequest request) => Text.Words.Of(request.Locale);
+
+    /// <summary>The front page's path in a locale: the default locale's has no prefix.</summary>
+    public static string HomeOf(this SiteRequest request, string locale) => locale == request.Site.Scope.Site.DefaultLocale ? "/" : "/" + locale;
+}

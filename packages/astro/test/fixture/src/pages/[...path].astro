@@ -16,7 +16,11 @@ const { page } = Astro.props;
 const fields = page.entry.fields as { heading: string; author: { sys: { title: string | null } } | null; body: never; hero: never };
 ---
 <html lang="en">
-  <head><SeoHead head={seoHead(page)} /></head>
+  <head>
+    <SeoHead head={seoHead(page)} />
+    {/* A second head, on an origin: the structured data needs absolute URLs. */}
+    {fields.heading && <SeoHead head={{ title: null, description: null, noIndex: false, canonical: null, alternates: [], jsonLd: seoHead(page, { title: "</script><b>", baseUrl: "https://www.example.com" }).jsonLd ?? null }} />}
+  </head>
   <body>
     <h1>{fields.heading}</h1>
     {fields.author && <p class="author">{fields.author.sys.title}</p>}

@@ -63,6 +63,22 @@ internal static class Migrator
         }
     }
 
+    public static async Task<bool> IsMigratedAsync(NpgsqlDataSource dataSource, string schema, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using (var exists = new NpgsqlCommand("SELECT to_regclass($1) IS NOT NULL", connection))
+        {
+            exists.Parameters.Add(new NpgsqlParameter { Value = $"\"{schema}\".system_migrations" });
+            if (await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
+            {
+                return false;
+            }
+        }
+        await using var command = new NpgsqlCommand($"SELECT count(*) FROM \"{schema}\".system_migrations WHERE version = ANY($1)", connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = Migrations.Select(m => m.Item1).ToArray() });
+        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))! == Migrations.Count;
+    }
+
     private static async Task ExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string sql, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(sql, connection, transaction);

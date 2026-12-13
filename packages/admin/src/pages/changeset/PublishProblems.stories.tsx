@@ -29,11 +29,25 @@ const routeTaken = new AroniaError({
   errors: [],
 });
 
-function Problems({ which }: { which: "invalid" | "route" }) {
+const reserved = new AroniaError({
+  title: "The address is reserved",
+  status: 422,
+  code: "validation",
+  reason: "addressReserved",
+  detail: "'0195f3a2' would be at '/admin' in 'main' (en), which belongs to the CMS: it shares the host name www.example.com with the site.",
+  hint: "Choose another address, or give the CMS a host name of its own (Aronia:Admin:Origin).",
+  fix: null,
+  errors: [{ pointer: "/fields/slug", code: "addressReserved", message: "'/admin' is reserved", entry: ids.springHours, locale: "en" }],
+  extensions: { path: "/admin", reserved: "/admin", sharedHostName: "www.example.com" },
+});
+
+const errors = { invalid, route: routeTaken, reserved };
+
+function Problems({ which }: { which: keyof typeof errors }) {
   return (
     <StoryRouter path={`/changesets/${changesets.newsletter}`}>
       <div className="story-narrow">
-        <PublishProblems error={which === "invalid" ? invalid : routeTaken} changeset={changesets.newsletter} />
+        <PublishProblems error={errors[which]} changeset={changesets.newsletter} />
       </div>
     </StoryRouter>
   );
@@ -56,3 +70,6 @@ type Story = StoryObj<typeof meta>;
 export const InvalidContent: Story = {};
 
 export const OtherRefusal: Story = { args: { which: "route" } };
+
+/** An address the CMS has on the host name it shares with the site, in the page's own words. */
+export const ReservedAddress: Story = { args: { which: "reserved" } };

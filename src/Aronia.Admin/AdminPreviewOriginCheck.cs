@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Aronia.AspNetCore;
 using Aronia.Identity;
 using Aronia.Webhooks;
 
@@ -18,6 +19,11 @@ internal sealed partial class AdminPreviewOriginCheck(IServiceProvider services,
         // The options bind to the host's configuration (a test template's container has none, and nothing to check).
         if (services.GetService(typeof(IConfiguration)) is not IConfiguration configuration)
         {
+            return Task.CompletedTask;
+        }
+        if (services.GetService(typeof(HostNames)) is HostNames names && names.PreviewUrl("") is not null)
+        {
+            // The site this host renders, which may share the admin's address (aronia doctor notes it).
             return Task.CompletedTask;
         }
         var admin = ((IOptions<AroniaAdminOptions>)services.GetService(typeof(IOptions<AroniaAdminOptions>))!).Value;

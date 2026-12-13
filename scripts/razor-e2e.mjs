@@ -1,0 +1,553 @@
+// The checks of scripts/e2e-razor.sh, which starts what they run against: the sample site in Razor (samples/Example.Razor, the
+// CMS host and the site in one process) and in TanStack Start (samples/web) over the same host and content.
+//
+//   node scripts/razor-e2e.mjs compare        every page of both sites, in both locales, compared
+//   node scripts/razor-e2e.mjs look           the pages in a browser: axe, errors, and pictures of both sites (E2E_SHOTS)
+//   node scripts/razor-e2e.mjs preview        the admin's preview pane on the Razor site (E2E_ADMIN and E2E_SITE may differ)
+//   node scripts/razor-e2e.mjs refused        a page at /admin, where the site and the CMS share a host name
+//   node scripts/razor-e2e.mjs siteonly       a host that serves the site alone, beside the one with the CMS (E2E_ADMIN)
+//   node scripts/razor-e2e.mjs production     the Razor site outside development: what it says, and what it doesn't
+//   node scripts/razor-e2e.mjs down           the same with its database gone
+import { mkdirSync } from 'node:fs';
+import { request } from 'node:http';
+import { createRequire } from 'node:module';
+import { isDeepStrictEqual } from 'node:util';
+
+const env = (name, fallback) => process.env[name] ?? fallback;
+const SITE = env('E2E_SITE', 'http://localhost:5197');
+const ADMIN = env('E2E_ADMIN', SITE);
+const WEB = env('E2E_WEB', 'http://127.0.0.1:3197');
+const SHOTS = env('E2E_SHOTS', 'artifacts/e2e-razor/shots');
+const require = createRequire(env('E2E_PLAYWRIGHT', `${process.env.HOME}/.cache/aronia/playwright`) + '/node_modules/');
+const { chromium } = require('playwright-core');
+const { source: axeSource } = createRequire(new URL('../packages/admin/package.json', import.meta.url))('axe-core');
+
+mkdirSync(SHOTS, { recursive: true });
+const ok = (text) => console.log(`  ok: ${text}`);
+const fail = (text) => {
+  throw new Error(text);
+};
+const expect = (condition, text) => condition || fail(text);
+
+const browser = await chromium.launch();
+
+// ---------------------------------------------------------------- comparing the sites
+
+/** Fetches a path without following a redirect. */
+async function get(base, path) {
+  const response = await fetch(base + path, { redirect: 'manual' });
+  return { status: response.status, headers: response.headers, body: await response.text() };
+}
+
+/** The host with the CMS, asked for the site's pages by the site's own host name, as a proxy in front of both would. */
+const getByName = (base, name, path) =>
+  new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(base);
+    request({ hostname, port, path, headers: { host: new URL(name).host } }, async (response) => {
+      let body = '';
+      for await (const chunk of response.setEncoding('utf8')) body += chunk;
+      resolve({ status: response.statusCode, headers: new Headers(Object.entries(response.headers).map(([k, v]) => [k, String(v)])), body });
+    })
+      .on('error', reject)
+      .end();
+  });
+
+/** The Razor site takes the images from its own address, the TanStack one from the CMS's: the rest of the URL is the same. */
+const imagesAside = (value) => (value === undefined ? value : JSON.parse(JSON.stringify(value).replaceAll('/__aronia/api/query/v1/assets/', '/api/query/v1/assets/')));
+
+/** What a page says, read from its HTML by the browser's own parser. Runs in the browser. */
+function readPage({ html, base }) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const clean = (text) => text.replace(/\s+/g, ' ').trim();
+  const meta = (name) => doc.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? null;
+  // An address on the site as its path, so the sites' own origins don't matter.
+  const href = (value) => {
+    const url = new URL(value, base);
+    return url.origin === base ? url.pathname + url.search + url.hash : url.href;
+  };
+  const inline = new Set(['A', 'SPAN', 'STRONG', 'EM', 'CODE', 'TIME', 'B', 'I', 'S', 'U', 'BR', 'MARK', 'SUB', 'SUP']);
+  const lines = [];
+  let line = '';
+  const close = () => {
+    if (clean(line)) lines.push(clean(line));
+    line = '';
+  };
+  const walk = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) line += node.data;
+    if (node.nodeType !== Node.ELEMENT_NODE || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(node.tagName)) return;
+    const block = !inline.has(node.tagName);
+    if (block) close();
+    node.childNodes.forEach(walk);
+    if (block) close();
+  };
+  walk(doc.body);
+  const candidates = (srcset) => srcset.split(', ').map((c) => [href(c.split(' ')[0]), c.split(' ')[1]].join(' '));
+  return {
+    head: {
+      lang: doc.documentElement.lang,
+      title: doc.title,
+      description: meta('description'),
+      robots: meta('robots'),
+      canonical: doc.querySelector('link[rel="canonical"]')?.getAttribute('href') ?? null,
+      alternates: [...doc.querySelectorAll('link[rel="alternate"][hreflang]')].map((l) => `${l.getAttribute('hreflang')} ${l.getAttribute('href')}`).sort(),
+      jsonLd: [...doc.querySelectorAll('script[type="application/ld+json"]')].map((s) => JSON.parse(s.textContent)),
+    },
+    lines,
+    outline: [...doc.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((h) => `${h.tagName} ${clean(h.textContent)}`),
+    landmarks: [...doc.querySelectorAll('header, nav, main, aside, footer, section, article, blockquote, figure')].map((e) => e.tagName.toLowerCase()),
+    links: [...doc.querySelectorAll('a[href]')].map((a) => `${clean(a.textContent)} -> ${href(a.getAttribute('href'))}${a.getAttribute('aria-current') ? ' (current)' : ''}`),
+    images: [...doc.querySelectorAll('img')].map((img) => ({
+      src: href(img.getAttribute('src')),
+      alt: img.getAttribute('alt'),
+      size: `${img.getAttribute('width')}x${img.getAttribute('height')}`,
+      loading: img.getAttribute('loading'),
+      sizes: img.getAttribute('sizes'),
+      srcset: candidates(img.getAttribute('srcset') ?? img.getAttribute('src')),
+      sources: [...(img.closest('picture')?.querySelectorAll('source') ?? [])].map((s) => ({ type: s.getAttribute('type'), srcset: candidates(s.getAttribute('srcset')) })),
+    })),
+  };
+}
+
+const tagsOf = (response) => new Set((response.headers.get('cache-tag') ?? '').split(',').map((t) => t.trim()).filter(Boolean));
+
+async function compare() {
+  const parser = await browser.newPage();
+  const problems = [];
+  const differ = (path, what, razor, web) => problems.push(`${path}: ${what}\n      razor: ${JSON.stringify(razor)}\n      web:   ${JSON.stringify(web)}`);
+  const same = (path, what, razor, web) => isDeepStrictEqual(imagesAside(razor), imagesAside(web)) || differ(path, what, razor, web);
+
+  // The sitemaps are the same, and list the pages to compare.
+  const [sitemap, webSitemap] = await Promise.all([get(SITE, '/sitemap.xml'), get(WEB, '/sitemap.xml')]);
+  const urls = (xml) => parser.evaluate((text) => [...new DOMParser().parseFromString(text, 'application/xml').querySelectorAll('url')].map((u) =>
+    [...u.children].map((c) => (c.localName === 'link' ? `${c.getAttribute('hreflang')} ${c.getAttribute('href')}` : `${c.localName} ${c.textContent}`)).sort()), xml);
+  const listed = await urls(sitemap.body);
+  same('/sitemap.xml', 'pages', listed, await urls(webSitemap.body));
+  const paths = listed.map((u) => new URL(u.find((c) => c.startsWith('loc ')).slice(4)).pathname);
+  expect(paths.length > 15 && paths.includes('/') && paths.includes('/nb'), `the sitemap lists ${paths.join(', ')}`);
+  ok(`the same sitemap (${paths.length} pages in two locales)`);
+
+  const [robots, webRobots] = await Promise.all([get(SITE, '/robots.txt'), get(WEB, '/robots.txt')]);
+  same('/robots.txt', 'text', robots.body.trim(), webRobots.body.trim());
+
+  // Beyond them: a page that asks not to be found, nothing at all (per locale, deep, with odd characters), redirects (one page,
+  // a whole section), other spellings of an address, queries, and what neither site may let through.
+  const settings = await (await fetch(`${SITE}/api/query/v1/sites/main/routes?limit=500`)).json();
+  const hidden = settings.items.map((r) => r.path).filter((p) => !paths.includes(p));
+  expect(hidden.length > 0, 'no page is hidden from search engines, so nothing here checks one');
+  const edges = [
+    ...hidden,
+    '/nope', '/nb/nope', '/about/nope/deeper', '/en', '/en/about', '/n%C3%B8pe', '/about%2Fworkshop', '/%3Cscript%3E', '/nb/about',
+    '/about-us', '/nb/om-halvard', '/blog', '/blog/2026/layering-for-autumn-hikes', '/nb/blogg/2026/nope',
+    '/About', '/about?utm_source=x', '/?page=2', '/journal?page=2', '/favicon.ico', '/index.html',
+  ];
+
+  const images = new Set();
+  // What the TanStack site reads and the Razor one doesn't: the site's settings on every page (with the menus), ten articles
+  // for the front page's three, and each article's tags as entries, where the Razor one shows their reference's title.
+  const entriesOf = async (type) => (await (await fetch(`${SITE}/api/query/v1/entries?site=main&locale=en&type=${type}&limit=100`)).json()).items.map((e) => `e:${e.id}`);
+  const settingsTags = new Set([`e:${(await (await fetch(`${SITE}/api/query/v1/sites/main/singletons/siteSettings?locale=en`)).json()).id}`]);
+  const tagTags = new Set(await entriesOf('tag'));
+  const articleTags = new Set(await entriesOf('article'));
+  expect(tagTags.size > 0 && articleTags.size > 3, 'the seed has no tags or too few articles');
+  for (const path of [...paths, ...edges]) {
+    const [razor, web] = await Promise.all([get(SITE, path), get(WEB, path)]);
+    same(path, 'status', razor.status, web.status);
+    const location = (r, base) => r.headers.get('location') && new URL(r.headers.get('location'), SITE + path).href.replace(base, SITE);
+    same(path, 'location', location(razor, SITE), location(web, WEB));
+    same(path, 'Cache-Control', razor.headers.get('cache-control'), web.headers.get('cache-control'));
+    if (razor.status < 300 || razor.status >= 400) {
+      // A redirect's body isn't a page, and only the TanStack site reads the menus for one.
+      const [razorTags, webTags] = [tagsOf(razor), tagsOf(web)];
+      const front = new URL(path, SITE).pathname === '/' || path === '/nb';
+      same(path, 'cache tags only Razor has', [...razorTags].filter((t) => !webTags.has(t)), []);
+      same(path, 'cache tags only TanStack has', [...webTags].filter((t) => !razorTags.has(t) && !settingsTags.has(t) && !tagTags.has(t) && !(front && articleTags.has(t))), []);
+      same(path, 'a cache tag', razorTags.size > 0, true);
+    }
+    if (!(razor.headers.get('content-type') ?? '').startsWith('text/html') || !(web.headers.get('content-type') ?? '').startsWith('text/html')) {
+      same(path, 'content type', razor.headers.get('content-type'), web.headers.get('content-type'));
+      continue;
+    }
+    const a = await parser.evaluate(readPage, { html: razor.body, base: SITE });
+    const b = await parser.evaluate(readPage, { html: web.body, base: SITE });
+    for (const part of Object.keys(a.head)) same(path, part, a.head[part], b.head[part]);
+    for (const part of ['lines', 'outline', 'landmarks', 'links', 'images']) {
+      if (a[part].length !== b[part].length) differ(path, `${part}: how many`, a[part], b[part]);
+      else a[part].forEach((value, i) => same(path, `${part}[${i}]`, value, b[part][i]));
+    }
+    for (const image of a.images) [...image.srcset, ...image.sources.flatMap((s) => s.srcset)].forEach((c) => images.add(c.split(' ')[0]));
+  }
+  if (problems.length > 0) fail(`the sites differ:\n    ${problems.join('\n    ')}`);
+  ok(`${paths.length + edges.length} addresses say the same on both sites`);
+  expect([...images].every((i) => i.startsWith('/__aronia/api/query/v1/assets/')), `an image isn't at the site's own address: ${[...images][0]}`);
+  for (const image of images) {
+    const response = await fetch(SITE + image);
+    await response.arrayBuffer();
+    expect(response.status === 200 && response.headers.get('content-type').startsWith('image/'), `${image} answers ${response.status}`);
+  }
+  ok(`every image candidate answers (${images.size})`);
+
+  // Each front end's own habit: TanStack Router redirects an address with a slash at its end, the Razor site shows the page,
+  // which names the address without one as its own.
+  for (const path of ['/about/', '/nb/']) {
+    const response = await get(SITE, path);
+    const page = await parser.evaluate(readPage, { html: response.body, base: SITE });
+    expect(response.status === 200 && page.head.canonical === SITE + path.slice(0, -1), `${path} answers ${response.status} with the canonical address ${page.head.canonical}`);
+  }
+  // The stylesheets are there under the names the pages give them, at any depth.
+  const deep = await get(SITE, paths.find((p) => p.split('/').length > 3));
+  const sheets = [...deep.body.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
+  expect(sheets.length === 2 && sheets.every((s) => /^\/[^/]+\.[a-z0-9]{10}\.(styles\.)?css$/.test(s)), `the stylesheets aren't fingerprinted: ${sheets.join(', ')}`);
+  for (const sheet of sheets) expect((await get(SITE, sheet)).status === 200, `${sheet} isn't there`);
+  ok('a slash at the end, and the stylesheets by their fingerprinted names');
+}
+
+// ---------------------------------------------------------------- the admin's preview pane on the Razor site
+
+const TOKEN = env('E2E_TOKEN', 'aru_dev_local_example_token');
+
+/** Calls the Authoring API as the local developer. */
+async function author(method, path, body) {
+  const response = await fetch(`${ADMIN}/api/authoring/v1/${path}`, {
+    method,
+    headers: { authorization: `Bearer ${TOKEN}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await response.text();
+  expect(response.ok, `${method} ${path} answered ${response.status}: ${text.slice(0, 500)}`);
+  return text ? JSON.parse(text) : null;
+}
+
+async function until(what, test, seconds = 20) {
+  for (let i = 0; i < seconds * 5; i++) {
+    if (await test()) return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  fail(typeof what === 'function' ? await what() : what);
+}
+
+/** A browser page that collects its errors and CSP violations, its frames' too. */
+async function open(options = {}) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', locale: 'en-US', ...options });
+  const errors = [];
+  await context.exposeBinding('aroniaViolation', (_, text) => errors.push(`CSP: ${text}`));
+  await context.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => window.aroniaViolation(`${e.violatedDirective} ${e.blockedURI} on ${location.pathname}`)));
+  const page = await context.newPage();
+  // Without a session yet, the admin's first call answers 401 and it goes to sign in.
+  page.on('console', (m) => m.type() === 'error' && !/status of 401/.test(m.text()) && errors.push(`${m.text()} (${m.location().url})`));
+  page.on('pageerror', (e) => errors.push(String(e)));
+  return { context, page, errors };
+}
+
+async function axe(page, label) {
+  const found = await page.evaluate(async (source) => {
+    if (!window.axe) (0, eval)(source);
+    const run = await window.axe.run(document, { iframes: false, resultTypes: ['violations'] });
+    return run.violations.map((v) => `${v.impact} ${v.id}: ${v.help} (${v.nodes.slice(0, 4).map((n) => n.target.join(' ')).join(', ')})`);
+  }, axeSource);
+  const serious = found.filter((v) => /^(serious|critical) /.test(v));
+  expect(serious.length === 0, `axe on ${label}: ${serious.join(' | ')}`);
+  for (const note of found) console.log(`  note: axe on ${label}: ${note}`);
+}
+
+// A mark is invisible characters in the text: compare what is read.
+const MARKS = /[\u200b-\u200d\u2060-\u2064\ufeff]/g;
+const textOf = async (locator) => ((await locator.textContent()) ?? '').replace(MARKS, '').replace(/\s+/g, ' ').trim();
+
+async function preview() {
+  const where = env('E2E_LABEL', new URL(ADMIN).origin === new URL(SITE).origin ? 'same-origin' : 'cross-origin');
+  const path = '/journal/2026/layering-for-autumn-hikes';
+  const entry = (await (await fetch(`${ADMIN}/api/query/v1/sites/main/resolve?path=${path}`)).json()).entry.id;
+  const draft = async () => (await author('GET', `entries/${entry}?locale=en`)).fields;
+  const live = async () => (await get(SITE, path)).body;
+  const original = await draft();
+
+  const { context, page, errors } = await open();
+  await page.goto(`${ADMIN}/admin/entries/${entry}?locale=en`);
+  await page.getByRole('button', { name: 'Continue as the local developer' }).click();
+  const heading = page.locator('[data-path="heading"] input');
+  const saved = () => page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  const ready = () => page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
+  await heading.waitFor({ timeout: 15_000 });
+  await ready();
+  const framed = new URL(await page.getByTestId('preview-frame').getAttribute('src'));
+  expect(framed.origin === new URL(SITE).origin, `the pane frames ${framed.origin}`);
+  const site = page.frameLocator('[data-testid="preview-frame"]');
+  const h1 = site.locator('h1');
+  expect((await textOf(h1)) === original.heading, `the pane's page is headed ${await textOf(h1)}`);
+  expect((await site.locator('[data-aronia]').count()) > 10, 'the page has no editable regions');
+  ok(`${where}: the admin frames the page, in preview`);
+
+  // Typing shows on the page at once, and the host renders the saved draft.
+  await heading.click();
+  await heading.press('End');
+  await heading.pressSequentially(' today', { delay: 30 });
+  const typed = `${original.heading} today`;
+  await until(async () => `the page doesn't follow what is typed: ${await textOf(h1)}`, async () => (await textOf(h1)) === typed, 5);
+  await saved();
+  await until(async () => `the host hasn't rendered the draft: the page's title is still ${await site.locator('title').textContent()}`,
+    async () => (await textOf(site.locator('title'))) === (original.seo?.title ?? typed) && (await textOf(h1)) === typed);
+  // A field no text on the page stands for, changed by someone else: only the host's rendering shows it.
+  const eyebrow = site.locator('.article-header .eyebrow');
+  expect((await textOf(eyebrow)) === 'Guide', `the kind reads ${await textOf(eyebrow)}`);
+  await author('PATCH', `entries/${entry}`, { locale: 'en', set: { kind: 'opinion' } });
+  await until(async () => `the host hasn't rendered the changed kind: ${await textOf(eyebrow)}`, async () => (await textOf(eyebrow)) === 'Opinion');
+  expect(!(await live()).includes(typed), 'the draft shows to visitors');
+  ok('the page follows the form as it is typed, and the host renders the draft; visitors see neither');
+  await ready();
+
+  // A click on the page's text opens its field: the article's, a component's in a list, one's inside the rich text.
+  const focused = () => page.evaluate(() => document.activeElement?.closest('[data-path]')?.getAttribute('data-path') ?? null);
+  for (const [what, region, field] of [
+    ['the summary', site.locator('.article-header .summary'), /^summary$/],
+    ['a listed component\'s headline', site.locator('section.hero h2'), /^sections\[k:[^\]]+\]\.headline$/],
+    ['a listed quote', site.locator('.sections .quote p'), /^sections\[k:[^\]]+\]\.text$/],
+    ['the fact box\'s title', site.locator('.fact-box h2'), /^factBox\.title$/],
+    ['a quote inside the text', site.locator('.body .quote p'), /^body.*text$/],
+  ]) {
+    await region.click();
+    await until(async () => `a click on ${what} focused ${await focused()}`, async () => field.test((await focused()) ?? ''), 10);
+  }
+  await page.screenshot({ path: `${SHOTS}/preview-${where}.png` });
+  ok('a click on the page opens its field, also in a list of components and inside rich text');
+
+  // Editing in place: the form and the draft get it, and the page is rendered with it.
+  const inPlace = async (region, text, key, reads) => {
+    await region.dblclick();
+    await site.locator('[data-aronia-editing]').waitFor({ timeout: 10_000 });
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(text, { delay: 30 });
+    await page.keyboard.press(key);
+    await until(async () => `the draft reads ${JSON.stringify(await reads())}`, async () => (await reads())?.endsWith(text));
+    await until(async () => `the page reads ${await textOf(region)}`, async () => (await textOf(region)).endsWith(text.trim()) && (await site.locator('[data-aronia-editing]').count()) === 0);
+    await saved();
+    await page.waitForTimeout(1000);
+    await ready();
+    expect((await textOf(region)).endsWith(text.trim()), `rendered again, the page reads ${await textOf(region)}`);
+  };
+  await inPlace(h1, ' (on the page)', 'Enter', async () => (await draft()).heading);
+  await inPlace(site.locator('section.hero h2'), ' now', 'Enter', async () => (await draft()).sections.find((s) => s.type === 'hero').fields.headline);
+  ok('editing in place, the heading and a listed component\'s headline');
+  // Inside the rich text the quote is edited in the form; the page follows.
+  await site.locator('.body .quote footer').click();
+  await until(async () => `a click on the quote's attribution focused ${await focused()}`, async () => /^body.*attribution$/.test((await focused()) ?? ''), 10);
+  await page.keyboard.press('End');
+  await page.keyboard.type(', designer', { delay: 30 });
+  await until(async () => `the page's quote is by ${await textOf(site.locator('.body .quote footer'))}`, async () => (await textOf(site.locator('.body .quote footer'))).endsWith(', designer'));
+  await saved();
+  ok('a component inside the rich text, edited in the form, shows on the page');
+
+  // Publishing from the editor: visitors get the page as it was drafted, marks and preview scripts aside.
+  await page.getByTestId('editor-publish').click();
+  await page.getByTestId('publish-confirm').click({ timeout: 15_000 });
+  const heads = `${typed} (on the page)`;
+  await until(async () => `the published page doesn't show the edits`, async () => (await live()).includes(`>${heads}</h1>`));
+  const published = await get(SITE, path);
+  expect(published.body.includes(', designer</footer>') && published.body.includes('>Opinion</p>'), 'the published page misses an edit');
+  expect(published.body.replace(MARKS, '') === published.body && !published.body.includes('aronia-preview') && !published.body.includes('data-aronia'), 'the published page has preview markup');
+  expect(/s-maxage=31536000/.test(published.headers.get('cache-control')) && tagsOf(published).has(`e:${entry}`), 'the published page isn\'t cacheable by its tags');
+  ok('published from the editor, the live page shows it, without marks');
+  expect(errors.length === 0, `the admin or its frame logged ${errors.join(' | ')}`);
+  await context.close();
+
+  // A preview of its own, from a link: the badge, the next page still in preview, and out again.
+  await author('PATCH', `entries/${entry}`, { locale: 'en', set: { heading: 'Only in preview' } });
+  const { secret } = await author('POST', 'preview-tokens', { site: 'main', shared: true });
+  const tab = await open();
+  await tab.page.goto(`${SITE}/__aronia/preview?path=/journal#token=${secret}`);
+  await tab.page.waitForURL((url) => url.pathname === '/journal', { timeout: 15_000 });
+  const badge = tab.page.locator('#aronia-preview-badge');
+  await badge.waitFor({ timeout: 10_000 });
+  await tab.page.getByRole('link', { name: 'Only in preview' }).click();
+  await tab.page.waitForURL((url) => url.pathname === path);
+  expect((await textOf(tab.page.locator('h1'))) === 'Only in preview', 'the next page isn\'t in preview');
+  await badge.waitFor();
+  await axe(tab.page, 'a page in preview');
+  await badge.getByRole('link', { name: 'Exit' }).click();
+  await tab.page.locator('h1', { hasText: heads }).waitFor({ timeout: 10_000 });
+  expect(new URL(tab.page.url()).pathname === path && (await badge.count()) === 0, `leaving preview went to ${tab.page.url()}`);
+  expect(tab.errors.length === 0, `the preview tab logged ${tab.errors.join(' | ')}`);
+  await tab.context.close();
+  ok('a preview link: the badge, from page to page, and Exit back to the live page');
+
+  // As it was, for the next run.
+  await author('PATCH', `entries/${entry}`, { locale: 'en', set: { heading: original.heading, kind: original.kind, body: original.body, sections: original.sections } });
+  await author('POST', `entries/${entry}/publish`, {});
+  await until('the article isn\'t as it was', async () => (await live()).includes(`>${original.heading}</h1>`));
+}
+
+/** The site's pages as visitors see them: pictures of both sites, axe, and nothing logged. */
+async function look() {
+  const paths = ['/', '/nb', '/about/workshop', '/journal', '/journal/2026/layering-for-autumn-hikes', '/nope'];
+  const devices = { desktop: { viewport: { width: 1440, height: 900 } }, phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } };
+  for (const [device, options] of Object.entries(devices)) {
+    for (const colorScheme of ['light', 'dark']) {
+      for (const [name, base] of [['razor', SITE], ['tanstack', WEB]]) {
+        const { context, page, errors } = await open({ ...options, colorScheme });
+        // The TanStack site's images are the CMS host's, which a proxy in front of both serves.
+        await context.route(`${WEB}/api/query/**`, async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace(WEB, SITE) }) }));
+        for (const path of paths) {
+          await page.goto(base + path, { waitUntil: 'networkidle' });
+          // Every lazy image, then back to the top for the picture.
+          await page.evaluate(async () => {
+            for (let y = 0; y < document.body.scrollHeight; y += 400) {
+              window.scrollTo(0, y);
+              await new Promise((r) => setTimeout(r, 20));
+            }
+            window.scrollTo(0, 0);
+            await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
+          });
+          const label = `${path === '/' ? 'front' : path.split('/').pop()}-${device}-${colorScheme}`;
+          await page.screenshot({ path: `${SHOTS}/${label}-${name}.png`, fullPage: true });
+          if (name !== 'razor') continue;
+          await axe(page, `${path} (${device}, ${colorScheme})`);
+          const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+          expect(wide <= 0, `${path} scrolls sideways by ${wide} px (${device})`);
+          expect((await page.evaluate(() => [...document.images].filter((i) => i.naturalWidth === 0).length)) === 0, `${path} has a broken image`);
+        }
+        const logged = errors.filter((e) => !/status of 404 .*\/nope\)$/.test(e));
+        if (name === 'razor') expect(logged.length === 0, `the site logged ${logged.join(' | ')}`);
+        await context.close();
+      }
+    }
+  }
+  ok(`${paths.length} pages on a desktop and a phone, light and dark: axe, no errors, no sideways scroll`);
+}
+
+// ---------------------------------------------------------------- the CMS's addresses, and a host that serves the site alone
+
+/** Makes an unpublished page at /admin, or finds the one an earlier flow made. */
+async function adminPage() {
+  const routes = await (await fetch(`${ADMIN}/api/query/v1/sites/main/resolve?path=/`)).json();
+  const found = await author('GET', 'entries?type=landingPage&site=main&q=An%20admin%20page');
+  if (found.items.length > 0) return found.items[0].id;
+  const created = await author('POST', 'entries', { type: 'landingPage', site: 'main', locale: 'en', parent: routes.entry.id, fields: { slug: 'admin', heading: 'An admin page' } });
+  return created.entry.id;
+}
+
+const publish = (entry) =>
+  fetch(`${ADMIN}/api/authoring/v1/entries/${entry}/publish`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: '{}' });
+
+async function refused() {
+  const entry = await adminPage();
+  const response = await publish(entry);
+  const problem = await response.json();
+  expect(response.status === 422 && problem.reason === 'addressReserved' && problem.path === '/admin', `publishing a page at /admin answers ${response.status}: ${JSON.stringify(problem)}`);
+  // The admin says so too, in its own words.
+  const { context, page, errors } = await open();
+  await page.goto(`${ADMIN}/admin/entries/${entry}?locale=en`);
+  await page.getByRole('button', { name: 'Continue as the local developer' }).click();
+  await page.getByTestId('editor-publish').click();
+  const problems = page.getByTestId('publish-problems');
+  await problems.waitFor({ timeout: 15_000 });
+  expect(/This address belongs to the CMS or to the site itself/.test(await problems.textContent()), `the dialog says ${await problems.textContent()}`);
+  await page.screenshot({ path: `${SHOTS}/address-reserved.png` });
+  const logged = errors.filter((e) => !/status of 422/.test(e));
+  expect(logged.length === 0, `the admin logged ${logged.join(' | ')}`);
+  await context.close();
+  ok('a page at /admin is refused where the site and the CMS share a host name, and the admin says why');
+}
+
+async function siteonly() {
+  const listed = [...(await get(SITE, '/sitemap.xml')).body.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
+  expect(listed.length > 15, `the sitemap lists ${listed.join(', ')}`);
+  const images = new Set();
+  for (const path of [...listed, '/nope', '/nb/nope', '/about-us', '/blog', '/robots.txt', '/sitemap.xml']) {
+    const [alone, cms] = await Promise.all([get(SITE, path), getByName(ADMIN, SITE, path)]);
+    for (const header of ['location', 'cache-control', 'cache-tag', 'content-type']) {
+      // Tags are in the order the page's reads finished.
+      const value = (response) => response.headers.get(header)?.split(',').sort().join();
+      expect(value(alone) === value(cms), `${path}: ${header} is ${value(alone)} here and ${value(cms)} from the host with the CMS`);
+    }
+    expect(alone.status === cms.status && alone.body === cms.body, `${path} isn't the page the host with the CMS serves (${alone.status}, ${cms.status})`);
+    for (const [, set] of alone.body.matchAll(/srcset="([^"]+)"/g)) set.split(', ').forEach((c) => images.add(c.split(' ')[0].replaceAll('&amp;', '&')));
+  }
+  ok(`${listed.length + 6} addresses answer the same as from the host with the CMS`);
+  expect(images.size > 10 && [...images].every((i) => i.startsWith('/__aronia/')), `images are at ${[...images].slice(0, 3).join(', ')}`);
+  for (const image of images) {
+    const response = await fetch(SITE + image);
+    await response.arrayBuffer();
+    expect(response.status === 200 && response.headers.get('content-type').startsWith('image/'), `${image} answers ${response.status}`);
+  }
+  ok(`images from /__aronia (${images.size})`);
+
+  // Nothing of the CMS's is here: each address is the site's own 404 page.
+  for (const path of ['/admin', '/api/authoring/v1/operations', '/api/query/v1/sites', '/auth/signin', '/oauth/token', '/mcp', '/health/ready', '/.well-known/oauth-authorization-server', '/llms.txt']) {
+    const response = await get(SITE, path);
+    expect(response.status === 404 && /<main/.test(response.body), `${path} answers ${response.status} on the site-only host`);
+  }
+  for (const path of ['/__aronia/health/live', '/__aronia/health/ready', '/__aronia/api/query/v1/sites']) expect((await get(SITE, path)).status === 200, `${path} isn't there`);
+  // And nothing of the site's is where the CMS is.
+  for (const path of ['/', '/about', '/__aronia/preview?path=/']) expect((await get(ADMIN, path)).status === 404, `${path} answers on the CMS's host name`);
+  ok('no admin, sign-in, MCP server or Authoring API here, and no pages on the CMS\'s host name');
+
+  // The page at /admin is the site's now.
+  const entry = await adminPage();
+  expect((await publish(entry)).status === 200, 'a page at /admin is refused on a host name the CMS doesn\'t have');
+  await until('the page at /admin doesn\'t show', async () => /<h1[^>]*>An admin page/.test((await get(SITE, '/admin')).body));
+  const admin = await get(ADMIN, '/admin/');
+  expect(/aronia-config/.test(admin.body), `the admin isn't at its own address any more: ${admin.status} ${admin.headers.get('location')} ${admin.body.slice(0, 300)}`);
+  await author('POST', `entries/${entry}/unpublish`, {});
+  await until('the page at /admin is still there', async () => (await get(SITE, '/admin')).status === 404);
+  ok('a page at /admin publishes and shows, published and taken down by the other host');
+}
+
+// ---------------------------------------------------------------- outside development, and without a database
+
+async function production() {
+  const article = '/journal/2026/layering-for-autumn-hikes';
+  const parser = await browser.newPage();
+  const read = async (response) => parser.evaluate(readPage, { html: response.body, base: SITE });
+  for (const [path, status] of [['/', 200], ['/nb', 200], [article, 200], ['/nope', 404], ['/about-us', 301]]) {
+    const response = await get(SITE, path);
+    expect(response.status === status, `${path} answers ${response.status}`);
+    expect(/s-maxage=\d+/.test(response.headers.get('cache-control')) && tagsOf(response).size > 0, `${path} isn't cacheable: ${response.headers.get('cache-control')}`);
+  }
+  const page = await get(SITE, article);
+  const { head } = await read(page);
+  expect(head.canonical === SITE + article && head.robots === null && head.jsonLd.length === 1, `the article's head reads ${JSON.stringify(head)}`);
+  // A stylesheet's name changes with its content, so browsers keep it, and it is served compressed.
+  for (const [, sheet] of page.body.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)) {
+    const response = await fetch(SITE + sheet, { headers: { 'accept-encoding': 'br' } });
+    await response.arrayBuffer();
+    expect(response.status === 200 && response.headers.get('cache-control').includes('immutable') && response.headers.get('content-encoding') === 'br',
+      `${sheet} answers ${response.status}, ${response.headers.get('cache-control')}, ${response.headers.get('content-encoding')}`);
+  }
+  ok('the published site in Production: pages, a 404, a redirect, and stylesheets browsers keep');
+}
+
+async function down() {
+  const parser = await browser.newPage();
+  for (const [path, heading] of [['/about', 'Something went wrong'], ['/nb/om-oss', 'Noe gikk galt']]) {
+    const response = await get(SITE, path);
+    expect(response.status === 503 && response.headers.get('retry-after') !== null, `${path} answers ${response.status} without its database`);
+    expect(/no-store/.test(response.headers.get('cache-control')) && tagsOf(response).size === 0, `the error page could be cached: ${response.headers.get('cache-control')}`);
+    const page = await parser.evaluate(readPage, { html: response.body, base: SITE });
+    expect(page.outline[0] === `H1 ${heading}`, `the error page reads ${JSON.stringify(page.lines)}`);
+    expect(/noindex/.test(page.head.robots ?? ''), `the error page's robots: ${page.head.robots}`);
+    expect(!/Npgsql|Exception|127\.0\.0\.1/.test(response.body), 'the error page tells visitors what went wrong inside');
+  }
+  // Beside the pages: the same status and headers, in a line of text.
+  const enter = await fetch(`${SITE}/__aronia/preview`, { method: 'POST', headers: { origin: new URL(SITE).origin }, body: new URLSearchParams({ token: `arp_${'a'.repeat(43)}`, path: '/' }) });
+  for (const [path, response] of [['/sitemap.xml', await fetch(`${SITE}/sitemap.xml`)], ['entering a preview', enter]]) {
+    const text = await response.text();
+    expect(response.status === 503 && response.headers.get('retry-after') !== null && /no-store/.test(response.headers.get('cache-control')),
+      `${path} answers ${response.status} (${response.headers.get('cache-control')}) without its database`);
+    expect(text === 'Something went wrong', `${path} says ${text}`);
+  }
+  const tab = await open();
+  await tab.page.goto(`${SITE}/about`, { waitUntil: 'networkidle' });
+  await axe(tab.page, 'the error page');
+  await tab.page.screenshot({ path: `${SHOTS}/error-page.png` });
+  await tab.context.close();
+  ok('without its database the site says so in its own words (503, in both locales), and says nothing more');
+}
+
+try {
+  const flow = { compare, look, preview, refused, siteonly, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
+  await flow();
+} catch (error) {
+  console.error(`FAIL: ${error.stack ?? error}`);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}

@@ -20,11 +20,16 @@ public sealed record AssetResponse(Stream Content, string MediaType, long? Lengt
 /// Serves published assets and their transforms (docs/spec/10-platform.md#media): the published <c>blob</c> of the
 /// asset (an unpublished asset isn't served), the original bytes, or a transform the policy allows (presets always,
 /// the configured widths, formats and qualities) or a signature covers. Transforms are rendered once and kept in the
-/// transform cache; concurrent renders are capped. With <c>v</c> matching the blob, responses are immutable for a year.
+/// transform cache; concurrent renders are capped. A site-only host reads that cache and writes nothing: what it renders
+/// itself it keeps in memory, and it queues no AVIF. With <c>v</c> matching the blob, responses are immutable for a year.
 /// </summary>
 public sealed partial class AssetServer(IStorage storage, SchemaRegistry registry, MediaOptions options, TimeProvider clock, IBlobStore? store = null, IImageProcessor? images = null,
-    ImageGate? gate = null, AvifBudget? avif = null, JobScheduler? jobs = null, IBlobFallthrough? fallthrough = null, ILogger<AssetServer>? logger = null)
+    ImageGate? gate = null, AvifBudget? avif = null, JobScheduler? jobs = null, IBlobFallthrough? fallthrough = null, ILogger<AssetServer>? logger = null,
+    Operations.HostInfo? host = null)
 {
+    /// <summary>A site-only host's renders; null in a host that writes the transform cache.</summary>
+    private readonly RenderMemory? _memory = host?.SiteOnly == true ? new RenderMemory(64 * 1024 * 1024) : null;
+
     /// <summary>
     /// A blob a sync recorded without its bytes is fetched from its source the first time it is needed (blob fall-through,
     /// docs/spec/11-dx-testing.md#environment-sync); a blob whose bytes are here is left alone.
@@ -55,7 +60,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         }
         return _key = options.SigningKey is { Length: > 0 } configured
             ? Convert.FromBase64String(configured)
-            : await storage.Query.GetSystemKeyAsync("media.signing", cancellationToken).ConfigureAwait(false);
+            : await storage.Query.GetSystemKeyAsync(SystemKeys.MediaSigning, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<AssetResponse> ServeAsync(Guid assetId, IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken)
@@ -64,6 +69,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         {
             throw BlobUploads.NoStore();
         }
+        registry.EnsureReadable();
         JsonObject blob;
         BlobRow row;
         await using (var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
@@ -173,7 +179,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         // AVIF within its budget: a cached one is served; otherwise it is rendered if a slot is free now, and if not the
         // request gets WebP (no-store, so no cache keeps it for this URL) while the AVIF is queued for the background.
         var (avifParams, avifHash) = ImageTransform.Canonical(render);
-        if (await CachedAsync(row, avifHash, name, cache, tags, cancellationToken).ConfigureAwait(false) is { } avifHit)
+        if (await CachedAsync(row, render, avifHash, name, cache, tags, cancellationToken).ConfigureAwait(false) is { } avifHit)
         {
             return avifHit;
         }
@@ -188,7 +194,10 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
                 _avif.Exit();
             }
         }
-        await QueueAsync(row.Sha256, render, avifParams, avifHash, cancellationToken).ConfigureAwait(false);
+        if (_memory is null)
+        {
+            await QueueAsync(row.Sha256, render, avifParams, avifHash, cancellationToken).ConfigureAwait(false);
+        }
         WorkerTelemetry.Transforms.Add(1, new KeyValuePair<string, object?>("outcome", "avifFallback"));
         var webp = await ServeRenderAsync(row, render with { Format = "webp" }, name, cache, tags, cancellationToken).ConfigureAwait(false);
         return webp with { CacheControl = "no-store", FormatFallback = "webp" };
@@ -203,14 +212,19 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         MediaTypes.ContentDisposition("inline", Path.ChangeExtension(name, render.Format == "jpeg" ? "jpg" : render.Format));
 
     /// <summary>A render from the transform cache (marked used), or null when it isn't there.</summary>
-    private async Task<AssetResponse?> CachedAsync(BlobRow row, string hash, string name, string cache, string[] tags, CancellationToken cancellationToken)
+    private async Task<AssetResponse?> CachedAsync(BlobRow row, RenderRequest render, string hash, string name, string cache, string[] tags, CancellationToken cancellationToken)
     {
+        if (_memory?.Find(row.Sha256, hash) is { } bytes)
+        {
+            WorkerTelemetry.Transforms.Add(1, new KeyValuePair<string, object?>("outcome", "hit"));
+            return Rendered(row, render, hash, bytes, name, cache, tags);
+        }
         var now = clock.GetUtcNow();
         TransformRow? cached;
-        await using (var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false))
+        await using (var session = await (_memory is null ? storage.BeginAsync(cancellationToken) : storage.BeginReadAsync(cancellationToken)).ConfigureAwait(false))
         {
             cached = await session.Platform.GetTransformAsync(row.Sha256, hash, cancellationToken).ConfigureAwait(false);
-            if (cached is not null)
+            if (cached is not null && _memory is null)
             {
                 await session.Platform.TouchTransformAsync(row.Sha256, hash, now, now - TimeSpan.FromHours(1), cancellationToken).ConfigureAwait(false);
             }
@@ -230,14 +244,16 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
     private async Task<AssetResponse> ServeRenderAsync(BlobRow row, RenderRequest render, string name, string cache, string[] tags, CancellationToken cancellationToken)
     {
         var (canonical, hash) = ImageTransform.Canonical(render);
-        if (await CachedAsync(row, hash, name, cache, tags, cancellationToken).ConfigureAwait(false) is { } hit)
+        if (await CachedAsync(row, render, hash, name, cache, tags, cancellationToken).ConfigureAwait(false) is { } hit)
         {
             return hit;
         }
         var bytes = await RenderAndKeepAsync(row, render, canonical, hash, cancellationToken).ConfigureAwait(false);
-        return new AssetResponse(new MemoryStream(bytes, writable: false), ImageTransform.MediaTypeOf(render.Format), bytes.Length, ETagOf(row.Sha256, hash), cache,
-            DispositionOf(name, render), tags, true);
+        return Rendered(row, render, hash, bytes, name, cache, tags);
     }
+
+    private static AssetResponse Rendered(BlobRow row, RenderRequest render, string hash, byte[] bytes, string name, string cache, string[] tags) =>
+        new(new MemoryStream(bytes, writable: false), ImageTransform.MediaTypeOf(render.Format), bytes.Length, ETagOf(row.Sha256, hash), cache, DispositionOf(name, render), tags, true);
 
     private async Task<byte[]> RenderAndKeepAsync(BlobRow row, RenderRequest render, string canonical, string hash, CancellationToken cancellationToken, bool pregenerated = false)
     {
@@ -245,6 +261,11 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         var bytes = await _gate.RunAsync(() => RenderAsync(row, render, cancellationToken), cancellationToken).ConfigureAwait(false);
         WorkerTelemetry.TransformDuration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         WorkerTelemetry.Transforms.Add(1, new KeyValuePair<string, object?>("outcome", "rendered"));
+        if (_memory is not null)
+        {
+            _memory.Keep(row.Sha256, hash, bytes);
+            return bytes;
+        }
         var key = BlobKeys.Transform(row.Sha256, hash, render.Format);
         try
         {

@@ -1,0 +1,179 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Aronia.Storage;
+using Aronia.Testing;
+using Aronia.TestModel;
+
+namespace Aronia.IntegrationTests;
+
+/// <summary>
+/// Addresses of the CMS on a host name it shares with a site (M19-C, docs/spec/03-content-model.md#reserved-addresses-m19): no
+/// way of publishing puts a page or a manual redirect there, and nothing is reserved where the CMS has a host name of its own.
+/// </summary>
+public sealed class ReservedAddressTests
+{
+    private static readonly Dictionary<string, string?> Apart = new()
+    {
+        ["Aronia:Sites:main:Origin"] = "https://www.example.com",
+        ["Aronia:Sites:docs:Origin"] = "https://docs.example.com",
+        ["Aronia:Admin:Origin"] = "https://cms.example.com",
+    };
+
+    private static readonly Dictionary<string, string?> Shared = new(Apart) { ["Aronia:Admin:Origin"] = "https://www.example.com" };
+
+    private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?> configuration) =>
+        AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: configuration);
+
+    private static JsonNode Refused(Reply reply, string path, string? host = "www.example.com")
+    {
+        var problem = reply.Problem(HttpStatusCode.UnprocessableEntity, "validation", "addressReserved");
+        Assert.Equal(path, (string?)problem["path"]);
+        Assert.Equal(host, (string?)problem["sharedHostName"]);
+        return problem;
+    }
+
+    [Fact]
+    public async Task A_page_cant_be_published_at_an_address_of_the_cms_where_they_share_a_host_name()
+    {
+        await using var host = await StartAsync(Shared);
+        var root = await Routes.PageAsync(host, "home");
+        foreach (var slug in new[] { "admin", "api", "auth", "oauth", "mcp" })
+        {
+            var page = await Entries.CreateAsync(host, Entries.LandingPage(slug, parent: root).With("site", "main"));
+            var problem = Refused(await host.Authoring.PostJson($"entries/{page}/publish"), "/" + slug);
+            Assert.Equal(page, (string?)problem["entry"]);
+            Assert.Equal("/" + slug, (string?)problem["reserved"]);
+            Assert.Equal("/fields/slug", (string?)problem["errors"]![0]!["pointer"]);
+            Assert.Contains("www.example.com", (string?)problem["detail"]);
+            Refused(await host.Authoring.PostJson($"entries/{page}/publish?dryRun=true"), "/" + slug);
+        }
+        // A proxy in front of another front end leaves the host's health checks out, so that address is the site's.
+        await Routes.PageAsync(host, "health", root);
+        // Only the first segment counts, and only whole.
+        await Routes.PageAsync(host, "administration", root);
+        var about = await Routes.PageAsync(host, "about", root);
+        await Routes.PageAsync(host, "admin", about);
+        // The other site has a host name of its own.
+        var docs = await Routes.PageAsync(host, "home", site: "docs");
+        await Routes.PageAsync(host, "admin", docs, "docs");
+    }
+
+    [Fact]
+    public async Task Every_way_of_publishing_refuses_it()
+    {
+        await using var host = await StartAsync(Shared);
+        var root = await Routes.PageAsync(host, "home");
+        var about = await Routes.PageAsync(host, "about", root);
+
+        // A changeset: validated, dry run, published and scheduled.
+        var cs = await Cs.CreateAsync(host);
+        await Entries.CreateAsync(host, Entries.LandingPage("admin", parent: root).With("site", "main").With("changeset", cs));
+        var validation = (await host.Authoring.PostJson($"changesets/{cs}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)validation["valid"]!);
+        Assert.Equal("addressReserved", (string?)validation["problem"]!["reason"]);
+        Refused(await host.Authoring.PostJson($"changesets/{cs}/publish?dryRun=true"), "/admin");
+        Refused(await host.Authoring.PostJson($"changesets/{cs}/publish"), "/admin");
+        Refused(await host.Authoring.PostJson($"changesets/{cs}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }), "/admin");
+
+        // A plan that publishes.
+        var plan = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Guid.NewGuid()}}", "publish": true, "steps": [
+              { "create": "landingPage", "key": "api", "site": "main", "parent": "{{root}}", "fields": {{Entries.LandingPage("api")["fields"]!.ToJsonString()}} } ] }
+            """)!;
+        Refused(await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan }), "/api");
+
+        // A new slug, and a move to the top of the site, with the pages below.
+        (await Routes.SlugAsync(host, about, "mcp")).Expect(HttpStatusCode.OK);
+        Refused(await host.Authoring.PostJson($"entries/{about}/publish"), "/mcp");
+        (await Routes.SlugAsync(host, about, "about")).Expect(HttpStatusCode.OK);
+        var deep = await Routes.PageAsync(host, "api", about);
+        Refused(await host.Authoring.PostConfirmed($"entries/{deep}/move", new JsonObject { ["parent"] = root }), "/api");
+        Assert.Equal(deep, await Routes.EntryAtAsync(host, "/about/api"));
+
+        // Manual redirects, also of everything below.
+        JsonObject Redirect(string from) => new()
+        {
+            ["type"] = "redirect", ["site"] = "main",
+            ["fields"] = new JsonObject { ["from"] = from, ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/" } },
+        };
+        foreach (var from in new[] { "/admin", "/Admin/old", "/.well-known/security.txt", "/oauth/*", "/__aronia/x" })
+        {
+            var redirect = await Entries.CreateAsync(host, Redirect(from));
+            var problem = (await host.Authoring.PostJson($"entries/{redirect}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "addressReserved");
+            Assert.Equal("/fields/from", (string?)problem["errors"]![0]!["pointer"]);
+        }
+    }
+
+    [Fact]
+    public async Task With_a_host_name_of_its_own_for_the_cms_only_the_front_ends_address_is_reserved()
+    {
+        await using var host = await StartAsync(Apart);
+        var root = await Routes.PageAsync(host, "home");
+        var page = await Routes.PageAsync(host, "admin", root);
+        Assert.Equal(page, await Routes.EntryAtAsync(host, "/admin"));
+        var redirect = await Entries.CreateAsync(host, new JsonObject
+        {
+            ["type"] = "redirect", ["site"] = "main",
+            ["fields"] = new JsonObject { ["from"] = "/__aronia/old", ["to"] = new JsonObject { ["kind"] = "external", ["href"] = "https://example.org/" } },
+        });
+        Refused(await host.Authoring.PostJson($"entries/{redirect}/publish"), "/__aronia/old", host: null);
+    }
+
+    [Fact]
+    public async Task The_issuers_name_is_the_cms_s_too_where_the_admin_has_another()
+    {
+        await using var host = await StartAsync(new(Apart) { ["Aronia:Identity:Issuer"] = "https://www.example.com" });
+        var root = await Routes.PageAsync(host, "home");
+        var page = await Entries.CreateAsync(host, Entries.LandingPage("oauth", parent: root).With("site", "main"));
+        var problem = Refused(await host.Authoring.PostJson($"entries/{page}/publish"), "/oauth");
+        Assert.Contains("Aronia:Admin:Origin and Aronia:Identity:Issuer", (string?)problem["hint"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_page_that_was_there_first_stays_until_it_is_published_again()
+    {
+        var host = await StartAsync(Apart);
+        var root = await Routes.PageAsync(host, "home");
+        var page = await Routes.PageAsync(host, "admin", root);
+        var child = await Routes.PageAsync(host, "below", page);
+
+        await using var shared = await host.RestartAsync(new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://www.example.com" });
+        Assert.Equal(page, await Routes.EntryAtAsync(shared, "/admin"));
+        (await shared.Authoring.PatchJson($"entries/{child}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "New" } })).Expect(HttpStatusCode.OK);
+        Refused(await shared.Authoring.PostJson($"entries/{child}/publish?dryRun=true"), "/admin/below");
+        (await shared.Authoring.PatchJson($"entries/{page}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "New" } })).Expect(HttpStatusCode.OK);
+        Refused(await shared.Authoring.PostJson($"entries/{page}/publish"), "/admin");
+        // aronia doctor's findings.
+        var addresses = (await shared.Authoring.GetJson("status")).Expect(HttpStatusCode.OK).Json["addresses"]!;
+        Assert.Equal(("main", "www.example.com"), ((string?)addresses["shared"]!.AsArray().Single()!["site"], (string?)addresses["shared"]![0]!["hostName"]));
+        Assert.Equal([$"{page} /admin /admin", $"{child} /admin/below /admin"], addresses["reserved"]!.AsArray().Select(p => $"{p!["entry"]} {p["path"]} {p["address"]}"));
+        // Others publish, it can be taken down, and it can move away with what is below it.
+        await Routes.PageAsync(shared, "news", root);
+        (await Routes.SlugAsync(shared, page, "administration")).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(shared, page);
+        Assert.Equal(child, await Routes.EntryAtAsync(shared, "/administration/below"));
+        (await shared.Authoring.PostJson($"entries/{child}/unpublish")).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Pages_below_an_anchor_are_found_by_their_first_segment()
+    {
+        await using var host = await StartAsync(Shared);
+        var root = await Routes.PageAsync(host, "home");
+        var settings = await Routes.SettingsAsync(host, await Routes.PageAsync(host, "news", root));
+        var story = await Entries.CreateAndPublishAsync(host, Routes.Story("hello"));
+        var anchor = Guid.Parse((await Database.ScalarTextAsync(host, "SELECT id::text FROM aronia.routes WHERE kind = 'mount'"))!);
+        await using var session = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([(Guid.Parse(story), "2027/hello")], await session.Content.FindAnchoredUnderAsync(anchor, null, TestContext.Current.CancellationToken));
+        Assert.Equal([(Guid.Parse(story), "2027/hello")], await session.Content.FindAnchoredUnderAsync(anchor, ["2027"], TestContext.Current.CancellationToken));
+        Assert.Empty(await session.Content.FindAnchoredUnderAsync(anchor, ["hello", "202"], TestContext.Current.CancellationToken));
+        Assert.Contains((Guid.Parse(story), "/news/2027/hello"), await session.Content.FindPagesUnderAsync("main", "en", ["news"], 10, TestContext.Current.CancellationToken));
+        // The front page as the mount: its stories' own segments are checked, and these are free.
+        (await host.Authoring.PatchJson($"entries/{settings}", new JsonObject { ["set"] = new JsonObject { ["newsPage"] = root } })).Expect(HttpStatusCode.OK);
+        await Routes.PublishAsync(host, settings);
+        Assert.Equal(story, await Routes.EntryAtAsync(host, "/2027/hello"));
+        await using var after = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([(Guid.Parse(story), "/2027/hello")], await after.Content.FindPagesUnderAsync("main", "en", ["2027"], 10, TestContext.Current.CancellationToken));
+    }
+}

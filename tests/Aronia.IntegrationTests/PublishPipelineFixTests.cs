@@ -263,6 +263,8 @@ internal sealed class FaultyStorage(IStorage inner, FaultyStorage.Faults faults)
 
     public ValueTask MigrateAsync(CancellationToken cancellationToken) => inner.MigrateAsync(cancellationToken);
 
+    public ValueTask<bool> IsMigratedAsync(CancellationToken cancellationToken) => inner.IsMigratedAsync(cancellationToken);
+
     public bool IsDataError(Exception exception) => inner.IsDataError(exception);
 
     public bool IsTransient(Exception exception) => inner.IsTransient(exception);

@@ -9,7 +9,7 @@ using Aronia.TestModel;
 
 namespace Aronia.IntegrationTests;
 
-/// <summary>The operations the CLI, the stdio MCP and aronia doctor need (M5-B): entries.find, system.status, MCP tool metadata, llms.txt.</summary>
+/// <summary>The operations the CLI, the stdio MCP and aronia doctor need (M5-B): entries.find, system.status, MCP tool metadata.</summary>
 public sealed class ToolSupportTests
 {
     [Fact]
@@ -66,7 +66,7 @@ public sealed class ToolSupportTests
     }
 
     [Fact]
-    public async Task A_modules_mcp_tool_is_in_its_operations_metadata_and_llms_txt_describes_the_host()
+    public async Task A_modules_mcp_tool_is_in_its_operations_metadata()
     {
         await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>()
             .AddOperations(TestModuleOperations.Descriptors, TestModuleOperations.AddHandlers, TestModuleJsonContext.Default));
@@ -80,13 +80,6 @@ public sealed class ToolSupportTests
         Assert.True((bool?)getEntry["annotations"]!["readOnlyHint"]);
         Assert.True((bool?)(await host.Authoring.GetJson("operations/changesets.publish")).Json["mcpTool"]!["annotations"]!["destructiveHint"]);
         Assert.Null((await host.Authoring.GetJson("operations/entries.publish")).Expect(HttpStatusCode.OK).Json["mcpTool"]);
-
-        var llms = await host.Query.GetStringAsync("/llms.txt", TestContext.Current.CancellationToken);
-        Assert.Contains("`entries.find`", llms, StringComparison.Ordinal);
-        Assert.Contains("`landingPage` (page)", llms, StringComparison.Ordinal);
-        var full = await host.Query.GetStringAsync("/llms-full.txt", TestContext.Current.CancellationToken);
-        Assert.Contains("`refused/environmentPolicy`", full, StringComparison.Ordinal);
-        Assert.Contains("input: `{", full, StringComparison.Ordinal);
     }
 
     [Fact]

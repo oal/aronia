@@ -177,6 +177,7 @@ public static class ReasonCatalog
         Info(ValidationReason.MountInUse, "The mount would disappear while routes below it are live.", "Move or unpublish the pages below it first."),
         Info(ValidationReason.TreeCycle, "The move would make a page its own ancestor.", "Move it under a page outside its subtree."),
         Info(ValidationReason.RedirectLoop, "The redirect would lead back to itself.", "Point it at a page, not a redirect chain back to it."),
+        Info(ValidationReason.AddressReserved, "The address belongs to the CMS, which shares its host name with the site (/admin, /api and the rest), or to the site's front end (/__aronia).", "Choose another address, or give the CMS a host name of its own."),
         Info(ValidationReason.Singleton, "Singletons can't be deleted.", "Change its fields instead."),
 
         Info(NeedsConfirmationReason.ConfirmTokenRequired, "The operation needs the confirm token from its dry run here (an agent publishing, say).", "Run it with dryRun=true, show the result, then repeat it with the confirmToken."),

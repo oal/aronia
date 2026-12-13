@@ -2,6 +2,10 @@
   <PropertyGroup>
     <!-- Uploads and image transforms (data/blobs) aren't part of the project: dotnet watch would restart the host on each. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);data/**</DefaultItemExcludes>
+    <!--#if (razor) -->
+    <!-- The site's pages are plain HTML, without Blazor's script. -->
+    <RequiresAspNetWebAssets>false</RequiresAspNetWebAssets>
+    <!--#endif -->
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AroniaStarter.Model/AroniaStarter.Model.csproj" />
@@ -9,5 +13,8 @@
   <ItemGroup>
     <PackageReference Include="Aronia" />
     <PackageReference Include="Aronia.Media.NetVips" />
+    <!--#if (razor) -->
+    <PackageReference Include="Aronia.Razor" />
+    <!--#endif -->
   </ItemGroup>
 </Project>

@@ -24,11 +24,13 @@ internal static class QueryEndpoints
 {
     public const string BasePath = "/api/query/v1";
 
-    public static RouteGroupBuilder Map(IEndpointRouteBuilder endpoints)
+    /// <param name="endpoints">Where to map it.</param>
+    /// <param name="prefix">What its address starts with: nothing, or the front end's own (<see cref="RenderedSite.Path"/>).</param>
+    public static RouteGroupBuilder Map(IEndpointRouteBuilder endpoints, string prefix = "")
     {
         // Origins and aliases are checked against the served sites here, so a misconfigured host fails at startup.
         _ = endpoints.ServiceProvider.GetRequiredService<SiteOrigins>();
-        var group = endpoints.MapGroup(BasePath);
+        var group = endpoints.MapGroup(prefix + BasePath);
         group.RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Query);
         foreach (var endpoint in QueryApi.Endpoints)
         {
@@ -105,20 +107,23 @@ internal static class QueryEndpoints
     /// </summary>
     internal static async Task PreviewSessionAsync(HttpContext context)
     {
-        var row = await PreviewTokenAsync(context).ConfigureAwait(false);
-        var session = new JsonObject
-        {
-            ["kind"] = "preview",
-            ["site"] = row.SiteId,
-            ["changesets"] = row.Details["changesets"]?.DeepClone() ?? new JsonArray(),
-            ["shared"] = (bool?)row.Details["shared"] == true,
-            ["expiresAt"] = row.ExpiresAt is { } expires ? Aronia.Serialization.FieldJson.FormatInstant(expires) : null,
-            ["adminOrigin"] = context.RequestServices.GetService<IPreviewAdminOrigin>()?.Of(context),
-        };
+        var row = await PreviewTokenAsync(context, BearerToken(context)).ConfigureAwait(false);
+        var session = PreviewSessionJson(row, context.RequestServices.GetService<IPreviewAdminOrigin>()?.Of(context));
         context.Response.Headers.CacheControl = "private, no-store";
         context.Response.ContentType = "application/json; charset=utf-8";
         await context.Response.WriteAsync(session.ToJsonString(), context.RequestAborted).ConfigureAwait(false);
     }
+
+    /// <summary>What a preview token shows, as the check answers it and the overlay reads it.</summary>
+    internal static JsonObject PreviewSessionJson(Aronia.Storage.TokenRow row, string? adminOrigin) => new()
+    {
+        ["kind"] = "preview",
+        ["site"] = row.SiteId,
+        ["changesets"] = row.Details["changesets"]?.DeepClone() ?? new JsonArray(),
+        ["shared"] = (bool?)row.Details["shared"] == true,
+        ["expiresAt"] = row.ExpiresAt is { } expires ? Aronia.Serialization.FieldJson.FormatInstant(expires) : null,
+        ["adminOrigin"] = adminOrigin,
+    };
 
     /// <summary>
     /// The preview bridge's feed (docs/spec/07-frontend.md#preview): server-sent events for a preview token, a
@@ -127,10 +132,12 @@ internal static class QueryEndpoints
     /// connection open, and <c>expired</c> ends it when the token does. The adapter proxies it to the browser (an
     /// HttpOnly cookie can't be read by EventSource, and the token never reaches client-readable storage).
     /// </summary>
-    internal static async Task PreviewStreamAsync(HttpContext context)
+    internal static Task PreviewStreamAsync(HttpContext context) => PreviewStreamAsync(context, BearerToken(context));
+
+    /// <summary><see cref="PreviewStreamAsync(HttpContext)"/> for a token the caller has (a front end in this process reads it from its cookie).</summary>
+    internal static async Task PreviewStreamAsync(HttpContext context, string token)
     {
-        var token = BearerToken(context);
-        var row = await PreviewTokenAsync(context).ConfigureAwait(false);
+        var row = await PreviewTokenAsync(context, token).ConfigureAwait(false);
         var limits = context.RequestServices.GetRequiredService<PreviewStreamLimits>();
         using var lease = limits.TryAcquire(row.Id) ?? throw Fail.RateLimited(RateLimitedReason.TooManyStreams,
             "Too many preview streams are open (for this preview token, or on this host).", "Close other preview tabs, or try again shortly.");
@@ -223,11 +230,9 @@ internal static class QueryEndpoints
         return header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : "";
     }
 
-    private static async Task<Aronia.Storage.TokenRow> PreviewTokenAsync(HttpContext context)
+    /// <summary>The preview token's row; refuses a token that isn't one, or is unknown, expired or revoked.</summary>
+    internal static async Task<Aronia.Storage.TokenRow> PreviewTokenAsync(HttpContext context, string token)
     {
-        const string scheme = "Bearer ";
-        var header = context.Request.Headers.Authorization.ToString();
-        var token = header.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) ? header[scheme.Length..].Trim() : "";
         if (token.Length == 0)
         {
             throw Fail.Unauthenticated(UnauthenticatedReason.MissingToken, "Checking a preview needs its token.", "Send 'Authorization: Bearer arp_…' from the adapter's server.");
@@ -292,42 +297,22 @@ internal static class QueryEndpoints
     /// </summary>
     internal static async Task<ReadScope> ResolveScopeAsync(HttpContext context, string? siteId)
     {
-        var services = context.RequestServices;
-        var registry = services.GetRequiredService<SchemaRegistry>();
-        if (siteId is null)
-        {
-            if (registry.ServedSites.Count != 1)
-            {
-                throw Fail.Usage(UsageReason.BadInput, "Name the site (?site=…): this host serves more than one.",
-                    $"Sites: {string.Join(", ", registry.ServedSites.Select(s => s.Id))}.", [new ProblemError("/site", "badInput", "missing")]);
-            }
-            siteId = registry.ServedSites[0].Id;
-        }
-        var site = registry.FindServedSite(siteId)
-            ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{siteId}'.", $"The sites are: {string.Join(", ", registry.ServedSites.Select(s => s.Id))}.");
-        var access = await services.GetRequiredService<IQueryAccess>().AuthorizeAsync(context, site.Id).ConfigureAwait(false);
-        Aronia.Media.IAssetUrls? assets = null;
-        if (access.PreviewToken is { } grant && services.GetService<Aronia.Media.IAssetUrls>() is { } inner && services.GetService<Aronia.Media.AssetServer>() is { } server)
-        {
-            // A preview's asset URLs are bound to its token, so assets that aren't published show (docs/spec/07-frontend.md#images-in-a-preview).
-            var key = Aronia.Media.PreviewAssets.DeriveKey(await server.SigningKeyAsync(context.RequestAborted).ConfigureAwait(false));
-            assets = new Aronia.Media.PreviewAssetUrls(inner, key, grant);
-        }
-        return new ReadScope(access.Source, site, access.Reader)
-        {
-            Personal = access.Personal, RateKeys = RateLimiting.CountedKeys(context), AssetUrls = assets, Stega = StegaRequested(context),
-        };
+        var scopes = context.RequestServices.GetRequiredService<Aronia.Reading.ReadScopes>();
+        var site = scopes.Site(siteId);
+        var access = await context.RequestServices.GetRequiredService<IQueryAccess>().AuthorizeAsync(context, site.Id).ConfigureAwait(false);
+        var scope = await scopes.CreateAsync(site, access, StegaRequested(context), context.RequestAborted, FrontEndAssetUrls.For(context)).ConfigureAwait(false);
+        return scope with { RateKeys = RateLimiting.CountedKeys(context) };
     }
 
     /// <summary>The request header that asks for stega marks (docs/spec/06-api.md#stega-marks), and the response's answer.</summary>
     public const string StegaHeader = "Aronia-Stega";
 
     /// <summary>
-    /// Whether the request asks for stega marks and the host serves them (<c>Aronia:Preview:Stega</c>); the scope keeps
-    /// them to a preview stack (<see cref="ReadScope.Stega"/>), so the header means nothing on a published read.
+    /// Whether the request asks for stega marks; the scope gives them where the host serves them (<c>Aronia:Preview:Stega</c>)
+    /// and only to a preview stack (<see cref="ReadScope.Stega"/>), so the header means nothing on a published read.
     /// </summary>
     private static bool StegaRequested(HttpContext context) =>
-        context.Request.Headers[StegaHeader].ToString().Trim() == "1" && context.RequestServices.GetService<PreviewOptions>()?.Stega != false;
+        context.Request.Headers[StegaHeader].ToString().Trim() == "1";
 
     /// <summary>A response with stega marks says so (<c>Aronia-Stega: on</c>) and varies by the header that asked for them.</summary>
     internal static void MarkStega(HttpContext context)

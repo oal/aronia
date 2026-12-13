@@ -79,6 +79,7 @@ public sealed partial class OperationExecutor(
                 var context = new OperationContext(operation, current, false, clock, session, registry, changesetPolicy)
                 {
                     AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
+                    SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses,
                     History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
                     Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new(),
                     RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),
@@ -323,6 +324,7 @@ public sealed partial class OperationExecutor(
         {
             ConfirmsPublishedChanges = confirmationPolicy.RequiresConfirmation(options.Actor, operation),
             AssetUrls = services.GetService(typeof(Media.IAssetUrls)) as Media.IAssetUrls,
+            SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses,
             History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new(),
             Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new(),
             RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new(),

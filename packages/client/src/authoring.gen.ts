@@ -5093,6 +5093,20 @@ export interface SystemStatusResult {
       keptToken?: string | null;
     } | null;
   } | null;
+  addresses?: {
+    shared: ({
+      site: string;
+      hostName: string | null;
+      locales: string[];
+    })[];
+    reserved: ({
+      entry: string;
+      site: string;
+      locale: string;
+      path: string;
+      address: string;
+    })[];
+  } | null;
   connections?: {
     operations: number;
     reads: number;

@@ -26,7 +26,7 @@ import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
 import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { releaseLeaseOnExit, type PreviewPlace } from "../api.js";
+import { errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
 import type { EditorSearch } from "./search.js";
 import { getAt, topOf } from "../model/patch.js";
 import { pointerToPath } from "../model/problems.js";
@@ -566,10 +566,10 @@ function Editor({
     (): PlacedProblem[] =>
       check.state === "done"
         ? check.problems.flatMap((p) =>
-            p.path !== null && (p.locale === null || p.locale === target.locale) ? [{ path: p.path, warning: { code: p.error.code, path: p.error.pointer, message: p.error.message } }] : [],
+            p.path !== null && (p.locale === null || p.locale === target.locale) ? [{ path: p.path, warning: { code: p.error.code, path: p.error.pointer, message: errorText(p.error, i18n) } }] : [],
           )
         : [],
-    [check, target.locale],
+    [check, target.locale, i18n],
   );
   // The field the pane's page is editing in place (M17-C): its row is marked while the page has it.
   const [onPage, setOnPage] = useState<string | null>(null);
@@ -1300,7 +1300,7 @@ export function ProblemsPanel({ check, model, type, onGo, onCheck }: { check: Ch
               const field = label(p);
               return (
                 <li key={i} className="problem-item" data-code={p.error.code}>
-                  <p className="problem-message">{p.error.message}</p>
+                  <p className="problem-message">{errorText(p.error, i18n)}</p>
                   <p className="problem-where">
                     {field ? <span>{field}</span> : null}
                     {p.locale ? <span className="chip">{i18n.languageName(p.locale)}</span> : null}

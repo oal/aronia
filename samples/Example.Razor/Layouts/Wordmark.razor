@@ -1,0 +1,10 @@
+@* The company's name, linking to the front page in the request's locale. *@
+@inject SiteRequest Request
+
+<a class="wordmark" href="@Request.HomeOf(Request.Locale)">
+    <svg class="wordmark-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <path d="M2 26 L12 10 L17 17 L21 12 L30 26 Z" />
+    </svg>
+    <span class="wordmark-name">Halvard</span>
+    <span class="wordmark-sub">Outdoor</span>
+</a>
