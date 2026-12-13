@@ -50,6 +50,35 @@ This page describes v1. The roadmap lists what v0 leaves out.
 6. **Great local DX.** `dotnet new` → `aspire run` (or `aronia dev`) gives a working CMS, a front end, seeded
    content and live type generation in minutes.
 
+## Principles
+
+1. **One core, many faces.** The domain core is the only place rules live. The Authoring API, CLI, MCP server,
+   SDK and the admin are all clients of it. Nothing gets a back door: not the CLI, and not an extension
+   module.
+2. **Code is the schema.** Content types are C# types in the repository, reviewed in PRs. The database stores
+   content, not the model. Changes to the model are diffed, planned and applied like migrations.
+3. **Reading is not authoring.** Websites read published content through a separate API with its own
+   tokens, caching and shape. Seeing drafts always takes an explicit preview token.
+4. **Drafts first, publishing is explicit and exact.** Writes are drafts by default: the shared draft, or a
+   changeset for planned and agent-made work. Publishing applies only the fields that changed, and nothing else
+   rides along with it.
+5. **A dry run is the real run, rolled back.** Large plans are the one exception: they write into an unpublished
+   changeset in chunks, and that changeset is what gets reviewed. Approval binds to a hash of exactly what was
+   previewed.
+6. **One identity, refs that round-trip.** Everything has one stable id (UUIDv7). Anything an API returns can be
+   sent back to it unchanged.
+7. **Types end to end, no string references.** C# → schema manifest → OpenAPI, GraphQL SDL and JSON Schema →
+   generated TS types → framework components. Model code refers to other types, fields, permissions and route
+   segments by C# symbol, never by string.
+8. **Agent-native by construction.** Operations carry machine-readable metadata (effect, scope, idempotency,
+   dry-run). Errors are typed, with a reason, a hint and a fix. Every surface explains itself to an agent.
+9. **One append-only event log.** It feeds history, audit, webhooks, cache invalidation, search indexing and
+   environment sync.
+10. **Postgres is the platform.** In production you need Postgres plus somewhere to store blobs. No Redis,
+    no message broker and no search cluster are required.
+11. **A small core with explicit non-goals.** No commerce, no GraphQL writes, no embedded AI chat, and no
+    admin-authored code.
+
 ## Scope (v1 core)
 
 - C# code-first content types and component types, with a schema manifest and planned schema migrations.
