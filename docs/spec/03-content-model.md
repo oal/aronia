@@ -43,8 +43,8 @@ Site ──routes──▶ Pages (by route pattern; some placed in the site's tr
   `confirmTokenRequired` without the dry run's token; the result's `moved` lists the addresses that change and how many,
   the first 100); a move of an unplaced page or in a changeset doesn't. A move recorded in a changeset places the page among the siblings as the changeset
   leaves them: its earlier recorded moves count, so `after`/`before` can name a page it moved there, and a chain of
-  reorders in one changeset publishes in the order they describe. The tree rules and cycles (`treeCycle`) are checked when the move is made and again
-  against the future state when it publishes.
+  reorders in one changeset publishes in the order they describe. The tree rules and cycles (`treeCycle`) are checked when the move is made (through the drafted places of
+  pages that aren't placed, as the shared draft's tree shows them) and again against the future state when it publishes.
 - **Sort keys** are fractional indexes. Reordering one page changes that page's key only, not its siblings'. A key
   between two siblings is a midpoint; a key after the last sibling (or before the first) is a step from it, the key read
   as a base-62 number of at least three digits plus (minus) one, so appending or prepending pages one at a time keeps
