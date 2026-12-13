@@ -575,6 +575,7 @@ public static class SchemaPlanner
 
         // Fields: matched by key, or by an earlier key the code names with [RenamedFrom].
         var matched = new HashSet<string>(StringComparer.Ordinal);
+        var added = new List<FieldSchema>();
         var rebuildForRename = type.CanBeEntry;
         foreach (var field in type.Fields)
         {
@@ -613,6 +614,7 @@ public static class SchemaPlanner
                     Description = $"Add {field.Manifest.Kind} field '{key}.{field.Key}'{note}",
                     Actions = Indexed(field) ? [CreateIndex(key, field)] : [],
                 });
+                added.Add(field);
                 continue;
             }
             matched.Add(old.Key);
@@ -620,6 +622,7 @@ public static class SchemaPlanner
             PlanFieldVisibility(type, old, field, steps, GroupRenames(steps));
         }
 
+        var removedFields = previous.Fields.Where(f => !matched.Contains(f.Key) && type.FindField(f.Key) is null).ToList();
         foreach (var field in previous.Fields)
         {
             if (!matched.Contains(field.Key) && type.FindField(field.Key) is null)
@@ -639,7 +642,10 @@ public static class SchemaPlanner
                     Kind = SchemaStepKind.Prune, Type = key, Field = field.Key, ConsumerSafe = false, Destructive = true, Check = SchemaCheck.PruneData,
                     Description = field.Retired
                         ? $"Prune the retired field '{key}.{field.Key}' (its values leave drafts and documents; versions keep their history)"
-                        : $"Remove field '{key}.{field.Key}' (mark it [Retired] first to keep serving it until consumers move off it, or [RenamedFrom] on its replacement)",
+                        : LikelyRename(field, added, removedFields) is { } to
+                            ? $"Remove field '{key}.{field.Key}' (if '{key}.{to.Key}' is this field renamed, add [RenamedFrom(\"{field.Key}\")] to it to keep the values; " +
+                                "otherwise mark it [Retired] first to keep serving it until consumers move off it)"
+                            : $"Remove field '{key}.{field.Key}' (mark it [Retired] first to keep serving it until consumers move off it, or [RenamedFrom] on its replacement)",
                     Actions = actions,
                 });
             }
@@ -1024,6 +1030,23 @@ public static class SchemaPlanner
 
     private static bool Same<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b) =>
         (a is null && b is null) || (a is not null && b is not null && a.Count == b.Count && a.Zip(b).All(p => EqualityComparer<T>.Default.Equals(p.First, p.Second)));
+
+    /// <summary>
+    /// The field a removed field was most likely renamed to without <c>[RenamedFrom]</c>: the one field added to the same
+    /// type whose definition is the removed field's apart from its key, when no other removed field has that definition
+    /// too. Null when there is no such field, or more than one could be meant. Only a hint for the prune step: the plan
+    /// stays an add and a prune until the code says it is a rename.
+    /// </summary>
+    private static FieldSchema? LikelyRename(FieldSchema removed, IReadOnlyList<FieldSchema> added, IReadOnlyList<FieldSchema> removedFields)
+    {
+        var shape = Definition(removed);
+        var candidates = added.Where(a => JsonNode.DeepEquals(Definition(a), shape)).Take(2).ToList();
+        return candidates.Count == 1 && removedFields.Count(r => !r.Retired && JsonNode.DeepEquals(Definition(r), shape)) == 1 ? candidates[0] : null;
+    }
+
+    // A field's definition without what names it: its key and its own rename history.
+    private static JsonNode? Definition(FieldSchema field) =>
+        JsonSerializer.SerializeToNode(field.Manifest with { Key = "", RenamedFrom = null }, AroniaJson.Context.ManifestField);
 
     // What the read model's shape doesn't depend on (the admin's [Hidden], [Stega(false)]) is left out of the comparison.
     private static bool SameShape(ObjectSchema a, ObjectSchema b) =>
