@@ -68,6 +68,14 @@ export const WithAConflict: Story = { parameters: { fakeHost: editorHost({ confl
 /** Claude has the form open for Kari: a neutral note with its spark and name, and Take over. */
 export const AgentsLease: Story = { parameters: { fakeHost: editorHost({ agentLease: true }) } };
 
+/** Outside the reader's grant limits (M21-B): the form read-only, saying why, with no Publish, Delete or lease. */
+export const OutsideLimits: Story = { parameters: { fakeHost: editorHost({ rights: { variant: [], invariant: [] } }) } };
+
+/** A translator limited to Norwegian on the English page's shared fields: they are read-only, the variant's fields not. */
+export const SharedFieldsLimited: Story = {
+  parameters: { fakeHost: editorHost({ rights: { variant: ["content.write"], invariant: [] } }) },
+};
+
 /** After Check for problems ("…" menu): the Problems tab, the count in the header, each problem linked to its field. */
 export const WithProblems: Story = {
   parameters: { fakeHost: editorHost({ problems: true }) },

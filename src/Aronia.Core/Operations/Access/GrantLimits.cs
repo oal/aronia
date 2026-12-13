@@ -58,6 +58,14 @@ public sealed record GrantLimits
         $"site={Site}", $"subtree={Subtree}", $"types={(Types is null ? "*" : string.Join(",", Types.Order(StringComparer.Ordinal)))}",
         $"locales={(Locales is null ? "*" : string.Join(",", Locales.Order(StringComparer.Ordinal)))}", $"own={(OwnOnly ? "1" : "0")}");
 
+    /// <summary>
+    /// Limits are equal when they limit the same way (<see cref="Key"/>): lists compare by what they hold, not by reference,
+    /// so an unchanged grant isn't taken for a removed one and an added one (M21-B's verification).
+    /// </summary>
+    public bool Equals(GrantLimits? other) => other is not null && Key == other.Key && (Types is null) == (other.Types is null) && (Locales is null) == (other.Locales is null);
+
+    public override int GetHashCode() => Key.GetHashCode(StringComparison.Ordinal);
+
     /// <summary>The same limits with lists sorted and duplicates removed (empty lists stay empty: they cover nothing).</summary>
     public GrantLimits Normalized() => this with
     {
@@ -118,7 +126,9 @@ public sealed record GrantLimits
         {
             return false;
         }
-        return !OwnOnly || other.OwnOnly;
+        // Own entries are the holder's: a grant over one person's entries covers nothing of another's (M21-B's
+        // verification), so an own-only grant contains no grant to give.
+        return !OwnOnly;
     }
 }
 

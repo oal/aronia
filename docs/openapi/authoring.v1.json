@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:45f9c5ec561fae30885ad241157fce735c4996d9008b0d2f3b8c897713bfd162"
+    "x-aronia-catalog-hash": "sha256:9153bd15bca90dfd93cf884c22a76b78022475afa3430807170179cd43779866"
   },
   "servers": [
     {
@@ -19798,6 +19798,30 @@
                           "array",
                           "null"
                         ]
+                      },
+                      "rights": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "variant": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "invariant": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "variant",
+                          "invariant"
+                        ]
                       }
                     },
                     "required": [
@@ -20442,6 +20466,30 @@
                         "type": [
                           "array",
                           "null"
+                        ]
+                      },
+                      "rights": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "variant": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "invariant": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "variant",
+                          "invariant"
                         ]
                       }
                     },
@@ -22331,6 +22379,30 @@
                       "array",
                       "null"
                     ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
                   }
                 },
                 "required": [
@@ -22988,6 +23060,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -23679,6 +23775,30 @@
                       "array",
                       "null"
                     ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
                   }
                 },
                 "required": [
@@ -24271,6 +24391,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -25010,6 +25154,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -26158,6 +26326,30 @@
                   "array",
                   "null"
                 ]
+              },
+              "rights": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "variant": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "invariant": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "variant",
+                  "invariant"
+                ]
               }
             },
             "required": [
@@ -26601,6 +26793,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -27264,6 +27480,30 @@
                       "array",
                       "null"
                     ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
                   }
                 },
                 "required": [
@@ -27890,6 +28130,30 @@
                       "array",
                       "null"
                     ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
+                    ]
                   }
                 },
                 "required": [
@@ -28511,6 +28775,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -29143,6 +29431,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -30208,6 +30520,30 @@
                   "array",
                   "null"
                 ]
+              },
+              "rights": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "variant": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "invariant": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "variant",
+                  "invariant"
+                ]
               }
             },
             "required": [
@@ -30458,6 +30794,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -31164,6 +31524,30 @@
                     "type": [
                       "array",
                       "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant"
                     ]
                   }
                 },
@@ -36101,6 +36485,30 @@
                   "enum": [
                     "shared",
                     null
+                  ]
+                },
+                "rights": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "variant": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "invariant": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "variant",
+                    "invariant"
                   ]
                 }
               },

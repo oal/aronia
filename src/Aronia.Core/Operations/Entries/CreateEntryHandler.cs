@@ -128,6 +128,9 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
                 outcome.ChangedFields.Where(f => part.Schema.FindField(f) is not null)).ConfigureAwait(false);
             saved.Add(part with { Draft = draft });
         }
+        // The create's own writes were judged at its place above; any later write in this operation (a plan's step that
+        // fills the entry in, a duplicate's other locales) is checked as every other write is.
+        ctx.LimitChecked.Remove(id);
         DraftPlaceRow? place = null;
         if (type.IsTreePage && target.Changeset is null)
         {

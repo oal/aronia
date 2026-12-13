@@ -135,22 +135,41 @@ internal static class EntryLimits
 
     /// <summary>
     /// Publishing (docs/spec/09-security.md#grant-limits-m21): every entry at its place after the publish, a move's place
-    /// before it too, all named in one refusal. Outcomes whose publish changes no part, lifecycle or place (a schema
-    /// action's new routes) aren't asked about.
+    /// before it too (where it is published, not where the changeset moves it), all named in one refusal; and a delete the
+    /// publish carries out needs <c>content.delete</c> where the entry is, as <c>entries.delete</c> asks. Outcomes whose
+    /// publish changes no part, lifecycle or place (a schema action's new routes) aren't asked about.
     /// </summary>
     public static async ValueTask RequirePublishAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
-        if (Unlimited(ctx))
+        if (Unlimited(ctx, outcomes.Any(Deletes) ? [.. ctx.LimitPermissions, Permissions.ContentDelete] : null))
         {
             return;
         }
-        Decide(ctx, await PublishPlacesAsync(ctx, outcomes, ct).ConfigureAwait(false));
+        if (DecidePublish(ctx, ctx.Actor, ctx.LimitPermissions, await PublishPlacesAsync(ctx, outcomes, ct).ConfigureAwait(false)) is { } refusal)
+        {
+            throw new ProblemException(refusal);
+        }
     }
 
-    /// <summary>The places a publish is judged at: every entry where it leaves it, and a moved page where it was.</summary>
-    public static async ValueTask<IReadOnlyList<EntryPlace>> PublishPlacesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    /// <summary>
+    /// The policy's answer for a publish judged at <paramref name="places"/>: <paramref name="permissions"/> at every place,
+    /// and <c>content.delete</c> where the publish deletes an entry. Approval counting asks it for the approver.
+    /// </summary>
+    public static Problem? DecidePublish(OperationContext ctx, Actor actor, IReadOnlyList<string> permissions, PublishPlaces places)
+    {
+        var all = places.All.Count > 0 ? ctx.Policy.AuthorizeEntries(actor, ctx.Operation, permissions, places.All) : null;
+        return all ?? (places.Deleted.Count > 0 && !permissions.Contains(Permissions.ContentDelete, StringComparer.Ordinal)
+            ? ctx.Policy.AuthorizeEntries(actor, ctx.Operation, [Permissions.ContentDelete], places.Deleted)
+            : null);
+    }
+
+    private static bool Deletes(EntryOutcome outcome) => outcome.Plan.Lifecycle == "deleted";
+
+    /// <summary>The places a publish is judged at: every entry where it leaves it, a moved page where it was, and the entries it deletes.</summary>
+    public static async ValueTask<PublishPlaces> PublishPlacesAsync(OperationContext ctx, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
         var places = new List<EntryPlace>();
+        var deleted = new List<EntryPlace>();
         foreach (var outcome in outcomes)
         {
             var plan = outcome.Plan;
@@ -165,19 +184,96 @@ internal static class EntryLimits
             }
             locales = [.. locales.Distinct()];
             var after = await PlaceAsync(ctx, outcome.After, locales, ct).ConfigureAwait(false);
+            if (outcome.Before.Type.Route?.Reference is { } reference && outcome.Before.Invariant.Part.FirstPublishedAt is not null)
+            {
+                // A publish that changes the reference a route hangs from (an article's category) moves the entry: judged
+                // where it is published too (M21-B's verification; a move is checked at both ends).
+                var siteLocale = outcome.Before.Entry.SiteId is { } site ? ctx.Schema.FindSite(site)?.DefaultLocale : null;
+                var was = RefId(Publishing.PublishedValues(outcome.Before, siteLocale ?? Storage.PartRow.Invariant)[reference.Field!]);
+                if (was is { } from && from != await UpAsync(ctx, outcome.After, ct).ConfigureAwait(false))
+                {
+                    var before = outcome.Before;
+                    places.Add(new EntryPlace(before.Entry.Id, before.Entry.SiteId, before.Type.Key, locales, before.Entry.CreatedBy.Id,
+                        [before.Entry.Id, .. await ChainAsync(ctx, from, null, ct).ConfigureAwait(false)]));
+                }
+            }
             if (outcome.Before.CurrentParent != outcome.After.CurrentParent || plan.Move is not null)
             {
                 // A move is judged where the page was, and under its new parent (that parent's chain: the root of a
                 // granted subtree doesn't take its grant along).
-                places.Add(await PlaceAsync(ctx, outcome.Before, locales, ct).ConfigureAwait(false));
+                places.Add(await OriginAsync(ctx, outcome.Before, locales, ct).ConfigureAwait(false));
                 after = after with
                 {
                     Chain = outcome.After.CurrentParent is { } parent ? await ChainAsync(ctx, parent, outcome.After.Layer, ct).ConfigureAwait(false) : [],
                 };
             }
             places.Add(after);
+            if (Deletes(outcome))
+            {
+                deleted.Add(after);
+            }
         }
-        return places;
+        return new PublishPlaces(places, deleted);
+    }
+
+    /// <summary>
+    /// Where a page a publish moves was: a changeset that records a move has the page at its destination in its own layer
+    /// (the loader puts the move in its placement), so the origin is the page as the shared draft has it (its published
+    /// placement, else its drafted place), as a publish leaves it until then (M21-B's review).
+    /// </summary>
+    private static async ValueTask<EntryPlace> OriginAsync(OperationContext ctx, LoadedEntry before, IReadOnlyList<string?> locales, CancellationToken ct)
+    {
+        if (!before.Moved || before.Layer is null)
+        {
+            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
+        }
+        if (before.Entry.CreatedIn is not null)
+        {
+            // Created in this changeset: it has no place outside it, so where the changeset puts it is all there is.
+            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
+        }
+        LoadedEntry shared;
+        try
+        {
+            shared = await EntryLoader.LoadAsync(ctx, new EntryRef(before.Entry.Id), lockEntry: false, ct, includeDeleted: true, layer: null).ConfigureAwait(false);
+        }
+        catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound)
+        {
+            // An entry of a site the actor doesn't read: its site alone refuses it, wherever it is.
+            return await PlaceAsync(ctx, before, locales, ct).ConfigureAwait(false);
+        }
+        return await PlaceAsync(ctx, shared, locales, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The content permissions <see cref="RightsAsync"/> reports.</summary>
+    public static IReadOnlyList<string> Reported { get; } =
+        [Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ChangesetsApprove];
+
+    /// <summary>
+    /// What the actor's grants let it do with an entry where the layer read has it (docs/spec/13-admin.md#permissions-in-the-admin,
+    /// M21-B): the content permissions for the variant read and for the invariant part, decided by the same place and
+    /// policy the writes ask (<see cref="PlaceAsync"/>, <see cref="IOperationPolicy.AuthorizeEntries"/>). Null for an actor
+    /// without a limited grant (its permissions then hold everywhere: nothing is read). A convenience for hiding what would
+    /// be refused; every write is still checked. <paramref name="chains"/> keeps chains read for one request (a tree page's
+    /// siblings share theirs).
+    /// </summary>
+    public static async ValueTask<EntryRights?> RightsAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct,
+        Dictionary<Guid, IReadOnlyList<Guid>>? chains = null)
+    {
+        if (!ctx.Actor.Limited)
+        {
+            return null;
+        }
+        var chain = new List<Guid> { loaded.Entry.Id };
+        if (await UpAsync(ctx, loaded, ct).ConfigureAwait(false) is { } up)
+        {
+            chain.AddRange(await ChainAsync(ctx, up, loaded.Layer, ct, chains).ConfigureAwait(false));
+        }
+        var invariant = new EntryPlace(loaded.Entry.Id, loaded.Entry.SiteId, loaded.Type.Key, [null], loaded.Entry.CreatedBy.Id, chain);
+        var variant = locale is not null && loaded.Type.HasVariants ? invariant with { Locales = [locale] } : invariant;
+        IReadOnlyList<string> Allowed(EntryPlace place) =>
+            [.. Reported.Where(p => ctx.Actor.HasPermission(p) && ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, [p], [place]) is null)];
+        return new EntryRights(Allowed(variant), Allowed(invariant));
     }
 
     /// <summary>Asks the executor's policy, and throws its refusal.</summary>
@@ -205,13 +301,23 @@ internal static class EntryLimits
     /// placement, as a changeset moves it, else its drafted place), a mounted page's mount page, a reference prefix's
     /// referenced entry. An entry that can't be read in the layer ends the chain.
     /// </summary>
-    public static async ValueTask<IReadOnlyList<Guid>> ChainAsync(OperationContext ctx, Guid start, Guid? layer, CancellationToken ct)
+    public static async ValueTask<IReadOnlyList<Guid>> ChainAsync(OperationContext ctx, Guid start, Guid? layer, CancellationToken ct,
+        Dictionary<Guid, IReadOnlyList<Guid>>? known = null)
     {
+        if (known is not null && known.TryGetValue(start, out var cached))
+        {
+            return cached;
+        }
         var chain = new List<Guid>();
         var seen = new HashSet<Guid>();
         Guid? next = start;
         while (next is { } id && seen.Add(id) && chain.Count < MaxDepth)
         {
+            if (known is not null && known.TryGetValue(id, out var rest))
+            {
+                chain.AddRange(rest.Where(r => r == id || !seen.Contains(r)).Take(MaxDepth - chain.Count));
+                break;
+            }
             chain.Add(id);
             LoadedEntry loaded;
             try
@@ -223,6 +329,14 @@ internal static class EntryLimits
                 break;
             }
             next = await UpAsync(ctx, loaded, ct).ConfigureAwait(false);
+        }
+        if (known is not null)
+        {
+            // Every suffix is the chain of its first entry (in this layer, for this read).
+            for (var i = 0; i < chain.Count; i++)
+            {
+                known.TryAdd(chain[i], chain[i..]);
+            }
         }
         return chain;
     }
@@ -277,3 +391,13 @@ internal static class EntryLimits
     /// <summary>Every part of an entry: deleting, restoring or moving it touches the invariant part and every variant.</summary>
     public static IReadOnlyList<string?> All(LoadedEntry loaded) => [null, .. loaded.Variants.Keys];
 }
+
+/// <summary>
+/// The content permissions an actor's grants give for one entry where the layer read has it (M21-B): for the variant read
+/// (<see cref="Variant"/>; the same as <see cref="Invariant"/> for an entry without variants) and for its invariant part
+/// (<see cref="Invariant"/>: fields shared by every locale, its place, deleting and moving it).
+/// </summary>
+public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant);
+
+/// <summary>The places a publish is judged at (<see cref="EntryLimits.PublishPlacesAsync"/>): every one, and those of the entries it deletes.</summary>
+internal sealed record PublishPlaces(IReadOnlyList<EntryPlace> All, IReadOnlyList<EntryPlace> Deleted);

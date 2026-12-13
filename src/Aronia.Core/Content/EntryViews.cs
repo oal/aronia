@@ -85,6 +85,15 @@ public sealed record EntrySys
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonArray? Conflicts { get; init; }
+
+    /// <summary>
+    /// What the reader's grants let it do with the entry where the layer read has it (M21-B, docs/spec/09-security.md#grant-limits-m21):
+    /// the content permissions for the variant read and for the invariant part. Read by <c>entries.get</c>, only for an
+    /// actor with a limited grant (left out otherwise: <c>access.mine</c>'s per-type permissions hold everywhere). Every
+    /// write is still checked.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Operations.Entries.EntryRights? Rights { get; init; }
 }
 
 /// <summary>A published document: the shape the Query API serves, projected at publish time.</summary>

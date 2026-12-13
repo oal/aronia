@@ -108,7 +108,9 @@ public sealed class GrantLimitsTests
         Assert.True(blog.Contains(new GrantLimits { Site = "main", Subtree = Blog, Types = ["landingPage"], OwnOnly = true }, [Blog]));
         var own = new GrantLimits { OwnOnly = true };
         Assert.False(own.Contains(GrantLimits.None, []));
-        Assert.True(own.Contains(new GrantLimits { OwnOnly = true, Locales = ["en"] }, []));
+        // Another person's own entries aren't the giver's (M21-B's verification): own-only contains nothing to give.
+        Assert.False(own.Contains(new GrantLimits { OwnOnly = true, Locales = ["en"] }, []));
+        Assert.False(own.Contains(own, []));
         var en = new GrantLimits { Locales = ["en"] };
         Assert.False(en.Contains(new GrantLimits { Locales = ["en", "nb"] }, []));
         Assert.True(new GrantLimits { Types = ["a", "b"] }.Contains(new GrantLimits { Types = ["b"] }, []));

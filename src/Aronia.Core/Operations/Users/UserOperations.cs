@@ -576,7 +576,7 @@ internal static class UserViews
             ? await Entries.EntryLimits.ChainAsync(ctx, page, null, ct).ConfigureAwait(false)
             : [];
         return permissions.FirstOrDefault(p => p != AccessRules.FieldPermissions && !mine.Any(a => a.Allows(p) && a.Limits.Contains(grant.Limits, chain)))
-            ?? (permissions.Contains(AccessRules.FieldPermissions) && !mine.Any(a => a.Permissions.Contains(AccessRules.FieldPermissions) && a.Limits.Contains(grant.Limits, chain))
+            ?? (permissions.Contains(AccessRules.FieldPermissions) && !mine.Any(a => (a.Permissions.Contains(AccessRules.FieldPermissions) || a.Permissions.Contains(Access.Permissions.All)) && a.Limits.Contains(grant.Limits, chain))
                 ? AccessRules.FieldPermissions : null);
     }
 

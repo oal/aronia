@@ -239,6 +239,11 @@ public sealed class NoteModel
         {
             return "entry";
         }
+        // A lease needs content.write where the entry is (M21-B's verification): the own-entries writer leases only theirs.
+        if (actor == Writer && Foreign.Contains(entry))
+        {
+            return Limited;
+        }
         var key = new LeaseKey(entry, part, slot);
         if (!Leases.TryGetValue(key, out var lease) || lease.Holder == actor)
         {

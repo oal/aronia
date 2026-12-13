@@ -305,4 +305,37 @@ public sealed class GrantLimitTests
         Assert.Equal(site.Blog, (string?)limited!["subtree"]);
         Assert.Contains("content.write", JsonAssert.Strings(limited["permissions"]));
     }
+
+    [Fact]
+    public async Task Entries_get_and_the_tree_say_what_a_limited_reader_may_change_where_each_page_is()
+    {
+        // M21-B: the admin shows pages outside an actor's limits read-only from these answers (docs/spec/13-admin.md).
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+
+        var post = (await blogger.GetJson($"entries/{site.Post}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.Contains("content.write", JsonAssert.Strings(post["variant"]));
+        Assert.Contains("content.publish", JsonAssert.Strings(post["invariant"]));
+        var about = (await blogger.GetJson($"entries/{site.About}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.Empty(JsonAssert.Strings(about["variant"]));
+        Assert.Empty(JsonAssert.Strings(about["invariant"]));
+
+        var tree = (await blogger.GetJson("sites/main/tree?depth=5")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        JsonNode Rights(string id) => tree.First(i => (string?)i!["id"] == id)!["rights"]!;
+        Assert.Contains("content.write", JsonAssert.Strings(Rights(site.Blog)["variant"]));
+        Assert.Contains("content.write", JsonAssert.Strings(Rights(site.Post)["variant"]));
+        Assert.Empty(JsonAssert.Strings(Rights(site.About)["variant"]));
+        Assert.Empty(JsonAssert.Strings(Rights(site.Home)["variant"]));
+
+        // In a changeset that moves the post out of /blog, it is outside there (the layer read decides).
+        var changeset = await Cs.CreateAsync(host);
+        (await host.Authoring.PostJson($"entries/{site.Post}/move", new JsonObject { ["parent"] = site.About, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        var moved = (await blogger.GetJson($"entries/{site.Post}?changeset={changeset}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.Empty(JsonAssert.Strings(moved["variant"]));
+
+        // Without a limited grant nothing is said (access.mine's permissions hold everywhere).
+        Assert.Null((await host.Authoring.GetJson($"entries/{site.About}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]);
+        Assert.DoesNotContain((await host.Authoring.GetJson("sites/main/tree")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray(), i => i!["rights"] is not null);
+    }
 }

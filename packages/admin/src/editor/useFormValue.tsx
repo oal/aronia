@@ -8,6 +8,7 @@ import { useAccess, useApp } from "../app.js";
 import { shapeOf, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import { getAt, topOf } from "../model/patch.js";
 import { pointerToPath } from "../model/problems.js";
+import { rightsFor, writesShared } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
 import { builtInEditors } from "./builtins.js";
 import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
@@ -143,7 +144,11 @@ export function useFormValue({
     localized: type.localized,
     sharedHint: type.localized && sharedHint,
     readOnly,
-    readOnlyFields: new Set(access.data?.sites.find((s) => s.site === sys.site)?.types.find((ty) => ty.type === type.key)?.readOnlyFields ?? []),
+    readOnlyFields: new Set([
+      ...(access.data?.sites.find((s) => s.site === sys.site)?.types.find((ty) => ty.type === type.key)?.readOnlyFields ?? []),
+      // A grant limited to locales writes the variant, not the fields every locale shares.
+      ...(type.localized && !writesShared(rightsFor(access.data, sys.site, type.key, sys.rights)) ? type.fields.filter((f) => !f.localized).map((f) => f.key) : []),
+    ]),
     valueAt: (path) => getAt(values, path, session.buffer.shape),
     set,
     op: (op) => session.op(op),

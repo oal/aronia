@@ -733,6 +733,9 @@ internal static class Publisher
             cacheTags.Add($"r:{anchor.SiteId}:{anchor.Locale}");
         }
         cacheTags.AddRange(Publishing.StubTags(entry.Id, stubsBefore, stubsAfter, writes.Inputs.Referrers[entry.Id]));
+        // Lists of the type where it is or was live: a list doesn't show (or carry e: for) an entry until it qualifies,
+        // and its filter or sort may read any field, so every publish purges them, not only coming live or going.
+        cacheTags.AddRange(Publishing.ListTags(ctx.Schema, entry.Type, stubsBefore.Concat(stubsAfter)));
         var tags = cacheTags.Distinct().ToList();
         var liveLocales = live.Select(k => k.Locale).ToList();
         var unpublished = plan.Unpublish.Select(p => p.IsInvariant ? null : p.Locale).ToList();
