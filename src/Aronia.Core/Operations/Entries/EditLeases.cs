@@ -99,6 +99,9 @@ internal sealed class TakeLeaseHandler : IOperationHandler<TakeLease, LeaseResul
     {
         var layer = await EditLeases.LayerAsync(ctx, op.Changeset, op.Target, take: true, ct).ConfigureAwait(false);
         var (entryId, locale) = await EditLeases.ResolvePartAsync(ctx, op.Entry, op.Locale, layer, ct).ConfigureAwait(false);
+        // A lease holds back others' writes (blocking, with Aronia:Leases:Blocking) and a takeover moves it: only someone
+        // who may write the part where the layer has it takes one (M21-B's verification).
+        await EntryLimits.RequireAsync(ctx, entryId, layer, [EntryLimits.LocaleOf(locale)], ct).ConfigureAwait(false);
         var options = ctx.Leases;
         var actor = ctx.Actor;
         var mine = EditLeases.HolderOf(actor);

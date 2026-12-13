@@ -60,6 +60,8 @@ internal static class Forking
     public static async ValueTask WriteForkAsync(OperationContext ctx, PartState forked, CancellationToken ct)
     {
         var draft = forked.Draft ?? throw new InvalidOperationException("The part has no forked draft.");
+        // Grant limits: the entry where the changeset has it (ADR 0033).
+        await EntryLimits.RequireAsync(ctx, draft.EntryId, draft.ChangesetId, [EntryLimits.LocaleOf(draft.Locale)], ct).ConfigureAwait(false);
         await EditLeases.CheckWriteAsync(ctx, draft.EntryId, draft.Locale, draft.ChangesetId, ct).ConfigureAwait(false);
         await ctx.Content.SaveDraftAsync(draft, ct).ConfigureAwait(false);
         await ctx.Content.ReplaceDraftReferencesAsync(draft.EntryId, draft.Locale, draft.ChangesetId,

@@ -177,6 +177,7 @@ internal static class DraftDiscards
     /// <summary>Discards a part's shared draft: its authoring view goes back to the published version.</summary>
     public static async ValueTask DiscardSharedAsync(OperationContext ctx, PartState part, DraftRow shared, long revision, CancellationToken ct)
     {
+        await EntryLimits.RequireAsync(ctx, part.Part.EntryId, null, EntryLimits.Of(part), ct).ConfigureAwait(false);
         await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, null, ct).ConfigureAwait(false);
         var sharedView = part.Schema.Upgrade(Drafts.Overlay((JsonObject?)part.Base?.Data.DeepClone() ?? part.Schema.CreateDefaults(), shared.Data, shared.ChangedFields));
         var viewChanged = part.Schema.ChangedFields(part.BaseFields, sharedView);
@@ -201,6 +202,7 @@ internal static class DraftDiscards
     /// <summary>Removes a part's draft from a changeset.</summary>
     public static async ValueTask DiscardInChangesetAsync(OperationContext ctx, Guid entryId, string locale, Guid changesetId, CancellationToken ct)
     {
+        await EntryLimits.RequireAsync(ctx, entryId, changesetId, [EntryLimits.LocaleOf(locale)], ct).ConfigureAwait(false);
         await EditLeases.CheckWriteAsync(ctx, entryId, locale, changesetId, ct).ConfigureAwait(false);
         await ctx.Content.DeleteDraftAsync(entryId, locale, changesetId, ct).ConfigureAwait(false);
     }
@@ -208,6 +210,7 @@ internal static class DraftDiscards
     /// <summary>Removes an entry a changeset made (it exists nowhere else), with every part's draft in it.</summary>
     public static async ValueTask PurgeCreatedAsync(OperationContext ctx, Guid entryId, Guid changesetId, CancellationToken ct)
     {
+        await EntryLimits.RequireAsync(ctx, entryId, changesetId, [null], ct).ConfigureAwait(false);
         await EditLeases.CheckWriteAsync(ctx, entryId, PartRow.Invariant, changesetId, ct).ConfigureAwait(false);
         await ctx.Content.PurgeUnpublishedEntryAsync(entryId, ct).ConfigureAwait(false);
     }

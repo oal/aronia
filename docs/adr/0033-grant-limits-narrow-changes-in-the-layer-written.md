@@ -1,7 +1,7 @@
 # Grant limits narrow what a person changes, judged where the entry is in the layer written
 
 A grant can be limited to a site, a subtree, content types, locales or the person's own entries
-([09](../spec/09-security.md#grant-limits-m21-planned)), designed with M20 and built in M21
+([09](../spec/09-security.md#grant-limits-m21)), designed with M20 and built in M21
 ([subtree-access.md](../research/subtree-access.md)). Three parts are hard to reverse.
 
 1. **Only a site limit narrows reading.** The other limits narrow what the grant lets its holder change: writing,

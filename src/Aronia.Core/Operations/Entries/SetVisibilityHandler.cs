@@ -31,6 +31,8 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
         {
             return Unchanged(ctx, await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct).ConfigureAwait(false), null);
         }
+        // Grant limits: content.write and content.visibility where the entry is (ADR 0033).
+        await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
         var info = await AffectedAsync(ctx, loaded, rule, ct).ConfigureAwait(false);
         var live = loaded.AllParts.Any(p => p.Published is not null);
         if (live)
@@ -63,6 +65,8 @@ internal sealed class SetVisibilityHandler : IOperationHandler<SetEntryVisibilit
         {
             return Unchanged(ctx, await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct).ConfigureAwait(false), WriteTarget.For(changeset));
         }
+        // Grant limits: the entry where the changeset has it.
+        await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct).ConfigureAwait(false);
         var info = await AffectedAsync(ctx, loaded, rule, ct).ConfigureAwait(false);
         await ctx.Content.DeleteChangesAsync(changeset.Id, loaded.Entry.Id, ChangeKinds.Visibility, ct).ConfigureAwait(false);
         if (rule.Encoded != loaded.Entry.Visibility)

@@ -27,6 +27,8 @@ public sealed partial class AuthorizationMatrixTests
     private const string Admin = "admin@example.com";
     private const string Editor = "editor@example.com";
     private const string Viewer = "viewer@example.com";
+    private const string DocsAdmin = "docs-admin@example.com";
+    private const string Tagger = "tagger@example.com";
 
     /// <summary>The built-in roles as 09 lists them (not read from the core, so the test checks the core against the spec).</summary>
     private static readonly Dictionary<string, string[]> Roles = new(StringComparer.Ordinal)
@@ -43,12 +45,24 @@ public sealed partial class AuthorizationMatrixTests
         "graphql.register", "sync.readPersonalData",
     };
 
+    /// <summary>
+    /// The content permissions a limited grant gives (09, grant limits): everything else is the platform's, which a grant
+    /// with limits never carries.
+    /// </summary>
+    private static readonly HashSet<string> Platform = new(StringComparer.Ordinal)
+    {
+        "schema.apply", "users.manage", "roles.manage", "settings.manage", "webhooks.manage", "jobs.run", "handlers.manage", "tokens.manage",
+        "audit.read", "graphql.register", "sync.readPersonalData",
+    };
+
     /// <summary>Permissions <c>*</c> doesn't stand for (09: <c>sync.readPersonalData</c>).</summary>
     private static readonly HashSet<string> ExplicitOnly = new(StringComparer.Ordinal) { "sync.readPersonalData" };
 
     private enum Kind { Anonymous, ReadToken, PreviewToken, LocalDeveloper, User }
 
-    private sealed record Credential(string Label, Kind Kind, string? Token, string Role = "", string[]? Scopes = null);
+    /// <param name="Limited">The role is granted with limits (09, grant limits): only its content permissions count, and a
+    /// call the policy lets through may still be refused for the entries it touches.</param>
+    private sealed record Credential(string Label, Kind Kind, string? Token, string Role = "", string[]? Scopes = null, bool Limited = false);
 
     private abstract record Outcome;
 
@@ -76,6 +90,11 @@ public sealed partial class AuthorizationMatrixTests
                 ["Aronia:Access:Roles:seoEditor:1"] = "content.write",
                 ["Aronia:Access:Roles:seoEditor:2"] = "SeoPermission",
                 ["Aronia:Access:Grants:seo@example.com:Roles:0"] = "seoEditor",
+                // Grant limits (M21): an admin limited to the docs site, an editor limited to tags.
+                [$"Aronia:Access:Grants:{DocsAdmin}:Roles:0"] = "admin",
+                [$"Aronia:Access:Grants:{DocsAdmin}:Site"] = "docs",
+                [$"Aronia:Access:Grants:{Tagger}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{Tagger}:Types:0"] = "tag",
             });
 
     private static HttpClient Client(AroniaTestHost host, string? token) => host.CreateAuthoringClient(token);
@@ -89,6 +108,8 @@ public sealed partial class AuthorizationMatrixTests
         var editor = await host.Services.IssueUserTokenAsync(Editor, "Editor", content, ct);
         // A role lacking almost everything, with a token whose scope covers everything: the permission check decides.
         var viewer = await host.Services.IssueUserTokenAsync(Viewer, "Viewer", ["admin"], ct);
+        var docsAdmin = await host.Services.IssueUserTokenAsync(DocsAdmin, "Docs admin", ["admin"], ct);
+        var tagger = await host.Services.IssueUserTokenAsync(Tagger, "Tagger", content, ct);
 
         using var adminClient = Client(host, admin);
         var read = (string)(await adminClient.PostJson("tokens", new JsonObject { ["kind"] = "read", ["name"] = "Front end", ["site"] = "main" }))
@@ -108,6 +129,8 @@ public sealed partial class AuthorizationMatrixTests
             new("editor (content scopes)", Kind.User, editor, "editor", content),
             new("viewer (admin scope)", Kind.User, viewer, "viewer", ["admin"]),
             new("admin", Kind.User, admin, "admin", ["admin"]),
+            new("admin limited to the docs site", Kind.User, docsAdmin, "admin", ["admin"], Limited: true),
+            new("editor limited to tags", Kind.User, tagger, "editor", content, Limited: true),
         ];
     }
 
@@ -161,7 +184,7 @@ public sealed partial class AuthorizationMatrixTests
             .. input is IRequiresPermissions r ? r.RequiredPermissions : [],
             // 09: a token can't mint tokens unless it has tokens.manage (every credential here is a token).
             .. operation.Name == "tokens.create" ? ["tokens.manage"] : Array.Empty<string>()];
-        return needed.All(p => Granted(credential.Role, p) && ScopeCovers(credential.Scopes!, p))
+        return needed.All(p => Granted(credential.Role, p) && ScopeCovers(credential.Scopes!, p) && !(credential.Limited && Platform.Contains(p)))
             ? new Allowed()
             : new Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
     }
@@ -207,6 +230,14 @@ public sealed partial class AuthorizationMatrixTests
                     var problem = CheckShape(reply, label, failures);
                     var actual = problem is null ? (Outcome)new Allowed() : problem;
                     counts[$"{(expected is Allowed ? "allowed" : "refused")}"] = counts.GetValueOrDefault(expected is Allowed ? "allowed" : "refused") + 1;
+                    // A limited grant may refuse a call the policy lets through for the entries it touches: the refusal names them.
+                    if (credential.Limited && expected is Allowed && actual is Problem { Reason: "missingPermission" } &&
+                        reply.Body?["errors"]?.AsArray().All(e => ((string?)e?["pointer"])?.StartsWith("/entries/", StringComparison.Ordinal) == true) == true &&
+                        reply.Body?["errors"]?.AsArray().Count > 0)
+                    {
+                        counts["limited"] = counts.GetValueOrDefault("limited") + 1;
+                        continue;
+                    }
                     switch (expected)
                     {
                         case Problem refusal when actual != refusal:

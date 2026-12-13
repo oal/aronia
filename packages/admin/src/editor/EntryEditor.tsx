@@ -49,6 +49,7 @@ import { editorRegistry, sessionOptions, useFormValue, type PlacedProblem } from
 import { WhereUsedPanel } from "./WhereUsed.js";
 import { VisibilityPanel } from "./VisibilityPanel.js";
 import { PublishEntryDialog, publishesDirectly } from "./PublishEntry.js";
+import { rightsFor, writes } from "../model/rights.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { rememberRecent } from "../model/recent.js";
 import { builtInLabel } from "../components/fieldLabels.js";
@@ -467,8 +468,14 @@ function Editor({
   const [session] = useState(() => new EditorSession(api, target, initial, sessionOptions(model, type)));
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
-  const lease = useLease(api, target, release);
-  const canWrite = mayRun(access.data, "entries.update");
+  // What the actor may do with this entry where the layer has it: the core's answer under grant limits, else access.mine's.
+  const rights = rightsFor(access.data, session.sys.site, type.key, session.sys.rights);
+  const mayUpdate = mayRun(access.data, "entries.update");
+  // Outside the actor's grant limits (a subtree, types, locales, own entries): read-only, saying why.
+  const outsideLimits = mayUpdate && !writes(rights);
+  const canWrite = mayUpdate && !outsideLimits;
+  // A lease only for a form that can write: one held by a reader would hold back those who write.
+  const lease = useLease(api, canWrite ? target : null, release);
   const readOnly = !canWrite || lease.status === "other" || lease.status === "takenOver";
   const [check, setCheck] = useState<Check>({ state: "idle" });
   const [checkpointOpen, setCheckpointOpen] = useState(false);
@@ -808,6 +815,7 @@ function Editor({
   const typeName = typeLabel(model, type.key);
   const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");
   const canDiscard = mayRun(access.data, "drafts.discard") && !readOnly;
+  const mayPublishHere = rights.variant.includes("content.publish");
   // Publish: the changeset's in a changeset; the shared draft's, or Request review where it needs approval.
   const needsApproval = target.changeset === null && !publishesDirectly(access.data, sys.site, type.key);
   const publishAction: "changeset" | "entry" | "request" | null =
@@ -816,10 +824,10 @@ function Editor({
         ? "changeset"
         : null
       : needsApproval
-        ? mayRun(access.data, "changesets.create") && mayRun(access.data, "changesets.addEntry")
+        ? mayRun(access.data, "changesets.create") && mayRun(access.data, "changesets.addEntry") && canWrite
           ? "request"
           : null
-        : mayRun(access.data, "entries.publish")
+        : mayRun(access.data, "entries.publish") && mayPublishHere
           ? "entry"
           : null;
   const compareOptions = existing.filter((l) => l !== target.locale).map((l) => ({ id: l, label: i18n.languageName(l) }));
@@ -831,9 +839,9 @@ function Editor({
     { id: "check", label: t("problems.check"), icon: "alert", disabled: check.state === "running" },
     ...(mayRun(access.data, "drafts.checkpoint") ? [{ id: "checkpoint", label: t("editor.saveVersion"), icon: "history" as const, disabled: readOnly }] : []),
     ...(mayRun(access.data, "entries.duplicate") ? [{ id: "duplicate", label: t("content.action.duplicate"), icon: "copy" as const }] : []),
-    ...(mayRun(access.data, "entries.unpublish") && sys.publishedAt ? [{ id: "unpublish", label: t("content.action.unpublish"), icon: "close" as const, apart: true }] : []),
+    ...(mayRun(access.data, "entries.unpublish") && mayPublishHere && sys.publishedAt ? [{ id: "unpublish", label: t("content.action.unpublish"), icon: "close" as const, apart: true }] : []),
     ...(canDiscard ? [{ id: "discard", label: t("discard.open"), icon: "trash" as const, danger: true, apart: true }] : []),
-    ...(mayRun(access.data, "entries.delete") ? [{ id: "delete", label: t("content.action.delete"), icon: "trash" as const, danger: true, apart: true }] : []),
+    ...(mayRun(access.data, "entries.delete") && rights.invariant.includes("content.delete") ? [{ id: "delete", label: t("content.action.delete"), icon: "trash" as const, danger: true, apart: true }] : []),
   ];
   const onMenu = (id: string) => {
     if (id === "check") void runCheck();
@@ -992,7 +1000,13 @@ function Editor({
                 </div>
               </Notice>
             ) : null}
-            {!canWrite ? <Notice tone="info" title={t("editor.noWrite")} /> : null}
+            {outsideLimits ? (
+              <Notice tone="info" title={t("editor.outsideLimits")} testId="editor-outside-limits">
+                <p>{t("editor.outsideLimitsText")}</p>
+              </Notice>
+            ) : !canWrite ? (
+              <Notice tone="info" title={t("editor.noWrite")} />
+            ) : null}
             {leasedBy.length > 0 && lease.status === "mine" ? (
               <Notice tone="warning" testId="leased-by">
                 {leasedBy.map((w, i) => (

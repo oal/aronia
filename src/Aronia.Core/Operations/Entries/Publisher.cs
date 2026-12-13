@@ -386,6 +386,8 @@ internal static class Publisher
         // through a changeset (schema actions recomputing routes are Aronia's own and need none).
         Changesets.ChangesetReviews.EnsureDirectAllowed(ctx, plans.Where(p => !p.Reroute).Select(p => p.Before.Entry));
         var outcomes = Prepare(ctx, plans, null);
+        // Grant limits: every entry where the publish leaves it, and a moved page where it was (ADR 0033).
+        await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var baseline = new FutureState(ctx);
         var state = baseline.Clone();
         await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
@@ -399,12 +401,13 @@ internal static class Publisher
     /// Whoever publishes a change that makes a live entry more public (its effective visibility widens against what is
     /// published now: its own visibility, a move into a more public section, a changeset's recorded value that has become
     /// wider since it was recorded) needs <c>content.visibility</c> (docs/spec/09-security.md#visibility-m20); the pages
-    /// under it widen only with it. The widening entries are observed, so a confirm token from the dry run binds to them.
+    /// under it widen only with it; with grant limits, it needs it where each widening entry will be. The widening entries are observed, so a confirm token from the dry run binds to them.
     /// Asked of a publish (not of a simulation, which validates other changesets as the actor's).
     /// </summary>
     public static async ValueTask CheckWideningAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
         var widening = new List<(Guid Entry, VisibilityRule Before, VisibilityRule After)>();
+        var widened = new List<EntryOutcome>();
         foreach (var outcome in outcomes)
         {
             if (!outcome.Before.AllParts.Any(p => p.Published is not null) || state.LiveKeys(outcome.After).Count == 0)
@@ -416,6 +419,7 @@ internal static class Publisher
             if (after.Widens(before))
             {
                 widening.Add((outcome.After.Entry.Id, before, after));
+                widened.Add(outcome);
             }
         }
         if (widening.Count == 0)
@@ -424,6 +428,8 @@ internal static class Publisher
         }
         ctx.Observe("widens", string.Join(";", widening.OrderBy(w => w.Entry).Select(w => $"{w.Entry}:{w.Before.Encoded}>{w.After.Encoded}")));
         Visibilities.RequirePermissionToWiden(ctx, "Publishing it", widening.Count);
+        // Grant limits: content.visibility where each widening entry will be (ADR 0033).
+        await EntryLimits.RequireWideningAsync(ctx, widened, ct).ConfigureAwait(false);
     }
 
     /// <summary>A publish with unresolved conflict markers fails: someone must decide which value to keep.</summary>
@@ -829,6 +835,9 @@ internal static class Publisher
             cacheTags.Add($"r:{anchor.SiteId}:{anchor.Locale}");
         }
         cacheTags.AddRange(Publishing.StubTags(entry.Id, stubsBefore, stubsAfter, writes.Inputs.Referrers[entry.Id]));
+        // Lists of the type where it is or was live: a list doesn't show (or carry e: for) an entry until it qualifies,
+        // and its filter or sort may read any field, so every publish purges them, not only coming live or going.
+        cacheTags.AddRange(Publishing.ListTags(ctx.Schema, entry.Type, stubsBefore.Concat(stubsAfter)));
         var tags = cacheTags.Distinct().ToList();
         var liveLocales = live.Select(k => k.Locale).ToList();
         var unpublished = plan.Unpublish.Select(p => p.IsInvariant ? null : p.Locale).ToList();

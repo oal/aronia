@@ -241,6 +241,20 @@ internal static class ChangesetPublishing
     }
 
     /// <summary>
+    /// Grant limits for deciding a changeset's publish without publishing it now (scheduling it): the actor may publish every
+    /// entry where the publish leaves it (ADR 0033). Nothing is read for an actor without limited grants.
+    /// </summary>
+    public static async ValueTask RequireLimitsAsync(OperationContext ctx, ChangesetRow changeset, CancellationToken ct)
+    {
+        if (EntryLimits.Unlimited(ctx))
+        {
+            return;
+        }
+        var plans = await LoadPlansAsync(ctx, changeset, null, lockEntries: false, ct).ConfigureAwait(false);
+        await EntryLimits.RequirePublishAsync(ctx, Publisher.Prepare(ctx, plans, changeset.Id), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Publishes a changeset in the caller's transaction, under the publish lock and with the changeset row locked:
     /// validates its whole future state, then writes every entry, or nothing. Its drafts are consumed; its structural
     /// changes stay as its record.
@@ -252,6 +266,8 @@ internal static class ChangesetPublishing
         // scheduled publishes and plans included).
         await ChangesetReviews.EnsureApprovedAsync(ctx, changeset, hash, ct).ConfigureAwait(false);
         var outcomes = await ValidateNowAsync(ctx, changeset, lockEntries: true, ct, publishing: true).ConfigureAwait(false);
+        // Grant limits: the publisher may publish every entry where the publish leaves it (ADR 0033).
+        await EntryLimits.RequirePublishAsync(ctx, outcomes, ct).ConfigureAwait(false);
         var drafted = await Publisher.LockSubtreesAsync(ctx, outcomes, ct).ConfigureAwait(false);
 
         var published = ChangesetRules.Touch(ctx, changeset) with

@@ -35,6 +35,62 @@ public sealed class OperationContext
 
     public OperationDescriptor Operation { get; }
 
+    /// <summary>The executor's policy: it decides grant limits for the entries the operation changes (<see cref="IOperationPolicy.AuthorizeEntries"/>).</summary>
+    internal IOperationPolicy Policy { get; init; } = new DefaultOperationPolicy();
+
+    /// <summary>
+    /// The permissions grant limits narrow for each entry the operation changes (docs/spec/09-security.md#grant-limits-m21):
+    /// those the operation needs (its scope's, the ones it declares and those its input adds) that apply to content, reading
+    /// left out. Set by the executor from the call's input; <see cref="LimitPermissionsOf"/> computes them. An operation
+    /// that runs others' handlers as its steps (a plan's steps, sync, migrations) runs each through <see cref="StepAsync"/>,
+    /// so a step asks what its own operation asks.
+    /// </summary>
+    public IReadOnlyList<string> LimitPermissions { get; internal set; } = [];
+
+    private static readonly Lazy<Dictionary<Type, OperationDescriptor>> CoreByInput = new(() => CoreOperations.Descriptors.ToDictionary(d => d.InputType));
+
+    /// <summary>
+    /// Runs another operation's handler as a step of this one (a plan's delete, a sync's restore): while it runs, grant limits
+    /// ask what that operation asks where each entry is (<see cref="LimitPermissionsOf"/> of its descriptor and input),
+    /// not what the outer operation declared (docs/spec/09-security.md#grant-limits-m21).
+    /// </summary>
+    internal async ValueTask<TResult> StepAsync<TInput, TResult>(IOperationHandler<TInput, TResult> handler, TInput input, CancellationToken ct)
+        where TInput : IOperation<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        var outer = LimitPermissions;
+        LimitPermissions = LimitPermissionsOf(CoreByInput.Value[typeof(TInput)], input);
+        try
+        {
+            return await handler.Handle(input, this, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            LimitPermissions = outer;
+        }
+    }
+
+    /// <summary>Entries whose place grant limits were checked up front (a create, by its parent): their draft writes in this operation aren't asked again.</summary>
+    internal HashSet<Guid> LimitChecked { get; } = [];
+
+    /// <summary>
+    /// Field permissions (<c>[RequiresPermission]</c>) a patch used that a limited grant gives only somewhere: the next
+    /// grant-limit check of the entry asks for them where it is (<see cref="Entries.EntryLimits.Take"/>).
+    /// </summary>
+    internal HashSet<string> FieldPermissionsWritten { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The permissions grant limits narrow for one of Aronia's operations, by its input type, without an input.</summary>
+    internal static IReadOnlyList<string> LimitPermissionsOf(Type input) => LimitPermissionsOf(CoreByInput.Value[input], null);
+
+    /// <summary>The permissions grant limits narrow for an operation and its input (<see cref="LimitPermissions"/>).</summary>
+    public static IReadOnlyList<string> LimitPermissionsOf(OperationDescriptor operation, object? input)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        return [.. operation.Metadata.RequiredPermissions.Concat(input is IRequiresPermissions r ? r.RequiredPermissions : [])
+            .Where(p => Operations.Access.Permissions.Limitable(p) && p is not (Operations.Access.Permissions.ContentRead or Operations.Access.Permissions.AssetsUpload))
+            .Distinct(StringComparer.Ordinal)];
+    }
+
     public Actor Actor { get; }
 
     /// <summary>The operation runs for real and is rolled back at the end.</summary>

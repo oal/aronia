@@ -289,6 +289,33 @@ export interface LibraryOptions {
   approve?: boolean;
   /** Nothing in any list (Home's empty states). */
   empty?: boolean;
+  /** Ola's grant is limited to this page's subtree (M21-B): the tree says, per page, what he may change there. */
+  limitedTo?: string;
+}
+
+const everyRight = ["content.write", "content.publish", "content.delete"];
+
+/** access.mine for an author limited to a page's subtree: content.read everywhere, the rest only under the page. */
+function limitedAccess(subtree: string): { [key: string]: Json } {
+  const pageTypes = (manifest as { types: { key: string; kind: string }[] }).types.filter((t) => t.kind === "page").map((t) => t.key);
+  return accessOf({
+    operations,
+    approve: false,
+    permissions: ["content.read", ...everyRight],
+    sites: [
+      {
+        site: "main",
+        types: pageTypes.map((type) => ({
+          type,
+          permissions: ["content.read"],
+          publishDirectly: true,
+          publishApproval: null,
+          readOnlyFields: [],
+          limited: [{ permissions: everyRight, subtree, locales: null, ownOnly: false }],
+        })),
+      },
+    ],
+  });
 }
 
 const operations = [
@@ -323,7 +350,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     const path = url.pathname;
     const q = url.searchParams;
     const layer = q.get("changeset");
-    if (path === `${BASE}/access`) return ok(accessOf({ operations, approve: options.approve ?? true }));
+    if (path === `${BASE}/access`) return ok(options.limitedTo ? limitedAccess(options.limitedTo) : accessOf({ operations, approve: options.approve ?? true }));
     if (path === `${BASE}/sites`)
       return ok({
         items: [
@@ -354,7 +381,12 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       const root = q.get("root");
       const level = treeLevel(root, layer);
       const items = root ? [node(root, "landingPage", "", 0, null, "published", null, { hasChildren: true }), ...level] : level;
-      return ok({ site: "main", changeset: layer, items, next: null });
+      const limitedTo = options.limitedTo;
+      if (limitedTo === undefined) return ok({ site: "main", changeset: layer, items, next: null });
+      // The core's per-page rights: everything at and under the grant's page, nothing elsewhere.
+      const under = (n: Json) => { const o = n as { id: string; parent: string | null }; return o.id === limitedTo || o.parent === limitedTo; };
+      const rights = (n: Json) => (under(n) ? { variant: everyRight, invariant: everyRight } : { variant: [], invariant: [] });
+      return ok({ site: "main", changeset: layer, items: items.map((n) => ({ ...(n as { [key: string]: Json }), rights: rights(n) })), next: null });
     }
     if (path.startsWith(`${BASE}/changesets/`) && call.method === "GET") {
       const record = changesetRecords[path.split("/")[5] ?? ""];
@@ -456,6 +488,8 @@ export interface EditorOptions {
   agentLease?: boolean;
   /** Check for problems finds two. */
   problems?: boolean;
+  /** The core's answer under grant limits (M21-B): what the reader may change here (empty lists: the page is outside them). */
+  rights?: { variant: string[]; invariant: string[] };
 }
 
 /** Claude's lease on the English form. */
@@ -481,6 +515,7 @@ function gardenTalk(locale: "en" | "nb", options: EditorOptions): Json {
       firstPublishedAt: ago(60 * 24 * 19),
       parent: ids.home,
       leases: options.agentLease && locale === "en" ? [agentLeaseOf()] : [],
+      ...(options.rights ? { rights: options.rights } : {}),
       ...(options.conflict && locale === "en"
         ? {
             conflicts: [
@@ -969,7 +1004,7 @@ export function peopleRows(): Json[] {
     person(people.ola.id, people.ola.name, { roles: [{ role: "admin", source: "configuration" }], signIn: { passkeys: 2, password: false, providers: [] }, lastSignInAt: ago(5) }),
     person(people.nora.id, people.nora.name, { roles: [{ role: "editor", source: "assigned" }, { role: "reviewer", source: "assigned" }], signIn: { passkeys: 1, password: false, providers: ["https://login.example.com"], providerNames: ["login.example.com"] } }),
     person(people.kari.id, people.kari.name, { roles: [{ role: "editor", source: "provider:corp", sourceName: "login.example.com" }], signIn: { passkeys: 0, password: false, providers: ["https://login.example.com"], providerNames: ["login.example.com"] }, lastSignInAt: ago(60 * 26) }),
-    person("ingrid.berg@example.com", "Ingrid Berg", { state: "invited", roles: [{ role: "author", source: "assigned" }], signIn: { passkeys: 0, password: false, providers: [] }, lastSignInAt: null, invitationExpiresAt: inHours(24 * 6) }),
+    person("ingrid.berg@example.com", "Ingrid Berg", { state: "invited", roles: [{ role: "author", source: "assigned", limits: { site: "main", subtree: ids.news, types: null, locales: null, ownOnly: false } }], signIn: { passkeys: 0, password: false, providers: [] }, lastSignInAt: null, invitationExpiresAt: inHours(24 * 6) }),
     person("per.hansen@example.com", "Per Hansen", { state: "disabled", roles: [{ role: "author", source: "assigned" }], disabledAt: ago(60 * 24 * 12), lastSignInAt: ago(60 * 24 * 30) }),
   ];
 }

@@ -42,6 +42,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             // Under a new parent without a position: after its siblings there.
             sortKey ??= FractionalIndex.Between(await ctx.Content.GetLastChildKeyAsync(loaded.Entry.SiteId!, parent, ct).ConfigureAwait(false), null);
             var moved = loaded with { Placement = new PlacementRow(loaded.Entry.Id, parent, sortKey, loaded.Entry.SiteId!) };
+            await EntryLimits.RequireMoveAsync(ctx, loaded, parent, ct).ConfigureAwait(false);
             await CheckAsync(ctx, moved, ct).ConfigureAwait(false);
             await ApplyReKeysAsync(ctx, null, reKeys, ct).ConfigureAwait(false);
             await ctx.Content.SetDraftPlaceAsync(loaded.Entry.Id, parent, sortKey, ct).ConfigureAwait(false);
@@ -140,6 +141,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         // place the changeset's tree shows and other moves can name.
         sortKey ??= FractionalIndex.Between(await LastKeyAsync(ctx, changeset.Id, loaded.Entry.SiteId!, parent, loaded.Entry.Id, ct).ConfigureAwait(false), null);
         var moved = loaded with { Placement = new PlacementRow(loaded.Entry.Id, parent, sortKey, loaded.Entry.SiteId!), Moved = true };
+        await EntryLimits.RequireMoveAsync(ctx, loaded, parent, ct).ConfigureAwait(false);
         await CheckAsync(ctx, moved, ct).ConfigureAwait(false);
         // A published page under another parent: the pages whose effective visibility it changes when the changeset
         // publishes (from what readers have now). Making them more public needs content.visibility and confirming.
@@ -151,6 +153,9 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             if (visibility.Widens)
             {
                 Visibilities.RequirePermissionToWiden(ctx, "The move", visibility.Count);
+                // Grant limits: content.visibility under the new parent, where the page widens (ADR 0033).
+                await EntryLimits.RequireUnderAsync(ctx, loaded.Entry.Id, loaded.Entry.SiteId, loaded.Type.Key, loaded.Entry.CreatedBy.Id, parent, changeset.Id,
+                    EntryLimits.All(loaded), ct, [Access.Permissions.ContentVisibility]).ConfigureAwait(false);
                 ConfirmWidening(ctx, visibility, live: false);
             }
         }

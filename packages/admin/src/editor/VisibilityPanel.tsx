@@ -42,8 +42,12 @@ export interface Ancestor {
 /** The most pages above an entry the panel reads (the tree is at most 64 deep). */
 const MAX_DEPTH = 64;
 
-/** Whether the actor may change visibility on an entry of this type on this site: content.visibility there (a hint). */
-export function mayChangeVisibility(access: Access | undefined, site: string | null, type: string): boolean {
+/**
+ * Whether the actor may change visibility on an entry of this type on this site: content.visibility there (a hint). For
+ * an actor with a limited grant the core's answer for the entry where the layer has it (`sys.rights`, M21-B) decides.
+ */
+export function mayChangeVisibility(access: Access | undefined, site: string | null, type: string, rights?: { invariant: readonly string[] } | null): boolean {
+  if (rights) return rights.invariant.includes("content.visibility");
   if (access === undefined) return true;
   const scoped = site !== null ? access.sites.find((s) => s.site === site)?.types.find((t) => t.type === type) : access.unsited?.find((t) => t.type === type);
   const permissions = scoped?.permissions ?? access.permissions;
@@ -104,7 +108,7 @@ export function VisibilityPanel({
   const from = inherited(ancestors.data ?? [], model);
   const minimum = type.visibility ?? null;
   const readers: Requirements = [...requirementsOf(own), ...(minimum ? [minimum] : []), ...from.map((f) => f.requirement)];
-  const canChange = mayChangeVisibility(access.data, sys.site, type.key);
+  const canChange = mayChangeVisibility(access.data, sys.site, type.key, sys.rights);
   const changedHere = target.changeset !== null && sys.visibilityChanged === true;
   const live = sys.status !== "unpublished";
   return (

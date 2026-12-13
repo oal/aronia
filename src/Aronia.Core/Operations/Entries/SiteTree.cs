@@ -101,6 +101,13 @@ public sealed record SiteTreeNode(
 
     /// <summary>True when the view's changeset changes the page's own visibility (like <see cref="SiteTreeNode.Moved"/>).</summary>
     public bool VisibilityChanged { get; init; }
+
+    /// <summary>
+    /// What the reader's grants let it do with the page where the view has it (M21-B), as <c>entries.get</c>'s
+    /// <c>sys.rights</c>: only for an actor with a limited grant, left out otherwise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public EntryRights? Rights { get; init; }
 }
 
 /// <summary>
@@ -117,7 +124,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
 {
     public async ValueTask<SiteTree> Handle(GetSiteTree op, OperationContext ctx, CancellationToken ct)
     {
-        var site = ctx.Schema.FindSite(op.Site) ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.",
+        var site = (ctx.Actor.ReadsSite(op.Site) ? ctx.Schema.FindSite(op.Site) : null) ?? throw Fail.NotFound(NotFoundReason.Site, $"There is no site '{op.Site}'.",
             $"The sites are: {string.Join(", ", ctx.Schema.Sites.Select(s => s.Id))}.");
         if (op.Locale is { } wanted && !site.Locales.Contains(wanted))
         {
@@ -310,6 +317,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
             return viewVisibility[id] = Visibilities.Effective(entry.Type, entry.Visibility, above).Encoded;
         }
         var items = new List<SiteTreeNode>();
+        var chains = new Dictionary<Guid, IReadOnlyList<Guid>>();
         foreach (var (row, depth, parent) in page)
         {
             if (!inputs.TryGetValue(row.EntryId, out var input))
@@ -338,6 +346,7 @@ internal sealed class GetSiteTreeHandler : IOperationHandler<GetSiteTree, SiteTr
                 EffectiveVisibility = VisibilityRule.Parse(effective).Requirements,
                 Visibility = VisibilityRule.Parse(loaded.Visibility) is { IsPublic: false } ownRule ? ownRule.ToNames() : null,
                 VisibilityChanged = loaded.VisibilityChange is { } change && change != loaded.Entry.Visibility,
+                Rights = await EntryLimits.RightsAsync(ctx, loaded, summary.Locale, ct, chains).ConfigureAwait(false),
             });
         }
         return new SiteTree(site.Id, layer, items, more && nextPath is not null ? EncodeCursor(nextPath, fingerprint) : null);
