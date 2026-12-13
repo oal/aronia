@@ -433,7 +433,15 @@ public sealed record ChangesetDiff(Guid Changeset, string ContentHash, IReadOnly
     public ChangesetReview? Review { get; init; }
 }
 
-public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPartDiff> Parts, IReadOnlyList<ChangesetChange> Changes);
+public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPartDiff> Parts, IReadOnlyList<ChangesetChange> Changes)
+{
+    /// <summary>
+    /// A visibility change the changeset records (docs/spec/09-security.md#visibility-m20): the entry's own before and
+    /// after, whether anyone gains access, and the pages whose effective visibility it changes (as
+    /// <c>entries.setVisibility</c>'s dry run reports them, against what is published now). Null without one.
+    /// </summary>
+    public VisibilityInfo? Visibility { get; init; }
+}
 
 /// <summary>
 /// One drafted part's changes: <c>before</c> is what is published now, <c>after</c> what publishing would publish, per

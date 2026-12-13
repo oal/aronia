@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:f0722c62cf3ac05f9d1dd0452a13cc0cf571096e51e3a1ebb3760fd3a1e153ff"
+    "x-aronia-catalog-hash": "sha256:26ecd00f321901c7e71a9c38ee9f34fbd9464136618c2d427c7b97b0c52c5a8a"
   },
   "servers": [
     {
@@ -13878,6 +13878,75 @@
                       "locale"
                     ]
                   }
+                },
+                "visibility": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    },
+                    "pages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "before": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "after": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ChangesetsDiffResult/properties/entries/items/properties/visibility/properties/pages/items/properties/before/items"
+                            }
+                          },
+                          "widens": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "before",
+                          "after",
+                          "widens"
+                        ]
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "before",
+                    "after",
+                    "widens",
+                    "pages",
+                    "count"
+                  ]
                 }
               },
               "required": [
@@ -26577,6 +26646,21 @@
                     "shared",
                     null
                   ]
+                },
+                "visibility": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "visibilityChanged": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -30995,6 +31079,21 @@
                         "shared",
                         null
                       ]
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "visibilityChanged": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -34238,6 +34337,21 @@
                       "enum": [
                         "shared",
                         null
+                      ]
+                    },
+                    "visibility": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "visibilityChanged": {
+                      "type": [
+                        "boolean",
+                        "null"
                       ]
                     }
                   },
@@ -38125,6 +38239,27 @@
                     "shared",
                     null
                   ]
+                },
+                "effectiveVisibility": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "visibility": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "visibilityChanged": {
+                  "type": "boolean"
                 }
               },
               "required": [

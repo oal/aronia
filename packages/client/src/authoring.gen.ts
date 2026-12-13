@@ -517,6 +517,18 @@ export interface ChangesetsDiffResult {
       kind: string;
       locale: string | null;
     })[];
+    visibility?: {
+      before: string[];
+      after: string[];
+      widens: boolean;
+      pages: ({
+        entry: string;
+        before: (string[])[];
+        after: (string[])[];
+        widens: boolean;
+      })[];
+      count: number;
+    } | null;
   })[];
   total: number;
   next?: string | null;
@@ -2968,6 +2980,8 @@ export interface EntriesFindResult {
     } | null;
     unplacedChildren?: number | null;
     layer?: "shared" | null;
+    visibility?: string[] | null;
+    visibilityChanged?: boolean | null;
   })[];
   next: string | null;
 }
@@ -3791,6 +3805,8 @@ export interface EntriesSearchResult {
       } | null;
       unplacedChildren?: number | null;
       layer?: "shared" | null;
+      visibility?: string[] | null;
+      visibilityChanged?: boolean | null;
     };
     matchedLocale: string;
     drafted: boolean;
@@ -4395,6 +4411,8 @@ export interface EntriesWhereUsedResult {
       } | null;
       unplacedChildren?: number | null;
       layer?: "shared" | null;
+      visibility?: string[] | null;
+      visibilityChanged?: boolean | null;
     } | null;
   })[];
   next: string | null;
@@ -5224,6 +5242,9 @@ export interface SitesTreeResult {
       expiresAt: string;
     })[];
     layer?: "shared" | null;
+    effectiveVisibility?: (string[])[];
+    visibility?: string[] | null;
+    visibilityChanged?: boolean;
   })[];
   next: string | null;
 }

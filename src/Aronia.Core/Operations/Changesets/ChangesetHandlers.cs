@@ -334,8 +334,15 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                     return new ChangesetPartDiff(p.IsInvariant ? null : p.Locale, changes, (JsonArray)p.Draft!.Conflicts.DeepClone());
                 }).ToList();
                 var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, null);
+                // A visibility change: its pages as the setVisibility dry run counts them, from the entry as it is outside the changeset.
+                var visibility = loaded.VisibilityChange is { } changed && changed != loaded.Entry.Visibility
+                    ? await SetVisibilityHandler.AffectedAsync(ctx, loaded with { VisibilityChange = null }, Content.VisibilityRule.Parse(changed), ct).ConfigureAwait(false)
+                    : null;
                 entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, EntryLoader.Title(loaded.Type, loaded.CurrentFields(locale)), plan.Create, parts,
-                    [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))]));
+                    [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))])
+                {
+                    Visibility = visibility,
+                });
             }
         }
         var hash = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned && changeset.ContentHash is { } stored
