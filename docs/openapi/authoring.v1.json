@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:4d5bdf415985a3d70bd4c3002e0bc0f34da3118b14de29e9838877054bef6da8"
+    "x-aronia-catalog-hash": "sha256:0a62d4f8bb6dfafd62be2290de368bcadf2ca4a77770faf8b7d5d4b2749ea97b"
   },
   "servers": [
     {
@@ -7443,6 +7443,7 @@
           "usage/unknownType",
           "validation/fieldInvalid",
           "conflict/entryExists",
+          "conflict/entryInAnotherChangeset",
           "conflict/changesetNotOpen",
           "not_found/entry",
           "refused/missingPermission",
@@ -43981,6 +43982,7 @@
               "entry",
               "entryDeleted",
               "entryExists",
+              "entryInAnotherChangeset",
               "environmentPolicy",
               "fieldConflict",
               "fieldHidden",
@@ -44619,6 +44621,12 @@
             "reason": "entryExists",
             "description": "An entry with the id exists already.",
             "hint": "Update it instead, or use another key."
+          },
+          {
+            "code": "conflict",
+            "reason": "entryInAnotherChangeset",
+            "description": "The entry exists only in another changeset that isn't finished, so the plan can't create or update it in its own.",
+            "hint": "Publish or abandon that changeset (named in 'changeset'; abandoning removes the entries created in it), or apply the plan into it, then apply the plan again."
           },
           {
             "code": "conflict",

@@ -348,6 +348,12 @@ publish: true
 - As built (M3): `plans.apply` over `Aronia:Plans:DryRunStepLimit` steps returns `202` with a run, applied by the
   worker in chunks of `Aronia:Plans:ChunkSize` steps with the checkpoint in each chunk's transaction; `runs.get` polls
   it, `runs.cancel` stops it, and applying the same plan again resumes it. Content migrations do the same.
+  A changed plan (the fix for the step that failed) is another plan: it starts a new run into a new changeset, so the
+  failed run's changeset still holds the entries it created. Abandon it first (`changesets.abandon` removes every entry
+  created in it), or apply the fixed plan into it with `changeset.id`. A create step (or a `$asset` value) whose entry
+  exists only in another changeset that isn't finished is refused with `conflict`/`entryInAnotherChangeset`, naming that
+  changeset in `changeset`; one left only in a published or abandoned changeset (nothing can reach it) is removed and
+  created afresh.
 - **Idempotent by default.** Steps upsert by deterministic id (`mode: upsert`; `create` and `update` are strict
   alternatives). Re-applying a seed repairs whatever drifted.
 - A failing step is named by its index, action and key or target (`Step 62 (set 'home'): …`), and an id of the plan's

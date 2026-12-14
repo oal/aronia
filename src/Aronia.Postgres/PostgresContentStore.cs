@@ -638,6 +638,9 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await WriteAsync("UPDATE entries SET created_in = $2 WHERE id = $1", ct, Sql.Uuid(entryId), Sql.Uuid(changesetId)).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<Guid>> GetEntriesCreatedInAsync(Guid changesetId, CancellationToken ct) =>
+        await ListAsync("SELECT id FROM entries WHERE created_in = $1 ORDER BY id", r => r.GetGuid(0), ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
+
     public async ValueTask PurgeUnpublishedEntryAsync(Guid entryId, CancellationToken ct)
     {
         TouchFindKeys(entryId);

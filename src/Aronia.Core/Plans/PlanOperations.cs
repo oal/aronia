@@ -14,7 +14,7 @@ namespace Aronia.Plans;
     Summary = "Apply a plan: write its steps (upserts by deterministic id) into one changeset, and publish it when the plan says so. A dry run is the real run, rolled back.")]
 [HttpEndpoint("POST", "plans/apply")]
 [OperationExample("Seed an author and an article", """{ "plan": { "version": 1, "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c", "changeset": { "title": "Seed" }, "steps": [ { "create": "author", "key": "kari", "fields": { "name": "Kari Nordmann" } } ], "publish": false } }""")]
-[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.UnknownType, ValidationReason.FieldInvalid, ConflictReason.EntryExists, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
+[OperationReasons(UsageReason.BadInput, UsageReason.NotSupported, UsageReason.UnknownType, ValidationReason.FieldInvalid, ConflictReason.EntryExists, ConflictReason.EntryInAnotherChangeset, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.ApprovalRequired, RefusedReason.DraftLeased)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApplyPlan: IOperation<PlanApplyResult>, IRequiresPermissions
 {
@@ -289,7 +289,7 @@ internal static class PlanExecutor
                     return new PlanStepResult(index, "create", made, "created");
                 }
                 var id = step.Id ?? (step.Key is { } key ? idOf(key) : ctx.NewId());
-                var existing = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+                var existing = await ExistingAsync(ctx, id, changeset, ct).ConfigureAwait(false);
                 if (existing is null)
                 {
                     if (mode == "update")
@@ -363,6 +363,31 @@ internal static class PlanExecutor
             default:
                 throw Fail.Usage(UsageReason.BadInput, "A step names one of create, set, move, delete or unpublish.");
         }
+    }
+
+    /// <summary>
+    /// The entry a create step (or a <c>$asset</c> value) upserts by id, as the plan's changeset sees it: null when there is
+    /// none, so the step creates it. An entry that exists only in another changeset is either left over from one that was
+    /// abandoned or published without taking it along (nothing can reach it any more, so it is removed and the step creates
+    /// the entry afresh), or still in a changeset that isn't finished, which the step refuses, naming that changeset.
+    /// </summary>
+    private static async ValueTask<EntryRow?> ExistingAsync(OperationContext ctx, Guid id, Guid changeset, CancellationToken ct)
+    {
+        var row = await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false);
+        if (row?.CreatedIn is not { } createdIn || createdIn == changeset)
+        {
+            return row;
+        }
+        var other = await ctx.Content.GetChangesetAsync(createdIn, ct).ConfigureAwait(false);
+        if (other is null || other.State is ChangesetStates.Abandoned or ChangesetStates.Published)
+        {
+            await ctx.Content.PurgeUnpublishedEntryAsync(id, ct).ConfigureAwait(false);
+            return null;
+        }
+        throw Fail.Conflict(ConflictReason.EntryInAnotherChangeset,
+            $"The entry '{id}' exists only in the changeset {ChangesetLabels.Of(other)} ({other.Id}, {other.State}), not in the one the plan applies into.",
+            $"Publish or abandon that changeset (changesets.abandon removes the entries created in it) and apply the plan again, or apply the plan into it (changeset.id: \"{other.Id}\").",
+            extensions: new JsonObject { ["changeset"] = other.Id.ToString(), ["entry"] = id.ToString() });
     }
 
     private static EntryRef? Neighbour(JsonNode? target, Func<string, Guid> idOf) => target is null ? null : new EntryRef(Target(target, idOf));
@@ -483,7 +508,7 @@ internal static class PlanExecutor
             var id = keyless.TryGetValue(index, out var fresh) ? fresh : step.Id ?? IdOf(step.Key!);
             try
             {
-                if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is not null)
+                if (await ExistingAsync(ctx, id, changeset, ct).ConfigureAwait(false) is not null)
                 {
                     return;
                 }
@@ -719,7 +744,7 @@ internal static class PlanExecutor
             var id = AssetId(asset.Sha256, idOf);
             var assetFields = (JsonObject)asset.Fields.DeepClone();
             assetFields["blob"] = new JsonObject { ["sha256"] = asset.Sha256, ["name"] = asset.Name };
-            if (await ctx.Content.GetEntryAsync(id, ct).ConfigureAwait(false) is null)
+            if (await ExistingAsync(ctx, id, changeset, ct).ConfigureAwait(false) is null)
             {
                 await ctx.StepAsync(new CreateEntryHandler(), new CreateEntry { Type = type, Id = id, Fields = assetFields, Locale = locale, Changeset = changeset }, ct).ConfigureAwait(false);
             }

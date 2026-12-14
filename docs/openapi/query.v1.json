@@ -2767,6 +2767,7 @@
               "entry",
               "entryDeleted",
               "entryExists",
+              "entryInAnotherChangeset",
               "environmentPolicy",
               "fieldConflict",
               "fieldHidden",
@@ -3405,6 +3406,12 @@
             "reason": "entryExists",
             "description": "An entry with the id exists already.",
             "hint": "Update it instead, or use another key."
+          },
+          {
+            "code": "conflict",
+            "reason": "entryInAnotherChangeset",
+            "description": "The entry exists only in another changeset that isn't finished, so the plan can't create or update it in its own.",
+            "hint": "Publish or abandon that changeset (named in 'changeset'; abandoning removes the entries created in it), or apply the plan into it, then apply the plan again."
           },
           {
             "code": "conflict",
