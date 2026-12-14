@@ -265,7 +265,8 @@ generated `Schema`, with no `any`:
 - `where` takes only `[Filterable]` fields, each with its kind's operators (text and slugs: comparisons, `startsWith`,
   `match`; numbers, dates, times, instants and enums: comparisons; decimals, booleans, references and assets:
   equality and `exists`; lists and reference lists: `contains` and `exists`), values typed by the field (an enum's
-  members, ids for references), the system fields (`type`, `locale`, `parent`, `ancestor`, the timestamps) and
+  members, ids for references), the system fields (`id` with `eq ne in nin`, `type`, `locale`, `parent`, `ancestor`, the
+  timestamps) and
   `and`/`or`/`not`. `sort` takes `[Sortable]` and system fields, `-` for descending. `locale` is one of the schema's.
 - `batch` sends one `GET /batch?q=` with the canonical encoding (keys sorted, no whitespace), or a `POST` when the
   URL would pass `batchGetLimit` (default 4 000 characters). Names are letters, digits, `-` and `_`, not `meta` (a

@@ -483,6 +483,11 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(["The valley"], await Titles(q => q.Where("id", Is.NotEqualTo, Id("ridge")).Where("id", Is.NotEqualTo, Id("lake")),
             $"where[id][nin]={Id("ridge")},{Id("lake")}"));
 
+        // A string is one value, not its characters, and a content field is named with a lambda.
+        var reader = await OpenAsync(host);
+        Assert.Equal(3, (await reader.Query<Essay>().WhereIn("locale", "en").ToListAsync(Ct)).Count);
+        Assert.Throws<ArgumentException>(() => reader.Query<Essay>().WhereIn("kind", "guide"));
+
         // An id is an id, and 'in' takes at most 100 of them.
         var refused = (await host.Query.GetJson("entries?site=main&type=essay&where[id]=ridge")).Expect(HttpStatusCode.BadRequest);
         Assert.Equal("badInput", (string?)refused.Json["reason"]);

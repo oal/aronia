@@ -88,11 +88,17 @@ public sealed class SiteQuery<T> where T : class
     /// <summary>Entries whose field is one of the values (at most 100).</summary>
     public SiteQuery<T> WhereIn<TValue>(Expression<Func<T, TValue>> field, params IEnumerable<TValue> values) => Add(PlanValues.KeyOf(field), false, "in", values);
 
-    /// <summary>Entries whose system field is one of the values (at most 100): <c>.WhereIn("id", ids)</c>, <c>.WhereIn("parent", a, b)</c>.</summary>
-    public SiteQuery<T> WhereIn<TValue>(string systemField, params IEnumerable<TValue> values)
+    /// <summary>Entries whose <c>id</c> or <c>parent</c> is one of the ids (at most 100): <c>.WhereIn("id", ids)</c>.</summary>
+    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<Guid> ids) => Add(SystemIn(systemField, "id", "parent"), true, "in", ids);
+
+    /// <summary>Entries whose <c>type</c> or <c>locale</c> is one of the values: <c>.WhereIn("locale", "nb", "nn")</c>.</summary>
+    public SiteQuery<T> WhereIn(string systemField, params IEnumerable<string> values) => Add(SystemIn(systemField, "type", "locale"), true, "in", values);
+
+    private static string SystemIn(string systemField, params string[] allowed)
     {
         ArgumentException.ThrowIfNullOrEmpty(systemField);
-        return Add(systemField, true, "in", values);
+        return allowed.Contains(systemField, StringComparer.Ordinal) ? systemField
+            : throw new ArgumentException($"This WhereIn takes the system field {string.Join(" or ", allowed)}; a content field is named with a lambda.", nameof(systemField));
     }
 
     /// <summary>Entries whose list holds every one of the values: <c>.WhereContains(a =&gt; a.Tags, tag)</c>.</summary>
