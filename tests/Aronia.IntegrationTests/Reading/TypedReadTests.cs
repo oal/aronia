@@ -383,9 +383,12 @@ public sealed class TypedReadTests : IDisposable
         // The engine's own refusals, not new ones.
         async Task<string?> Refused(Func<SiteQuery<Essay>, SiteQuery<Essay>> build) =>
             (await Assert.ThrowsAsync<ProblemException>(async () => await build((await OpenAsync(host)).Query<Essay>()).ToListAsync(Ct))).Problem.Reason;
+        // ARN0038 reports these at build time; this checks what a build that ignores it gets.
+#pragma warning disable ARN0038
         Assert.Equal("notFilterable", await Refused(q => q.Where(e => e.Summary, "A long day.")));
         Assert.Equal("notFilterable", await Refused(q => q.Where(e => e.Kind, Is.StartingWith, EssayKind.Guide)));
         Assert.Equal("notSortable", await Refused(q => q.OrderBy(e => e.Summary)));
+#pragma warning restore ARN0038
         Assert.Equal("badInput", await Refused(q => q.Take(501)));
     }
 

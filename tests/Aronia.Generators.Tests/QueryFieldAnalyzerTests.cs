@@ -1,0 +1,155 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace Aronia.Generators.Tests;
+
+/// <summary>ARN0038: a <c>SiteQuery&lt;T&gt;</c> filter or sort on a field the query engine refuses, reported at build time.</summary>
+public sealed class QueryFieldAnalyzerTests
+{
+    private const string Model = """
+        using System;
+        using System.Collections.Generic;
+        using Aronia;
+        namespace Shop;
+        public sealed partial class ShopModel : IContentModel;
+        [Site("main", "en")] public sealed partial class MainSite : ISite;
+        [Site("docs", "en")] public sealed partial class DocsSite : ISite;
+        public enum Tone { Calm, Loud }
+        public interface IListed { string Heading { get; } int Rank { get; } }
+        [Entry("person")] public sealed partial record Person : IEntry { [Title] public string Name { get; init; } = ""; }
+        [Page("article")] public sealed partial record Article : IPage<Article>, IListed
+        {
+            [Title, Filterable, Sortable] public string Heading { get; init; } = "";
+            public int Rank { get; init; }
+            [Filterable, Sortable] public decimal Price { get; init; }
+            [Filterable] public bool Featured { get; init; }
+            [Filterable] public Refs<Person> Authors { get; init; } = [];
+            [Filterable] public Ref<Person>? Editor { get; init; }
+            [Filterable] public IReadOnlyList<string> Labels { get; init; } = [];
+            [Filterable, Sortable] public DateOnly? PublishedOn { get; init; }
+            [Filterable] public Tone Tone { get; init; }
+        }
+        [Page("note"), AllowedIn<DocsSite>] public sealed partial record Note : IPage<Note>, IListed
+        {
+            [Title, Filterable] public string Heading { get; init; } = "";
+            [Filterable] public int Rank { get; init; }
+        }
+        public abstract record Listing { [Filterable, Sortable] public virtual string Teaser { get; init; } = ""; [Filterable] public int Weight { get; init; } }
+        [Page("listed")] public sealed partial record Listed : Listing, IPage<Listed>
+        {
+            [Title] public string Name { get; init; } = "";
+            public override string Teaser { get; init; } = "";
+            public new int Weight { get; init; }
+        }
+        [Page("guide")] public sealed partial record Guide : IPage<Guide>, IListed
+        {
+            [Title, Filterable, Sortable] public string Heading { get; init; } = "";
+            public int Rank { get; init; }
+        }
+        """;
+
+    private static readonly CSharpParseOptions Options = new(LanguageVersion.Preview);
+
+    private static async Task<IReadOnlyList<string>> RunAsync(string body, bool modelApart = false)
+    {
+        var usage = $$"""
+            using System;
+            using Aronia;
+            using Aronia.Reading;
+            using Shop;
+            namespace Shop.Site;
+            public static class Reads
+            {
+                public static void Run(SiteReader site, Is comparison, Ref<Person> person, Refs<Person> people)
+                {
+                    {{body}}
+                }
+            }
+            """;
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        Compilation site;
+        if (modelApart)
+        {
+            var model = GeneratorHarness.RunGenerator(new ModelGenerator(), Model);
+            Assert.Empty(model.CompileErrors);
+            using var dll = new MemoryStream();
+            Assert.True(model.Output.Emit(dll).Success);
+            site = CSharpCompilation.Create("Shop.Site", [CSharpSyntaxTree.ParseText(usage, Options)],
+                [.. GeneratorHarness.References, MetadataReference.CreateFromImage(dll.ToArray())], options);
+        }
+        else
+        {
+            site = GeneratorHarness.RunGenerator(new ModelGenerator(), Model, usage).Output;
+        }
+        Assert.Empty(site.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var found = await site.WithAnalyzers([new QueryFieldAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        return [.. found.OrderBy(d => d.Location.SourceSpan.Start).Select(d => $"{d.Id} {d.Severity} {d.GetMessage(null)} [{d.Location.SourceTree?.GetText().ToString(d.Location.SourceSpan)}]")];
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_filters_and_sorts_the_engine_takes_alone(bool modelApart)
+    {
+        Assert.Empty(await RunAsync("""
+            site.Query<Article>()
+                .Where(a => a.Heading, "Hello").Where(a => a.Heading, Is.StartingWith, "He").Where(a => a.Price, 10m)
+                .Where(a => a.PublishedOn, Is.AtLeast, new DateOnly(2027, 1, 1)).Where(a => a.Tone, Is.LessThan, Tone.Loud)
+                .Where(a => a.Featured, Is.NotEqualTo, true).Where(a => a.Editor, null).Where(a => a.Featured, comparison, false)
+                .WhereIn(a => a.Heading, "a", "b").WhereContains(a => a.Authors, person).WhereContains(a => a.Labels, "x")
+                .WhereExists(a => a.Labels).OrderBy(a => a.PublishedOn).OrderByDescending(a => a.Heading)
+                .Where("publishedAt", Is.AtLeast, DateTimeOffset.UnixEpoch).OrderBy("rank");
+            site.Query<IListed>().Where(l => l.Heading, "x");
+            // The model reads a base type's declaration of a field, and its attributes, as the engine does.
+            site.Query<Listed>().Where(l => l.Teaser, "x").OrderBy(l => l.Teaser).WhereIn(l => l.Weight, 1, 2);
+            """, modelApart));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reports_a_field_that_isnt_filterable_or_sortable(bool modelApart)
+    {
+        Assert.Equal([
+            "ARN0038 Error Where on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [a.Rank]",
+            "ARN0038 Error WhereExists on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [a.Rank]",
+            "ARN0038 Error OrderBy on 'featured' fails whenever the query is read: it isn't [Sortable] on Article; mark the field [Sortable] [a.Featured]",
+            "ARN0038 Error OrderByDescending on 'price' fails whenever the query is read: a decimal field can't be sorted on [a.Price]",
+        ], await RunAsync("""
+            site.Query<Article>().Where(a => a.Rank, 3).WhereExists(a => a.Rank).OrderBy(a => a.Featured).OrderByDescending(a => a.Price);
+            """, modelApart));
+    }
+
+    [Fact]
+    public async Task Reports_an_operator_the_fields_kind_doesnt_take()
+    {
+        Assert.Equal([
+            "ARN0038 Error Where on 'authors' fails whenever the query is read: a refs field doesn't take 'eq'; its operators: contains, exists [a.Authors]",
+            "ARN0038 Error Where on 'price' fails whenever the query is read: a decimal field doesn't take 'gt'; its operators: eq, ne, in, nin, exists [a.Price]",
+            "ARN0038 Error Where on 'featured' fails whenever the query is read: a boolean field doesn't take 'lt'; its operators: eq, ne, exists [a.Featured]",
+            "ARN0038 Error Where on 'rank' fails whenever the query is read: a number field doesn't take 'startsWith'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists [n.Rank]",
+            "ARN0038 Error WhereIn on 'featured' fails whenever the query is read: a boolean field doesn't take 'in'; its operators: eq, ne, exists [a.Featured]",
+            "ARN0038 Error WhereContains on 'heading' fails whenever the query is read: a text field doesn't take 'contains'; its operators: eq, ne, in, nin, gt, gte, lt, lte, exists, startsWith, match [a.Heading]",
+        ], await RunAsync("""
+            site.Query<Article>().Where(a => a.Authors, people).Where(a => a.Price, Is.GreaterThan, 1m).Where(a => a.Featured, Is.LessThan, true);
+            site.Query<Note>().Where(n => n.Rank, Is.StartingWith, 1);
+            site.Query<Article>().WhereIn(a => a.Featured, true).WhereContains(a => a.Heading, 'x');
+            """));
+    }
+
+    [Fact]
+    public async Task Reads_an_interface_through_the_types_that_have_it()
+    {
+        // Rank is [Filterable] only on Note: Article, in every site, refuses it. Heading is [Sortable] on every type but
+        // Note, which only DocsSite has: elsewhere the sort works, so it isn't reported. A query of Note alone fails in
+        // every site that has it.
+        Assert.Equal([
+            "ARN0038 Error Where on 'rank' fails whenever the query is read: it isn't [Filterable] on Article; mark the field [Filterable] [l.Rank]",
+            "ARN0038 Error OrderBy on 'heading' fails whenever the query is read: it isn't [Sortable] on Note; mark the field [Sortable] [n.Heading]",
+        ], await RunAsync("""
+            site.Query<IListed>().Where(l => l.Rank, 1).OrderBy(l => l.Heading);
+            site.Query<Note>().OrderBy(n => n.Heading);
+            """));
+    }
+}

@@ -572,7 +572,8 @@ HTTP client for .NET.
   ```
 
   It offers only what the engine supports (`[Filterable]` and `[Sortable]` fields, the operators in
-  [06](06-api.md), the engine's limits), works in a preview and adds its cache tags to the page. The EF Core bridge
+  [06](06-api.md), the engine's limits), works in a preview and adds its cache tags to the page. A filter or sort the
+  engine would refuse is a build error (`ARN0038`, [04](04-schema.md#analyzers)). The EF Core bridge
   ([10](10-platform.md#ef-core-beside-aronia)) reads published content only, so it isn't the way a template reads.
 
 **As built (M19-A).** Reading isn't tied to Razor, so it is in `Aronia.Core` (`Aronia.Reading`), and every host registers it.

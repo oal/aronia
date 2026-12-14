@@ -245,8 +245,10 @@ public sealed class ShelfReadTests : IDisposable
         Assert.Equal(("Priset", "In English.", 12345678901234567.89m), (note.Heading, note.Summary, note.Price));
         Assert.True(JsonNode.DeepEquals((await host.Query.GetJson("sites/shelf/resolve?path=/nb/priset")).Expect(HttpStatusCode.OK).Json["entry"], resolved.Page.Document));
         Assert.Equal(["Priset"], (await site.Query<Note>().Where(n => n.Price, Is.EqualTo, 12345678901234567.89m).ToListAsync(Ct)).Select(n => n.Title));
-        // The engine compares decimals for equality only, in process too.
+        // The engine compares decimals for equality only, in process too (ARN0038 reports it at build time).
+#pragma warning disable ARN0038
         var order = await Assert.ThrowsAsync<ProblemException>(() => site.Query<Note>().Where(n => n.Price, Is.GreaterThan, 1m).ToListAsync(Ct));
+#pragma warning restore ARN0038
         Assert.Equal("notFilterable", order.Problem.Reason);
     }
 
