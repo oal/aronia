@@ -168,8 +168,10 @@ The rule for a changeset that closes: **never switch silently while the person w
 isn't restored.** While the admin is open, a changeset that stops taking edits under the person keeps the tab where it
 is, with the alert and **Back to the shared draft** (above). When the admin starts in a changeset (the tab's choice,
 restored after a reload or a new sign-in) or follows a `?changeset=` address, it reads that changeset first
-(`useWorkingIn().checking`, one fresh read through the switch's own query). Meanwhile nothing reads in it: the editor
-opens no entry, Home's recent entries, the tree, the type lists, the keyed entries and the library wait, and the switch
+(`useWorkingIn().checking`, one fresh read through the switch's own query). Meanwhile no page reads in it: the editor
+opens no entry, Home's recent entries, the tree, the type lists, the keyed entries and the library wait (what the
+person starts in that moment, such as the palette or a create, isn't held back: the core refuses writes to a finished
+changeset), and the switch
 treats its state as unknown (never closed), so the alert never shows on the way out. A finished one (`published` or
 `abandoned`; in review, approved, scheduled and failed aren't finished and stay) isn't taken up: the tab goes back to
 the shared draft and the top line says so once (`WorkingInLeft`: a `role="status"` live region that is always in the
