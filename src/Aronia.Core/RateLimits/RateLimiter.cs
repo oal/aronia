@@ -88,6 +88,13 @@ public sealed class RateLimitOptions
     /// </summary>
     public RateLimitPolicyOptions Search { get; set; } = new() { PerActor = 300, PerNetwork = 30 };
 
+    /// <summary>
+    /// The admin assistant's turns (<c>Aronia.Assistant</c>'s endpoint, docs/spec/08-agents.md#limits-and-cost), per
+    /// person; a request without a token the Authoring API accepts counts against its network, so made-up tokens can't
+    /// make the host read storage without limit.
+    /// </summary>
+    public RateLimitPolicyOptions Assistant { get; set; } = new() { PerActor = 20, PerNetwork = 20 };
+
     /// <summary>Fetches of Client ID Metadata Documents, per host they are fetched from.</summary>
     public RateLimitPolicyOptions Cimd { get; set; } = new() { PerHost = 30 };
 
@@ -100,6 +107,7 @@ public sealed class RateLimitOptions
         RateLimitPolicies.Mcp => Mcp,
         RateLimitPolicies.Cimd => Cimd,
         RateLimitPolicies.Search => Search,
+        RateLimitPolicies.Assistant => Assistant,
         _ => null,
     };
 }
@@ -115,7 +123,10 @@ public static class RateLimitPolicies
     public const string Cimd = "cimd";
     public const string Search = "search";
 
-    public static readonly IReadOnlyList<string> All = [Query, GraphQL, Authoring, Identity, Mcp, Cimd, Search];
+    /// <summary>The admin assistant's turns (M22): a package's endpoint names it with <c>RequireRateLimit("assistant")</c>.</summary>
+    public const string Assistant = "assistant";
+
+    public static readonly IReadOnlyList<string> All = [Query, GraphQL, Authoring, Identity, Mcp, Cimd, Search, Assistant];
 }
 
 public enum RateLimitKind

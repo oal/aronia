@@ -8,7 +8,7 @@ using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("search", Title = "Search entries", Description = "Full-text search over entries as the shared drafts (or a changeset) have them, drafts and unpublished entries included: each match with its title, status and a snippet. Read one with get_entry.")]
+[McpTool("search", Assistant = true, Title = "Search entries", Description = "Full-text search over entries as the shared drafts (or a changeset) have them, drafts and unpublished entries included: each match with its title, status and a snippet. Read one with get_entry.")]
 [Operation("entries.search", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "Full-text search over entries in a layer (the shared drafts, or a changeset), drafts and unpublished entries included, best match first: each entry once, with its summary, the locale it matched in and a snippet. Draft documents are indexed by the search indexer, so a draft write shows up after its interval.")]
 [HttpEndpoint("GET", "entries/search")]

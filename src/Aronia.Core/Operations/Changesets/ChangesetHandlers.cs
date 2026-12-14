@@ -143,7 +143,11 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
         }
         string? Who(string? value) => value is null ? null : value.Trim() == "me" ? ctx.Actor.Id : value.Trim();
         var byPublishAt = op.Sort == "publishAt";
-        var filter = new ChangesetListFilter(Who(op.Owner), Who(op.Author), awaiting ? ctx.Actor.ToRef() : null) { ByPublishAt = byPublishAt };
+        var filter = new ChangesetListFilter(Who(op.Owner), Who(op.Author), awaiting ? ctx.Actor.ToRef() : null)
+        {
+            ByPublishAt = byPublishAt,
+            AuthorClient = op.AuthorClient?.Trim(),
+        };
         DateTimeOffset Key(ChangesetRow row) => byPublishAt ? row.PublishAt!.Value : row.UpdatedAt;
         // The state shown is the one get, diff and the publish gate agree on: an approved changeset whose approval doesn't
         // count any more (its approver disabled, or no longer holding changesets.approve) lists as in_review, and is what

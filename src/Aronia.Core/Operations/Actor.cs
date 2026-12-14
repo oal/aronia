@@ -165,6 +165,25 @@ public sealed record Actor(ActorKind Kind, string Id, string? Name, string? Clie
     /// </summary>
     public Guid? SessionId { get; init; }
 
+    /// <summary>
+    /// Authoring reads leave out the values of <c>[PersonalData]</c> fields for this actor and name them in
+    /// <c>withheld</c> instead (docs/spec/08-agents.md#personal-data): the admin assistant's actor, unless
+    /// <c>Aronia:Assistant:SendPersonalData</c>. Best effort, not a boundary: it shapes the entry reads that go through
+    /// <see cref="Entries.EntryLoader"/> (<c>entries.get</c>, write results, <c>entries.getVersion</c>), and refuses no write.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WithholdsPersonalData { get; init; }
+
+    /// <summary>
+    /// The client the admin assistant acts through (docs/spec/08-agents.md#where-its-writes-go): first party, an agent,
+    /// with the person's user and the turn's session. The person's own edit leases don't count against its writes.
+    /// </summary>
+    public const string AssistantClient = "aronia-assistant";
+
+    /// <summary>Whether this actor is the admin assistant acting for its user (<see cref="AssistantClient"/>).</summary>
+    [JsonIgnore]
+    public bool IsAssistant => Kind == ActorKind.User && Client == AssistantClient;
+
     /// <summary>The actor as recorded in the event log and on versions.</summary>
     public ActorRef ToRef() => new(Kind, Id, Client) { Origin = Origin };
 }

@@ -213,7 +213,9 @@ watch its work in ([08](08-agents.md#the-admin-assistant-m22), [13](13-admin.md#
 [ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md),
 [ADR 0035](../adr/0035-the-assistant-writes-in-its-own-changeset.md)). Optional
 (`Aronia.Assistant`), on a model and key the host configures, with no conversation stored by the host. M22-A is
-done; the assistant (M22-B, M22-C) is designed, not started.
+done. M22-B's changes in the core are built (`[McpTool]`'s `Assistant` and `list_tree`, `assistant.use`, the person's own
+leases not counting, `[PersonalData]` withheld, `changesets.list`'s `authorClient`, `AssistantRules`, the `assistant` rate
+policy); the package, its endpoint, loop and panel, and M22-C are next.
 
 | # | Phase | Contents | Done when |
 |---|---|---|---|

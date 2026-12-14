@@ -55,6 +55,26 @@ public sealed class DraftsAndChangesetsProperties
     }
 
     /// <summary>
+    /// The same programs written by the admin assistant for its person (M22-B, docs/spec/08-agents.md#where-its-writes-go)
+    /// on a host whose leases block: a lease of the same user through another client (an agent of theirs) neither warns
+    /// nor refuses its writes, while the other editor's leases refuse them as before. (The runs above check that lease
+    /// against a writer who isn't the assistant: there it is another holder's.)
+    /// </summary>
+    [Fact]
+    public async Task The_assistant_is_not_held_back_by_its_persons_own_leases()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true, assistantWriter: true);
+
+        await Programs.Program.SampleAsync(
+            async program => await runner.RunAsync(program),
+            seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),
+            iter: Iterations,
+            threads: 1,
+            print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
     /// The same programs written by a person whose grant covers only the entries they created (grant limits, M21-A):
     /// one of the notes is someone else's, and every change to it (a draft write, a publish, a take-down, a recorded
     /// delete or restore, and a changeset's publish, schedule or abandon while it holds that note) is refused with

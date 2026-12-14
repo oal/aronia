@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:5147ccf50628a4e5cc2f6424e51c841c7214adfd65ec4ed96f84da92561e2355"
+    "x-aronia-catalog-hash": "sha256:9223d444ce9fc50fa827b732fe27096a48eb04431b1b4f720fa06455976fdb1e"
   },
   "servers": [
     {
@@ -158,7 +158,7 @@
       },
       "get": {
         "operationId": "changesets.list",
-        "summary": "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author, or those awaiting your review.",
+        "summary": "List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), or those awaiting your review.",
         "tags": [
           "changesets"
         ],
@@ -213,6 +213,18 @@
           },
           {
             "name": "author",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "explode": false
+          },
+          {
+            "name": "authorClient",
             "in": "query",
             "required": false,
             "schema": {
@@ -333,6 +345,14 @@
             "summary": "Waiting for my review",
             "value": {
               "awaitingMyReview": true
+            }
+          },
+          {
+            "summary": "Mine, written by the admin assistant",
+            "value": {
+              "author": "me",
+              "authorClient": "aronia-assistant",
+              "finished": false
             }
           },
           {
@@ -14931,6 +14951,12 @@
               "null"
             ]
           },
+          "authorClient": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "awaitingMyReview": {
             "type": [
               "boolean",
@@ -20088,6 +20114,15 @@
                   },
                   "fields": {
                     "type": "object"
+                  },
+                  "withheld": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [
@@ -20841,6 +20876,15 @@
                   },
                   "fields": {
                     "type": "object"
+                  },
+                  "withheld": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 },
                 "required": [
@@ -22837,6 +22881,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -23603,6 +23656,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -24419,6 +24481,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -25120,6 +25191,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -25967,6 +26047,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -27237,6 +27326,15 @@
           },
           "fields": {
             "type": "object"
+          },
+          "withheld": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -27391,6 +27489,15 @@
           },
           "fields": {
             "type": "object"
+          },
+          "withheld": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -27723,6 +27830,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -28493,6 +28609,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -29227,6 +29352,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -29957,6 +30091,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -30697,6 +30840,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -31891,6 +32043,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -32622,6 +32783,15 @@
           },
           "fields": {
             "type": "object"
+          },
+          "withheld": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -32915,6 +33085,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -33729,6 +33908,15 @@
               },
               "fields": {
                 "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [

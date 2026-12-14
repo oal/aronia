@@ -40,6 +40,13 @@ public static class Permissions
     /// </summary>
     public const string ContentBackdate = "content.backdate";
 
+    /// <summary>
+    /// Talks to the admin assistant (M22, docs/spec/08-agents.md#the-admin-assistant-m22), which spends the host's model
+    /// budget. Not a platform permission: what the assistant then does is judged by the person's grants and their limits.
+    /// Covered by <c>content:write</c>.
+    /// </summary>
+    public const string AssistantUse = "assistant.use";
+
     /// <summary>Every permission but the explicit ones: what a grant of <c>*</c> (the <c>admin</c> role) stands for.</summary>
     public const string All = "*";
 
@@ -47,7 +54,7 @@ public static class Permissions
     [
         ContentRead, ContentWrite, ContentPublish, ContentDelete, ContentVisibility, ChangesetsApprove, AssetsUpload, SchemaApply,
         UsersManage, RolesManage, SettingsManage, WebhooksManage, JobsRun, HandlersManage, TokensManage, AuditRead, GraphQLRegister, SyncReadPersonalData,
-        ContentBackdate,
+        ContentBackdate, AssistantUse,
     ];
 
     /// <summary>
@@ -88,8 +95,8 @@ public static class AccessRules
     [
         new("admin", [Permissions.All]),
         new("editor", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility,
-            Permissions.ChangesetsApprove, Permissions.AssetsUpload]),
-        new("author", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.AssetsUpload]),
+            Permissions.ChangesetsApprove, Permissions.AssetsUpload, Permissions.AssistantUse]),
+        new("author", [Permissions.ContentRead, Permissions.ContentWrite, Permissions.AssetsUpload, Permissions.AssistantUse]),
         new("viewer", [Permissions.ContentRead]),
     ];
 
@@ -115,7 +122,8 @@ public static class AccessRules
         return permission switch
         {
             Permissions.ContentRead => scopes.Contains(Scopes.ContentRead),
-            Permissions.ContentWrite or Permissions.AssetsUpload or Permissions.ContentVisibility or Permissions.ContentBackdate => scopes.Contains(Scopes.ContentWrite),
+            Permissions.ContentWrite or Permissions.AssetsUpload or Permissions.ContentVisibility or Permissions.ContentBackdate or Permissions.AssistantUse
+                => scopes.Contains(Scopes.ContentWrite),
             Permissions.ContentPublish => scopes.Contains(Scopes.ContentPublish),
             Permissions.ContentDelete => scopes.Contains(Scopes.ContentDelete),
             Permissions.SchemaApply => scopes.Contains(Scopes.SchemaApply),

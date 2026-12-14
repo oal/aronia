@@ -35,6 +35,13 @@ public sealed record EntryView : Operations.IVersionedResult
     public required EntrySys Sys { get; init; }
 
     public required JsonObject Fields { get; init; }
+
+    /// <summary>
+    /// The <c>[PersonalData]</c> fields with a value that this read left out of <see cref="Fields"/> for its reader (the
+    /// admin assistant, docs/spec/08-agents.md#personal-data); left out when none was.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Withheld { get; init; }
 }
 
 /// <summary>System fields of an authoring read.</summary>

@@ -34,7 +34,7 @@ public sealed partial class AuthorizationMatrixTests
     private static readonly Dictionary<string, string[]> Roles = new(StringComparer.Ordinal)
     {
         ["admin"] = ["*"],
-        ["editor"] = ["content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload"],
+        ["editor"] = ["content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "assistant.use"],
         ["viewer"] = ["content.read"],
     };
 
@@ -42,7 +42,7 @@ public sealed partial class AuthorizationMatrixTests
     {
         "content.read", "content.write", "content.publish", "content.delete", "content.visibility", "changesets.approve", "assets.upload", "schema.apply",
         "users.manage", "roles.manage", "settings.manage", "webhooks.manage", "jobs.run", "handlers.manage", "tokens.manage", "audit.read",
-        "graphql.register", "sync.readPersonalData", "content.backdate",
+        "graphql.register", "sync.readPersonalData", "content.backdate", "assistant.use",
     };
 
     /// <summary>
@@ -142,7 +142,7 @@ public sealed partial class AuthorizationMatrixTests
         scopes.Contains("admin") || permission switch
         {
             "content.read" or "sync.readPersonalData" => scopes.Contains("content:read"),
-            "content.write" or "assets.upload" or "content.visibility" or "content.backdate" => scopes.Contains("content:write"),
+            "content.write" or "assets.upload" or "content.visibility" or "content.backdate" or "assistant.use" => scopes.Contains("content:write"),
             "content.publish" => scopes.Contains("content:publish"),
             "content.delete" => scopes.Contains("content:delete"),
             "schema.apply" => scopes.Contains("schema:apply"),

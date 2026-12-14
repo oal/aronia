@@ -8,7 +8,7 @@ using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("diff_versions", Title = "Compare an entry's versions", Description = "What changed in an entry between two of its states: a version from its history (get_history), its draft (shared, or in a changeset) or what is published, field by field and component by component.")]
+[McpTool("diff_versions", Assistant = true, Title = "Compare an entry's versions", Description = "What changed in an entry between two of its states: a version from its history (get_history), its draft (shared, or in a changeset) or what is published, field by field and component by component.")]
 [Operation("entries.diff", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "Compare two states of an entry: a version (published or a checkpoint), the layer's draft, or what is published now, per part, field by field (a component list per component by key, and its order), as changesets.diff reports it.")]
 [HttpEndpoint("GET", "entries/{entry}/diff")]

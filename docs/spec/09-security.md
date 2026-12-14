@@ -416,7 +416,7 @@ below). The principles below hold in both.
 | `users.manage`, `roles.manage` | Identity administration |
 | `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage` | Platform administration (`handlers.manage`, M18-A: event handlers' cursors, parked events, replays and skips) |
 | `audit.read` | Reading the event log beyond your own actions |
-| `assistant.use` | *M22, designed:* talking to the admin assistant ([08](08-agents.md#the-admin-assistant-m22)), which spends the host's model budget; the built-in `editor`, `author` and `admin` roles have it, the local developer holds it. Not a platform permission: a limited grant gives it, and what the assistant then does is judged by the person's grants and their limits, as for any agent |
+| `assistant.use` | *M22:* talking to the admin assistant ([08](08-agents.md#the-admin-assistant-m22)), which spends the host's model budget; the built-in `editor`, `author` and `admin` roles have it, the local developer holds it. Not a platform permission: a limited grant gives it, and what the assistant then does is judged by the person's grants and their limits, as for any agent. *As built (M22-B):* `Permissions.AssistantUse`, covered by the `content:write` scope (as `content.visibility` is); `*` stands for it. Since granting a role needs every permission it grants, a configured role that gives others `author` or `editor` needs `assistant.use` too |
 | `graphql.register` | Registering trusted GraphQL documents (M9-B2): what a front end's deploy pipeline needs, under the `admin` scope; no built-in role but `admin` has it |
 | `sync.readPersonalData` | Reading `[PersonalData]` values unscrubbed from a sync source's change feed where `Aronia:Sync:RequireScrub` is off (M10-B2); covered by the `content:read` scope. An explicit permission: `*` doesn't stand for it and no built-in role has it (name it in a role); the local developer, an identity of development only, holds it |
 
@@ -468,7 +468,7 @@ replaces them (`provider:{name}` grants) without this guard, by design, so a hol
 role loses it there. A disabled user's grants give
 nothing. `TokenAuthenticator` reads a user's grants with their token and caches both for the same 10 seconds;
 changing a user's roles or state drops that cache at once on the replica that changed it. The scope-to-permission mapping is `content:read` → `content.read`,
-`content:write` → `content.write`, `assets.upload` and field permissions, `content:publish` → `content.publish`,
+`content:write` → `content.write`, `assets.upload`, `content.visibility`, `content.backdate`, `assistant.use` and field permissions, `content:publish` → `content.publish`,
 `content:delete` → `content.delete`, `schema:apply` → `schema.apply`, `admin` → everything. Every operation needs its
 scope's permission plus any it declares (or its input implies); the executor checks them before the handler, and a
 refusal is recorded as `operation.refused`. A field with `[RequiresPermission<T>]` changes only for an actor with that
@@ -536,8 +536,8 @@ As built (M21-A):
   ones. A grant's limits are checked against the model (a served site, entry types, the site's locales, a subtree that
   is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`). The CLI's `users set-roles`
   and `users invite` take `--grant role,site=main,subtree=<id>,types=a|b,locales=en|nb,own`.
-- **A limited grant gives content permissions only**: `content.*`, `changesets.approve`, `assets.upload` and field
-  permissions (`*` stands for those). Platform permissions (`schema.apply`, `users.manage`, `roles.manage`,
+- **A limited grant gives content permissions only**: `content.*`, `changesets.approve`, `assets.upload`,
+  `assistant.use` (M22-B) and field permissions (`*` stands for those). Platform permissions (`schema.apply`, `users.manage`, `roles.manage`,
   `settings.manage`, `webhooks.manage`, `jobs.run`, `handlers.manage`, `tokens.manage`, `audit.read`,
   `graphql.register`, `sync.readPersonalData`) aren't about an entry, so a grant with limits never gives them, and a
   limited grant never counts as a role manager (`lastRoleManager`).

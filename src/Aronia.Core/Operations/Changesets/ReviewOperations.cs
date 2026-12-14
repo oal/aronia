@@ -10,7 +10,7 @@ using Aronia.Storage;
 
 namespace Aronia.Operations.Changesets;
 
-[McpTool("request_review", Title = "Request a review", Description = "Ask a person to review and approve a changeset (after validating it): it moves to in_review and a checkpoint of each draft is kept. Returns the changeset with its review, including approvalPath, the page where a person approves it in a browser (agents can't approve).")]
+[McpTool("request_review", Assistant = true, Title = "Request a review", Description = "Ask a person to review and approve a changeset (after validating it): it moves to in_review and a checkpoint of each draft is kept. Returns the changeset with its review, including approvalPath, the page where a person approves it in a browser (agents can't approve).")]
 [Operation("changesets.requestReview", Effect = Effect.Write, Scope = Scopes.ContentWrite,
     Summary = "Ask for the changeset to be reviewed: it is validated as publishing would, a checkpoint (reason review) is kept of each of its drafts, and it moves to in_review. A person then approves it (changesets.approve, on the approval page) or rejects it.")]
 [HttpEndpoint("POST", "changesets/{changeset}/request-review")]
@@ -417,7 +417,7 @@ public static class ChangesetReviews
             var written = ctx.WrittenChangesets.TryGetValue(id, out var approved);
             if (written)
             {
-                await ctx.Content.RecordAuthorsAsync([new ChangesetAuthorRow(id, ctx.Actor.Kind, ctx.Actor.Id, ctx.Actor.Agent, ctx.Now)], ct).ConfigureAwait(false);
+                await ctx.Content.RecordAuthorsAsync([new ChangesetAuthorRow(id, ctx.Actor.Kind, ctx.Actor.Id, ctx.Actor.Agent, ctx.Now) { Client = ctx.Actor.Client }], ct).ConfigureAwait(false);
             }
             if (!(approved || ctx.ChangedChangesets.Contains(id)) || changeset.State != ChangesetStates.Approved)
             {

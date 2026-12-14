@@ -8,7 +8,7 @@ using Aronia.Problems;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("create_entry", Title = "Create an entry", Description = "Create an entry of a content type with its fields. It lands in your per-client changeset unless you name a changeset or target shared. Rich-text fields take { \"$markdown\": \"…\" }.")]
+[McpTool("create_entry", Assistant = true, Title = "Create an entry", Description = "Create an entry of a content type with its fields. It lands in your per-client changeset unless you name a changeset or target shared. Rich-text fields take { \"$markdown\": \"…\" }.")]
 [Operation("entries.create", Effect = Effect.Write, Scope = Scopes.ContentWrite,
     Summary = "Create an entry, with an optional first set of field values in its shared draft. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out).")]
 [HttpEndpoint("POST", "entries", SuccessStatus = 201)]
@@ -80,7 +80,7 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
             .. PublishedAt is null ? Array.Empty<string>() : [Access.Permissions.ContentBackdate]];
 }
 
-[McpTool("update_entry", Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which.")]
+[McpTool("update_entry", Assistant = true, Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which.")]
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite,
     Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since.")]
 [HttpEndpoint("PATCH", "entries/{entry}")]
@@ -170,7 +170,7 @@ public sealed record ReplacePart : IOperation<EntryWriteResult>, IValidatableOpe
     public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
 }
 
-[McpTool("get_entry", Title = "Get an entry", Description = "Read an entry by id in a locale: its fields and system data, as the shared draft (or a changeset) has it. Long rich text comes back shortened unless full is true.")]
+[McpTool("get_entry", Assistant = true, Title = "Get an entry", Description = "Read an entry by id in a locale: its fields and system data, as the shared draft (or a changeset) has it. Long rich text comes back shortened unless full is true.")]
 [Operation("entries.get", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "Read an entry as the Authoring API sees it in a locale: the invariant part and the locale's variant, each a shared draft's changed fields over the published version. References come back as stubs.")]
 [HttpEndpoint("GET", "entries/{entry}")]
@@ -210,7 +210,7 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>
     public bool? Invariant { get; init; }
 }
 
-[McpTool("add_locale", Title = "Add a locale", Description = "Add a variant of an entry in another locale, optionally starting from an existing locale's values.")]
+[McpTool("add_locale", Assistant = true, Title = "Add a locale", Description = "Add a variant of an entry in another locale, optionally starting from an existing locale's values.")]
 [Operation("entries.addLocale", Effect = Effect.Write, Scope = Scopes.ContentWrite,
     Summary = "Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values.")]
 [HttpEndpoint("POST", "entries/{entry}/locales", SuccessStatus = 201)]
@@ -274,7 +274,7 @@ public sealed record UnpublishEntry : IOperation<EntryWriteResult>, IValidatable
     public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
 }
 
-[McpTool("delete_entry", Title = "Delete an entry", Description = "Delete an entry (restorable). Needs the confirmToken from a dry run: call it, show the user the dry run it returns, and call it again with confirmToken only if they agree.")]
+[McpTool("delete_entry", Assistant = true, Title = "Delete an entry", Description = "Delete an entry (restorable). Needs the confirmToken from a dry run: call it, show the user the dry run it returns, and call it again with confirmToken only if they agree.")]
 [Operation("entries.delete", Effect = Effect.Publish, Scope = Scopes.ContentDelete, Destructive = true,
     Summary = "Delete an entry: unpublish every part and mark it deleted. Refused while published content requires it. Deleting moves nothing, so entries.restore reverses it.")]
 [HttpEndpoint("POST", "entries/{entry}/delete")]
@@ -319,7 +319,7 @@ public sealed record RestoreEntry : IOperation<EntryWriteResult>, IValidatableOp
     public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
 }
 
-[McpTool("where_used", Title = "Where an entry is used", Description = "The entries that reference an entry (or, with direction out, the ones it references), each with its summary, a page at a time (pass next as cursor). Published references and the shared drafts'; name a changeset (yours included) to see its drafts' references too, and to look up an entry created in it.")]
+[McpTool("where_used", Assistant = true, Title = "Where an entry is used", Description = "The entries that reference an entry (or, with direction out, the ones it references), each with its summary, a page at a time (pass next as cursor). Published references and the shared drafts'; name a changeset (yours included) to see its drafts' references too, and to look up an entry created in it.")]
 [Operation("entries.whereUsed", Effect = Effect.Read, Scope = Scopes.ContentRead,
     Summary = "List references to an entry (direction 'in', the default: where it is used) or from it ('out'), from the reference index, a page at a time. Published references only with published=true; otherwise the layer's drafts' too (the shared drafts', and a changeset's when one is named). Each item carries the other entry's summary as the layer has it; deleted entries are left out.")]
 [HttpEndpoint("GET", "entries/{entry}/references")]
@@ -517,7 +517,7 @@ public sealed record SetEntryVisibility : IOperation<EntryWriteResult>, IValidat
     public IEnumerable<ProblemError> Validate() => WriteTargets.Validate(Target);
 }
 
-[McpTool("move_entry", Title = "Move a tree page", Description = "Move a tree page to another parent and/or among its siblings. Its URLs follow and the old ones redirect.")]
+[McpTool("move_entry", Assistant = true, Title = "Move a tree page", Description = "Move a tree page to another parent and/or among its siblings. Its URLs follow and the old ones redirect.")]
 [Operation("entries.move", Effect = Effect.Publish, Scope = Scopes.ContentPublish,
     Summary = "Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, or is the page or one of its descendants. A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. A move under a more public parent makes its pages more public: that needs content.visibility and the dry run's confirm token, in a changeset too ('visibility' lists the pages).")]
 [HttpEndpoint("POST", "entries/{entry}/move")]

@@ -53,7 +53,12 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `effectiveVisibility`), the media library's badge, the review's visibility row (`changesets.diff`'s `visibility`); M20 is done.
 - **The full-screen preview (M22-A, [13](docs/spec/13-admin.md#full-screen-m22-a), done):** `/admin/preview` (`pages/preview`), the frame
   shared with the pane (`editor/preview/frame.ts`), editing on the page through `usePageEdits` (`pageEdits.ts`), `aronia:point`
-  in the overlay; `E2E_ONLY=m22a` runs its admin flow. The assistant (M22-B, M22-C) is designed, not started.
+  in the overlay; `E2E_ONLY=m22a` runs its admin flow. M22-B's core half is built: `[McpTool(Assistant = true)]` marks the
+  assistant's tools (`list_tree` on `sites.tree` among them, `GET /operations`' `mcpTool.assistant`), `assistant.use`,
+  `Actor.AssistantClient` (the person's own leases don't count against it, `EditLeases.Own`; the property suite's
+  `assistantWriter` run), `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, `withheld` on entry and version reads),
+  `changesets.list`'s `authorClient` (`changeset_authors.clients`), `AssistantRules` and the `assistant` rate policy
+  (`AssistantCoreTests`). The package (`Aronia.Assistant`), its endpoint, loop and panel, and M22-C are next.
 
 ## Build and test
 

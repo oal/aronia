@@ -105,7 +105,7 @@ public sealed partial class AuthorizationServer(
 
     private static readonly HashSet<string> ContentPermissions =
         [Permissions.ContentRead, Permissions.ContentWrite, Permissions.ContentPublish, Permissions.ContentDelete, Permissions.ContentVisibility, Permissions.ChangesetsApprove, Permissions.AssetsUpload,
-            Permissions.ContentBackdate, Permissions.SchemaApply];
+            Permissions.ContentBackdate, Permissions.SchemaApply, Permissions.AssistantUse];
 
     public static string CliClientId(string issuer) => issuer + CliClientPath;
 

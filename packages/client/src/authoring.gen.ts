@@ -722,6 +722,7 @@ export interface ChangesetsListInput {
   kind?: string | null;
   owner?: string | null;
   author?: string | null;
+  authorClient?: string | null;
   awaitingMyReview?: boolean | null;
   sort?: string | null;
   limit?: number | null;
@@ -1736,6 +1737,7 @@ export interface ComponentsExtractResult {
         } | null;
       };
       fields: { [key: string]: JsonValue };
+      withheld?: string[] | null;
     };
     target?: {
       kind: string;
@@ -1880,6 +1882,7 @@ export interface ComponentsInlineResult {
         } | null;
       };
       fields: { [key: string]: JsonValue };
+      withheld?: string[] | null;
     };
     target?: {
       kind: string;
@@ -2250,6 +2253,7 @@ export interface DraftsResolveConflictsResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2391,6 +2395,7 @@ export interface EntriesAddLocaleResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2543,6 +2548,7 @@ export interface EntriesCreateResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2681,6 +2687,7 @@ export interface EntriesDeleteResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -2847,6 +2854,7 @@ export interface EntriesDuplicateResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3083,6 +3091,7 @@ export interface EntriesGetResult {
     } | null;
   };
   fields: { [key: string]: JsonValue };
+  withheld?: string[] | null;
 }
 
 export interface EntriesGetVersionInput {
@@ -3114,6 +3123,7 @@ export interface EntriesGetVersionResult {
   };
   parent: string | null;
   fields: { [key: string]: JsonValue };
+  withheld?: string[] | null;
 }
 
 export interface EntriesMoveInput {
@@ -3172,6 +3182,7 @@ export interface EntriesMoveResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3310,6 +3321,7 @@ export interface EntriesPublishResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3451,6 +3463,7 @@ export interface EntriesReplacePartResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3589,6 +3602,7 @@ export interface EntriesRestoreResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3730,6 +3744,7 @@ export interface EntriesRestoreVersionResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -3952,6 +3967,7 @@ export interface EntriesSetVisibilityResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -4090,6 +4106,7 @@ export interface EntriesSingletonResult {
     } | null;
   };
   fields: { [key: string]: JsonValue };
+  withheld?: string[] | null;
 }
 
 export interface EntriesUnpublishInput {
@@ -4142,6 +4159,7 @@ export interface EntriesUnpublishResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -4300,6 +4318,7 @@ export interface EntriesUpdateResult {
       } | null;
     };
     fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
   };
   target?: {
     kind: string;
@@ -6352,7 +6371,7 @@ export interface AuthoringOperations {
   "changesets.diff": { input: ChangesetsDiffInput; result: ChangesetsDiffResult };
   /** Read a changeset: its state, row version, content hash, and every entry it changes (drafted parts with their changed fields and conflicts, and structural changes). */
   "changesets.get": { input: ChangesetsGetInput; result: ChangesetsGetResult };
-  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author, or those awaiting your review. */
+  /** List changesets, most recently updated first (or, with sort=publishAt, those with a publish time, soonest first), optionally by state (open, in_review, approved, scheduled, published, failed, abandoned, …), finished or not (finished=false: those still under way, not published or abandoned), kind, owner or author (and the client an author wrote through), or those awaiting your review. */
   "changesets.list": { input: ChangesetsListInput; result: ChangesetsListResult };
   /** Publish a changeset atomically: validate its whole future published state, then publish every draft and structural change, or nothing. With contentHash, refused when the content changed since. */
   "changesets.publish": { input: ChangesetsPublishInput; result: ChangesetsPublishResult };

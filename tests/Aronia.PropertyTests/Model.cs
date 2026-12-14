@@ -172,10 +172,24 @@ public sealed class NoteModel
         Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot)) || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot));
 
     // Edit leases (docs/spec/13-admin.md#edit-leases). Actor 0 is the writer (every write command is its); actor 1 is
-    // another editor, who only takes, renews, takes over and releases leases on a variant (part 1 or 2) in a layer.
+    // another editor, who only takes, renews, takes over and releases leases on a variant (part 1 or 2) in a layer; actor 2
+    // is the writer's own user through an agent of theirs (another client), a holder of its own.
 
     /// <summary>The actor every write command runs as.</summary>
     public const int Writer = 0;
+
+    /// <summary>The writer's user through another client, an agent: a lease holder apart from the writer.</summary>
+    public const int WriterElsewhere = 2;
+
+    /// <summary>
+    /// The writer is the admin assistant acting for its user (docs/spec/08-agents.md#where-its-writes-go): a lease of the
+    /// same user, through any client (<see cref="WriterElsewhere"/>), is the person's own and neither warns nor refuses its
+    /// writes. Otherwise that lease is another holder's, as an agent acting for the person is.
+    /// </summary>
+    public bool AssistantWriter { get; init; }
+
+    /// <summary>Whether a lease holder's leases count against the writer's writes.</summary>
+    private bool CountsAgainstWriter(int holder) => holder != Writer && !(AssistantWriter && holder == WriterElsewhere);
 
     /// <summary>A lease's part and layer: a variant (1: en, 2: nb) in the shared draft (Slot null) or a changeset.</summary>
     public readonly record struct LeaseKey(int Entry, int Part, int? Slot);
@@ -202,7 +216,7 @@ public sealed class NoteModel
 
     /// <summary>Whether a write to a part in a layer meets a lease another holds: on that variant, or any on the entry in the layer for the invariant part.</summary>
     private bool LeasedByOther(LeaseKey write) => Leases.Any(l =>
-        l.Value.Holder != Writer && Live(l.Key) && l.Key.Entry == write.Entry && l.Key.Slot == write.Slot && (write.Part == 0 || l.Key.Part == write.Part));
+        CountsAgainstWriter(l.Value.Holder) && Live(l.Key) && l.Key.Entry == write.Entry && l.Key.Slot == write.Slot && (write.Part == 0 || l.Key.Part == write.Part));
 
     /// <summary>
     /// A write command by the writer: what it is refused with (<c>draftLeased</c> when leases block and it would write
@@ -240,7 +254,7 @@ public sealed class NoteModel
             return "entry";
         }
         // A lease needs content.write where the entry is (M21-B's verification): the own-entries writer leases only theirs.
-        if (actor == Writer && Foreign.Contains(entry))
+        if ((actor is Writer or WriterElsewhere) && Foreign.Contains(entry))
         {
             return Limited;
         }
@@ -302,7 +316,7 @@ public sealed class NoteModel
 
     public NoteModel Clone() =>
         new([.. Entries.Select(e => e.Clone())], [.. Slots.Select(s => new Slot { State = s.State, Due = s.Due, InReview = s.InReview })], IdOrder, _nextDue, Blocking,
-            new Dictionary<LeaseKey, Lease>(Leases), Foreign);
+            new Dictionary<LeaseKey, Lease>(Leases), Foreign) { AssistantWriter = AssistantWriter };
 
     /// <summary>Whether a layer finds the entry: it isn't deleted, or the layer is a changeset that records its restore.</summary>
     private bool Visible(int entry, int? slot) => !Entries[entry].Deleted || (slot is { } c && Entries[entry].RestoredIn.Contains(c));

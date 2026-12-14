@@ -132,7 +132,7 @@ The catalog today:
 | `drafts.resolveConflicts` | Write | `POST /entries/{entry}/conflicts` |
 | `changesets.create` | Write | `POST /changesets` (201, `Location`) |
 | `changesets.get` | Read | `GET /changesets/{changeset}` |
-| `changesets.list` | Read | `GET /changesets` (`state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. M11-A: `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. M11-C: `sort=publishAt`, the changesets with a publish time (scheduled ones), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`) |
+| `changesets.list` | Read | `GET /changesets` (`state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. M11-A: `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. M11-C: `sort=publishAt`, the changesets with a publish time (scheduled ones), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`. M22-B: `authorClient`, the changesets written to through a client (`aronia-assistant`: the admin assistant's), by `author` when one is named; writes recorded before M22-B have no client) |
 | `changesets.update` | Write | `PATCH /changesets/{changeset}` |
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` |
 | `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` |
@@ -609,8 +609,10 @@ authenticated, for MCP too):
   `graphql`: 3 000 per actor, 1 200 per network; `authoring`: 1 200 per actor, 12 000 per client, 300 per network;
   `identity` (every `/oauth/*` and `/auth/*` endpoint, the sign-in, consent, device and account pages, the metadata
   documents): 300 per network; `mcp`: 600 per actor, 6 000 per client, 120 per network; `cimd` (fetching a Client ID
-  Metadata Document): 30 per host fetched from. *M22, designed:* `assistant` (`Aronia:RateLimits:Assistant`, the admin
-  assistant's turns, [08](08-agents.md#the-admin-assistant-m22)): 20 per actor. The window is `Aronia:RateLimits:Window`
+  Metadata Document): 30 per host fetched from. *M22:* `assistant` (`Aronia:RateLimits:Assistant`, the admin
+  assistant's turns, [08](08-agents.md#the-admin-assistant-m22)): 20 per actor. *As built (M22-B):* and 20 per network
+  for requests without a token it accepts (so made-up tokens can't make the host read storage without limit); it accepts
+  what `authoring` accepts; the package's endpoint names it with `RequireRateLimit("assistant")`. The window is `Aronia:RateLimits:Window`
   (a minute; fixed windows).
 - **Keys.** A request with a valid Aronia token **that the policy's API accepts** counts against its **actor** (the
   user; a token without a user is its own actor) and its **client** (the client the token names: an OAuth client, the

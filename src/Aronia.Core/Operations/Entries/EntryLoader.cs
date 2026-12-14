@@ -509,6 +509,7 @@ internal static class EntryLoader
         {
             fields[key] = value?.DeepClone();
         }
+        var withheld = Withhold(ctx.Actor, type, fields);
 
         // The part a locale read reports timestamps and the version of: the variant for a type with variants.
         var main = type.HasVariants ? loaded.Variant(readLocale) : loaded.Invariant;
@@ -541,7 +542,33 @@ internal static class EntryLoader
                 VisibilityChanged = loaded.VisibilityChange is { } change && change != entry.Visibility,
             },
             Fields = fields,
+            Withheld = withheld,
         };
+    }
+
+    /// <summary>
+    /// For an actor that <see cref="Actor.WithholdsPersonalData"/> (the admin assistant's, docs/spec/08-agents.md#personal-data):
+    /// takes the values of the type's <c>[PersonalData]</c> fields (an entry type's own fields only, ARN0028) out of
+    /// <paramref name="fields"/> and returns their keys, so the reader knows they exist and hold a value; null when
+    /// nothing was withheld. A field without a value stays as it is (there is nothing to withhold). Nothing stands in for
+    /// a value, so nothing can be written back: writes are patches, and a field a patch doesn't name keeps its value.
+    /// </summary>
+    public static IReadOnlyList<string>? Withhold(Actor actor, ContentTypeSchema type, JsonObject fields)
+    {
+        if (!actor.WithholdsPersonalData)
+        {
+            return null;
+        }
+        List<string>? withheld = null;
+        foreach (var field in type.Fields)
+        {
+            if (field.Manifest.PersonalData && fields[field.Key] is not null)
+            {
+                fields.Remove(field.Key);
+                (withheld ??= []).Add(field.Key);
+            }
+        }
+        return withheld;
     }
 
     /// <summary>
