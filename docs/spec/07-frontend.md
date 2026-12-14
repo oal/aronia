@@ -803,6 +803,28 @@ component view just as well: the token is one visitor's, so ASP.NET Core makes t
 form on a page of its own where the page is read a lot. The token is protected with Data Protection keys from the database, which
 a [site-only host](02-architecture.md#a-database-user-that-may-only-read) reads and never makes.
 
+### Words the site writes
+
+The content's words come from the CMS; the words a template writes itself ("Read more", "Page not found", a menu's
+`aria-label`) and how it writes numbers and dates are the site's code. A page renders in its locale's **culture**: the
+request's `CurrentCulture` and `CurrentUICulture` are set for its template, layout and components, so `IStringLocalizer`
+with `.resx` files (`Text.resx`, `Text.nb.resx`) speaks the page's locale and `@price` and `ToString("D")` are written its way.
+It is the locale the path resolves to, also on the 404 and error pages and a page of the app's own, and in a locale whose
+page is served from its fallback chain (the page is in the reading locale; the content may not be).
+
+- `options.Culture` is a function of the `SiteRequest` that gives the culture: by default the one .NET knows by the locale's
+  name (`RazorSiteOptions.CultureOf`: `nb`, `en-GB`), none for a name that isn't a culture's or under invariant globalization.
+  Return another for such a name or to write `en` as `en-GB`, null to leave a page in the host's culture; `options.Culture =
+  null` leaves every page there. `SiteRequest.Culture` is what was chosen.
+- What machines read is written with `CultureInfo.InvariantCulture` all the same: `datetime` attributes, JSON-LD, URLs.
+- `.resx` files are one way; the sample keeps a typed record per locale (`Text/Words.cs`), where a missing word is a build error.
+  Aronia has no dictionary of its own.
+- **Words editors change** (a call to action, the footer's text) are content: a localized [singleton](../../GLOSSARY.md) with a
+  field per word, read like any other (`Site.SingletonAsync<T>()`, `cms.q.singleton(...)`). It gets drafts, changesets, approvals,
+  preview, fallback and editing on the page, in every front end. Words that belong to the code stay in the code.
+- **The headless front ends** set no culture: a site keeps its words by locale as
+  the sample does (`samples/web/src/i18n.ts`), or uses its framework's i18n library.
+
 ### Where it runs
 
 - **In the host that serves the admin:** one process to run and deploy, what `dotnet new aronia --frontend razor` writes.

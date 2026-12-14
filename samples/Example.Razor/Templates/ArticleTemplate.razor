@@ -17,7 +17,7 @@
             {
                 <span class="author">@Request.Words().By @Entry.Author.Title</span>
             }
-            <time datetime="@Entry.PublishedOn.ToString("yyyy-MM-dd")">@Request.Words().Date(Entry.PublishedOn)</time>
+            <time datetime="@Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@Request.Words().Date(Entry.PublishedOn)</time>
         </p>
     </header>
     @if (Entry.Hero is not null)
@@ -75,7 +75,7 @@
             ["@type"] = "Article",
             ["headline"] = Entry.Heading,
             ["description"] = Entry.Summary,
-            ["datePublished"] = Entry.PublishedOn.ToString("yyyy-MM-dd"),
+            ["datePublished"] = Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ["dateModified"] = Page!.Page.PublishedAt,
             ["author"] = new JsonObject { ["@type"] = "Person", ["name"] = Entry.Author?.Title },
             ["image"] = context.Absolute(Entry.Hero?.File?.Url),

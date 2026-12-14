@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Aronia.Content;
@@ -51,6 +52,12 @@ public sealed class SiteRequest
 
     /// <summary>The locale of the request: the path's, or its host's with a host per locale.</summary>
     public string Locale => _site is null ? throw Unopened() : _site.Locale ?? _site.Scope.Site.DefaultLocale;
+
+    /// <summary>
+    /// The culture the page renders in, as <see cref="RazorSiteOptions.Culture"/> chose it for <see cref="Locale"/>: the
+    /// <c>CurrentCulture</c> and <c>CurrentUICulture</c> of its render. Null when it renders in the host's own.
+    /// </summary>
+    public CultureInfo? Culture { get; internal set; }
 
     /// <summary>The preview this request is in, or null.</summary>
     public PreviewSession? Preview { get; internal set; }

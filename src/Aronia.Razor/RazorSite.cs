@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 using System.Text.Unicode;
@@ -89,6 +91,38 @@ public sealed class RazorSiteOptions
     /// take <c>http://localhost</c> as secure). False only for a development host on plain HTTP under another name.
     /// </summary>
     public bool SecurePreviewCookies { get; set; } = true;
+
+    /// <summary>
+    /// The culture a page renders in (docs/spec/07-frontend.md#words-the-site-writes): the request's <c>CurrentCulture</c> and
+    /// <c>CurrentUICulture</c> while its template, layout and components render, so <c>IStringLocalizer</c> and <c>.resx</c> files
+    /// speak the page's locale and numbers and dates are written its way. By default the culture named as the locale is
+    /// (<see cref="CultureOf"/>); return another for a locale whose name isn't a culture's, or to write <c>en</c> as <c>en-GB</c>.
+    /// Returning null leaves the culture as it is; setting this to null leaves it for every page.
+    /// </summary>
+    public Func<SiteRequest, CultureInfo?>? Culture { get; set; } = request => CultureOf(request.Locale);
+
+    private static readonly ConcurrentDictionary<string, CultureInfo?> s_cultures = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The culture .NET knows by a locale's name (<c>nb</c>, <c>en-GB</c>), or null when it knows none by that name, or the app
+    /// runs with invariant globalization.
+    /// </summary>
+    public static CultureInfo? CultureOf(string locale)
+    {
+        ArgumentNullException.ThrowIfNull(locale);
+        return s_cultures.GetOrAdd(locale, static name =>
+        {
+            try
+            {
+                var culture = CultureInfo.GetCultureInfo(name, predefinedOnly: true);
+                return culture.Equals(CultureInfo.InvariantCulture) ? null : culture;
+            }
+            catch (CultureNotFoundException)
+            {
+                return null;
+            }
+        });
+    }
 }
 
 /// <summary>Adds the Razor front end to a host.</summary>
