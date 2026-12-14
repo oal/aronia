@@ -890,11 +890,13 @@ admin's own, useful without the assistant.
   Nothing else of the admin is drawn.
 - **Editing on the page** works as in the pane (M17-C): the page's entry (the one the path resolves to in the layer)
   gets an editor session without a form, which takes `aronia:edit` through `set` and autosaves as patches, leases,
-  history and conflicts included; the bar names the field being edited. A click on another entry's region (Alt-click on
+  history and conflicts included; the bar names the field being edited. Its lease is the person's own, so it doesn't
+  stand in the assistant's way ([08](08-agents.md#where-its-writes-go)). A click on another entry's region (Alt-click on
   a link) offers **Edit {title}**, which opens the editor.
 - **Phones.** The bar sits above the system's bottom edge; device widths are hidden (the phone is the device).
-- **Keyboard and accessibility.** Focus starts on the bar's first control; F6 moves between the bar and the frame;
-  Escape isn't taken (the site may use it); Exit is always the bar's last control. The frame is titled as in the pane.
+- **Keyboard and accessibility.** Focus starts on the bar's first control, and the bar comes first in the tab order
+  (the frame after it); no shortcut is taken from the browser or the site (Escape and F6 included); Exit is always the
+  bar's last control. The frame is titled as in the pane.
   Axe runs on the bar in both languages and themes, as elsewhere.
 - **Pointing** (for the assistant): the admin posts `aronia:point` (admin to preview, a new feature of protocol
   version 2: the overlay names `point` in `aronia:ready`'s `features`; in `bridge.ts`, `link.ts` and
@@ -908,13 +910,16 @@ admin's own, useful without the assistant.
 the host has it on (`aronia-config`'s `assistant`: the models' names, the budget unit) and `access.mine` lists
 `assistant.use`. No rule lives here: the panel shows what the turns' events say.
 
-- **The panel.** The frame's top line has an **Assistant** button (beside Search; Ctrl/Cmd-J) that opens a panel docked
+- **The panel.** The frame's top line has an **Assistant** button (beside Search; the palette's **Ask the assistant**
+  opens it too, no shortcut of its own) that opens a panel docked
   on the right of the frame on every page, over the page below 1200 px, as a sheet on a phone. In the full-screen
   preview it opens from the bar as a small window over the site's corner, which can be moved to the other side and
   folded. One conversation per tab, the same in the panel and in full screen.
 - **Starting.** A new conversation asks nothing by default: the default model and a new changeset. **Options** offers
   the model (when the host names more than one) and **Work in**: a new changeset, or an open changeset the person may
-  write to (`changesets.list`). **New conversation** ends the current one (its changeset stays).
+  write to (`changesets.list`), with the note that the assistant becomes one of its authors, so it needs the approvals
+  agents' work needs and loses an approval it had. **New conversation** ends the current one; when its changeset is
+  unpublished and has changes, it asks **Keep the changeset** or **Abandon it** (`changesets.abandon`, with its dry run).
 - **The conversation** is a `role="log"` list: the person's messages; the assistant's text (Markdown through
   `@aronia-cms/richtext`'s parser, rendered as the admin renders rich text, never as HTML), shown as it streams and
   announced once complete; each tool call as a compact row ("Updated *Title* on *Spring sale* (nb)", "Searched for
@@ -930,11 +935,14 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, the budget
   that layer reloads through its stream's `change` event, as after any write. Nothing is patched in place from the
   model's output.
 - **Context** sent with each turn ([08](08-agents.md#context-from-the-admin)): the route, the open entry, locale and
-  layer, the full-screen preview's page and what was pointed at. **Point** (in full screen, and beside the pane in the
+  layer, the full-screen preview's page, what was pointed at (its value from the editor session or `entries.get`, left
+  out for a field the manifest marks `personalData` unless the host sends personal data), the date and time zone. **Point** (in full screen, and beside the pane in the
   editor) starts pointing; the chosen element shows as a chip in the box ("*Hero heading* on *Spring sale*"), removable,
   sent with the next message.
 - **Kept** in `sessionStorage` per user (`aronia:assistant:{user id}`): the conversation, the model and the changeset.
-  Signing out forgets every user's in the browser, as for the recent entries.
+  Signing out forgets every user's in the browser, as for the recent entries. A duplicated tab starts with a copy (the
+  browser copies `sessionStorage`) and goes on as a conversation of its own in the same changeset; the transcript is
+  the tab's, the changeset shared.
 - **Budget.** The panel shows what is left today when the host has a budget, and says when it is spent.
 - **Languages and accessibility.** Every string in `en.ts` and `nb.ts`; the assistant is told the admin's language. The
   log, the cards and the box are reachable by keyboard; streaming text isn't read out token by token; the panel's

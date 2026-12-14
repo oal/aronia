@@ -290,6 +290,9 @@ name ([09](09-security.md#a-site-and-the-admin-on-one-host-name)).
   advancing the clock, or passes `Aronia:Roles = web,worker` in the host's configuration to run the worker loop on
   the fake clock.
 - `ARONIA_TEST_LOG=<file>` appends the hosts' warnings and errors (the cause of a test's 500) to a file.
+- *M22, designed:* `ScriptedChatClient` is an `IChatClient` that answers the admin assistant's model calls from a list
+  (text, tool calls, usage), registered under a model's name, so tests run the assistant's loop without a provider
+  ([08](08-agents.md#tests)).
 - `RemoteAddress` sets the address requests come from (first in the pipeline); with `Aronia:ForwardedHeaders:KnownProxies`
   in the host's configuration, a test sends `X-Forwarded-For` from one of them as a proxy would.
 - As built (M7): `FakeOidcProvider` is a small OpenID Connect provider on a loopback port (discovery, JWKS, an
@@ -708,8 +711,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   both. In restored mode the jobs scheduler queues and runs nothing (registered jobs wait; `jobs.run` queues a run that
   waits), the webhook dispatcher and sender do nothing, email is refused (`users.invite` is
   `unavailable`/`restoredDatabase`, recovery requests wait for the job, sign-in notices aren't sent), the vector
-  indexer and query embeddings call no provider (vector searches rank by full text), and sync's blob fall-through
-  fetches nothing; content, the Query API, publishing, scheduled publishing, runs and the full-text indexer work as
+  indexer and query embeddings call no provider (vector searches rank by full text), sync's blob fall-through
+  fetches nothing, and the admin assistant (M22, designed) is off; content, the Query API, publishing, scheduled publishing, runs and the full-text indexer work as
   usual (they touch only this database). Per the policy table ([09](09-security.md#environments-and-policies)) a
   `production` host reports a restored database (`restoredOutboundOn`) and keeps outbound work on (a restore there is a
   recovery). Loops read the identity again while restored (every 5 seconds at most), so an adoption on one replica is
