@@ -327,11 +327,11 @@ public sealed record UnscheduleChangeset : IOperation<ChangesetView>
     public long? Version { get; init; }
 }
 
-[Operation("changesets.abandon", Effect = Effect.Write, Scope = Scopes.ContentWrite,
-    Summary = "Abandon a changeset: its drafts are discarded and entries created in it removed. Nothing published changes. A scheduled changeset must be unscheduled first.")]
+[Operation("changesets.abandon", Effect = Effect.Write, Scope = Scopes.ContentWrite, Destructive = true,
+    Summary = "Abandon a changeset: its drafts are discarded and entries created in it removed, which can't be undone. Nothing published changes. A scheduled changeset must be unscheduled first. Confirmed with the token from a dry run.")]
 [HttpEndpoint("POST", "changesets/{changeset}/abandon")]
 [OperationExample("Abandon a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
-[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen)]
+[OperationReasons(NotFoundReason.Changeset, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen, NeedsConfirmationReason.ConfirmTokenRequired, ConflictReason.ApprovalStale)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AbandonChangeset : IOperation<ChangesetView>
 {

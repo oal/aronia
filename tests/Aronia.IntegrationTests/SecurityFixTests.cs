@@ -244,7 +244,7 @@ public sealed class SecurityFixTests
         (await host.Authoring.PostJson($"runs/{runId}/cancel")).Expect(HttpStatusCode.OK);
         await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(TestContext.Current.CancellationToken);
         var version = (long)(await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json["version"]!;
-        (await host.Authoring.PostJson($"changesets/{changeset}/abandon", new JsonObject { ["version"] = version })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/abandon", new JsonObject { ["version"] = version })).Expect(HttpStatusCode.OK);
 
         var second = (await host.Authoring.PostJson("plans/apply", body)).Expect(HttpStatusCode.Accepted).Json;
         Assert.NotEqual(runId, (string?)second["run"]!["id"]);

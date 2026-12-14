@@ -30,11 +30,21 @@ const ok = (message) => console.error(`  ok: ${message}`);
 /** An Authoring API caller with a token; throws on anything but 2xx. */
 export function caller(host, token) {
   return async (method, path, body) => {
-    const res = await fetch(`${host}/api/authoring/v1/${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    const send = (url, confirmToken) =>
+      fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(confirmToken ? { "Aronia-Confirm-Token": confirmToken } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const url = `${host}/api/authoring/v1/${path}`;
+    let res = await send(url);
+    if (res.status === 428) {
+      // A call everyone confirms (changesets.abandon): its dry run's token, as a person confirming would send.
+      await res.text();
+      const dry = await send(`${url}${url.includes("?") ? "&" : "?"}dryRun=true`);
+      await dry.text();
+      res = await send(url, dry.headers.get("aronia-confirm-token") ?? undefined);
+    }
     const text = await res.text();
     const json = text ? JSON.parse(text) : null;
     if (!res.ok) fail(`${method} ${path} answered ${res.status} ${text}`);

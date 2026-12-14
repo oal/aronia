@@ -544,6 +544,11 @@ internal sealed class AbandonChangesetHandler : IOperationHandler<AbandonChanges
             EntryLimits.Decide(ctx, places);
         }
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
+        // Nothing abandoned can be restored (no checkpoint is written, and the entries created in it are purged): everyone
+        // confirms with the dry run's token, bound to the content the dry run showed, so an edit since makes it stale.
+        ctx.Observe($"changeset-content:{changeset.Id}", $"{hash}:{string.Join(',', entries)}");
+        ctx.RequireConfirmation(NeedsConfirmationReason.ConfirmTokenRequired, "Abandoning a changeset needs confirming",
+            $"Abandoning changeset '{changeset.Title}' discards its drafts and removes the entries created in it, and can't be undone.");
         await ctx.Content.DeleteChangesetContentAsync(changeset.Id, ct).ConfigureAwait(false);
         foreach (var id in entries)
         {

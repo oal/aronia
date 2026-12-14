@@ -262,6 +262,18 @@ public sealed class AroniaTestHost : IAsyncDisposable
     public Task<TResult> ExecuteAsync<TResult>(IOperation<TResult> operation, bool dryRun = false) =>
         Executor.ExecuteAsync(operation, new ExecutionOptions(Actor, dryRun));
 
+    /// <summary>
+    /// Runs an operation through the executor as <see cref="Actor"/>, confirmed with the token from its dry run when the
+    /// dry run gives one (<c>changesets.abandon</c>, a move of a published page): what a person confirming does.
+    /// </summary>
+    public async Task<TResult> ExecuteConfirmedAsync<TResult>(IOperation<TResult> operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        var descriptor = Services.GetRequiredService<OperationCatalog>().Get(operation.GetType());
+        var dry = await Executor.RunAsync(descriptor, operation, new ExecutionOptions(Actor, DryRun: true)).ConfigureAwait(false);
+        return await Executor.ExecuteAsync(operation, new ExecutionOptions(Actor) { ConfirmToken = dry.ConfirmToken }).ConfigureAwait(false);
+    }
+
     /// <summary>Creates an entry from a typed value in a site, named by its class's generated definition (<c>site: MainSite.Definition</c>), through the executor.</summary>
     public Task<EntryWriteResult> CreateAsync<T>(T value, SiteDefinition site, string? slug = null, Guid? parent = null) where T : class
     {

@@ -79,7 +79,7 @@ public sealed class M12AFixTests
 
         // Kari owns a changeset (its events carry owner) and holds a lease the local developer takes over (from).
         var changeset = (string)(await kari.PostJson("changesets", new JsonObject { ["title"] = "Kari's" })).Expect(HttpStatusCode.Created).Json["id"]!;
-        (await kari.PostJson($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
+        (await kari.PostConfirmed($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
         (await LeaseAsync(kari, article)).Expect(HttpStatusCode.OK);
         (await LeaseAsync(host.Authoring, article, new JsonObject { ["takeOver"] = true })).Expect(HttpStatusCode.OK);
         Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE payload -> 'owner' ->> 'id' = $1", Kari) >= 2);

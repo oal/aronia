@@ -288,7 +288,10 @@ doesn't), or of one that asked (like a destructive schema apply) returns a confi
 The default policy makes agent clients confirm operations that change published content, so an agent's
 `changesets.publish` or direct `entries.unpublish` needs its dry run's token, while its writes into its own changeset
 need none. Agents also confirm every destructive operation whatever it changes (M4-B): `entries.delete`, even of a
-draft-only entry or recorded in their changeset, and `schema.apply`. The operation metadata MCP tool annotations will use (`effect`, `idempotent`, `destructive`, `dryRun`,
+draft-only entry or recorded in their changeset, and `schema.apply`. `changesets.abandon` is confirmed by everyone, people and
+scripts too, as `system.reset` is: nothing it removes can be restored, so its dry run always issues a token and the call
+without one is `needs_confirmation`/`confirmTokenRequired` (`aronia cs abandon` asks on a terminal and wants
+`--confirm` elsewhere). The operation metadata MCP tool annotations will use (`effect`, `idempotent`, `destructive`, `dryRun`,
 `longRunning`, permissions, examples and reasons) is published by `GET /operations` and the OpenAPI document.
 
 ## Plans

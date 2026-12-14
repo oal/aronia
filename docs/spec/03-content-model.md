@@ -427,7 +427,8 @@ comes due.
   its structural changes stay as its record. The `publishing` state isn't used, because the publish is one
   transaction.
 - **Lifecycle in v0:** `open` → `scheduled` (`changesets.schedule`) → `published` or `failed`; `open` → `published`
-  (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed). Unscheduling a
+  (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed; nothing is kept to restore, so it is
+  confirmed with a dry run's token, [06](06-api.md)). Unscheduling a
   `scheduled` or `failed` changeset reopens it. A scheduled changeset takes no writes and can't be published directly.
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).

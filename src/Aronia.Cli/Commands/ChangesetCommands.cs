@@ -71,7 +71,7 @@ internal static class ChangesetCommands
         cs.Subcommands.Add(Diff(context, output));
         cs.Subcommands.Add(Simple(context, output, "validate", "Validate a changeset as publishing it would (changesets.validate), without publishing.", "changesets.validate"));
         cs.Subcommands.Add(Simple(context, output, "publish", "Publish a changeset (changesets.publish): every change in one transaction. Confirmed first.", "changesets.publish", write: true));
-        cs.Subcommands.Add(Simple(context, output, "abandon", "Abandon a changeset (changesets.abandon): its drafts are discarded.", "changesets.abandon", write: true));
+        cs.Subcommands.Add(Simple(context, output, "abandon", "Abandon a changeset (changesets.abandon): its drafts are discarded and the entries created in it removed, for good. Confirmed first.", "changesets.abandon", write: true));
         cs.Subcommands.Add(Simple(context, output, "unschedule", "Take a scheduled changeset off the schedule (changesets.unschedule).", "changesets.unschedule", write: true));
 
         var target = new Argument<string>("changeset") { Description = "A changeset id, or shared for the shared draft." };

@@ -186,7 +186,7 @@ public sealed class M18BFixTests
         var body = Entries.Article("short-lived", "Short", author, parent: root);
         body["changeset"] = cs;
         var entry = await Entries.CreateAsync(host, body);
-        (await host.Authoring.PostJson($"changesets/{cs}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{cs}/abandon")).Expect(HttpStatusCode.OK);
         var marker = await Entries.CreateAndPublishAsync(host, Entries.Article("marker", "Marker", author, parent: root));
 
         var items = await DispatchAsync(host, webhook, d => d.Any(x => EntryOf(x) == marker));

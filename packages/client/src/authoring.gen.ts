@@ -6335,7 +6335,7 @@ export type Run = {
 export interface AuthoringOperations {
   /** What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked. */
   "access.mine": { input: AccessMineInput; result: AccessMineResult };
-  /** Abandon a changeset: its drafts are discarded and entries created in it removed. Nothing published changes. A scheduled changeset must be unscheduled first. */
+  /** Abandon a changeset: its drafts are discarded and entries created in it removed, which can't be undone. Nothing published changes. A scheduled changeset must be unscheduled first. Confirmed with the token from a dry run. */
   "changesets.abandon": { input: ChangesetsAbandonInput; result: ChangesetsAbandonResult };
   /** Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. */
   "changesets.addEntry": { input: ChangesetsAddEntryInput; result: ChangesetsAddEntryResult };

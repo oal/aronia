@@ -39,7 +39,7 @@ public sealed partial class AdminReadsTests
         Assert.Equal("Claude", (string?)agentView["owner"]!["client"]);
         Assert.Equal("Local developer", (string?)agentView["owner"]!["name"]);
         // Problems name it in English from its owner.
-        (await host.Authoring.PostJson($"changesets/{agentChangeset["id"]}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{agentChangeset["id"]}/abandon")).Expect(HttpStatusCode.OK);
         var refused = (await host.Authoring.PatchJson($"entries/{pages[0]}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "x" }, ["changeset"] = agentChangeset["id"]!.DeepClone() }))
             .Problem(HttpStatusCode.Conflict, "conflict", "changesetNotOpen");
         Assert.Contains("of Claude", (string?)refused["detail"]);

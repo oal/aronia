@@ -281,7 +281,11 @@ public sealed class CliCommandTests
         var listed = (await cli.RunAsync("cs", "ls")).Ok().Data!["items"]!.AsArray().Select(c => (string?)c!["id"]).ToList();
         Assert.Equal([cs], listed);
         Assert.Contains(seed, (await cli.RunAsync("cs", "ls", "--all")).Ok().Data!["items"]!.AsArray().Select(c => (string?)c!["id"]));
-        (await cli.RunAsync("cs", "abandon", cs)).Ok();
+        // Abandoning can't be undone, so it is confirmed first: the CLI runs the dry run and hands back its token.
+        var unconfirmed = (await cli.RunAsync("cs", "abandon", cs)).Problem;
+        Assert.Equal("confirmTokenRequired", (string?)unconfirmed["reason"]);
+        Assert.Contains(cs, (await cli.RunAsync("cs", "ls")).Ok().Data!["items"]!.AsArray().Select(c => (string?)c!["id"]));
+        (await cli.RunAsync("cs", "abandon", cs, "--confirm", (string)unconfirmed["details"]!["confirmToken"]!)).Ok();
         Assert.Equal("(no changesets under way; --all lists published and abandoned ones too)", (await cli.RunAsync("cs", "ls", "--text")).Ok().Out.Trim());
         Assert.Contains("abandoned", (await cli.RunAsync("cs", "ls", "--all", "--text")).Ok().Out, StringComparison.Ordinal);
     }
@@ -308,7 +312,10 @@ public sealed class CliCommandTests
             using var write = await other.PatchAsync($"entries/{author}", Json(new JsonObject { ["set"] = new JsonObject { ["name"] = $"Kari {i}" } }), ct);
             Assert.Equal(HttpStatusCode.OK, write.StatusCode);
             var changeset = (string)JsonNode.Parse(await write.Content.ReadAsStringAsync(ct))!["target"]!["changeset"]!["id"]!;
-            using var abandoned = await host.Authoring.PostAsync($"changesets/{changeset}/abandon", Json(new JsonObject()), ct);
+            using var dry = await host.Authoring.PostAsync($"changesets/{changeset}/abandon?dryRun=true", Json(new JsonObject()), ct);
+            using var confirmed = new HttpRequestMessage(HttpMethod.Post, $"changesets/{changeset}/abandon") { Content = Json(new JsonObject()) };
+            confirmed.Headers.Add("Aronia-Confirm-Token", dry.Headers.GetValues("Aronia-Confirm-Token").Single());
+            using var abandoned = await host.Authoring.SendAsync(confirmed, ct);
             Assert.Equal(HttpStatusCode.OK, abandoned.StatusCode);
         }
 

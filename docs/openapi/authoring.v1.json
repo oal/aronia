@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token.",
-    "x-aronia-catalog-hash": "sha256:0a62d4f8bb6dfafd62be2290de368bcadf2ca4a77770faf8b7d5d4b2749ea97b"
+    "x-aronia-catalog-hash": "sha256:52d4c2bda04bdf71bf409d6d7d0ff976a7ce8820f1aa091895483e0c480021b7"
   },
   "servers": [
     {
@@ -528,7 +528,7 @@
     "/changesets/{changeset}/abandon": {
       "post": {
         "operationId": "changesets.abandon",
-        "summary": "Abandon a changeset: its drafts are discarded and entries created in it removed. Nothing published changes. A scheduled changeset must be unscheduled first.",
+        "summary": "Abandon a changeset: its drafts are discarded and entries created in it removed, which can't be undone. Nothing published changes. A scheduled changeset must be unscheduled first. Confirmed with the token from a dry run.",
         "tags": [
           "changesets"
         ],
@@ -624,12 +624,14 @@
         ],
         "x-aronia-idempotent": false,
         "x-aronia-dry-run": true,
-        "x-aronia-destructive": false,
+        "x-aronia-destructive": true,
         "x-aronia-long-running": false,
         "x-aronia-reasons": [
           "not_found/changeset",
           "conflict/revisionMismatch",
-          "conflict/changesetNotOpen"
+          "conflict/changesetNotOpen",
+          "needs_confirmation/confirmTokenRequired",
+          "conflict/approvalStale"
         ]
       }
     },

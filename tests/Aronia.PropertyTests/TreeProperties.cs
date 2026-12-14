@@ -550,10 +550,10 @@ public sealed class TreeProperties
                     var (status, _) = await api.TrySendAsync(HttpMethod.Post, $"changesets/{changeset}/publish", null);
                     if (status != HttpStatusCode.OK)
                     {
-                        await api.TrySendAsync(HttpMethod.Post, $"changesets/{changeset}/abandon", null);
+                        await api.ConfirmedAsync($"changesets/{changeset}/abandon");
                         foreach (var later in changesets.SkipWhile(c => c != changeset).Skip(1))
                         {
-                            await api.TrySendAsync(HttpMethod.Post, $"changesets/{later}/abandon", null);
+                            await api.ConfirmedAsync($"changesets/{later}/abandon");
                         }
                         clean = false;
                         return;
@@ -643,6 +643,22 @@ public sealed class TreeProperties
             var response = await host.Authoring.SendAsync(request);
             var text = await response.Content.ReadAsStringAsync();
             Assert.True((int)response.StatusCode < 500, $"{method} {url} {body?.ToJsonString()}: {(int)response.StatusCode} {text}");
+            return (response.StatusCode, text.Length == 0 ? [] : JsonNode.Parse(text)!.AsObject());
+        }
+
+        /// <summary>A POST confirmed with its dry run's token (changesets.abandon): the dry run's refusal, if any, is the answer.</summary>
+        public async Task<(HttpStatusCode Status, JsonObject Json)> ConfirmedAsync(string url)
+        {
+            using var dry = await host.Authoring.PostAsync(url + "?dryRun=true", null);
+            if (!dry.IsSuccessStatusCode)
+            {
+                return (dry.StatusCode, JsonNode.Parse(await dry.Content.ReadAsStringAsync())!.AsObject());
+            }
+            using var request = new HttpRequestMessage(HttpMethod.Post, url);
+            request.Headers.Add("Aronia-Confirm-Token", dry.Headers.GetValues("Aronia-Confirm-Token").Single());
+            using var response = await host.Authoring.SendAsync(request);
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.True((int)response.StatusCode < 500, $"POST {url}: {(int)response.StatusCode} {text}");
             return (response.StatusCode, text.Length == 0 ? [] : JsonNode.Parse(text)!.AsObject());
         }
 
