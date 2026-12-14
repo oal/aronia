@@ -48,3 +48,5 @@ export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, describeStack, holdRefreshe
 export type { BridgeOptions, EditMessage, EditMessages, EditableField, FieldsMessage, FocusMessage, HighlightMessage, OverlayOptions, PatchMessage, ReadyMessage } from "./bridge.js";
 export { hasStega, previewWantsStega, stegaClean, stegaDecode, stegaEncode, stegaEncodeBefore, stegaSplit } from "./stega.js";
 export type { StegaSegment } from "./stega.js";
+export { withMarksInTextOnly } from "./markup.js";
+export type { MarkupOptions } from "./markup.js";

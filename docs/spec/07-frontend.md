@@ -690,7 +690,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   warning over that. **`robots.txt`** refuses everything where the site isn't indexable.
 - **Preview.** The routes are `/__aronia/preview`, its `exit` and `stream`, with the cookies, slots and admin-origin check of
   `handlePreviewRequest`; the token is checked in process. Values carry [stega marks](#stega) only in the admin's pane, and only
-  in the page's text: they are taken out of the head, attributes, scripts and styles as the page is sent. A value a template
+  in the page's text and the attributes the overlay reads (`alt`, `title`, `aria-label`): they are taken out of the head,
+  other attributes, scripts and styles as the page is sent. A value a template
   compares is marked all the same there, so compare ids and enums, or use `[Stega(false)]`. `Edit(a => a.Heading)` gives an element its
   address outright, `Edit(item, a => a.Heading)` for an entry from a list or a singleton. In a component view, `Edit` addresses an
   embedded component's field at its place in the page (`sections[k:7Hq2].text`, given `ComponentList`'s or `ComponentItem`'s
@@ -1129,6 +1130,16 @@ frame without a confirmed admin origin never carry it.
   cut it to a length, or put it in a URL. Clean it first. The adapters' helpers clean what they write outside the
   body (`pageHead`, `seoHead`, `<title>`, meta tags, JSON-LD, `alt` written by `Image`), and the client cleans values
   it uses itself (paths it resolves, cache keys). The sample front end and both starters clean where they compare.
+- **Marks in text only.** Where a front end sends a page whole, the page keeps its marks only in its text and in the
+  attributes the overlay reads (`alt`, `title`, `aria-label`); the head, every other attribute, comments, scripts,
+  styles, titles and text areas lose theirs as the page is sent, so a template that writes a marked value into a class
+  name, a URL or the head itself breaks nothing in the pane. Razor's pages (`Markup.WithMarksInTextOnly`) and Astro's
+  middleware (a page read whole, without `stream`; `astro-island` elements, which hydrate from their props, are left as
+  rendered) do this. The TanStack Start adapter doesn't: it streams the page and puts its loaders' data in a script for
+  hydration, which a pass over the HTML would set apart from what the client renders; there the helpers clean what they
+  write, and a template cleans a value it puts in an attribute or the head itself (`stegaClean`). The walk is written
+  twice, on purpose (`Aronia.Razor`'s `Markup` and `@aronia-cms/preview`'s `withMarksInTextOnly`), on one set of
+  fixtures (`tests/fixtures/stega/markup.json`).
 - **The overlay** finds marks in text nodes (a `TreeWalker` at mount, then a `MutationObserver`) and in the `alt`,
   `title` and `aria-label` attributes, and keeps each element's addresses in a `WeakMap`: it never writes to the DOM
   the framework renders, so hydration is untouched. A marked text node's region is its parent element; an element

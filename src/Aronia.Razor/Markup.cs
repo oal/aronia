@@ -4,9 +4,10 @@ using Aronia.Content;
 namespace Aronia.Razor;
 
 /// <summary>
-/// Takes stega marks out of a rendered page except in the text of its body (docs/spec/07-frontend.md#stega): a mark in the
-/// head, an attribute or a script is of no use to the overlay, and in a class name or a JSON block it breaks something.
-/// Done once on the whole page, so no template has to remember it.
+/// Takes stega marks out of a rendered page except in its text and the attributes the overlay reads
+/// (docs/spec/07-frontend.md#stega): a mark in the head, another attribute or a script is of no use to the overlay, and
+/// in a class name, a URL or a JSON block it breaks something. Done once on the whole page, so no template has to
+/// remember it.
 /// </summary>
 internal static class Markup
 {
@@ -35,15 +36,20 @@ internal static class Markup
         return html.Contains(Stega.Delimiter, StringComparison.Ordinal) ? Encoding.UTF8.GetBytes(WithMarksInTextOnly(html)) : page;
     }
 
+    /// <summary>
+    /// The page with its marks left in text and in the attributes the overlay reads (<c>alt</c>, <c>title</c>,
+    /// <c>aria-label</c>) only. Written twice, on purpose: here and as <c>withMarksInTextOnly</c> in
+    /// <c>@aronia-cms/preview</c>'s <c>markup.ts</c>; both run <c>tests/fixtures/stega/markup.json</c>. One pass over the
+    /// page: a tag's quoted values may hold a <c>&gt;</c>, and a script's or a style's text is never read as markup.
+    /// </summary>
     internal static string WithMarksInTextOnly(string html)
     {
-        var result = new StringBuilder(html.Length);
-        var at = html.IndexOf("<body", StringComparison.OrdinalIgnoreCase);
-        if (at < 0)
+        if (!html.Contains(Stega.Delimiter, StringComparison.Ordinal))
         {
-            return Stega.Clean(html);
+            return html;
         }
-        result.Append(Stega.Clean(html[..at]));
+        var result = new StringBuilder(html.Length);
+        var at = 0;
         while (at < html.Length)
         {
             var open = html.IndexOf('<', at);
@@ -58,14 +64,19 @@ internal static class Markup
                 at = Cleaned(html.IndexOf("-->", at + 4, StringComparison.Ordinal) is >= 0 and var end ? end + 3 : html.Length);
                 continue;
             }
-            if (at + 1 >= html.Length || !(char.IsAsciiLetter(html[at + 1]) || html[at + 1] is '/' or '!'))
+            if (at + 1 >= html.Length || !(char.IsAsciiLetter(html[at + 1]) || html[at + 1] is '/' or '!' or '?'))
             {
                 // A "<" in text that markup of the app's own left as it is.
                 result.Append(html[at++]);
                 continue;
             }
+            if (!char.IsAsciiLetter(html[at + 1]))
+            {
+                at = Cleaned(TagEnd(html, at));
+                continue;
+            }
             var name = Name(html, at + 1);
-            at = Cleaned(TagEnd(html, at));
+            at = StartTag(at + 1 + name.Length);
             if (RawText.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
                 at = Cleaned(html.IndexOf("</" + name, at, StringComparison.OrdinalIgnoreCase) is >= 0 and var close ? close : html.Length);
@@ -78,12 +89,81 @@ internal static class Markup
             result.Append(Stega.Clean(html[at..end]));
             return end;
         }
+
+        // A start tag's attributes, from after its name to after its ">": the values of the ones the overlay reads as
+        // they are, the rest cleaned.
+        int StartTag(int i)
+        {
+            var from = at;
+            while (i < html.Length && html[i] != '>')
+            {
+                if (IsSpace(html[i]) || html[i] == '/')
+                {
+                    i++;
+                    continue;
+                }
+                var nameStart = i++;
+                while (i < html.Length && !IsSpace(html[i]) && html[i] is not ('=' or '>' or '/'))
+                {
+                    i++;
+                }
+                var attribute = html.AsSpan(nameStart, i - nameStart);
+                var j = SkipSpace(i);
+                if (j >= html.Length || html[j] != '=')
+                {
+                    continue;
+                }
+                j = SkipSpace(j + 1);
+                int valueStart, valueEnd;
+                if (j < html.Length && html[j] is '"' or '\'')
+                {
+                    valueStart = j + 1;
+                    valueEnd = html.IndexOf(html[j], valueStart) is >= 0 and var q ? q : html.Length;
+                    i = Math.Min(valueEnd + 1, html.Length);
+                }
+                else
+                {
+                    valueStart = j;
+                    valueEnd = j;
+                    while (valueEnd < html.Length && !IsSpace(html[valueEnd]) && html[valueEnd] != '>')
+                    {
+                        valueEnd++;
+                    }
+                    i = valueEnd;
+                }
+                if (Overlay(attribute))
+                {
+                    result.Append(Stega.Clean(html[from..valueStart])).Append(html, valueStart, valueEnd - valueStart);
+                    from = valueEnd;
+                }
+            }
+            var end = Math.Min(i + 1, html.Length);
+            result.Append(Stega.Clean(html[from..end]));
+            return end;
+        }
+
+        int SkipSpace(int i)
+        {
+            while (i < html.Length && IsSpace(html[i]))
+            {
+                i++;
+            }
+            return i;
+        }
     }
+
+    /// <summary>HTML's whitespace (the TypeScript walk's <c>isSpace</c>).</summary>
+    private static bool IsSpace(char c) => c is ' ' or '\t' or '\n' or '\r' or '\f';
+
+    /// <summary>The attributes whose marks the overlay reads (<c>MARKED_ATTRIBUTES</c> in <c>@aronia-cms/preview</c>).</summary>
+    private static bool Overlay(ReadOnlySpan<char> attribute) =>
+        attribute.Equals("alt", StringComparison.OrdinalIgnoreCase) || attribute.Equals("title", StringComparison.OrdinalIgnoreCase)
+        || attribute.Equals("aria-label", StringComparison.OrdinalIgnoreCase);
 
     private static string Name(string html, int at)
     {
         var end = at;
-        while (end < html.Length && char.IsAsciiLetterOrDigit(html[end]))
+        while (end < html.Length && (char.IsAsciiLetterOrDigit(html[end]) || html[end] == '-'))
         {
             end++;
         }
