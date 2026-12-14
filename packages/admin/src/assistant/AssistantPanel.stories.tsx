@@ -1,0 +1,111 @@
+// Covers: AssistantProvider.tsx, parts.tsx
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { assistantChangeset, assistantConfig, assistantHost, assistantTitle, conversations, shortenTurn } from "../../testing/assistantFixtures.js";
+import { problem } from "../../testing/fakeHost.js";
+import { StoryRouter } from "../../testing/StoryRouter.js";
+import { ids } from "../../testing/fixtures.js";
+import { AroniaError, toProblem } from "@aronia-cms/client";
+import { AssistantButton, AssistantPanel } from "./AssistantPanel.js";
+import { AssistantProvider, type AssistantInitial } from "./AssistantProvider.js";
+import { EMPTY } from "./conversation.js";
+
+function Panel({ initial }: { initial: AssistantInitial }) {
+  return (
+    <StoryRouter path={`/entries/${ids.springHours}`}>
+      <AssistantProvider initial={{ open: true, ...initial }}>
+        <div className="story-assistant">
+          <div>
+            <AssistantButton />
+          </div>
+          <AssistantPanel />
+        </div>
+      </AssistantProvider>
+    </StoryRouter>
+  );
+}
+
+/**
+ * The assistant's panel (M22-B): the conversation as a log (the person's messages, the assistant's Markdown, its tool
+ * calls as rows linking to their entries at the changeset), the changeset's card at the top, a confirmation as a card,
+ * and the box, which takes Enter to send and Shift+Enter for a new line. Every state comes from the turns' events.
+ */
+const meta = {
+  title: "Assistant/Panel",
+  component: Panel,
+  args: { initial: { conversation: EMPTY } },
+  parameters: { fakeHost: assistantHost(), assistant: assistantConfig, layout: "fullscreen" },
+} satisfies Meta<typeof Panel>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** A new conversation: nothing asked yet, the budget left today under the box. */
+export const Empty: Story = {};
+
+/** With more than one model on the host, a new conversation offers the choice. */
+export const ChooseAModel: Story = { parameters: { fakeHost: assistantHost({ models: ["default", "thorough"] }), assistant: { models: ["default", "thorough"], budget: true } } };
+
+/** A turn on its way: the person's message, a tool row still working, and text as it streams (not read out until done). */
+export const Streaming: Story = {
+  args: {
+    initial: {
+      conversation: EMPTY,
+      live: {
+        person: shortenTurn.person,
+        answered: {},
+        items: [
+          { kind: "tool", key: "l0", toolCall: "c1", tool: "search", input: { q: "spring hours" }, outcome: "ok", reason: null, message: null, result: null },
+          { kind: "tool", key: "l1", toolCall: "c2", tool: "get_entry", input: { entry: ids.springHours }, outcome: "running", reason: null, message: null, result: null },
+          { kind: "text", key: "l2", text: "Found it. I'll shorten the **summary** of" },
+        ],
+      },
+    },
+  },
+};
+
+/** After a turn: the changeset the first write made (Open and Preview), the tool rows, the answer in Markdown. */
+export const ChangesetAndToolRows: Story = { args: { initial: { conversation: conversations["edited"]! } } };
+
+/** The first write made a changeset this tab doesn't work in: the panel offers to switch, so the form shows its changes. */
+export const OffersTheChangeset: Story = { args: { initial: { conversation: conversations["edited"]!, switchOffer: assistantChangeset } } };
+
+/** A write the host asks about: the card says what the dry run showed, with Apply and Don't; the box waits. */
+export const Confirmation: Story = { args: { initial: { conversation: conversations["asking"]! } } };
+
+/** A refusal reaches the model and shows as the row's reason in words. */
+export const Refusal: Story = { args: { initial: { conversation: conversations["refused"]! } } };
+
+/** The turn stopped at the step limit: what it did stays, and it says how to go on. */
+export const StepLimit: Story = { args: { initial: { conversation: conversations["steps"]! } } };
+
+/** The model failed mid-turn: what was done stays, with the provider's message. */
+export const ModelFailed: Story = { args: { initial: { conversation: conversations["failed"]! } } };
+
+/** The person stopped a turn. */
+export const Stopped: Story = { args: { initial: { conversation: conversations["edited"]!, stopped: true } } };
+
+/** Refused before it started: the conversation is longer than the host takes, so it offers a new one. */
+export const TooLong: Story = {
+  args: {
+    initial: {
+      conversation: conversations["edited"]!,
+      problem: new AroniaError(
+        toProblem(400, (problem(400, "usage", "conversationTooLong", "The conversation is longer than this host's 200000 tokens.", "Continue in a new conversation that starts from a summary of this one.").body)),
+      ),
+    },
+  },
+};
+
+/** Today's budget is spent: the box is closed until tomorrow (UTC). */
+export const BudgetSpent: Story = { args: { initial: { conversation: conversations["edited"]! } }, parameters: { fakeHost: assistantHost({ remaining: 0 }) } };
+
+/** The host turned it off (here, a database restored from another environment). */
+export const Off: Story = {
+  parameters: { fakeHost: assistantHost({ off: "the database was restored from another environment, so outbound calls are off until it is adopted (aronia env adopt)." }) },
+};
+
+/** Its changeset changes three entries, in review. */
+export const ChangesetInReview: Story = {
+  args: { initial: { conversation: { ...conversations["edited"]!, changeset: { id: assistantChangeset, title: assistantTitle } } } },
+  parameters: { fakeHost: assistantHost({ entries: 3, state: "in_review" }) },
+};

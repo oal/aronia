@@ -1,0 +1,404 @@
+// The assistant's panel (docs/spec/13-admin.md#the-assistant-m22): the top line's Assistant button, and the panel it
+// opens, docked on the right of the frame (over the page below 1200 px, a sheet on a phone). The conversation is a log
+// of the person's messages, the assistant's text as it streams, its tool calls as rows, a confirmation as a card; the
+// changeset shows as a card at the top once there is one. The box takes Enter to send and Shift+Enter for a new line,
+// and Stop while a turn runs. The panel is drawn from the tab's assistant (AssistantProvider), so the full-screen preview
+// can draw it too (M22-C, `variant="window"`).
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Button as AriaButton, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { useApp, useSite, useWorkingIn, type ChangesetRecord } from "../app.js";
+import { dryRunOutdated } from "../api.js";
+import { Icon } from "../components/icons.js";
+import { ProblemNotice, Loading } from "../components/Problem.js";
+import { refreshAfterChange } from "../components/refresh.js";
+import { Button, Notice, SelectField } from "../components/ui.js";
+import { usePersonName } from "../components/PersonMenu.js";
+import { hereInAdmin } from "../editor/preview/fullScreen.js";
+import { useI18n } from "../i18n/i18n.js";
+import { FINISHED_STATES } from "../model/workingIn.js";
+import { useAssistant, type AssistantApi } from "./AssistantProvider.js";
+import { endWorthSaying, transcript, withAnswered, type Item } from "./conversation.js";
+import { AssistantText, ChangesetCard, ConfirmCard, PersonMessage, ToolRow, TurnEndNotice, TurnProblem } from "./parts.js";
+import type { JsonObject } from "./wire.js";
+
+/** The top line's Assistant button (beside Search), for whoever may use the assistant on a host that has it on. */
+export function AssistantButton() {
+  const { t } = useI18n();
+  const assistant = useAssistant();
+  if (!assistant.available) return null;
+  return (
+    <button
+      ref={assistant.opener}
+      type="button"
+      className="assistant-button"
+      aria-expanded={assistant.open}
+      aria-controls={assistant.open ? "assistant-panel" : undefined}
+      onClick={() => assistant.setOpen(!assistant.open)}
+      data-testid="assistant-button"
+    >
+      <Icon name="spark" />
+      <span className="assistant-button-label">{t("assistant.open")}</span>
+    </button>
+  );
+}
+
+/** Today in the person's time zone (YYYY-MM-DD) and the zone's name. */
+function today(): { today: string; timeZone: string } {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  return { today: parts, timeZone };
+}
+
+/**
+ * What the person is looking at, for each turn (08: context from the admin), as structured data: the route, the open
+ * entry (id, type, locale and layer), the site, the layer the tab works in, the person's name and the admin's language,
+ * the date and time zone. `extra` is what a host page adds (the full-screen preview's page, M22-C).
+ */
+export function useTurnContext(extra?: JsonObject): () => JsonObject {
+  const { lang } = useI18n();
+  const { name } = usePersonName();
+  const { site } = useSite();
+  const { changeset } = useWorkingIn();
+  const { focus } = useAssistant();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const latest = useRef<() => JsonObject>(() => ({}));
+  latest.current = () => {
+    const here = hereInAdmin(pathname);
+    const context: JsonObject = { route: `/admin${here === "/" ? "/" : here}`, language: lang, ...today() };
+    if (name) context["person"] = name;
+    if (site) context["site"] = site;
+    context["layer"] = focus?.changeset ?? changeset ?? "shared";
+    if (focus) {
+      context["entry"] = focus.entry;
+      if (focus.type) context["type"] = focus.type;
+      if (focus.locale) context["locale"] = focus.locale;
+    }
+    return { ...context, ...(extra ?? {}) };
+  };
+  return () => latest.current();
+}
+
+/** The log's items, the kept transcript then the live turn's. */
+function useItems(assistant: AssistantApi): { items: Item[]; person: string | null; liveItems: Item[] } {
+  const { conversation, live } = assistant;
+  const items = withAnswered(transcript(conversation.messages, conversation.pending), live);
+  return { items, person: live?.person ?? null, liveItems: live?.items ?? [] };
+}
+
+/** The panel, while it is open. `variant` is where it is drawn: docked in the frame (M22-B), a window over full screen (M22-C). */
+export function AssistantPanel({ variant = "docked", context }: { variant?: "docked" | "window"; context?: JsonObject }) {
+  const assistant = useAssistant();
+  if (!assistant.open) return null;
+  return <PanelBody assistant={assistant} variant={variant} context={context} />;
+}
+
+function PanelBody({ assistant, variant, context }: { assistant: AssistantApi; variant: "docked" | "window"; context: JsonObject | undefined }) {
+  const { t } = useI18n();
+  const titleId = useId();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const contextOf = useTurnContext(context);
+  const { conversation, running, state } = assistant;
+  const { items, person, liveItems } = useItems(assistant);
+  const changeset = conversation.changeset;
+  const empty = items.length === 0 && person === null && liveItems.length === 0;
+  const off = state !== undefined && !state.on;
+  const spent = state?.budget !== null && state?.budget !== undefined && state.budget.remaining <= 0;
+  const blocked = off || spent || conversation.pending !== null;
+
+  // Opening moves focus to the box.
+  useEffect(() => {
+    box.current?.focus();
+  }, []);
+  // The log follows what comes in, unless the person scrolled up to read.
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  });
+
+  const close = () => assistant.setOpen(false);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape" && !event.defaultPrevented && !newOpen) {
+      event.preventDefault();
+      close();
+    }
+  };
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    if (running || blocked || assistant.draft.trim().length === 0) return;
+    following.current = true;
+    void assistant.send(assistant.draft, contextOf());
+  };
+  const onBoxKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  };
+  const startNew = () => {
+    if (changeset !== null) setNewOpen(true);
+    else assistant.reset();
+  };
+  const models = state?.models ?? assistant.config?.models ?? [];
+  const budget = state?.budget ?? null;
+  return (
+    <aside id="assistant-panel" className="assistant" data-variant={variant} aria-labelledby={titleId} onKeyDown={onKeyDown} data-testid="assistant-panel">
+      <header className="assistant-head">
+        <h2 id={titleId} className="assistant-title">
+          <Icon name="spark" />
+          {t("assistant.title")}
+        </h2>
+        <div className="assistant-head-actions">
+          <Button variant="quiet" size="sm" icon="plus" onPress={startNew} isDisabled={empty && changeset === null} data-testid="assistant-new">
+            {t("assistant.new")}
+          </Button>
+          <AriaButton className="icon-button" aria-label={t("assistant.close")} onPress={close} data-testid="assistant-close">
+            <Icon name="close" />
+          </AriaButton>
+        </div>
+      </header>
+      {changeset ? <ChangesetCard id={changeset.id} title={changeset.title} /> : null}
+      <SwitchOffer assistant={assistant} />
+      <div
+        ref={log}
+        className="assistant-log"
+        role="log"
+        aria-label={t("assistant.log")}
+        aria-busy={running}
+        tabIndex={0}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+        data-testid="assistant-log"
+      >
+        {empty ? (
+          <div className="assistant-welcome">
+            <p className="assistant-welcome-title">{t("assistant.welcome.title")}</p>
+            <p>{t("assistant.welcome.text")}</p>
+            {models.length > 1 ? (
+              <SelectField
+                label={t("assistant.model")}
+                value={conversation.model ?? state?.defaultModel ?? models[0]!}
+                onChange={(model) => assistant.setModel(model)}
+                options={models.map((m) => ({ id: m, label: m }))}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        {items.map((item) => (
+          <LogItem key={item.key} item={item} changeset={changeset?.id ?? null} />
+        ))}
+        {person !== null ? <PersonMessage text={person} /> : null}
+        {liveItems.map((item, i) => (
+          <LogItem key={item.key} item={item} changeset={changeset?.id ?? null} streaming={running && i === liveItems.length - 1} />
+        ))}
+        {running && liveItems.length === 0 ? (
+          <p className="assistant-thinking" data-testid="assistant-thinking">
+            <span className="spinner" aria-hidden="true" />
+            {t("assistant.thinking")}
+          </p>
+        ) : null}
+        {conversation.pending && !running ? <ConfirmCard pending={conversation.pending} changeset={changeset?.id ?? null} busy={running} onAnswer={(apply) => void assistant.answer(apply)} /> : null}
+        {endWorthSaying(conversation.end) && !running ? <TurnEndNotice end={conversation.end} /> : null}
+        {assistant.stopped && !running ? (
+          <Notice tone="info" testId="assistant-stopped">
+            <p>{t("assistant.stopped")}</p>
+          </Notice>
+        ) : null}
+        {assistant.problem && !running ? <TurnProblem error={assistant.problem} onNewConversation={startNew} /> : null}
+      </div>
+      <div className="assistant-status visually-hidden" role="status" data-testid="assistant-status">
+        {running ? "" : items.length > 0 ? t("assistant.answered") : ""}
+      </div>
+      {off ? (
+        <Notice tone="warning" title={t("assistant.off.title")} testId="assistant-off">
+          <p>{t("assistant.off.text")}</p>
+          {state?.off ? <p className="notice-hint">{state.off}</p> : null}
+        </Notice>
+      ) : spent ? (
+        <Notice tone="warning" title={t("assistant.budget.spentTitle")} testId="assistant-spent">
+          <p>{t("assistant.budget.spent")}</p>
+        </Notice>
+      ) : null}
+      {assistant.stateError ? <ProblemNotice error={assistant.stateError} /> : null}
+      <form className="assistant-compose" onSubmit={submit}>
+        <label className="visually-hidden" htmlFor={`${titleId}-box`}>
+          {t("assistant.message")}
+        </label>
+        <textarea
+          ref={box}
+          id={`${titleId}-box`}
+          className="assistant-box"
+          rows={3}
+          value={assistant.draft}
+          placeholder={conversation.pending ? t("assistant.answerFirst") : t("assistant.placeholder")}
+          onChange={(e) => assistant.setDraft(e.target.value)}
+          onKeyDown={onBoxKey}
+          disabled={blocked}
+          aria-describedby={`${titleId}-keys`}
+          data-testid="assistant-box"
+        />
+        <div className="assistant-compose-row">
+          <span id={`${titleId}-keys`} className="assistant-keys">
+            {budget && !spent ? t("assistant.budget.left", { percent: Math.max(0, Math.min(100, Math.round((budget.remaining / Math.max(1, budget.daily)) * 100))) }) : t("assistant.keys")}
+          </span>
+          {running ? (
+            <Button size="sm" icon="close" onPress={assistant.stop} data-testid="assistant-stop">
+              {t("assistant.stop")}
+            </Button>
+          ) : (
+            <Button variant="primary" size="sm" type="submit" isDisabled={blocked || assistant.draft.trim().length === 0} data-testid="assistant-send">
+              {t("assistant.send")}
+            </Button>
+          )}
+        </div>
+      </form>
+      {newOpen && changeset ? (
+        <NewConversationDialog
+          changeset={changeset.id}
+          onClose={() => setNewOpen(false)}
+          onDone={() => {
+            setNewOpen(false);
+            assistant.reset();
+            box.current?.focus();
+          }}
+        />
+      ) : null}
+    </aside>
+  );
+}
+
+function LogItem({ item, changeset, streaming = false }: { item: Item; changeset: string | null; streaming?: boolean }) {
+  switch (item.kind) {
+    case "person":
+      return <PersonMessage text={item.text} />;
+    case "text":
+      return <AssistantText text={item.text} streaming={streaming} />;
+    case "tool":
+      return <ToolRow item={item} changeset={changeset} />;
+  }
+}
+
+/** When the conversation's first write made its changeset: offers to work in it, so the form and the preview show its changes. */
+function SwitchOffer({ assistant }: { assistant: AssistantApi }) {
+  const { t } = useI18n();
+  const { setChangeset } = useWorkingIn();
+  const offer = assistant.switchOffer;
+  if (offer === null) return null;
+  return (
+    <Notice tone="info" title={t("assistant.switch.title")} testId="assistant-switch">
+      <p>{t("assistant.switch.text")}</p>
+      <div className="assistant-switch-actions">
+        <Button
+          size="sm"
+          variant="primary"
+          onPress={() => {
+            void setChangeset(offer).then((switched) => {
+              if (switched) assistant.dismissSwitch();
+            });
+          }}
+          data-testid="assistant-switch-yes"
+        >
+          {t("assistant.switch.yes")}
+        </Button>
+        <Button size="sm" variant="quiet" onPress={assistant.dismissSwitch}>
+          {t("assistant.switch.no")}
+        </Button>
+      </div>
+    </Notice>
+  );
+}
+
+/**
+ * New conversation with a changeset: one that is finished, or has no changes, is left as it is; one that has changes
+ * asks Keep the changeset or Abandon it (`changesets.abandon`, after its dry run).
+ */
+function NewConversationDialog({ changeset, onClose, onDone }: { changeset: string; onClose: () => void; onDone: () => void }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const { api } = useApp();
+  const queries = useQueryClient();
+  const { changeset: workingIn, setChangeset } = useWorkingIn();
+  const [view, setView] = useState<ChangesetRecord | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api
+      .call("changesets.get", { changeset })
+      .then((read) => {
+        if (!live) return;
+        // Nothing to decide: finished, or nothing in it.
+        if (FINISHED_STATES.includes(read.state) || read.entries.length === 0) onDone();
+        else setView(read);
+      })
+      .catch(() => {
+        if (live) onDone();
+      });
+    return () => {
+      live = false;
+    };
+    // Read once when the dialog opens.
+  }, [api, changeset]);
+  const abandon = async () => {
+    if (!view) return;
+    setBusy(true);
+    setError(null);
+    try {
+      for (let round = 0; round < 2; round++) {
+        const current = round === 0 ? view : await api.call("changesets.get", { changeset });
+        let token: string | null = null;
+        await api.call("changesets.abandon", { changeset, version: current.version }, { dryRun: true, onConfirmToken: (tk) => (token = tk) });
+        try {
+          await api.call("changesets.abandon", { changeset, version: current.version }, token ? { confirmToken: token } : {});
+          break;
+        } catch (err) {
+          if (round === 0 && dryRunOutdated(err)) continue;
+          throw err;
+        }
+      }
+      if (workingIn === changeset) await setChangeset(null);
+      await refreshAfterChange(queries, changeset);
+      onDone();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (view === null) {
+    return null;
+  }
+  return (
+    <ModalOverlay className="modal-overlay" isOpen onOpenChange={(open) => (open ? undefined : onClose())} isDismissable={!busy}>
+      <Modal className="modal">
+        <Dialog role="alertdialog" className="dialog" data-testid="assistant-new-dialog">
+          <Heading slot="title" className="dialog-title">
+            {t("assistant.newDialog.title")}
+          </Heading>
+          <div className="dialog-body">
+            <p>{t("assistant.newDialog.text", { title: view.title, count: view.entries.length })}</p>
+            {busy ? <Loading label={t("assistant.newDialog.abandoning")} /> : null}
+            {error ? <ProblemNotice error={error} /> : null}
+          </div>
+          <div className="dialog-actions">
+            <Button onPress={onClose} isDisabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="danger" onPress={() => void abandon()} isDisabled={busy} data-testid="assistant-abandon">
+              {t("assistant.newDialog.abandon")}
+            </Button>
+            <Button variant="primary" onPress={onDone} isDisabled={busy} data-testid="assistant-keep">
+              {t("assistant.newDialog.keep")}
+            </Button>
+          </div>
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}

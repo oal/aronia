@@ -4728,3 +4728,208 @@ export async function m22aFlow({ browser, host, storageState, out, dev, article 
   await asDev("POST", `changesets/${cs}/abandon`, {});
   return written;
 }
+
+/**
+ * M22-B: the admin assistant. On the scripted model (scripts/assistant-model.mjs, an OpenAI-compatible endpoint on
+ * loopback): the panel opened from the top line beside the editor, a request streamed with its tool rows, the changeset
+ * its first write made (its card, the offer to work in it, the form following), a delete confirmed with Apply, the
+ * conversation kept across a reload, the changeset's page from the card, Norwegian and dark, phone width, and New
+ * conversation abandoning the changeset. With `live` (a real model, E2E_ASSISTANT_LIVE=1) the requests are a person's
+ * and only what any model must do is checked. Screenshots in artifacts/admin-shots/m22-b/ (m22-b-live/).
+ */
+export async function m22bFlow({ browser, host, storageState, out, dev, article, live = false }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot } = flowKit({ browser, host, out, asDev, written });
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(typeof what === "function" ? await what() : what);
+  };
+  // A real model takes its time; the scripted one answers at once.
+  const turnTries = live ? 1600 : 160;
+  // A published page for the assistant to delete (it asks first).
+  const slug = `old-winter-exhibition-${Date.now().toString(36)}`;
+  const home = (await asDev("GET", "entries?type=landingPage&limit=1")).items[0]?.id ?? fail("no front page");
+  const old = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent: home, locale: "en", target: "shared", fields: { slug, heading: "Old winter exhibition" } })).entry.id;
+  await asDev("POST", `entries/${old}/publish`, {});
+  const sharedSummary = (await asDev("GET", `entries/${article}?locale=en`)).fields.summary;
+  const kept = (page) =>
+    page.evaluate(() => {
+      const out = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const key = sessionStorage.key(i);
+        if (key?.startsWith("aronia:assistant:") || key === "aronia:working-in") out.push([key, sessionStorage.getItem(key)]);
+      }
+      return out;
+    });
+  const conversation = async (page) => {
+    const entry = (await kept(page)).find(([key]) => key.startsWith("aronia:assistant:"));
+    return entry ? JSON.parse(entry[1]) : null;
+  };
+  const turnEnded = (panel) => async () => (await panel.getByRole("log").getAttribute("aria-busy")) === "false" && (await panel.getByTestId("assistant-stop").count()) === 0;
+  const describePanel = async (panel) => (await panel.innerText().catch(() => "")).slice(0, 1500);
+
+  // 1. The editor on the article; the assistant from the top line: docked beside the page, focus in the box.
+  const a = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+  a.page.setDefaultTimeout(live ? 300_000 : 30_000);
+  await a.page.goto(live ? `${host}/admin/` : `${host}/admin/entries/${article}?locale=en`);
+  const button = a.page.getByTestId("assistant-button");
+  await button.waitFor({ timeout: 30_000 }).catch(() => fail("the top line has no Assistant button (is the assistant on, and does Ola hold assistant.use?)"));
+  await button.click();
+  const panel = a.page.getByTestId("assistant-panel");
+  await panel.waitFor();
+  const box = panel.getByTestId("assistant-box");
+  await until("opening the panel didn't put the focus in its box", () => box.evaluate((el) => el === document.activeElement), 20);
+  await check(a.page, a.errors, "the assistant's panel (en, light)");
+  await shoot(a.page, "empty-en-light-desktop");
+  ok("the Assistant button opens the panel docked beside the page, focus in its box; axe and CSP clean");
+
+  // 2. A request: streamed, its tool rows, then the answer; the first write made the conversation's changeset.
+  await box.fill(live ? "Make the intro of the newest article shorter." : "Make the summary of this article shorter");
+  await box.press("Enter");
+  await panel.getByTestId("assistant-tool").first().waitFor({ timeout: live ? 300_000 : 30_000 }).catch(async () => fail(`no tool row while the turn ran: ${await describePanel(panel)}`));
+  await shoot(a.page, "working-en-light-desktop");
+  await until(async () => `the turn didn't end: ${await describePanel(panel)}`, turnEnded(panel), turnTries);
+  if ((await panel.getByTestId("assistant-text").count()) === 0) fail(`the turn ended without an answer: ${await describePanel(panel)}`);
+  const first = await conversation(a.page);
+  const cs = first?.changeset?.id ?? null;
+  if (!live) {
+    if (cs === null) fail(`the first write made no changeset: ${await describePanel(panel)}`);
+    const inChangeset = (await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`)).fields.summary;
+    if (inChangeset === sharedSummary) fail("the assistant's update didn't reach its changeset's draft");
+    if ((await asDev("GET", `entries/${article}?locale=en`)).fields.summary !== sharedSummary) fail("the assistant's update changed the shared draft");
+    const rows = await panel.getByTestId("assistant-tool").allInnerTexts();
+    if (!rows.some((r) => r.includes("Updated"))) fail(`no Updated row: ${rows.join(" | ")}`);
+    ok(`the request streamed (${rows.length} tool rows), the update went into the conversation's changeset ${cs}, the shared draft untouched`);
+  } else {
+    ok(`the model answered (${(await panel.getByTestId("assistant-tool").count())} tool rows; changeset ${cs ?? "none yet"})`);
+  }
+  if (cs !== null) {
+    await panel.getByTestId("assistant-changeset").waitFor();
+    await shoot(a.page, "answered-en-light-desktop");
+    await check(a.page, a.errors, "the assistant after a turn (en, light)");
+  }
+
+  // 3. Work in it: the tab's edits go to the changeset, and the form shows the assistant's change.
+  if (!live && cs !== null) {
+    await panel.getByTestId("assistant-switch-yes").click();
+    await until("the tab didn't switch to the assistant's changeset", async () => (await kept(a.page)).some(([key, value]) => key === "aronia:working-in" && value === cs), 40);
+    const wanted = (await asDev("GET", `entries/${article}?locale=en&changeset=${cs}`)).fields.summary;
+    const field = a.page.locator('[data-path="summary"] textarea, [data-path="summary"] input').first();
+    await until(async () => `the form's summary reads ${JSON.stringify(await field.inputValue().catch(() => null))}, not the assistant's ${JSON.stringify(wanted)}`, async () => (await field.inputValue().catch(() => null)) === wanted, 60);
+    ok("Work in it switched the tab to the assistant's changeset, and the form shows its change");
+  }
+
+  // 4. A delete: the host asks first; the card shows the dry run; Apply runs it in the changeset.
+  await box.fill(live ? "Delete the page “Old winter exhibition”; it is out of date." : `Delete the entry ${old}`);
+  await box.press("Enter");
+  const card = panel.getByTestId("assistant-confirm");
+  const asked = await Promise.race([
+    card.waitFor({ timeout: live ? 600_000 : 30_000 }).then(() => true),
+    (async () => {
+      for (let i = 0; i < turnTries; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        if ((await card.count()) > 0) return true;
+        if (i > 8 && (await turnEnded(panel)())) return false;
+      }
+      return false;
+    })(),
+  ]);
+  if (!asked) {
+    if (!live) fail(`the delete didn't ask for confirmation: ${await describePanel(panel)}`);
+    ok("the live model didn't call delete_entry (no confirmation to show)");
+  } else {
+    if (!(await panel.getByTestId("assistant-box").isDisabled())) fail("the box takes a message while a confirmation waits");
+    await shoot(a.page, "confirm-en-light-desktop");
+    await check(a.page, a.errors, "the confirmation card (en, light)");
+    await card.getByTestId("assistant-apply").click();
+    await until(async () => `the turn after Apply didn't end: ${await describePanel(panel)}`, turnEnded(panel), turnTries);
+    const now = (await conversation(a.page))?.changeset?.id ?? cs;
+    if (!live) {
+      const view = await asDev("GET", `changesets/${now}`);
+      if (!view.entries.some((e) => e.id === old && e.changes.some((c) => c.kind === "delete"))) fail(`the applied delete isn't in the changeset: ${JSON.stringify(view.entries.map((e) => [e.id, e.changes]))}`);
+    }
+    await shoot(a.page, "applied-en-light-desktop");
+    ok("the delete asked first (the card with the dry run), and Apply recorded it in the changeset");
+  }
+
+  // 5. Kept in the tab: a reload shows the same conversation.
+  const before = await panel.getByTestId("assistant-person").count();
+  await a.page.reload();
+  await button.click();
+  await panel.waitFor();
+  await until("the conversation wasn't kept across a reload", async () => (await panel.getByTestId("assistant-person").count()) === before, 40);
+  ok(`a reload keeps the conversation (${before} messages from the person)`);
+
+  // 6. The changeset's card opens its page; the panel stays open beside it.
+  const csNow = (await conversation(a.page))?.changeset?.id ?? null;
+  if (csNow !== null) {
+    await panel.getByTestId("assistant-changeset-open").click();
+    await a.page.waitForURL(new RegExp(`/admin/changesets/${csNow}`));
+    await panel.waitFor();
+    await a.page.waitForTimeout(400);
+    await shoot(a.page, "changeset-page-en-light-desktop");
+    await check(a.page, a.errors, "the changeset's page with the panel (en, light)");
+    ok("Open on the card goes to the changeset's page, the panel beside it");
+  }
+  const state = await kept(a.page);
+  await cspCheck(a.page, "the assistant (en, light)", a.errors);
+  await a.context.close();
+
+  // 7. The same conversation in Norwegian and dark, and at phone width.
+  for (const [lang, theme, device] of [
+    ["nb", "dark", "desktop"],
+    ["en", "light", "phone"],
+    ["nb", "dark", "phone"],
+  ]) {
+    const b = await open({ lang, theme, device, storageState });
+    await b.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await b.page.goto(live || csNow === null ? `${host}/admin/` : `${host}/admin/entries/${article}?locale=en`);
+    await b.page.getByTestId("assistant-button").click();
+    const p = b.page.getByTestId("assistant-panel");
+    await p.waitFor();
+    if (lang === "nb") await p.getByRole("log", { name: "Samtale" }).waitFor();
+    await b.page.waitForTimeout(600);
+    await shoot(b.page, `conversation-${lang}-${theme}-${device}`);
+    await check(b.page, b.errors, `the assistant (${lang}, ${theme}, ${device})`);
+    if (device === "phone") {
+      const width = await p.evaluate((el) => el.getBoundingClientRect().width);
+      if (Math.abs(width - VIEWPORTS.phone.viewport.width) > 2) fail(`the panel is ${width} px wide on a ${VIEWPORTS.phone.viewport.width} px phone, not a sheet`);
+      // Escape closes it, focus back on the button.
+      await p.getByTestId("assistant-box").focus().catch(() => {});
+      await b.page.keyboard.press("Escape");
+      await p.waitFor({ state: "detached" });
+    }
+    await b.context.close();
+  }
+  ok("the conversation in Norwegian and dark, and as a sheet at phone width (Escape closes it): axe and CSP clean");
+
+  // 8. New conversation: the changeset has changes, so it asks; Abandon abandons it after its dry run.
+  if (!live && csNow !== null) {
+    const c = await open({ lang: "en", theme: "light", device: "desktop", storageState });
+    await c.context.addInitScript((entries) => {
+      for (const [key, value] of entries) sessionStorage.setItem(key, value);
+    }, state);
+    await c.page.goto(`${host}/admin/`);
+    await c.page.getByTestId("assistant-button").click();
+    const p = c.page.getByTestId("assistant-panel");
+    await p.getByTestId("assistant-new").click();
+    const dialog = c.page.getByTestId("assistant-new-dialog");
+    await dialog.waitFor();
+    await shoot(c.page, "new-conversation-en-light-desktop");
+    await dialog.getByTestId("assistant-abandon").click();
+    await dialog.waitFor({ state: "detached" });
+    await until("New conversation's Abandon didn't abandon the changeset", async () => (await asDev("GET", `changesets/${csNow}`)).state === "abandoned", 40);
+    if ((await p.getByTestId("assistant-person").count()) !== 0) fail("the conversation wasn't cleared");
+    ok("New conversation asked Keep or Abandon, and Abandon abandoned the changeset after its dry run");
+    await c.context.close();
+  }
+  await asDev("POST", `entries/${old}/delete`, {}).catch(() => {});
+  return written;
+}

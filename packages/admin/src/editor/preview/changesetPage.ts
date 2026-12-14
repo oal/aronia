@@ -1,0 +1,51 @@
+// The page a changeset's full-screen preview opens at (M22-A), shared by the changeset's page and the assistant's
+// changeset card: in the changeset's order, the first of its first 20 entries with an address there (its own, or its
+// place's in the changeset's tree), else the front page of the first entry's site. The entries are read a few at a time,
+// not one after another.
+import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import { sitePath } from "./link.js";
+
+/** How many of a changeset's entries Preview looks at for a page to open, and how many it reads at once. */
+const PREVIEW_LOOKS = 20;
+const PREVIEW_AT_ONCE = 5;
+
+/** `fn` over `items`, at most `limit` at once; the results in the items' order. */
+async function inParallel<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next++;
+      results[at] = await fn(items[at]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+export interface PreviewPage {
+  site: string;
+  path: string;
+  locale: string | null;
+}
+
+/** Where a changeset's preview opens, or why it can't: `nothing` (no entries) or `noSite` (none of them is on a site). */
+export async function changesetPreviewPage(api: AuthoringClient, changeset: string, entries: readonly string[]): Promise<PreviewPage | "nothing" | "noSite"> {
+  const look = async (id: string) => {
+    const entry = await api.call("entries.get", { entry: id, changeset });
+    const site = entry.sys.site;
+    if (!site) return null;
+    let url = entry.sys.url ?? null;
+    if (url === null) {
+      const tree = await api.call("sites.tree", { site, root: entry.id, depth: 0, changeset, locale: entry.locale ?? null, limit: 1 }).catch(() => null);
+      url = tree?.items.find((node) => node.id === entry.id)?.url ?? null;
+    }
+    return { site, locale: entry.locale ?? null, path: url === null ? null : sitePath(url) };
+  };
+  const pages = await inParallel(entries.slice(0, PREVIEW_LOOKS), PREVIEW_AT_ONCE, look);
+  const found = pages.find((page) => page !== null && page.path !== null) ?? null;
+  if (found !== null && found.path !== null) return { site: found.site, path: found.path, locale: found.locale };
+  const fallback = pages.find((page) => page !== null) ?? null;
+  if (fallback === null) return entries.length > 0 ? "noSite" : "nothing";
+  return { site: fallback.site, locale: fallback.locale, path: "/" };
+}

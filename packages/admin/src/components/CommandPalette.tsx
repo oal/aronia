@@ -3,7 +3,7 @@
 // pasted site address or path (`/about`, `https://www.example.com/about`) offers to open the page published there (the
 // core resolves it, entries.get takes a path or URL wherever it takes an entry); it also offers quick actions (new
 // entry of a type, go to a section) and the entries this person opened last in this browser, each in the layer it was
-// opened in (model/recent.ts). It is a combobox over a listbox (WAI-ARIA): arrows move the active option, Enter takes
+// opened in (model/recent.ts), and Ask the assistant where it is on (M22). It is a combobox over a listbox (WAI-ARIA): arrows move the active option, Enter takes
 // it, Escape closes. The shortcut is Cmd-K on a Mac and Ctrl-K elsewhere.
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -16,6 +16,7 @@ import type { PlainKey } from "../i18n/types.js";
 import { typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { readRecent } from "../model/recent.js";
 import { useContentModel, useSiteLocale } from "../pages/content/ContentLayout.js";
+import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
 import { NewEntryDialog } from "../pages/content/NewEntry.js";
 import { asNoun } from "../pages/content/parts.js";
 import { Icon, type IconName } from "./icons.js";
@@ -43,7 +44,7 @@ export function isAddress(text: string): boolean {
 
 interface Option {
   id: string;
-  group: "address" | "results" | "recent" | "actions" | "sections";
+  group: "address" | "results" | "recent" | "assistant" | "actions" | "sections";
   label: string;
   icon: IconName;
   detail?: ReactNode;
@@ -150,6 +151,7 @@ function PaletteBody({
   const access = useAccess();
   const navigate = useNavigate();
   const { model } = useContentModel();
+  const assistant = useAssistantIfAny();
   const [text, setText] = useState(initialText);
   const [active, setActive] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
@@ -248,6 +250,21 @@ function PaletteBody({
       });
     }
   }
+  if (!address && assistant?.available) {
+    const label = t("palette.askAssistant");
+    if (matches(label))
+      options.push({
+        id: "assistant",
+        group: "assistant",
+        label,
+        icon: "spark",
+        run: () => {
+          onClose();
+          // The palette gives focus back to where it was opened from as it closes; the panel takes it after that.
+          setTimeout(() => assistant.setOpen(true), 0);
+        },
+      });
+  }
   if (!address && mayRun(access.data, "entries.create")) {
     for (const type of quickTypes(model)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
@@ -311,6 +328,7 @@ function PaletteBody({
     { key: "address", label: "palette.group.address" },
     { key: "results", label: "palette.group.results" },
     { key: "recent", label: "palette.group.recent" },
+    { key: "assistant", label: "palette.group.assistant" },
     { key: "actions", label: "palette.group.actions" },
     { key: "sections", label: "palette.group.sections" },
   ];

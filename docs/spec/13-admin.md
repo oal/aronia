@@ -955,7 +955,7 @@ admin's own, useful without the assistant.
 
 ## The assistant (M22)
 
-*Designed, not built.* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
+*M22-B's panel is built; full screen and pointing are M22-C.* The admin's side of the assistant in [08](08-agents.md#the-admin-assistant-m22). Shown only when
 the host has it on (`aronia-config`'s `assistant`: the models' names, the budget unit) and `access.mine` lists
 `assistant.use`. No rule lives here: the panel shows what the turns' events say.
 
@@ -999,6 +999,27 @@ the host has it on (`aronia-config`'s `assistant`: the models' names, the budget
 - **Tests.** Stories for the panel's states (empty, streaming, a tool row, a refusal, a confirmation, the changeset
   card, budget spent, pointing) on the fake host with a scripted event stream; Vitest for the conversation's storage,
   the events' handling and the refresh of an open form; the `m22` flow in `e2e-admin.sh` ([08](08-agents.md#tests)).
+
+*As built (M22-B, the panel):* `packages/admin/src/assistant`. `wire.ts` is the one module that knows the endpoint
+(`GET /assistant`, the turn's server-sent events read as they arrive, the session token as for every other call, one
+retry after a 401); `conversation.ts` keeps the conversation (as the host returned it, sent back unchanged: the
+`messages` event replaces it, never appends) and reads the transcript from it, a person's messages that joined after a
+turn that failed before answering shown one by one; `AssistantProvider.tsx` runs turns; `AssistantPanel.tsx` and
+`parts.tsx` draw them. Where it differs from the above:
+
+- **Starting** has no **Options**: the model is a choice on the empty conversation when the host names more than one,
+  and the changeset is always the conversation's own. Choosing an open changeset to work in is M22-C's, with full screen.
+- **Preview** on the changeset card opens the full-screen preview at the changeset's first page (as the changeset's own
+  page does, `changesetPreviewPage`), when the host has a preview site.
+- **The changeset's first write** shows **Work in it** / **Not now** at the top of the panel; Work in it sets the tab's
+  working-in. The open form reads its entry again on a `wrote` event for its entry, locale and layer
+  (`useAssistantLink` in `EntryEditor`).
+- **Context** is the route, the open entry, its type, locale and layer, the site, the admin's language, the person, the
+  date and the time zone, as structured values only; the full-screen page and what was pointed at come with M22-C.
+- A turn refused before its stream starts puts the message back in the box; **Stop** keeps what was done and says the
+  turn was stopped. A finished or empty changeset is left without asking on **New conversation**.
+- The `m22b` flow in `e2e-admin.sh` runs the panel on the real host with a scripted model on loopback
+  (`scripts/assistant-model.mjs`, OpenAI's protocol); the `m22` flow above, with full screen, is M22-C's.
 
 ## Content
 
