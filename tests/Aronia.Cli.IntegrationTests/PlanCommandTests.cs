@@ -99,6 +99,14 @@ public sealed class PlanCommandTests
         var text = (await cli.RunAsync("apply", plan, "--dry-run", "--text")).Ok();
         Assert.Contains("nothing applied: the plan's 5 steps are too many to dry-run", text.Out, StringComparison.Ordinal);
         Assert.Contains("warning: The plan has 5 steps, more than the dry-run limit (3)", text.Error, StringComparison.Ordinal);
+
+        // Without --dry-run the CLI runs the dry run itself and stops for confirmation: the warning comes with the problem.
+        var unconfirmed = await cli.RunAsync("apply", plan, "--json");
+        Assert.Equal("confirmTokenRequired", (string?)unconfirmed.Problem["reason"]);
+        Assert.Contains(unconfirmed.Envelope["meta"]!["warnings"]!.AsArray(), w => (string?)w!["code"] == "notDryRun");
+        var unconfirmedText = await cli.RunAsync("apply", plan, "--text");
+        Assert.NotEqual(0, unconfirmedText.Exit);
+        Assert.Contains("warning: The plan has 5 steps", unconfirmedText.Error, StringComparison.Ordinal);
     }
 
     [Fact]

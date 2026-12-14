@@ -361,7 +361,8 @@ publish: true
   A plan that publishes has no dry run either: an agent's dry run of one (which it needs for the confirm token)
   applies nothing, returns no steps and warns `notDryRun` with the step `count` and how to check the plan instead:
   apply it with `publish: false`, validate its changeset (`changesets.validate`, `aronia cs validate`), then publish
-  the changeset. The CLI prints the warning (`warning: …` on stderr in text, `meta.warnings` in JSON).
+  the changeset. The CLI prints the warning (`warning: …` on stderr in text, `meta.warnings` in JSON), also when
+  `aronia apply` or `seed` runs that dry run itself and stops with `needs_confirmation`.
 - **Lists of objects.** An item of a list of plain objects (`IReadOnlyList<LinkItem>`) is `{ key, fields }`, like a
   component without a type; its fields go under `fields`, never on the item itself (an item written as `{ label, target }`
   is refused with a hint to move them). `key` is optional on new items (one is generated) and, like a component's,

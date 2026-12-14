@@ -313,17 +313,29 @@ public static class ComponentKeys
     }
 
     /// <summary>Refuses a part whose components or list items share a key (keys are unique across every list and component in the part).</summary>
-    /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second item with the key.</exception>
+    /// <exception cref="ProblemException"><c>validation</c>/<c>fieldInvalid</c> pointing at the second holder of the key.</exception>
     public static void CheckUnique(ContentSchema schema, IFieldSet set, JsonObject values)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Each key's first holder: whether it is an item of a list of plain objects (else a component).
+        var seen = new Dictionary<string, bool>(StringComparer.Ordinal);
         foreach (var component in ValueWalker.Components(schema, set, values))
         {
-            if (component.Key is { } key && !seen.Add(key))
+            if (component.Key is not { } key)
             {
+                continue;
+            }
+            var isItem = component.Field.Kind == FieldKind.Objects;
+            if (!seen.TryAdd(key, isItem))
+            {
+                var holders = (seen[key], isItem) switch
+                {
+                    (false, false) => ("component key", "component"),
+                    (true, true) => ("item key", "item"),
+                    _ => ("key", "component and item"),
+                };
                 throw Fail.Validation(ValidationReason.FieldInvalid, "A field value is invalid",
-                    $"The item key '{key}' is used more than once in this part of the entry: keys are unique across every list and component in the part, not only within one list.",
-                    "Give each item and component its own key, or leave out 'key' on new ones to have one generated; keys stay with their item.",
+                    $"The {holders.Item1} '{key}' is used more than once in this part of the entry: keys are unique across every list and component in the part, not only within one list.",
+                    $"Give each {holders.Item2} its own key, or leave out 'key' on new ones to have one generated; keys stay with what holds them.",
                     [new ProblemError(component.Pointer + "/key", "fieldInvalid", $"The key '{key}' is already used")]);
             }
         }

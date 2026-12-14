@@ -71,7 +71,26 @@ public sealed class MessageFixTests
         }))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
         Assert.Equal("/fields/links/0/key", (string?)refused["errors"]![0]!["pointer"]);
         var detail = (string)refused["detail"]!;
-        Assert.Contains("The item key 'i1' is used more than once", detail, StringComparison.Ordinal);
+        Assert.Contains("The key 'i1' is used more than once", detail, StringComparison.Ordinal);
         Assert.Contains("unique across every list and component in the part", detail, StringComparison.Ordinal);
+        Assert.Contains("Give each component and item its own key", (string?)refused["hint"], StringComparison.Ordinal);
+
+        // Two components are named as such, and so are two items.
+        var components = (await host.Authoring.PostJson("entries", Entries.LandingPage("home", site: "main", extra: new JsonObject
+        {
+            ["promos"] = new JsonArray(
+                new JsonObject { ["key"] = "p1", ["type"] = "promo", ["fields"] = new JsonObject { ["text"] = "A" } },
+                new JsonObject { ["key"] = "p1", ["type"] = "promo", ["fields"] = new JsonObject { ["text"] = "B" } }),
+        }))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("The component key 'p1' is used more than once", (string?)components["detail"], StringComparison.Ordinal);
+        Assert.Contains("Give each component its own key", (string?)components["hint"], StringComparison.Ordinal);
+        var items = (await host.Authoring.PostJson("entries", Entries.LandingPage("home", site: "main", extra: new JsonObject
+        {
+            ["links"] = new JsonArray(
+                new JsonObject { ["key"] = "l1", ["fields"] = new JsonObject { ["label"] = "A" } },
+                new JsonObject { ["key"] = "l1", ["fields"] = new JsonObject { ["label"] = "B" } }),
+        }))).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Contains("The item key 'l1' is used more than once", (string?)items["detail"], StringComparison.Ordinal);
+        Assert.Contains("Give each item its own key", (string?)items["hint"], StringComparison.Ordinal);
     }
 }

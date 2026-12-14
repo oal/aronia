@@ -485,8 +485,9 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   token, a `plans.apply` or `migrations.run` with `publish: true` does), and asks for a token for destructive schema
   steps outside development; a dry run of any publishing, destructive or external operation returns one. A plan over
   the dry-run limit that publishes is confirmed when its run starts (its publish happens later, in the worker): for an
-  agent client its dry run applies nothing and returns the confirm token, bound to the plan; the real call with the
-  token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
+  agent client its dry run applies nothing and returns the confirm token, bound to the plan, with a `notDryRun` warning
+  (the step `count`, and how to check it instead: apply or run it with `publish: false` and validate its changeset); the
+  real call with the token starts the run. The state a plan's token binds to is what its steps read (its new changeset under a stable
   name, not its id).
 
 ### Concurrency and idempotency
