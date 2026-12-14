@@ -11,6 +11,7 @@
     <ProjectReference Include="../../src/Aronia.Mcp/Aronia.Mcp.csproj" />
     <ProjectReference Include="../../src/Aronia.Admin/Aronia.Admin.csproj" />
     <ProjectReference Include="../../src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
+    <ProjectReference Include="../../src/Aronia.Assistant/Aronia.Assistant.csproj" />
     <ProjectReference Include="../../src/Aronia.Blobs.S3/Aronia.Blobs.S3.csproj" />
   </ItemGroup>
 </Project>

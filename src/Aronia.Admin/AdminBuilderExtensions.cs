@@ -154,8 +154,15 @@ internal sealed class AdminBundle
 
 internal sealed record AdminAsset(byte[] Content, string ContentType, string ETag);
 
-/// <summary>What the page reads from its config meta tag: the preview route and the shipped UI languages (<see cref="UiLanguages.All"/>).</summary>
-internal sealed record AdminPageConfig(string? PreviewUrl, IReadOnlyList<string> Languages);
+/// <summary>
+/// What the page reads from its config meta tag: the preview route, the shipped UI languages (<see cref="UiLanguages.All"/>)
+/// and, when <c>AddAssistant()</c> was called and the assistant is on, its models and whether a budget applies.
+/// </summary>
+internal sealed record AdminPageConfig(string? PreviewUrl, IReadOnlyList<string> Languages)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AdminAssistantConfig? Assistant { get; init; }
+}
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(AdminPageConfig))]
@@ -240,7 +247,8 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
             return;
         }
         var bundle = context.RequestServices.GetRequiredService<AdminBundle>();
-        var config = JsonSerializer.Serialize(new AdminPageConfig(PreviewUrlOf(context), UiLanguages.All), AdminJsonContext.Default.AdminPageConfig);
+        var assistant = context.RequestServices.GetService<IAdminAssistantInfo>()?.ForAdmin();
+        var config = JsonSerializer.Serialize(new AdminPageConfig(PreviewUrlOf(context), UiLanguages.All) { Assistant = assistant }, AdminJsonContext.Default.AdminPageConfig);
         var html = bundle.Index.Replace(ConfigPlaceholder, $"<meta name=\"aronia-config\" content=\"{WebUtility.HtmlEncode(config)}\" />", StringComparison.Ordinal);
         Harden(context);
         context.Response.Headers.CacheControl = "no-store";

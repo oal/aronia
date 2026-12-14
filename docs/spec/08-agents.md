@@ -807,7 +807,8 @@ To use it from Claude Code, add a `.mcp.json` beside `aronia.json` (see AGENTS.m
 
 ## The admin assistant (M22)
 
-*Designed, not built.* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
+*M22-B's host side is built (`Aronia.Assistant`: the endpoint, the loop, the clients, usage and budgets); the admin's
+panel is next.* An agent built into the admin, for editors who don't bring an assistant of their own: they ask
 in words, it does the content work in a changeset, and they review and publish it. It is optional
 (`Aronia.Assistant`), runs in the host on a model the host configures, and keeps no conversations
 ([ADR 0034](../adr/0034-the-admin-assistant-runs-in-the-host.md)). It acts as the person, through a client of its own,
@@ -921,6 +922,35 @@ How it runs:
 Nothing of the turn outlives the request. The admin keeps the conversation in `sessionStorage` per tab; the host keeps
 only usage counts.
 
+*As built (M22-B, the host side):* `Aronia.Assistant` (`AssistantEndpoints`, `AssistantTurn`, `AssistantTools`), decided
+where this section was silent or differs:
+
+- **The wire.** The conversation's messages are `{ role: user | assistant | tool, content: [blocks] }`, an assistant
+  message with its `model`; blocks are `text`, `thinking` (`text`, `signature`), `redactedThinking` (`data`), `toolCall`
+  (`id`, `name`, `input`) and `toolResult` (`toolCall`, `content` as text). The turn's context goes first in its user
+  message as `<context>{json}</context>`, the request after it. Requests without `model` use the default: the model
+  named `default`, else the first by name (configuration doesn't keep the order models were written in).
+- **The body limit** is `Aronia:Assistant:MaxRequestBytes` (4 MiB): the Authoring API has no setting of its own. `message`
+  is at most 20 000 characters and `context` 16 000.
+- **`messages`** carries the whole conversation as it stands after the turn (the one sent, byte for byte, then what the
+  turn added; a confirmation's answer fills the pending tool message in place), with `changeset`: the admin replaces its
+  copy rather than appending.
+- **Events** carry `{ toolCall, tool, input }` when a tool starts and `{ toolCall, tool, outcome: ok | refused | confirm,
+  reason? }` when it ends; `usage` is `{ input, cacheWrite, cacheRead, output }` per model call; `confirm` is
+  `{ toolCall, tool, input, dryRun }`. A provider failure or timeout after the stream started ends the turn with
+  `done`'s stop `failed` and a `problem` (`message`): what was done stays, and the conversation can go on.
+- **Refusals before the stream:** `sessionRequired` (403: not a user's session-bound token, or the session ended),
+  `assistantOff` (503), `missingPermission`, `modelChanged`, `conversationTooLong`, `budgetSpent` (429), a changeset that
+  doesn't exist (404) or isn't open, in review or approved (409 `changesetNotOpen`, checked as the person through
+  `changesets.get`; every write then goes through the write-target rules), and `badInput` for a message where a
+  confirmation is due or the other way round. A turn's model call or tool step finds a session signed out, revoked,
+  expired or of a disabled user and ends with `sessionEnded`; its unrun calls are answered "not run".
+- **Confirm tokens** are kept in the process, by session and tool call, for the token's ten minutes (single replica, as
+  for remote MCP). An Apply after that, or on another replica, answers the call "expired" and nothing changes.
+- **The step limit** answers the calls past it "not run" (so the conversation stays complete) and stops with `steps`.
+- **`GET /api/authoring/v1/assistant`** answers `{ on, off, models, defaultModel, budget: { day, daily, used, remaining }
+  | null }` for any authoring token with `assistant.use`: the panel's remaining budget, and what `aronia doctor` reports.
+
 ### Its tools
 
 Operations from the catalog marked for it, read as both MCP servers read theirs (one definition): `[McpTool]` gains
@@ -968,6 +998,10 @@ The actor is the person's user, the client `aronia-assistant` (first party, an a
   filter on the authors' client). *As built (M22-B):* `authorClient` (with `author`, that author's writes through the
   client; alone, anyone's), from `changeset_authors.clients`, which records each client an author wrote through
   (migration `0011`; writes recorded before have none).
+
+*As built (M22-B, the host side):* the changeset's description is the person's first request (cut at 500 characters),
+not a summary the model writes, and isn't rewritten; the person's own changeset to choose is the panel's (M22-C), and the
+endpoint already takes any changeset the person may write.
 
 ### Personal data
 
@@ -1055,13 +1089,22 @@ are built so the provider's prompt cache hits:
   in plain SQL as `Aronia.Search.Vector` makes its tables ([10](10-platform.md#modules)). The `assistant.usage.prune`
   job (destructive, daily) removes rows older than 90 days. No content, prompt or answer is stored or logged.
 
+*As built (M22-B):* the budget is checked before the turn (refused with `budgetSpent`) and before each model call
+(stopping with `budget`), so a turn may pass it by the one step that crossed it. Each model call's tokens are recorded
+when it ends (`assistant_usage`, upserted per user, UTC day and model; `turns` counts a turn once), with
+`aronia.assistant.tokens` on the `Aronia.Assistant` meter. The table lives in the system schema on a pool of its own of at
+most 2 connections; the startup task makes it and does nothing on a site-only host.
+
 ### Tests
 
 A scripted `IChatClient` (`ScriptedChatClient` in `Aronia.Testing`) answers turns from a list, so integration tests run
 the loop without a provider: tools through the executor, the changeset per conversation (two conversations, two
 changesets), refusals reaching the model, a confirmation answered both ways, the person's own lease not warning,
 limits and budgets, the session ending a turn, withheld fields left out of entry reads, a forged changeset id refused,
-and the endpoint refusing a token that isn't session-bound. `e2e-admin.sh` gets an `m22` flow on the scripted model: a
+and the endpoint refusing a token that isn't session-bound. *As built (M22-B):* `tests/Aronia.IntegrationTests/Assistant`
+(`AssistantTurnTests` on `ScriptedChatClient`; `ChatClientTests` renders both protocols' requests for a scripted
+conversation with thinking, a declined confirmation and a later message, and reads hand-written event streams).
+`e2e-admin.sh` gets an `m22` flow on the scripted model: a
 conversation in the editor, a change seen live in the full-screen preview, Apply on a confirmation, the changeset
 published by the person.
 

@@ -62,6 +62,12 @@ public enum UsageReason
 
     /// <summary>A Query API <c>where</c> or <c>sort</c> names a field whose visibility doesn't admit the reader (M20-B).</summary>
     FieldHidden,
+
+    /// <summary>An admin assistant turn names another model than its conversation was made with (M22: a conversation keeps its model).</summary>
+    ModelChanged,
+
+    /// <summary>An admin assistant conversation is over <c>Aronia:Assistant:MaxConversationTokens</c> (M22): continue in a new one.</summary>
+    ConversationTooLong,
 }
 
 public enum UnauthenticatedReason
@@ -132,6 +138,9 @@ public enum RefusedReason
 
     /// <summary>Someone else holds the edit lease on the part, and edit leases are blocking (<c>Aronia:Leases:Blocking</c>).</summary>
     DraftLeased,
+
+    /// <summary>The admin assistant's turns take only a token bound to a person's session on the host's pages (M22, ADR 0025).</summary>
+    SessionRequired,
 }
 
 public enum NotFoundReason
@@ -360,6 +369,9 @@ public enum UnavailableReason
 
     /// <summary>The blob store didn't take a file (a folder that isn't writable, a bucket or container out of reach).</summary>
     BlobStoreUnavailable,
+
+    /// <summary>The admin assistant is off on this host (M22): no model configured, a restored database, or a site-only host.</summary>
+    AssistantOff,
 }
 
 public enum RateLimitedReason
@@ -372,6 +384,9 @@ public enum RateLimitedReason
 
     /// <summary>Too many requests from the actor, the client or the network in the rate limit's window (M10-A).</summary>
     TooManyRequests,
+
+    /// <summary>The person has spent the admin assistant's daily budget (M22, <c>Aronia:Assistant:DailyBudget</c>, a day in UTC).</summary>
+    BudgetSpent,
 }
 
 /// <summary>Builds problem exceptions with typed reasons: <c>throw Fail.Validation(...)</c>.</summary>

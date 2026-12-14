@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Assistant</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>The admin assistant for Aronia (AddAssistant()): an agent in the admin that does content work in a changeset per conversation, on a model the host configures (the Messages API and Chat Completions over plain HTTP, or any Microsoft.Extensions.AI IChatClient), through the operation executor as the person. Keeps no conversations: only token counts per person and day, for budgets.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+    <ProjectReference Include="../Aronia.Postgres/Aronia.Postgres.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+</Project>

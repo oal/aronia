@@ -58,7 +58,10 @@ behaviour; keep them in step. Read [README.md](README.md) first, then the spec p
   `Actor.AssistantClient` (the person's own leases don't count against it, `EditLeases.Own`; the property suite's
   `assistantWriter` run), `Actor.WithholdsPersonalData` (`EntryLoader.Withhold`, `withheld` on entry and version reads),
   `changesets.list`'s `authorClient` (`changeset_authors.clients`), `AssistantRules` and the `assistant` rate policy
-  (`AssistantCoreTests`). The package (`Aronia.Assistant`), its endpoint, loop and panel, and M22-C are next.
+  (`AssistantCoreTests`). The package is built too (`Aronia.Assistant`, `AddAssistant()`: `AssistantEndpoints` with the
+  turn at `POST /api/authoring/v1/assistant/turns`, `AssistantTurn`'s loop, the `anthropic` and `openai` clients written byte
+  for byte in `Render`, `assistant_usage` and budgets); its tests are `tests/Aronia.IntegrationTests/Assistant` on
+  `ScriptedChatClient` (`Aronia.Testing`), never a provider. The panel and M22-C are next.
 
 ## Build and test
 
