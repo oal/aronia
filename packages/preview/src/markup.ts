@@ -33,6 +33,8 @@ export function withMarksInTextOnly(html: string, options: MarkupOptions = {}): 
   let at = 0;
   // Inside an element kept whole: how many of them are open.
   let kept = 0;
+  // In the head nothing keeps a mark, not even an attribute the overlay reads (a feed link's title).
+  let head = false;
   const clean = (text: string): string => (kept > 0 ? text : stegaClean(text));
   const cleaned = (end: number): number => {
     out += clean(html.slice(at, end));
@@ -70,7 +72,7 @@ export function withMarksInTextOnly(html: string, options: MarkupOptions = {}): 
         while (valueEnd < html.length && !isSpace(html[valueEnd]) && html[valueEnd] !== ">") valueEnd++;
         i = valueEnd;
       }
-      if (OVERLAY.has(attribute)) {
+      if (!head && OVERLAY.has(attribute)) {
         out += clean(html.slice(from, valueStart)) + html.slice(valueStart, valueEnd);
         from = valueEnd;
       }
@@ -99,7 +101,9 @@ export function withMarksInTextOnly(html: string, options: MarkupOptions = {}): 
     if (!isLetter(next)) {
       let nameEnd = at + 2;
       while (nameEnd < html.length && isNameChar(html[nameEnd])) nameEnd++;
-      const closes = next === "/" && keep.has(html.slice(at + 2, nameEnd).toLowerCase());
+      const closing = next === "/" ? html.slice(at + 2, nameEnd).toLowerCase() : "";
+      const closes = keep.has(closing);
+      if (closing === "head") head = false;
       at = cleaned(tagEnd(html, at));
       if (closes && kept > 0) kept--;
       continue;
@@ -107,6 +111,7 @@ export function withMarksInTextOnly(html: string, options: MarkupOptions = {}): 
     let nameEnd = at + 1;
     while (nameEnd < html.length && isNameChar(html[nameEnd])) nameEnd++;
     const name = html.slice(at + 1, nameEnd).toLowerCase();
+    head = name === "head" || (head && name !== "body");
     if (keep.has(name)) kept++;
     at = startTag(nameEnd);
     if (RAW_TEXT.has(name)) {

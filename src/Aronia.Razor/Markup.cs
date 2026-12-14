@@ -50,6 +50,8 @@ internal static class Markup
         }
         var result = new StringBuilder(html.Length);
         var at = 0;
+        // In the head nothing keeps a mark, not even an attribute the overlay reads (a feed link's title).
+        var head = false;
         while (at < html.Length)
         {
             var open = html.IndexOf('<', at);
@@ -72,10 +74,12 @@ internal static class Markup
             }
             if (!char.IsAsciiLetter(html[at + 1]))
             {
+                head &= !(html[at + 1] == '/' && Name(html, at + 2).Equals("head", StringComparison.OrdinalIgnoreCase));
                 at = Cleaned(TagEnd(html, at));
                 continue;
             }
             var name = Name(html, at + 1);
+            head = name.Equals("head", StringComparison.OrdinalIgnoreCase) || (head && !name.Equals("body", StringComparison.OrdinalIgnoreCase));
             at = StartTag(at + 1 + name.Length);
             if (RawText.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
@@ -131,7 +135,7 @@ internal static class Markup
                     }
                     i = valueEnd;
                 }
-                if (Overlay(attribute))
+                if (!head && Overlay(attribute))
                 {
                     result.Append(Stega.Clean(html[from..valueStart])).Append(html, valueStart, valueEnd - valueStart);
                     from = valueEnd;

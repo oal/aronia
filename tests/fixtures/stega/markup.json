@@ -9,6 +9,16 @@
       "clean": "<!doctype html><html lang=\"en\"><head><title>a</title><meta name=\"description\" content=\"b\"><script type=\"application/ld+json\">{\"headline\":\"c\"}</script></head><body><h1>d{m}</h1></body></html>"
     },
     {
+      "name": "the head's attributes lose them all",
+      "html": "<html><head><link rel=\"alternate\" title=\"a{m}\" href=\"/feed\"></head><body><abbr title=\"b{m}\">c</abbr></body></html>",
+      "clean": "<html><head><link rel=\"alternate\" title=\"a\" href=\"/feed\"></head><body><abbr title=\"b{m}\">c</abbr></body></html>"
+    },
+    {
+      "name": "a head without its closing tag ends at the body",
+      "html": "<head><title>a{m}</title><body><img alt=\"b{m}\">",
+      "clean": "<head><title>a</title><body><img alt=\"b{m}\">"
+    },
+    {
       "name": "attributes lose them, but the ones the overlay reads",
       "html": "<body class=\"b{m}\"><img src=\"/i{m}.png\" alt=\"a{m}\"><abbr title='t{m}'>x</abbr><button ARIA-LABEL=\"k{m}\" data-x=\"y{m}\">z{m}</button></body>",
       "clean": "<body class=\"b\"><img src=\"/i.png\" alt=\"a{m}\"><abbr title='t{m}'>x</abbr><button ARIA-LABEL=\"k{m}\" data-x=\"y\">z{m}</button></body>"
