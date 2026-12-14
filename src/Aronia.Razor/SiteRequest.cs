@@ -46,8 +46,14 @@ public sealed class SiteRequest
     /// <summary>Reads the site as the request's visitor sees it, or its preview. What it reads adds its cache tags to the page's.</summary>
     public SiteReader Site => _site ?? throw Unopened();
 
-    /// <summary>The page at the request's path; null on a not-found or error page and on a page the app renders itself.</summary>
+    /// <summary>
+    /// The page at the request's path, or the page whose endpoint answers it; null on a not-found or error page and on a page the
+    /// app renders itself.
+    /// </summary>
     public ResolvedPage? Page { get; internal set; }
+
+    /// <summary>The name of the page endpoint that answers the request (<c>feed.xml</c>), or null for the page itself (docs/spec/07-frontend.md#page-endpoints).</summary>
+    public string? PageEndpoint { get; internal set; }
 
     /// <summary>The locale of the request: the path's, or its host's with a host per locale.</summary>
     public string Locale => _site is null ? throw Unopened() : _site.Locale ?? _site.Scope.Site.DefaultLocale;
@@ -67,12 +73,30 @@ public sealed class SiteRequest
     /// <summary>The request and its response.</summary>
     public HttpContext HttpContext => _context ?? throw Unopened();
 
-    /// <summary>The page's canonical URL; null on a page without one.</summary>
-    public string? CanonicalUrl => Page is { } page ? SeoRules.Canonical(Urls(page), page.Path, page.Canonical, page.CanonicalLocale, Address) : null;
+    /// <summary>The page's canonical URL, with the endpoint's name after it in a page endpoint; null on a page without one.</summary>
+    public string? CanonicalUrl => Page is { } page ? AtEndpoint(SeoRules.Canonical(Urls(page), page.Path, page.Canonical, page.CanonicalLocale, Address)) : null;
 
-    /// <summary>The page in each of its locales, for <c>hreflang</c> links and a language menu.</summary>
+    /// <summary>The page in each of its locales, for <c>hreflang</c> links and a language menu; in a page endpoint, the endpoint's in each.</summary>
     /// <param name="xDefault">The locale to name as <c>x-default</c> too.</param>
-    public IReadOnlyList<AlternateLink> Alternates(string? xDefault = null) => Page is { } page ? SeoRules.Alternates(Urls(page), Address, xDefault) : [];
+    public IReadOnlyList<AlternateLink> Alternates(string? xDefault = null) =>
+        Page is not { } page ? [] : PageEndpoint is null ? SeoRules.Alternates(Urls(page), Address, xDefault)
+            : [.. SeoRules.Alternates(Urls(page), Address, xDefault).Select(a => a with { Href = AtEndpoint(a.Href) })];
+
+    /// <summary>Where a link to an endpoint of this request's page goes: <c>EndpointUrl("feed.xml")</c> on <c>/en/blog</c> is <c>/en/blog/feed.xml</c>.</summary>
+    public string? EndpointUrl(string name) => Page is { } page ? EndpointUrl(UrlOf(page.Page), name) : null;
+
+    /// <summary>A page's URL, as <c>UrlOf</c> gives it, with an endpoint's name after its path; null for a page without one.</summary>
+    public static string? EndpointUrl(string? pageUrl, string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return pageUrl is null ? null : PageEndpoints.Append(pageUrl, name);
+    }
+
+    /// <summary>
+    /// A URL of the site as one outside it links to it, as a feed or a calendar needs: a path on the origin of this request's
+    /// locale; a path stays a path where the site has no origin, and any other URL is as it is.
+    /// </summary>
+    public string? AbsoluteUrl(string? url) => url is not null && url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal) ? SiteAddress.Absolute(url, Address.OriginOf(Locale)) : url;
 
     /// <summary>Where a link to a referenced entry goes; null when it has no page.</summary>
     public string? UrlOf<T>(Ref<T>? target) where T : IEntry => target is null ? null : UrlOf(target.Url, target.UrlLocale);
@@ -118,6 +142,9 @@ public sealed class SiteRequest
 
     internal bool Opened => _site is not null;
 
+    /// <summary>The locale the request named (its host's, or a preview's), which its reader reads in whatever the path says.</summary>
+    internal string? RequestedLocale { get; set; }
+
     internal void Open(HttpContext context, SiteReader site, SiteAddress address, PreviewSession? preview, bool offOrigin)
     {
         _context = context;
@@ -134,6 +161,8 @@ public sealed class SiteRequest
         Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin);
         CacheControl = earlier.CacheControl;
     }
+
+    private string AtEndpoint(string url) => PageEndpoint is null ? url : PageEndpoints.Append(url, PageEndpoint);
 
     private static SeoRules.PageUrls Urls(ResolvedPage page) => new(page.Page.Locale, page.Page.Url, page.Page.UrlLocale, page.Page.Alternates);
 

@@ -24,7 +24,7 @@ namespace Aronia.Razor;
 /// of everything read while it rendered, so it is rendered whole before anything is sent.
 /// </summary>
 internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap map, SiteReaders readers, ReadScopes scopes, SiteOrigins origins, SchemaRegistry registry,
-    QueryOptions query, SiteAssets assets, OtherMethods methods, IAssetUrls urls, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
+    QueryOptions query, SiteAssets assets, OtherMethods methods, PageEndpoints pageEndpoints, IAssetUrls urls, IStorage storage, IOptions<AroniaHostOptions> host, IServiceScopeFactory services, ILogger<SitePages> logger)
 {
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
@@ -53,7 +53,13 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
                 return;
             }
-            switch (await request.Site.ResolveAsync(context.Request.Path.Value is { Length: > 0 } path ? path : "/", context.RequestAborted).ConfigureAwait(false))
+            var path = context.Request.Path.Value is { Length: > 0 } value ? value : "/";
+            var resolved = await request.Site.ResolveAsync(path, context.RequestAborted).ConfigureAwait(false);
+            if (resolved is ResolvedNothing && pageEndpoints.Split(path) is var (parent, name) && await EndpointAsync(context, request, parent, name).ConfigureAwait(false))
+            {
+                return;
+            }
+            switch (resolved)
             {
                 case ResolvedRedirect redirect:
                     Redirect(context, request, HostRules.RedirectTo(redirect, target.Locale, request.Preview is not null, request.Address), redirect.Status);
@@ -83,10 +89,86 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
     }
 
-    /// <summary>A page of the app's own in the site's document and layout.</summary>
-    public async Task ComponentAsync(HttpContext context, Type component, IReadOnlyDictionary<string, object?> parameters, int status)
+    /// <summary>
+    /// Answers an endpoint of the page at <paramref name="parent"/> (docs/spec/07-frontend.md#page-endpoints): its handler, or the
+    /// parent's redirect with the endpoint's name after it, or the parent's refusal. False where the parent has no such endpoint.
+    /// </summary>
+    private async Task<bool> EndpointAsync(HttpContext context, SiteRequest request, string parent, string name)
+    {
+        if (request.Site.Scope.Stega)
+        {
+            // Marks are for the page in the admin's pane, and would be junk in a feed or JSON. What the missed read tagged
+            // doesn't matter here: a preview is never kept.
+            request.Open(context, readers.Open(request.Site.Scope with { Stega = false }, request.RequestedLocale, map.Current.Includes),
+                request.Address, request.Preview, request.OffOrigin);
+        }
+        switch (await request.Site.ResolveAsync(parent, context.RequestAborted).ConfigureAwait(false))
+        {
+            case ResolvedPage page when pageEndpoints.Find(page.Page.Entry.GetType(), name) is { } endpoint:
+                request.Page = page;
+                request.PageEndpoint = name;
+                await AnswerAsync(context, request, endpoint).ConfigureAwait(false);
+                return true;
+            case ResolvedRedirect redirect:
+                Redirect(context, request, PageEndpoints.Append(HostRules.RedirectTo(redirect, request.Site.Locale, request.Preview is not null, request.Address), name), redirect.Status);
+                return true;
+            case ResolvedRestricted restricted:
+                await RestrictedAsync(context, request, restricted).ConfigureAwait(false);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Runs a page endpoint's handler. What it writes is held until it returns, like a page, so the response carries the cache tags of
+    /// every read; a 404 it answers without a body of its own is the site's 404 page.
+    /// </summary>
+    private async Task AnswerAsync(HttpContext context, SiteRequest request, PageEndpoints.Mapped endpoint)
+    {
+        var response = context.Response;
+        var body = response.Body;
+        using var answer = new MemoryStream();
+        response.Body = answer;
+        try
+        {
+            await endpoint.Handler(context).ConfigureAwait(false);
+        }
+        finally
+        {
+            response.Body = body;
+        }
+        if (request.NothingFound || response.StatusCode == StatusCodes.Status404NotFound && answer.Length == 0)
+        {
+            await AgainAsync(context, request, next => NotFoundAsync(context, next, gone: false)).ConfigureAwait(false);
+            return;
+        }
+        if (response.Headers.Location is [{ } location])
+        {
+            response.Headers.Location = PreviewRules.Ascii(PathOf(location, context.Request));
+        }
+        Finish(context, request, response.StatusCode);
+        response.ContentLength = answer.Length;
+        if (!HttpMethods.IsHead(context.Request.Method))
+        {
+            await body.WriteAsync(answer.GetBuffer().AsMemory(0, (int)answer.Length), context.RequestAborted).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// A page of the app's own in the site's document and layout, or alone (<paramref name="bare"/>). In a page endpoint it is the
+    /// endpoint's page, read and cached as the endpoint is.
+    /// </summary>
+    public async Task ComponentAsync(HttpContext context, Type component, IReadOnlyDictionary<string, object?> parameters, int status, bool bare = false)
     {
         var request = context.RequestServices.GetRequiredService<SiteRequest>();
+        if (request.PageEndpoint is not null)
+        {
+            // The endpoint's handler returned it: the endpoint answers what it says, and fails as the endpoint.
+            request.Body = (component, parameters);
+            await RenderAsync(context, request, status, bare).ConfigureAwait(false);
+            return;
+        }
         // What the app puts in it is the app's to call cacheable: it sets Cache-Control itself, before or while it renders.
         request.CacheControl = "no-store";
         try
@@ -98,7 +180,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 return;
             }
             request.Body = (component, parameters);
-            await RenderAsync(context, request, status).ConfigureAwait(false);
+            await RenderAsync(context, request, status, bare).ConfigureAwait(false);
         }
         catch (Exception exception) when (Handles(context, exception))
         {
@@ -134,6 +216,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }, context.RequestAborted).ConfigureAwait(false);
         var reader = readers.Open(scope with { RateKeys = RateLimiting.CountedKeys(context) }, locale, map.Current.Includes);
         request.Open(context, reader, address, preview, target.OffOrigin);
+        request.RequestedLocale = locale;
         return target;
     }
 
@@ -238,7 +321,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         context.Response.Headers.Location = PreviewRules.Ascii(location);
     }
 
-    private async Task RenderAsync(HttpContext context, SiteRequest request, int status)
+    /// <summary>
+    /// Renders the request's body in the site's document, or alone (<paramref name="bare"/>: a fragment, without the document, its
+    /// layout or structured data). In a page endpoint the endpoint finishes the response.
+    /// </summary>
+    private async Task RenderAsync(HttpContext context, SiteRequest request, int status, bool bare = false)
     {
         var response = context.Response;
         response.StatusCode = status;
@@ -250,7 +337,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         try
         {
             // Every read has finished when this returns: the document and everything in it is rendered.
-            await new RazorComponentResult(options.App) { PreventStreamingRendering = true }.ExecuteAsync(context).ConfigureAwait(false);
+            await new RazorComponentResult(bare ? typeof(FragmentView) : options.App) { PreventStreamingRendering = true }.ExecuteAsync(context).ConfigureAwait(false);
         }
         finally
         {
@@ -261,6 +348,11 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         if (request.NothingFound && status != StatusCodes.Status404NotFound)
         {
+            if (request.PageEndpoint is not null)
+            {
+                // The endpoint answers it.
+                return;
+            }
             // The page itself found nothing to show (NavigationManager.NotFound()).
             await AgainAsync(context, request, next => NotFoundAsync(context, next, gone: false)).ConfigureAwait(false);
             return;
@@ -270,8 +362,12 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             // NavigateTo in a template: Blazor makes the address absolute with the request's host name, which may be anyone's.
             response.Headers.Location = PreviewRules.Ascii(PathOf(location, context.Request));
         }
-        var html = Markup.WithStructuredData(page.GetBuffer().AsMemory(0, (int)page.Length), StructuredData(request));
-        Finish(context, request, response.StatusCode);
+        var rendered = page.GetBuffer().AsMemory(0, (int)page.Length);
+        var html = bare ? rendered : Markup.WithStructuredData(rendered, request.PageEndpoint is null ? StructuredData(request) : "");
+        if (request.PageEndpoint is null)
+        {
+            Finish(context, request, response.StatusCode);
+        }
         html = request.Site.Scope.Stega ? Markup.WithMarksInTextOnly(html) : html;
         response.ContentType ??= "text/html; charset=utf-8";
         response.ContentLength = html.Length;
@@ -493,6 +589,25 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
 
     [LoggerMessage(LogLevel.Error, "The site's error page failed to render too; the visitor got a plain one.")]
     private partial void ErrorPageFailed(Exception exception);
+}
+
+/// <summary>
+/// A component of the site alone, without the site's document, its layout or structured data: a fragment a script loads into a
+/// page (docs/spec/07-frontend.md#page-endpoints). What a page endpoint or an ordinary endpoint returns:
+/// <c>blog.MapPageEndpoint&lt;Blog&gt;("more", (SitePage&lt;Blog&gt; blog, string? after) =&gt; new SiteFragmentResult&lt;MorePosts&gt;(new { After = after }))</c>.
+/// The component reads the site as a template does. From an endpoint of the app's own it is <c>no-store</c> unless the endpoint
+/// or the component sets <c>Cache-Control</c>; from a page endpoint it is cached as the endpoint is.
+/// </summary>
+/// <typeparam name="TComponent">The component.</typeparam>
+public sealed class SiteFragmentResult<TComponent>(object? parameters = null, int statusCode = StatusCodes.Status200OK) : IResult where TComponent : Microsoft.AspNetCore.Components.IComponent
+{
+    /// <inheritdoc/>
+    public Task ExecuteAsync(HttpContext httpContext)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        return httpContext.RequestServices.GetRequiredService<SitePages>()
+            .ComponentAsync(httpContext, typeof(TComponent), new Microsoft.AspNetCore.Routing.RouteValueDictionary(parameters), statusCode, bare: true);
+    }
 }
 
 /// <summary>

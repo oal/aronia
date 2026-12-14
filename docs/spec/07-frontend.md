@@ -650,6 +650,8 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
 - **Visitors:** one hook maps the request's ASP.NET Core user to the visibility groups they may read. A page read for a
   visitor with groups is `private` and never cached publicly. Signing visitors in is the app's own ASP.NET Core code.
 - **Forms** are ordinary ASP.NET Core endpoints in the app, with a documented example.
+- **Page endpoints** answer below a page of a type (a feed, a fragment, JSON) with the page's preview, visibility, redirects and
+  cache tags ([below](#page-endpoints)).
 
 **As built (M19-B).**
 
@@ -672,7 +674,7 @@ app.MapGet("/latest", async (SiteReaders sites, CancellationToken ct) =>
   the locale the path names, and its layout should read nothing, as reading may be what failed. When it fails too, or there is
   none, the visitor gets a line of text. `sitemap.xml`, `robots.txt` and the preview routes fail with the same statuses and headers, in plain text.
 - **A page of the app's own** (search, a form's answer) is an endpoint that returns `SitePageResult<TComponent>`: the component
-  in the site's document, able to read the site as a template does. It is `no-store` unless the endpoint sets `Cache-Control`, and so is
+  in the site's document, able to read the site as a template does (or alone, with `SiteFragmentResult<TComponent>`). It is `no-store` unless the endpoint sets `Cache-Control`, and so is
   the 404 or redirect it may turn into.
 - **Whole pages.** A page is rendered before anything is sent, so the cache tags of every read are in its headers and a
   failure halfway is an error page.
@@ -801,6 +803,83 @@ app.MapPost("/contact", IResult ([FromForm] string email, [FromForm] string mess
 component view just as well: the token is one visitor's, so ASP.NET Core makes that page `no-store` and the site keeps it so. Put such a
 form on a page of its own where the page is read a lot. The token is protected with Data Protection keys from the database, which
 a [site-only host](02-architecture.md#a-database-user-that-may-only-read) reads and never makes.
+
+### Page endpoints
+
+A page answers at its own path only. A **page endpoint** answers at `{page}/{name}` for every page of a type: a feed at
+`/en/blog/feed.xml`, a fragment that a script loads at `/en/blog/more?after=…`, a calendar, JSON. It is the same as
+`[...path]/rss.ts` with `resolvePage` in Astro. It stores nothing: it isn't a [route](../../GLOSSARY.md), and only a front end knows it.
+
+```csharp example=page-endpoints
+// The front page's feed, at /en/feed.xml: its links absolute, as feed readers need them.
+app.MapPageEndpoint<Home>("feed.xml", async (SitePage<Home> home) =>
+{
+    var stories = await home.Site.Query<Story>().OrderBy(s => s.Rank).Take(20).ToListAsync();
+    var feed = new XElement("rss", new XAttribute("version", "2.0"), new XElement("channel",
+        new XElement("title", home.Entry.Heading),
+        new XElement("link", home.Request.AbsoluteUrl(home.Request.UrlOf(home.Resolved.Page))),
+        stories.Select(story => new XElement("item",
+            new XElement("title", story.Entry.Heading),
+            new XElement("link", home.Request.AbsoluteUrl(home.Request.UrlOf(story)))))));
+    return Results.Text(feed.ToString(), "application/rss+xml; charset=utf-8");
+});
+// More of the front page's stories, at /en/more?after=…: a fragment its script loads.
+app.MapPageEndpoint<Home>("more", (string? after) => new SiteFragmentResult<MoreStories>(new { After = after }));
+```
+
+```razor example=MoreStories.razor
+@inherits SiteComponent
+@* Rendered alone: no document, no layout. The front page's script adds it to its list. *@
+@foreach (var story in _stories?.Items ?? [])
+{
+    <li><a href="@UrlOf(story)" @attributes="Edit(story, s => s.Heading)">@story.Entry.Heading</a></li>
+}
+@if (_stories?.Next is { } next)
+{
+    <li><a rel="next" href="@Request.EndpointUrl("more")?after=@Uri.EscapeDataString(next)">More stories</a></li>
+}
+
+@code {
+    private EntryPage<Story>? _stories;
+
+    [Parameter]
+    public string? After { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var stories = Site.Query<Story>().OrderBy(s => s.Rank).Take(10);
+        // A cursor nobody gave out is the site's 404 page.
+        _stories = await (After is null ? stories : stories.After(After)).ToPageAsync();
+    }
+}
+```
+
+**As built.**
+
+- **Mapping.** `app.MapPageEndpoint<TPage>(name, handler)`, for a page type or an interface page types have; one mapped for the type
+  itself comes before one for an interface. The handler is a minimal API's: it takes a `SitePage<TPage>` (the entry with its
+  template's includes, `Resolved`, `Site`, `Request`, `Name`), the query and services, and returns what an endpoint returns. It
+  answers `GET` and `HEAD`.
+- **Where it answers.** Only where no page is at the path: the path's last segment names an endpoint, and its parent is a page of a
+  type that has it. A page at the path comes first. A slug never has a dot, so a name with one (`feed.xml`) can't be a child page's;
+  a child page named like one without (`more`) hides it. A path with a slash at its end names none.
+- **The parent's rules.** It reads as the page's path does: the preview, the visitor's groups and the host name. Where the parent is
+  a redirect, it redirects to the target with the name after it. Where the parent is members-only, the visitor gets the page's
+  answer (the visitors' scheme, or `OnRestricted`). Anything else is the site's 404 page, and so is a handler's 404 without a
+  body, or `NavigationManager.NotFound()` in what it renders.
+- **The response** is held until the handler returns, like a page, and has the headers a page has: the cache tags of what the
+  page and the handler read, `Cache-Control` (a `private` or `no-store` the handler sets stays), `Vary`, and in a preview
+  `private, no-store`. A failure is the site's error page.
+- **Stega marks** are off in a page endpoint, also in the admin's pane: a mark in a feed or JSON is junk. `Edit(…)` still gives
+  a fragment's elements their addresses there.
+- **What it returns.** `SiteFragmentResult<TComponent>` renders a component alone, without the document, its layout, the head or
+  structured data, reading the site as a template does; an endpoint of the app's own may return one too (`no-store` there, as
+  `SitePageResult`). `SitePageResult<TComponent>` renders one in the site's document: its canonical URL and `hreflang` links are
+  the page's with the name after them, and it has no structured data, which describes the page at its own address. Anything
+  else (`Results.Text`, an object as JSON) is the handler's.
+- **Links.** `Request.EndpointUrl("feed.xml")` on a page links to its endpoint, and `SiteRequest.EndpointUrl(url, name)` to another
+  page's (from `UrlOf`). `Request.AbsoluteUrl(path)` puts a path on the origin of the request's locale, for a feed or a calendar.
+  Nothing adds `<link rel="alternate">` for a feed: a template adds it to `PageHead`.
 
 ### Where it runs
 

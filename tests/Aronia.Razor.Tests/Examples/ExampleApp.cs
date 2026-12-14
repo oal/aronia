@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -16,7 +17,7 @@ public sealed class Inbox
 }
 
 /// <summary>
-/// The app code docs/spec/07-frontend.md shows for visitors who sign in and for forms: its blocks are the regions here
+/// The app code docs/spec/07-frontend.md shows for visitors who sign in, forms and page endpoints: its blocks are the regions here
 /// (<see cref="DocsExampleTests"/> keeps them the same), in an app that runs.
 /// </summary>
 public static class ExampleApp
@@ -63,6 +64,23 @@ public static class ExampleApp
             inbox.Messages.Add((email, message));
             return Results.LocalRedirect("/contact?sent=true");
         });
+        #endregion
+
+        #region page-endpoints
+        // The front page's feed, at /en/feed.xml: its links absolute, as feed readers need them.
+        app.MapPageEndpoint<Home>("feed.xml", async (SitePage<Home> home) =>
+        {
+            var stories = await home.Site.Query<Story>().OrderBy(s => s.Rank).Take(20).ToListAsync();
+            var feed = new XElement("rss", new XAttribute("version", "2.0"), new XElement("channel",
+                new XElement("title", home.Entry.Heading),
+                new XElement("link", home.Request.AbsoluteUrl(home.Request.UrlOf(home.Resolved.Page))),
+                stories.Select(story => new XElement("item",
+                    new XElement("title", story.Entry.Heading),
+                    new XElement("link", home.Request.AbsoluteUrl(home.Request.UrlOf(story)))))));
+            return Results.Text(feed.ToString(), "application/rss+xml; charset=utf-8");
+        });
+        // More of the front page's stories, at /en/more?after=…: a fragment its script loads.
+        app.MapPageEndpoint<Home>("more", (string? after) => new SiteFragmentResult<MoreStories>(new { After = after }));
         #endregion
     }
 }

@@ -127,6 +127,30 @@ public sealed class PreviewSiteTests
     }
 
     [Fact]
+    public async Task A_pages_endpoints_show_its_drafts_without_marks_and_a_fragment_keeps_its_addresses()
+    {
+        await using var host = await StartAsync();
+        await host.EditAsync("jam", new JsonObject { ["heading"] = "Drafted" });
+        var entered = await EnterAsync(host, await TokenAsync(host), "/en/jam");
+        // What a script on the page in the pane fetches: the slot in its header.
+        (string, string)[] pane = [Cookie(entered), ("aronia-preview-slot", Slot)];
+
+        var json = await host.GetAsync("/en/jam/data.json", headers: pane);
+        Assert.Equal((HttpStatusCode.OK, "private, no-store"), (json.Status, json.Header("Cache-Control")));
+        Assert.Equal("Drafted", (string?)JsonNode.Parse(json.Text)!["heading"]);
+        var feed = await host.GetAsync("/en/feed.xml", headers: pane);
+        Assert.Contains("<title>Drafted</title>", feed.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Stega.Delimiter.ToString(), feed.Text + json.Text, StringComparison.Ordinal);
+
+        var fragment = await host.GetAsync("/en/more", headers: pane);
+        Assert.Equal("private, no-store", fragment.Header("Cache-Control"));
+        Assert.Contains($"<a href=\"/en/jam\" data-aronia=\"{Id("jam")}:en:heading\">Drafted</a>", fragment.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("<aronia-preview", fragment.Text, StringComparison.Ordinal);
+        // Everyone else has the published ones.
+        Assert.Equal("Jam", (string?)JsonNode.Parse((await host.GetAsync("/en/jam/data.json")).Text)!["heading"]);
+    }
+
+    [Fact]
     public async Task A_shared_components_view_addresses_its_own_entry_in_the_locale_its_document_was_read_in()
     {
         // A story with the English-only shared banner in a component field and in its rich text, in English and Norwegian.
