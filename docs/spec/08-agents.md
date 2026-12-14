@@ -358,6 +358,14 @@ publish: true
 - As built (M3): `plans.apply` over `Aronia:Plans:DryRunStepLimit` steps returns `202` with a run, applied by the
   worker in chunks of `Aronia:Plans:ChunkSize` steps with the checkpoint in each chunk's transaction; `runs.get` polls
   it, `runs.cancel` stops it, and applying the same plan again resumes it. Content migrations do the same.
+  A changed plan (the fix for the step that failed) is another plan: it starts a new run into a new changeset, so the
+  failed run's changeset still holds the entries it created. Abandon it first (`changesets.abandon` removes every entry
+  created in it), or apply the fixed plan into it with `changeset.id`. A create step (or a `$asset` value) whose entry
+  exists only in another changeset that isn't finished is refused with `conflict`/`entryInAnotherChangeset`, naming that
+  changeset in `changeset` (the hint follows its state: an open one can also take the plan, a scheduled one is
+  unscheduled first); one left only in a published or abandoned changeset (nothing can reach it) is removed and created
+  afresh, unless other content names it (`entryExists`). A chunk locks the entries of later steps it creates first
+  along with its own, so two runs never remove each other's.
   A plan that publishes has no dry run either: an agent's dry run of one (which it needs for the confirm token)
   applies nothing, returns no steps and warns `notDryRun` with the step `count` and how to check the plan instead:
   apply it with `publish: false`, validate its changeset (`changesets.validate`, `aronia cs validate`), then publish

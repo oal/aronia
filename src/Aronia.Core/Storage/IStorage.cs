@@ -608,6 +608,16 @@ public interface IContentStore
     /// <summary>Marks an entry created in a changeset as existing outside it (its changeset published), or sets it.</summary>
     ValueTask SetCreatedInAsync(Guid entryId, Guid? changesetId, CancellationToken cancellationToken);
 
+    /// <summary>The entries that exist only in the changeset (created in it, not yet published), in id order.</summary>
+    ValueTask<IReadOnlyList<Guid>> GetEntriesCreatedInAsync(Guid changesetId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether anything besides the entry's own unpublished rows (its parts, drafts, checkpoints, changes, draft documents
+    /// and draft references) names it: a published version or document, a placement or route, a search document, a
+    /// recorded reference, or another entry's draft or place under it. Such an entry can't be purged.
+    /// </summary>
+    ValueTask<bool> IsUnpublishedEntryHeldAsync(Guid entryId, CancellationToken cancellationToken);
+
     /// <summary>
     /// Removes an entry that only ever existed in a changeset, with its parts, drafts, changes, draft documents (and their search documents) and
     /// reference rows. Only for entries that were never published.
