@@ -4,7 +4,7 @@
 // a tag collector) in Astro.locals.aronia and sets the response's Cache-Tag and Cache-Control from what was read.
 
 import type { MiddlewareHandler } from "astro";
-import { ORIGIN_HEADER, createRevalidateHandler, createTagCache, createTagCollector, type AroniaClient, type SchemaShape, type TagCache, type Visitor } from "@aronia-cms/client";
+import { ORIGIN_HEADER, createRevalidateHandler, createTagCache, createTagCollector, isDevelopment, type AroniaClient, type SchemaShape, type TagCache, type Visitor } from "@aronia-cms/client";
 import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega } from "@aronia-cms/preview";
 import { setAronia } from "./locals.js";
 
@@ -15,7 +15,9 @@ export interface AroniaMiddlewareOptions {
   revalidateSecret?: string;
   /**
    * The page cache. Default: one in memory when revalidation is configured (a revalidate secret), so a publish purges
-   * it; none without one, since nothing would tell it what changed. `null` turns it off (a CDN caches instead).
+   * it; none without one, since nothing would tell it what changed, and none in development (`isDevelopment()`: a dev
+   * server), where a changed template must show on the next request. `null` turns it off (a CDN caches instead); a cache
+   * passed here is used in development too.
    */
   cache?: TagCache | null;
   /** Purges elsewhere too, after the page cache: a CDN's purge-by-tag API (Cloudflare, Fastly, Netlify, …). */
@@ -89,7 +91,7 @@ function tagsOf(value: string | null): string[] {
  */
 export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, options: AroniaMiddlewareOptions = {}): MiddlewareHandler {
   const configuredSecret = () => options.revalidateSecret ?? env("ARONIA_REVALIDATE_SECRET");
-  const cache = options.cache === undefined ? (configuredSecret() ? createTagCache() : null) : options.cache;
+  const cache = options.cache === undefined ? (configuredSecret() && !isDevelopment() ? createTagCache() : null) : options.cache;
   const revalidatePath = options.revalidatePath ?? "/__aronia/revalidate";
   const tagHeader = options.tagHeader ?? "Cache-Tag";
   const baseUrl = () => options.baseUrl ?? env("ARONIA_URL") ?? "http://localhost:5180";

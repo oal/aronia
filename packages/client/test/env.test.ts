@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { isProduction } from "../src/env.js";
+import { isDevelopment, isProduction } from "../src/env.js";
 
 describe("isProduction", () => {
   it("reads NODE_ENV where process exists", () => {
@@ -34,5 +34,25 @@ describe("isProduction", () => {
     const replaced = source.match(/try \{([\s\S]*?)\} catch/)![1]!.replace("process.env.NODE_ENV", JSON.stringify("production"));
     const run = new Function(`const process = undefined; ${replaced}`) as () => boolean;
     expect(run()).toBe(true);
+  });
+});
+
+describe("isDevelopment", () => {
+  it("follows Vite's import.meta.env.DEV where Vite transformed the module, before NODE_ENV", () => {
+    // Vitest transforms through Vite with DEV true and NODE_ENV "test".
+    expect(process.env["NODE_ENV"]).not.toBe("development");
+    expect(isDevelopment()).toBe(true);
+  });
+
+  it("falls back to NODE_ENV where import.meta.env has no DEV, and to false without process", () => {
+    const source = readFileSync(new URL("../src/env.ts", import.meta.url), "utf8");
+    const body = source.slice(source.indexOf("export function isDevelopment")).match(/\{([\s\S]*)\}\s*$/)![1]!;
+    const run = (meta: unknown, proc: unknown) =>
+      (new Function("meta", "process", body.replace("(import.meta as { env?: { DEV?: unknown } })", "meta")) as (m: unknown, p: unknown) => boolean)(meta, proc);
+    expect(run({}, { env: { NODE_ENV: "development" } })).toBe(true);
+    expect(run({}, { env: { NODE_ENV: "production" } })).toBe(false);
+    expect(run({}, { env: {} })).toBe(false);
+    expect(run({}, undefined)).toBe(false);
+    expect(run({ env: { DEV: false } }, { env: { NODE_ENV: "development" } })).toBe(false);
   });
 });

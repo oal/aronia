@@ -347,7 +347,10 @@ absolute on the site's origin; `noindex` in preview and for a site that isn't `i
   Start's plugin there), so a server function is one line around `loadPage`.
 - `aroniaHandler({ revalidateSecret, cache, purge })` wraps the server entry's `fetch` (`src/server.ts`): the preview
   routes, the revalidate endpoint at `/__aronia/revalidate`, then the page cache for everything else (requests in
-  preview bypass it). Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
+  preview bypass it). Without a `cache` option there is one in memory when a revalidate secret is configured, except in
+  development (`isDevelopment()`: Vite's `import.meta.env.DEV`, else `NODE_ENV=development`), where a dev server, which
+  `aronia dev` and the Aspire hosting give a secret, must show a changed template on the next request; a `cache` passed
+  in is used there too. Entering preview (`POST /__aronia/preview`) is refused (403) unless `Sec-Fetch-Site` is
   `same-origin` when the browser sends it, or a sent `Origin` names the front end's host (or `X-Forwarded-Host`), so
   another site can't put a browser into a preview of its choosing; a body that isn't a form or JSON is a 400.
 
@@ -362,7 +365,7 @@ has a `fallback`. A template may carry `head(entry)`, and `pageHead` builds the 
 - `aroniaMiddleware(cms, { revalidateSecret, cache, purge, stream })` is `src/middleware.ts`'s `onRequest`. It mounts the
   preview routes (`/__aronia/preview`, `…/exit`, `…/stream`, from `@aronia-cms/preview`) and the revalidate endpoint
   (`/__aronia/revalidate`, `createRevalidateHandler`), keeps the tag-indexed page cache (`createTagCache`; by default
-  when a revalidate secret is configured, as for TanStack Start; requests in preview bypass it), and for every other
+  when a revalidate secret is configured and not in development, as for TanStack Start; requests in preview bypass it), and for every other
   on-demand request sets `Astro.locals.aronia`: the client bound to the request's preview token (from the HttpOnly
   cookie, checked with the CMS) and a tag collector, and the preview session. A response that read from the CMS gets
   `Cache-Tag` (failed reads included) and `Cache-Control` (`private, no-store` in preview, set on every response then;

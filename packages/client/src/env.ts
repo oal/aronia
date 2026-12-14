@@ -14,3 +14,18 @@ export function isProduction(): boolean {
     return false;
   }
 }
+
+/**
+ * Whether the app runs in development (a dev server). Vite's `import.meta.env.DEV` where Vite transformed the module
+ * (and a build replaced it); otherwise `process.env.NODE_ENV === "development"`, which Vite's dev server sets when
+ * nothing else did. False where neither can tell, so a production server is never taken for a dev one.
+ */
+export function isDevelopment(): boolean {
+  const dev = (import.meta as { env?: { DEV?: unknown } }).env?.DEV;
+  if (typeof dev === "boolean") return dev;
+  try {
+    return process.env.NODE_ENV === "development";
+  } catch {
+    return false;
+  }
+}
