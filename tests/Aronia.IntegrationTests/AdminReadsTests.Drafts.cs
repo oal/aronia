@@ -220,7 +220,7 @@ public sealed partial class AdminReadsTests
         (await Cs.PatchAsync(host, article, view, new JsonObject { ["heading"] = "In a changeset" }, "en")).Expect(HttpStatusCode.OK);
         var gone = await Cs.CreateAsync(host, "Abandoned");
         (await Cs.PatchAsync(host, article, gone, new JsonObject { ["heading"] = "Gone" }, "en")).Expect(HttpStatusCode.OK);
-        (await host.Authoring.PostJson($"changesets/{gone}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{gone}/abandon")).Expect(HttpStatusCode.OK);
 
         var items = (await host.Authoring.GetJson($"entries/{article}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
         var shared = items.Single(d => d!["changeset"] is null && (string?)d["locale"] == "en")!;

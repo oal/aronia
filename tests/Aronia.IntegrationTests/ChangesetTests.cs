@@ -384,7 +384,18 @@ public sealed class ChangesetTests
         var createdId = (string)(await host.Authoring.PostJson("entries", created)).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
         Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_documents WHERE layer_id = $1", Guid.Parse(cs)) >= 2);
 
-        var abandoned = (await host.Authoring.PostJson($"changesets/{cs}/abandon")).Expect(HttpStatusCode.OK).Json;
+        // Nothing abandoned comes back, so everyone confirms, the local developer too: unconfirmed, nothing changes.
+        (await host.Authoring.PostJson($"changesets/{cs}/abandon")).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1", Guid.Parse(createdId)));
+        // The token is bound to the content its dry run showed: an edit to the changeset since makes it stale.
+        var dry = (await host.Authoring.PostJson($"changesets/{cs}/abandon?dryRun=true")).Expect(HttpStatusCode.OK);
+        var stale = dry.Header("Aronia-Confirm-Token");
+        Assert.NotNull(stale);
+        (await Cs.PatchAsync(host, pages[0], cs, new JsonObject { ["heading"] = "Never again" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/abandon", configure: r => r.Headers.Add("Aronia-Confirm-Token", stale)))
+            .Problem(HttpStatusCode.Conflict, "conflict", "approvalStale");
+
+        var abandoned = (await host.Authoring.PostConfirmed($"changesets/{cs}/abandon")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("abandoned", (string?)abandoned["state"]);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE changeset_id = $1", Guid.Parse(cs)));
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1", Guid.Parse(createdId)));
@@ -455,7 +466,7 @@ public sealed class ChangesetTests
         var review = await Cs.CreateAsync(host, "In review");
         (await host.Authoring.PostJson($"changesets/{review}/request-review", new JsonObject())).Expect(HttpStatusCode.OK);
         var abandoned = await Cs.CreateAsync(host, "Abandoned");
-        (await host.Authoring.PostJson($"changesets/{abandoned}/abandon", new JsonObject())).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{abandoned}/abandon", new JsonObject())).Expect(HttpStatusCode.OK);
         var published = await Cs.CreateAsync(host, "Published");
         (await host.Authoring.PostJson($"changesets/{published}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
 

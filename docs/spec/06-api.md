@@ -141,7 +141,7 @@ The catalog today:
 | `changesets.publish` | Publish | `POST /changesets/{changeset}/publish` |
 | `changesets.schedule` | Publish | `POST /changesets/{changeset}/schedule` |
 | `changesets.unschedule` | Publish | `POST /changesets/{changeset}/unschedule` |
-| `changesets.abandon` | Write | `POST /changesets/{changeset}/abandon` |
+| `changesets.abandon` | Write (destructive) | `POST /changesets/{changeset}/abandon` (drafts discarded and entries created in it removed, with no checkpoint, so nothing comes back: everyone confirms with the dry run's token, bound to the changeset's state and content; an edit to it since is `conflict`/`approvalStale`) |
 | `changesets.requestReview` | Write | `POST /changesets/{changeset}/request-review` (M8-B2) |
 | `changesets.approve` | Write | `POST /changesets/{changeset}/approve` (`contentHash`; a person in a first-party session with a recent step-up only, M8-B2) |
 | `changesets.reject` | Write | `POST /changesets/{changeset}/reject` (`comment`, M8-B2) |

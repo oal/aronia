@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
-aronia-skill-hash: sha256:ec422f4536b105e658fe5e026930e880
+aronia-skill-hash: sha256:f568ea05e3141bcd80a85ba0e43cfa11
 ---
 # Aronia
 
@@ -48,7 +48,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia connections ls`: List your connections: the apps (MCP hosts, this CLI's sign-ins) you consented to, their scopes and last use (connections.list).
 - `aronia connections revoke`: Revoke a connection (connections.revoke): its tokens, and the tokens made with them, stop working, and the app asks for consent again next time.
 - `aronia create`: Create an entry (entries.create) in the current write target.
-- `aronia cs abandon`: Abandon a changeset (changesets.abandon): its drafts are discarded.
+- `aronia cs abandon`: Abandon a changeset (changesets.abandon): its drafts are discarded and the entries created in it removed, for good.
 - `aronia cs add`: Add an entry to a changeset (changesets.addEntry): its parts are forked into it.
 - `aronia cs approve`: Open a changeset's approval page in the browser, where a person approves it with their passkey.
 - `aronia cs diff`: What publishing a changeset would change, per field and component (changesets.diff): the first page of entries, or every page with --all.

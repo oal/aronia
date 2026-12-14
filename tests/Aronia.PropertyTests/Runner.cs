@@ -971,10 +971,49 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
 
     private async Task<HttpResponseMessage> SendRawAsync(HttpMethod method, string path, JsonObject? body, HttpClient? client = null)
     {
+        if (method == HttpMethod.Post && path.EndsWith("/abandon", StringComparison.Ordinal))
+        {
+            return await ConfirmedAsync(path, body, client);
+        }
+        return await SendOnceAsync(method, path, body, null, client);
+    }
+
+    /// <summary>
+    /// changesets.abandon, which everyone confirms: its dry run, then the call with the dry run's token. A token gone stale
+    /// (a concurrent write into the changeset since the dry run) changed nothing, so the pair runs again; a refusal of the
+    /// dry run is the answer, as the call's would be at that moment.
+    /// </summary>
+    private async Task<HttpResponseMessage> ConfirmedAsync(string path, JsonObject? body, HttpClient? client)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var dry = await SendOnceAsync(HttpMethod.Post, path + "?dryRun=true", (JsonObject?)body?.DeepClone(), null, client);
+            if (!dry.IsSuccessStatusCode)
+            {
+                return dry;
+            }
+            var token = dry.Headers.TryGetValues("Aronia-Confirm-Token", out var values) ? values.Single() : null;
+            dry.Dispose();
+            var response = await SendOnceAsync(HttpMethod.Post, path, (JsonObject?)body?.DeepClone(), token, client);
+            if (response.StatusCode != HttpStatusCode.Conflict || attempt >= 20 ||
+                (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())?["reason"] != "approvalStale")
+            {
+                return response;
+            }
+            response.Dispose();
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendOnceAsync(HttpMethod method, string path, JsonObject? body, string? token, HttpClient? client)
+    {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null)
         {
             request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, new MediaTypeHeaderValue("application/json"));
+        }
+        if (token is not null)
+        {
+            request.Headers.Add("Aronia-Confirm-Token", token);
         }
         return await (client ?? _writer ?? host.Authoring).SendAsync(request);
     }

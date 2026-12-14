@@ -143,7 +143,7 @@ Subcommands: `abandon`, `add`, `approve`, `diff`, `ls`, `new`, `preview`, `publi
 
 ## `aronia cs abandon [changeset]`
 
-Abandon a changeset (changesets.abandon): its drafts are discarded.
+Abandon a changeset (changesets.abandon): its drafts are discarded and the entries created in it removed, for good. Confirmed first.
 
 | Option | Description |
 |---|---|

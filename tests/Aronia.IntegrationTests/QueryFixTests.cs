@@ -271,7 +271,7 @@ public sealed class QueryFixTests
         (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main" })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["changesets"] = new JsonArray(Guid.NewGuid().ToString()) }))
             .Problem(HttpStatusCode.NotFound, "not_found", "changeset");
-        (await host.Authoring.PostJson($"changesets/{cs}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{cs}/abandon")).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["changesets"] = new JsonArray(cs) }))
             .Problem(HttpStatusCode.Conflict, "conflict", "changesetNotOpen");
 

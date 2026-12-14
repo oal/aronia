@@ -131,7 +131,7 @@ public sealed class M14BTests : IDisposable
         var inChangeset = Assert.Single(recorded["warnings"]!.AsArray())!;
         Assert.Equal("unplacedChildren", (string?)inChangeset["code"]);
         Assert.Equal(2, (int)inChangeset["count"]!);
-        (await host.Authoring.PostJson($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
 
         // In the shared draft: the dry run says so, and so does the real call.
         var dry = (await host.Authoring.PostJson($"entries/{parent}/delete?dryRun=true", new JsonObject { ["target"] = "shared" })).Expect(HttpStatusCode.OK).Json;

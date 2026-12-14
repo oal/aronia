@@ -744,7 +744,7 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(1, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
 
         // Abandoned in review: the next step settles it, and its hashes go (a finish, then a page).
-        await staging.ExecuteAsync(new Operations.Changesets.AbandonChangeset { Changeset = waiting.Changeset!.Value });
+        await staging.ExecuteConfirmedAsync(new Operations.Changesets.AbandonChangeset { Changeset = waiting.Changeset!.Value });
         Assert.Equal("abandoned", (await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true })).Step);
         Assert.Equal(0, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
 
@@ -753,7 +753,7 @@ public sealed class SyncTests : IDisposable
         waiting = await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next }, Finish = true });
         Assert.Equal("awaitingApproval", waiting.Step);
         Assert.Equal(1, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
-        await staging.ExecuteAsync(new Operations.Changesets.AbandonChangeset { Changeset = waiting.Changeset!.Value });
+        await staging.ExecuteConfirmedAsync(new Operations.Changesets.AbandonChangeset { Changeset = waiting.Changeset!.Value });
         await staging.ExecuteAsync(new SyncPush { Changes = changes with { Items = [], Since = changes.Next } });
         Assert.Equal(0, await Database.ScalarAsync(staging, "SELECT count(*) FROM aronia.sync_pending_bases"));
     }

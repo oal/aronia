@@ -93,7 +93,7 @@ public sealed class PlanRunAbandonTests
         Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE created_in = $1", changeset) > 0);
 
         var version = (long)(await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json["version"]!;
-        (await host.Authoring.PostJson($"changesets/{changeset}/abandon", new JsonObject { ["version"] = version })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/abandon", new JsonObject { ["version"] = version })).Expect(HttpStatusCode.OK);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE created_in = $1", changeset));
         Assert.Equal(before, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries"));
 
@@ -104,7 +104,7 @@ public sealed class PlanRunAbandonTests
     private static async Task AbandonAsync(AroniaTestHost host, Guid changeset)
     {
         var version = (long)(await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json["version"]!;
-        (await host.Authoring.PostJson($"changesets/{changeset}/abandon", new JsonObject { ["version"] = version })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/abandon", new JsonObject { ["version"] = version })).Expect(HttpStatusCode.OK);
     }
 
     private static Task<long> CreatedInAsync(AroniaTestHost host, Guid changeset) =>

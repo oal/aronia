@@ -214,7 +214,7 @@ public sealed class HistoryTests
         })).Expect(HttpStatusCode.Created);
         var id = (string)created.Json["entry"]!["id"]!;
         (await host.Authoring.PostJson($"entries/{id}/checkpoints", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.Created);
-        (await host.Authoring.PostJson($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1", Guid.Parse(id)));
     }
 }

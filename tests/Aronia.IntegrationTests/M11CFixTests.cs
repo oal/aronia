@@ -64,7 +64,7 @@ public sealed class M11CFixTests
             && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_search_documents WHERE layer_id = $1", Guid.Parse(abandoned)) > 1);
         Assert.True(await DraftSearchRowsAsync(host, made) > 0);
         Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_search_documents WHERE layer_id = $1", Guid.Parse(abandoned)) > 1);
-        (await host.Authoring.PostJson($"changesets/{abandoned}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{abandoned}/abandon")).Expect(HttpStatusCode.OK);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1", Guid.Parse(made)));
         // The layer's search documents go with its drafts, before the indexer runs again.
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_search_documents WHERE layer_id = $1", Guid.Parse(abandoned)));

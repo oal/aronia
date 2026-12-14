@@ -132,7 +132,7 @@ public sealed class LeaseTests
         var inChangeset = (await LeaseAsync(kari, article, changeset: changeset)).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)inChangeset["held"]!);
         Assert.Equal(changeset, (string?)inChangeset["changeset"]);
-        (await host.Authoring.PostJson($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{changeset}/abandon")).Expect(HttpStatusCode.OK);
         (await LeaseAsync(kari, article, changeset: changeset)).Problem(HttpStatusCode.Conflict, "conflict", "changesetNotOpen");
         (await LeaseAsync(kari, article, locale: "fr")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
     }

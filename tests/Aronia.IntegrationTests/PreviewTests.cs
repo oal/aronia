@@ -198,7 +198,7 @@ public sealed class PreviewTests
         Assert.Equal(roadster, (string?)(await host.Query.GetJson("sites/main/resolve?path=/products/bikes/roadster")).Expect(HttpStatusCode.OK).Json["entry"]!["id"]);
 
         // Abandoning the changeset takes the derived routes away.
-        (await host.Authoring.PostJson($"changesets/{cs}/abandon")).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{cs}/abandon")).Expect(HttpStatusCode.OK);
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.draft_routes WHERE layer_id = $1::uuid", cs));
     }
 }
