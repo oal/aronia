@@ -89,6 +89,7 @@ type InstantFilter = string | { eq?: string; ne?: string; gt?: string; gte?: str
 /** The system fields every listing filters on. */
 export interface SystemWhere<S extends SchemaShape, K> {
   type?: K | { eq?: K; ne?: K; in?: readonly K[]; nin?: readonly K[] };
+  /** The locale an entry is served in: the listing's own keeps out what its fallback chain fills in. */
   locale?: LocaleOf<S> | { eq?: LocaleOf<S>; ne?: LocaleOf<S>; in?: readonly LocaleOf<S>[]; nin?: readonly LocaleOf<S>[] };
   /** The tree parent's entry id. */
   parent?: string | EqualityFilter<string>;
