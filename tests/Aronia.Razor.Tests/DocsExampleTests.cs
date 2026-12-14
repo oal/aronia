@@ -13,7 +13,7 @@ using static Aronia.Razor.Tests.SiteHost;
 
 namespace Aronia.Razor.Tests;
 
-/// <summary>What the docs show for a Razor site's own code runs (docs/spec/07-frontend.md#visitors-who-sign-in, #forms).</summary>
+/// <summary>What the docs show for a Razor site's own code runs (docs/spec/07-frontend.md#visitors-who-sign-in, #forms, #page-endpoints).</summary>
 public sealed partial class DocsExampleTests
 {
     [GeneratedRegex("^```\\w+ example=(\\S+)\n(.*?)^```", RegexOptions.Multiline | RegexOptions.Singleline)]
@@ -25,7 +25,7 @@ public sealed partial class DocsExampleTests
         var folder = Path.Combine(FixtureTests.Root(), "tests", "Aronia.Razor.Tests", "Examples");
         var app = File.ReadAllText(Path.Combine(folder, "ExampleApp.cs"));
         var shown = Examples().Matches(File.ReadAllText(Path.Combine(FixtureTests.Root(), "docs", "spec", "07-frontend.md")));
-        Assert.Equal(["visitor-services", "visitor-groups", "ContactPage.razor", "form"], shown.Select(m => m.Groups[1].Value));
+        Assert.Equal(["visitor-services", "visitor-groups", "ContactPage.razor", "form", "page-endpoints", "MoreStories.razor"], shown.Select(m => m.Groups[1].Value));
         foreach (Match example in shown)
         {
             var name = example.Groups[1].Value;
@@ -100,5 +100,14 @@ public sealed partial class DocsExampleTests
         var plain = await Send(HttpMethod.Get, "/en/form");
         Assert.Contains("__RequestVerificationToken", plain.Text, StringComparison.Ordinal);
         Assert.Contains("no-store", plain.Header("Cache-Control"), StringComparison.Ordinal);
+
+        // Page endpoints: the front page's feed without the members-only story, and its next stories alone.
+        var feed = await Send(HttpMethod.Get, "/en/feed.xml");
+        Assert.Equal((HttpStatusCode.OK, "application/rss+xml; charset=utf-8"), (feed.Status, feed.Header("Content-Type")));
+        Assert.Contains("<link>https://www.example.com/en/chutney</link>", feed.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("/en/jam<", feed.Text, StringComparison.Ordinal);
+        var more = await Send(HttpMethod.Get, "/en/more");
+        Assert.StartsWith("<li><a href=\"/en/chutney\">Chutney</a></li>", more.Text.TrimStart(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, "/en/more?after=made-up")).Status);
     }
 }

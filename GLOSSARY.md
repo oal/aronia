@@ -300,6 +300,11 @@ _Avoid_: View, page component, page controller, starter (for what renders a page
 What renders a component in a front end, one per component type.
 _Avoid_: View component, block template, partial
 
+**Page endpoint**:
+What a front end answers at a name below every page of a type (`/en/blog/feed.xml`): a feed, a fragment, JSON. It isn't a route:
+nothing is stored, and a page at the same path comes first.
+_Avoid_: Sub-route, sub-page, alternate template, page route
+
 **Preview**:
 Reading content as it would look with a stack published, using a preview token.
 _Avoid_: Draft mode, edit mode

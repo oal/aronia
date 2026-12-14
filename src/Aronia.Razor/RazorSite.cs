@@ -118,6 +118,7 @@ public static class RazorSiteExtensions
         services.AddSingleton<SiteAssets>();
         services.AddSingleton<OtherMethods>();
         services.AddSingleton<SitePages>();
+        services.AddSingleton<PageEndpoints>();
         services.AddScoped<SiteRequest>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, TemplateCheck>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, SiteEndpoints>());

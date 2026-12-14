@@ -1,0 +1,33 @@
+@inherits SiteComponent
+@* A fragment the front page's script loads: the stories after a cursor, without the document. *@
+<ul class="stories">
+    @foreach (var story in _stories?.Items ?? [])
+    {
+        <li><a href="@UrlOf(story)" @attributes="Edit(story, s => s.Heading)">@story.Entry.Heading</a></li>
+    }
+</ul>
+@if (_stories?.Next is { } next)
+{
+    <a rel="next" href="@Request.EndpointUrl("more")?after=@Uri.EscapeDataString(next)">More</a>
+}
+
+@code {
+    private EntryPage<Story>? _stories;
+
+    [Parameter]
+    public string? After { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (After == "none")
+        {
+            Navigation.NotFound();
+            return;
+        }
+        var stories = Site.Query<Story>().OrderBy(s => s.Rank).Take(2);
+        _stories = await (After is { } cursor ? stories.After(cursor) : stories).ToPageAsync();
+    }
+
+    [Inject]
+    private NavigationManager Navigation { get; set; } = null!;
+}

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -42,6 +43,22 @@ internal static class SiteHost
             endpoints.MapGet("/en/search", (string? q) => new SitePageResult<SearchPage>(new { Query = q }));
             endpoints.MapGet("/own/{**rest}", () => "the app's own");
             endpoints.MapPost("/en/relish", () => "posted");
+            // Page endpoints (docs/spec/07-frontend.md#page-endpoints).
+            endpoints.MapPageEndpoint<Home>("feed.xml", async (SitePage<Home> home) =>
+            {
+                var stories = await home.Site.Query<Story>().OrderBy(s => s.Rank).ToListAsync();
+                var feed = new XElement("rss", new XAttribute("version", "2.0"), new XElement("channel",
+                    new XElement("title", home.Entry.Heading),
+                    new XElement("link", home.Request.AbsoluteUrl(home.Request.UrlOf(home.Resolved.Page))),
+                    stories.Select(s => new XElement("item", new XElement("title", s.Entry.Heading), new XElement("link", home.Request.AbsoluteUrl(home.Request.UrlOf(s)))))));
+                return Results.Text(feed.ToString(SaveOptions.DisableFormatting), "application/rss+xml; charset=utf-8");
+            });
+            endpoints.MapPageEndpoint<Home>("more", (string? after) => new SiteFragmentResult<StoryList>(new { After = after }));
+            endpoints.MapPageEndpoint<Home>("jam", () => "hidden by the page");
+            endpoints.MapPageEndpoint<Story>("data.json", (SitePage<Story> story) => new { heading = story.Entry.Heading, intro = story.Entry.Intro, url = story.Request.CanonicalUrl, name = story.Name });
+            endpoints.MapPageEndpoint<Story>("print", () => new SitePageResult<PrintPage>());
+            endpoints.MapPageEndpoint<Story>("none", () => Results.NotFound());
+            endpoints.MapPageEndpoint<IPlain>("data.json", (SitePage<IPlain> plain) => new { plain = plain.Entry.Heading });
             endpoints.MapPost("/send/{number:int}", (int number) => number);
             endpoints.MapPut("/send/{number:int}", (int number) => number);
             // A file as MapStaticAssets maps it, by its fingerprinted name and compressed beside it.
