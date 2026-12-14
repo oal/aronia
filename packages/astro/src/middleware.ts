@@ -5,7 +5,7 @@
 
 import type { MiddlewareHandler } from "astro";
 import { ORIGIN_HEADER, createRevalidateHandler, createTagCache, createTagCollector, isDevelopment, type AroniaClient, type SchemaShape, type TagCache, type Visitor } from "@aronia-cms/client";
-import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega } from "@aronia-cms/preview";
+import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega, withMarksInTextOnly } from "@aronia-cms/preview";
 import { setAronia } from "./locals.js";
 
 export interface AroniaMiddlewareOptions {
@@ -43,7 +43,9 @@ export interface AroniaMiddlewareOptions {
   /**
    * Stega marks in the admin's preview pane (docs/spec/07-frontend.md#stega): reads ask for them while the session has
    * a confirmed admin origin, so the overlay maps text to its fields without `editable()`. `false` for a front end that
-   * can't take marked strings. Default true.
+   * can't take marked strings. Default true. A page read whole (without `stream`) keeps its marks in its text and in
+   * `alt`, `title` and `aria-label` only: they are taken out of the head, other attributes, scripts and styles, so a
+   * template that writes a marked value there itself breaks nothing; islands (`astro-island`) are left as rendered.
    */
   stega?: boolean;
   /**
@@ -134,15 +136,21 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     const render = async (): Promise<Response> => {
       const session = await previewSessionOfRequest(request, { baseUrl: baseUrl(), ...(options.fetch ? { fetch: options.fetch } : {}) });
       const tags = createTagCollector();
-      const client = (session ? cms.withToken(session.token).withStega(previewWantsStega(session.session, options.stega)) : cms.withVisitor(visitor)).withTags(tags);
+      const stega = session !== null && previewWantsStega(session.session, options.stega);
+      const client = (session ? cms.withToken(session.token).withStega(stega) : cms.withVisitor(visitor)).withTags(tags);
       const added = new Headers();
       setAronia(context.locals, { client, preview: session?.session ?? null, tags, responseHeaders: added });
       const response = await next();
       // Read a page whole (unless streaming), so what its components read while it streamed is in its tags too.
       const html = !options.stream && (response.headers.get("content-type") ?? "").startsWith("text/html") && response.body !== null;
-      const body = html ? await response.arrayBuffer() : response.body;
+      let body: ArrayBuffer | string | ReadableStream<Uint8Array> | null = html ? await response.arrayBuffer() : response.body;
+      // With marks, a page keeps them in its text only (and the attributes the overlay reads), as Aronia.Razor's do: a
+      // template's own class name, URL or head can't break. Islands are left as rendered, since they hydrate from them.
+      const unmarked = stega && body instanceof ArrayBuffer ? withMarksInTextOnly(new TextDecoder().decode(body), { keep: ["astro-island"] }) : null;
+      if (unmarked !== null) body = unmarked;
       if (tags.tags.length === 0 && !session && !signedIn) return html ? new Response(body, response) : response;
       const headers = new Headers(response.headers);
+      if (unmarked !== null) headers.delete("Content-Length");
       // What the page added (resolvePage: Vary: Host with a host per locale, no-store for a host that is no origin).
       const vary = added.get("Vary");
       if (vary !== null && !(headers.get("Vary") ?? "").toLowerCase().split(",").map((n) => n.trim()).includes("host")) headers.append("Vary", vary);
