@@ -5,7 +5,7 @@ dev` in the project folder starts it with the host, on `aronia.json`'s `dev.webP
 
 | Command             | Does                                                       |
 | ------------------- | ---------------------------------------------------------- |
-| `npm run dev`       | The dev server (needs the host's URL in `ARONIA_URL`)      |
+| `npm run dev`       | The dev server, reading from the host at `ARONIA_URL` (default: `aronia.json`'s local environment) |
 | `npm run build`     | The production build into `dist/`                          |
 | `npm start`         | Serves the production build                                |
 | `npm run typecheck` | `astro check`                                              |

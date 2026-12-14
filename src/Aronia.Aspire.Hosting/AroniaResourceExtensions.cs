@@ -198,7 +198,7 @@ public static class AroniaResourceExtensions
         frontEnd
             .WithEnvironment("ARONIA_URL", aronia.Endpoint)
             .WithEnvironment("ARONIA_REVALIDATE_SECRET", aronia.RevalidateSecretValue)
-            // Astro's anonymous telemetry stays off in the dev loop (other front ends ignore the variable).
+            // Astro's anonymous telemetry stays off wherever this front end runs (other front ends ignore the variable).
             .WithEnvironment("ASTRO_TELEMETRY_DISABLED", "1")
             .WaitFor(aronia.Host);
         if (readToken is not null)
